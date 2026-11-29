@@ -3,14 +3,18 @@
 
 import io
 import json
+import tempfile
 import unittest
 import urllib.parse
 import warnings
 import zipfile
 from unittest import mock
 
+from PIL import Image
+
 from tests.test_main import TestApp, TestWithUserLogin, testdir
 from tests.test_main import setUpModule as init
+from tests.test_pdf_import_cover import assert_pdf_cover, minimal_pdf
 
 
 def setUpModule():
@@ -230,6 +234,56 @@ class TestUploadFormatSecurity(TestWithUserLogin):
         m.return_value = ("test.pdf", data)
         d = self.json("/api/book/upload", method="POST", body="k=1")
         self.assertNotEqual(d["err"], "params.format")
+
+    def test_pdf_upload_generates_cover_and_manual_refer_replaces_it(self):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        from webserver import loader
+        from webserver.handlers.book import BookRefer
+        from webserver.models import Item
+
+        legacy = self.get_app().settings["legacy"]
+        candidate = Metadata("Online title", ["Online author"])
+        candidate.tags = ["PDF"]
+        with io.BytesIO() as image:
+            Image.new("RGB", (40, 60), "blue").save(image, "JPEG")
+            candidate.cover_data = ("jpeg", image.getvalue())
+
+        book_id = None
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                with (
+                    mock.patch.dict(loader.get_settings(), {"upload_path": directory, "auto_fill_meta": True}),
+                    mock.patch("calibre.ebooks.metadata.meta.get_metadata", return_value=Metadata("PDF", ["Unknown"])),
+                    mock.patch(
+                        "webserver.handlers.book.BookUpload.get_upload_file",
+                        return_value=("PDF cover test.pdf", minimal_pdf()),
+                    ),
+                    mock.patch(
+                        "webserver.services.autofill.AutoFillService.plugin_search_best_book_info", return_value=None
+                    ) as lookup,
+                ):
+                    result = self.json("/api/book/upload", method="POST", body="")
+                    self.assertEqual(result["err"], "ok")
+                    book_id = result["book_id"]
+                    lookup.assert_called_once()
+                assert_pdf_cover(legacy.cover(book_id, index_is_id=True))
+
+                body = urllib.parse.urlencode({"provider_key": "Calibre", "provider_value": "online-candidate"})
+                with mock.patch.object(BookRefer, "plugin_get_book_meta", return_value=candidate):
+                    result = self.json(f"/api/book/{book_id}/refer", method="POST", body=body)
+                self.assertEqual(result["err"], "ok")
+                self.assertEqual(legacy.new_api.field_for("title", book_id), "Online title")
+                with Image.open(io.BytesIO(legacy.cover(book_id, index_is_id=True))) as image:
+                    red, green, blue = image.getpixel((20, 30))
+                    self.assertTrue(red < 50 and green < 50 and blue > 200)
+            finally:
+                if book_id:
+                    legacy.delete_book(book_id)
+                    session = self.get_app().settings["ScopedSession"]
+                    session.rollback()
+                    session.query(Item).filter(Item.book_id == book_id).delete()
+                    session.commit()
 
 
 class TestUploadChunk(TestWithUserLogin):

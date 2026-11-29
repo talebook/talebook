@@ -22,7 +22,7 @@ from webserver.services.external_index import (
     EXTERNAL_INDEX_FLAG,
     add_external_index_record,
 )
-from webserver.services.import_metadata import filename_metadata, matching_import_books
+from webserver.services.import_metadata import filename_metadata, import_book_file, matching_import_books
 from webserver.services.media_analysis import (
     COMIC_CONTAINER_FORMATS,
     MANAGED_DOCUMENT_FORMATS,
@@ -850,7 +850,7 @@ class ScanService(AsyncService):
 
                 # 同名不同作者，导入为新书
                 logging.info("import [%s] from %s as new book (different author)", repr(mi.title), fpath)
-                row.book_id = self.db.import_book(mi, [fpath])
+                row.book_id = import_book_file(self.db, mi, fpath, fmt)
                 self._mark_imported(row, fpath, fmt, import_mode)
 
                 self._set_item_media_type(row.book_id, user_id, analysis.media_type)
@@ -863,7 +863,7 @@ class ScanService(AsyncService):
                 return
 
             logging.info("import [%s] from %s", repr(mi.title), fpath)
-            row.book_id = self.db.import_book(mi, [fpath])
+            row.book_id = import_book_file(self.db, mi, fpath, fmt)
             self._mark_imported(row, fpath, fmt, import_mode)
 
             self._set_item_media_type(row.book_id, user_id, analysis.media_type)

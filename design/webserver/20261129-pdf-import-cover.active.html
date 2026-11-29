@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PDF 导入封面恢复 · ACTIVE</title>
+    <style>
+      body { max-width: 48rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+      h2 { margin-block: 1.5rem .5rem; }
+      code { overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>PDF 导入封面恢复</h1>
+      <p>创建日期 <time datetime="2026-11-29">2026-11-29</time> · webserver · ACTIVE</p>
+      <p>需求来源 <a href="https://github.com/talebook/talebook/issues/1026">GitHub #1026</a> · TB-563</p>
+      <h2>原始诉求</h2>
+      <p>导入在线元数据源没有匹配项的 PDF 时，自动生成封面。手动同步在线封面时，应能替换已生成的图片。</p>
+      <h2>目标与影响范围</h2>
+      <p>网页上传与目录扫描的复制、移动入库共用 PDF 封面回退逻辑。仅索引模式保留外部文件路径，沿用原来的封面处理。书名和作者继续遵循现有导入规则。封面通过现有 API 显示，页面结构和交互沿用现有实现。领域规格记录于 <code>spec/元数据.md</code>。</p>
+      <h2>方案</h2>
+      <p>Calibre 的 PDF 元数据读取依赖 calibre-parallel。精简基础镜像包含 Poppler 的 pdftoppm，但未安装该 worker。Talebook 优先使用 Calibre 返回的封面，缺失时直接用已有的 pdftoppm 生成首页 JPEG。渲染仅处理第一页，限制输出尺寸和执行时间。渲染失败时仍可导入 PDF。</p>
+      <h2>测试结果</h2>
+      <ul>
+        <li><code>python -m pytest tests/test_pdf_import_cover.py -q</code> 通过 3 项。使用真实 Poppler 将 455 字节的单页 PDF 生成 800 × 1200 JPEG，并验证保留已有封面和渲染失败后继续导入。</li>
+        <li>本地隔离验证运行上传、目录复制和移动入库以及手动同步处理器。用真实 Poppler 渲染首页，并在模拟书库写入边界确认手动同步传入了在线候选封面。</li>
+        <li>Windows 工作区没有可用的完整 Calibre 或 Docker 环境，含 Tornado 和 Calibre 的持久化用例留给项目 CI 执行。</li>
+      </ul>
+    </main>
+  </body>
+</html>

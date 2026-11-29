@@ -62,7 +62,7 @@ from webserver.services.external_index import (
     set_metadata_preserving_external_paths,
 )
 from webserver.services.extract import ExtractService
-from webserver.services.import_metadata import filename_metadata, matching_import_books
+from webserver.services.import_metadata import filename_metadata, import_book_file, matching_import_books
 from webserver.services.mail import MailService
 from webserver.services.media_analysis import (
     COMIC_CONTAINER_FORMATS,
@@ -1492,8 +1492,7 @@ class BookUploadBase(BaseHandler):
             book_id = same_author_book_id
             self._save_media_type(book_id, analysis.media_type)
         else:
-            fpaths = [fpath]
-            book_id = self.db.import_book(mi, fpaths)
+            book_id = import_book_file(self.db, mi, fpath, fmt)
             self.user_history("upload_history", {"id": book_id, "title": mi.title})
             item = Item()
             item.book_id = book_id
