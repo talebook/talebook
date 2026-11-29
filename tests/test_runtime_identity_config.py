@@ -47,6 +47,14 @@ def test_start_scripts_prepare_nginx_runtime_directories():
         assert "chmod 0600 /data/books/ssl/ssl.key" in script
 
 
+def test_start_scripts_restore_nginx_capability_before_config_check_and_supervisor():
+    prepare = "sh /var/www/talebook/docker/prepare-nginx-capability.sh"
+    spa = read("docker/start.sh")
+    dev = read("docker/start-dev.sh")
+    assert spa.index(prepare) < spa.index("exec /usr/bin/supervisord")
+    assert dev.index(prepare) < dev.index("gosu talebook:talebook nginx -t") < dev.index("exec /usr/bin/supervisord")
+
+
 def test_start_scripts_grant_atomic_nuxt_config_parent_without_recursive_app_chown():
     for relative_path in ("docker/start.sh", "docker/start-dev.sh"):
         script = read(relative_path)

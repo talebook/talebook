@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>旧内核上的 nginx 低端口启动</title>
+  <style>
+    body { max-width: 48rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>旧内核上的 nginx 低端口启动</h1>
+    <p>2026-11-29 · docker · ACTIVE · TB-562 · <a href="https://github.com/talebook/talebook/issues/1090">GitHub #1090</a></p>
+    <h2>原始诉求与目标</h2>
+    <p>群晖 DSM 4.4.x 缺少 <code>ip_unprivileged_port_start</code>。镜像里的 nginx 以普通用户运行时绑定低端口失败，启动自检随之失败，Tornado 未启动。已有部署要能沿用 HTTP 和 HTTPS 映射。</p>
+    <h2>方案与影响范围</h2>
+    <p>对发布镜像的 amd64 层检查确认，nginx 文件在发布时带有 <code>CAP_NET_BIND_SERVICE</code>。容器启动时检查运行文件系统上的 capability。缺失或不匹配时，入口脚本给 <code>/usr/sbin/nginx</code> 写入所需权限。已有正确的 capability 时跳过写入。写入失败时记录启动警告，由既有 nginx 配置自检报告实际结果。</p>
+    <p>nginx 进程、启动自检和证书热重载调用同一个可执行文件。生产 SPA 和 SSR 镜像使用容器目标端口 <code>80/443</code>，支持已有的 <code>8080:80</code> 和 <code>8443:443</code> 映射。</p>
+    <p>涉及 SPA、SSR 和开发镜像的启动准备，以及 SPA 镜像的运行时指纹。修复随新镜像生效；重建容器时可沿用部署已有的端口映射和 <code>/data</code> 挂载。领域规格适用原有部署行为。</p>
+    <h2>测试结果</h2>
+    <ul>
+      <li>QEMU Linux 4.4.30（amd64）没有 <code>ip_unprivileged_port_start</code>。使用 <code>v26.10.18</code> 的 SPA 镜像文件系统，解包时跳过文件 capability。原版启动复现了 <code>bind() ... Permission denied</code> 和 <code>nginx_config_invalid</code>。</li>
+      <li>叠加修复后的入口脚本后，五项自检均通过。<code>nginx</code> 以 UID 1000 运行，只有 <code>CAP_NET_BIND_SERVICE</code>。同一账号执行 <code>nginx -t</code> 和 <code>nginx -s reload</code> 均成功。</li>
+      <li>通过正常安装流程初始化书库后，从宿主机通过 <code>8080:80</code> 和 <code>8443:443</code> 请求 <code>/api/index</code> 均返回 HTTP 200 和 10 条最近图书。停止服务、清除 capability 后复用同一份 <code>/data</code> 重启，两条映射再次返回相同结果，五项自检也全部通过。</li>
+      <li>Windows 上运行 <code>python -m pytest -q tests/test_runtime_identity_config.py tests/test_docker_stages.py tests/test_docker_persistence_config.py tests/test_self_check.py tests/test_nginx_capability.py</code>。37 项通过，Linux 文件 capability 用例按平台跳过。涉及文件的 Ruff、shell 语法和领域规格校验均通过。</li>
+    </ul>
+    <p>端到端验证使用解包后的 SPA 镜像文件系统和 QEMU 端口转发。群晖 DSM 真机、Docker 存储驱动、完整镜像构建和 SSR/Dev 端到端测试待验证。</p>
+  </main>
+</body>
+</html>
