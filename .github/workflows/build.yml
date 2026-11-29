@@ -55,6 +55,7 @@ jobs:
               - 'server.py'
               - 'requirements.txt'
               - 'requirements-test.txt'
+              - 'tests/windows/**'
               - 'docker-compose.yml'
               - 'docker-compose.dev.yml'
               - '.github/workflows/build.yml'
@@ -240,6 +241,101 @@ jobs:
   # ----------------------------------------
   # 把各平台 digest 合并成 multi-arch manifest，并打上最终 tag。
   # PR 不推送，跳过本 job。
+  build-windows:
+    name: Windows (${{ matrix.frontend }})
+    needs: [changes, prepare]
+    if: needs.changes.outputs.docker == 'true'
+    runs-on: windows-2022
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        frontend: [spa, ssr]
+    env:
+      FRONTEND: ${{ matrix.frontend }}
+      WINDOWS_BASE: mcr.microsoft.com/windows/server:ltsc2022
+      LOCAL_IMAGE: talebook:windows-${{ matrix.frontend }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+
+      - name: Build Windows image
+        shell: powershell
+        run: |
+          docker version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install 'setuptools<81' wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./docker/windows/build.ps1 -Frontend $env:FRONTEND -Tag $env:LOCAL_IMAGE -WindowsBase $env:WINDOWS_BASE -Python (Get-Command python.exe).Source
+
+      - name: Verify Web UI from the Windows host
+        shell: powershell
+        run: |
+          ./tests/windows/smoke.ps1 -Image $env:LOCAL_IMAGE -OutputDirectory "$env:RUNNER_TEMP/windows-$env:FRONTEND"
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.GHCR_REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Windows image
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: powershell
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SAFE_REF: ${{ needs.prepare.outputs.safe_ref_name }}
+        run: |
+          $repository = "$env:GHCR_REGISTRY/$env:IMAGE_NAME".ToLowerInvariant()
+          $variant = "windows-$env:FRONTEND-ltsc2022"
+          if ($env:PR_NUMBER) {
+            $sha = $env:GITHUB_SHA.Substring(0, 12)
+            $tags = @("pr-$env:PR_NUMBER-$variant-$sha")
+          } else {
+            $tags = @("$variant-$($env:SAFE_REF.ToLowerInvariant())")
+            if ($env:GITHUB_REF_TYPE -eq 'tag') { $tags += $variant }
+          }
+          $published = foreach ($tag in $tags) {
+            $image = "${repository}:${tag}"
+            docker tag $env:LOCAL_IMAGE $image
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            docker push $image | Out-Host
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $image
+          }
+          $digests = docker image inspect $published[0] --format '{{range .RepoDigests}}{{println .}}{{end}}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $digest = $digests | Where-Object { $_ -like "$repository@sha256:*" } | Select-Object -First 1
+          if (!$digest) { throw 'Registry digest was not recorded.' }
+          $result = @($published) + $digest
+          $result | Set-Content -Encoding UTF8 "$env:RUNNER_TEMP/windows-$env:FRONTEND/image.txt"
+          $result | Out-File -Encoding UTF8 -Append $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload Windows browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ltsc2022-${{ matrix.frontend }}
+          path: ${{ runner.temp }}/windows-${{ matrix.frontend }}
+          if-no-files-found: ignore
+
   merge:
     needs: [prepare, build]
     if: github.event_name != 'pull_request'

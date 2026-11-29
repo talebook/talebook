@@ -1,9 +1,14 @@
-param([string]$Image = 'talebook:windows')
+param(
+    [string]$Image = 'talebook:windows',
+    [string]$OutputDirectory = (Join-Path $PWD 'windows-smoke-results')
+)
 
 $ErrorActionPreference = 'Stop'
 $id = 'talebook-smoke-' + [Guid]::NewGuid().ToString('N')
 $mount = "type=volume,source=$id,target=C:\talebook-data"
 $fixtures = "type=bind,source=$PSScriptRoot,target=C:\smoke,readonly"
+$browserTest = Join-Path $PSScriptRoot '../../app/test/windows-container-smoke.mjs'
+New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 
 function Invoke-Docker([string[]]$Arguments) {
     & docker.exe @Arguments
@@ -12,54 +17,13 @@ function Invoke-Docker([string[]]$Arguments) {
     }
 }
 
-function Invoke-InContainer([string]$Script) {
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
-    Invoke-Docker @('exec', $id, 'powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-OutputFormat', 'Text', '-EncodedCommand', $encoded)
+function Test-Web([string]$Phase) {
+    $inspection = Invoke-Docker @('inspect', $id) | Out-String | ConvertFrom-Json
+    $ip = $inspection[0].NetworkSettings.Networks.nat.IPAddress
+    if (!$ip) { throw 'The Windows NAT network did not allocate an address.' }
+    & node.exe $browserTest "http://${ip}:8080" $Phase $OutputDirectory
+    if ($LASTEXITCODE -ne 0) { throw "Host-browser verification failed during $Phase." }
 }
-
-$waitForServer = @'
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-$url = 'http://127.0.0.1:8080'
-for ($attempt = 0; $attempt -lt 45; $attempt++) {
-    try {
-        $install = Invoke-RestMethod "$url/api/admin/install" -UseBasicParsing -TimeoutSec 2
-        break
-    } catch {
-        Start-Sleep -Seconds 1
-    }
-}
-if (!$install) { throw 'Talebook did not become ready.' }
-'@
-
-$firstSetup = @'
-if ($install.err -ne 'not_intalled') { throw 'Expected the first-install API.' }
-$result = Invoke-RestMethod "$url/api/admin/install" -UseBasicParsing -Method Post -Body @{
-    username = 'tb569'
-    password = 'Tb569SmokeTest9'
-    email = 'tb569@example.com'
-    title = 'Windows smoke library'
-}
-if ($result.err -ne 'ok') { throw "First install failed: $($result.err)" }
-'@
-
-$checkInstalled = @'
-if ($install.err -ne 'installed') { throw 'Installation did not survive restart.' }
-'@
-
-$checkSample = @'
-$detail = Invoke-WebRequest "$url/api/book/1" -UseBasicParsing
-$result = $detail.Content | ConvertFrom-Json
-if ($detail.StatusCode -ne 200 -or $result.err -ne 'ok' -or
-    $result.book.title -ne 'Windows Container Sample' -or $result.book.authors[0] -ne 'Talebook QA') {
-    throw 'Unexpected book detail response.'
-}
-$download = Invoke-WebRequest "$url/api/book/1.txt" -UseBasicParsing -OutFile C:/talebook-data/download.txt -PassThru
-$expected = (Get-FileHash -LiteralPath C:/talebook-data/sample.txt).Hash
-$actual = (Get-FileHash -LiteralPath C:/talebook-data/download.txt).Hash
-if ($download.StatusCode -ne 200 -or $actual -ne $expected) { throw 'Downloaded bytes did not match.' }
-"Book detail and TXT download both HTTP 200. TXT SHA256=$actual"
-'@
 
 Invoke-Docker @('volume', 'create', $id) | Out-Null
 try {
@@ -69,14 +33,14 @@ try {
         $Image, '-e', 'C:\smoke\seed_library.py'
     )
     Invoke-Docker @(
-        'run', '-d', '--name', $id, '--isolation=process', '--network=none', '--mount', $mount, $Image
+        'run', '-d', '--name', $id, '--isolation=process', '--network=nat', '--mount', $mount, $Image
     ) | Out-Null
-    Invoke-InContainer ($waitForServer + "`n" + $firstSetup + "`n" + $checkSample)
+    Test-Web 'first-install'
     Invoke-Docker @('restart', $id) | Out-Null
-    Invoke-InContainer ($waitForServer + "`n" + $checkInstalled + "`n" + $checkSample)
-    'Installation and sample library survived restart.'
+    Test-Web 'after-restart'
+    'Host browser verified first installation, sample reading and persistence after container restart.'
 } catch {
-    & docker.exe logs $id
+    & docker.exe logs $id 2>&1 | Out-File -LiteralPath (Join-Path $OutputDirectory 'container.log') -Encoding utf8
     throw
 } finally {
     & docker.exe rm -f $id 2>$null | Out-Null

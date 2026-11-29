@@ -19,6 +19,8 @@ def main():
             settings[key] = str(data / value.removeprefix(linux_data))
     settings.update(
         autoreload=False,
+        html_path=str(root / "app" / "public"),
+        static_path=str(root / "app" / "public"),
         import_allowed_roots=[settings["scan_upload_path"]],
         nuxt_env_path=str(data / "nuxt.env"),
         user_database=f"sqlite:///{(data / 'calibre-webserver.db').as_posix()}",
@@ -27,7 +29,8 @@ def main():
     Path(settings["settings_path"]).mkdir(parents=True, exist_ok=True)
 
     sys.argv[1:1] = [
-        "--host=0.0.0.0",
+        "--host=127.0.0.1",
+        "--port=8000",
         f"--path-calibre={sys.executables_location}",
         f"--path-resources={sys.resources_location}",
         f"--path-plugins={sys.extensions_location}",

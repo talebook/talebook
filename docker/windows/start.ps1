@@ -8,5 +8,31 @@ $script = Join-Path $PSScriptRoot 'start.py'
 & $debug -e $script -- --syncdb
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-& $debug -e $script
-exit $LASTEXITCODE
+$nginx = 'C:\nginx\nginx.exe'
+$nginxArgs = @('-p', 'C:/nginx/', '-c', 'C:/talebook/nginx.conf')
+& $nginx -t @nginxArgs
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$services = @()
+try {
+    $services += Start-Process -FilePath $debug -ArgumentList @('-e', $script) -PassThru -WindowStyle Hidden
+    $ssr = Join-Path $PSScriptRoot 'app\server\index.mjs'
+    if (Test-Path -LiteralPath $ssr) {
+        $env:NITRO_HOST = '127.0.0.1'
+        $env:NITRO_PORT = '9000'
+        $services += Start-Process -FilePath (Join-Path $PSScriptRoot 'app\node.exe') -ArgumentList $ssr -PassThru -WindowStyle Hidden
+    }
+    $services += Start-Process -FilePath $nginx -ArgumentList $nginxArgs -PassThru -WindowStyle Hidden
+    while ($true) {
+        foreach ($service in $services) {
+            if ($service.HasExited) {
+                throw "$($service.ProcessName) exited unexpectedly with code $($service.ExitCode)."
+            }
+        }
+        Start-Sleep -Seconds 1
+    }
+} finally {
+    foreach ($service in $services) {
+        if (!$service.HasExited) { $service.Kill(); $service.WaitForExit() }
+    }
+}
