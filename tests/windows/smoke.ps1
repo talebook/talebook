@@ -19,6 +19,7 @@ function Invoke-InContainer([string]$Script) {
 
 $waitForServer = @'
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $url = 'http://127.0.0.1:8080'
 for ($attempt = 0; $attempt -lt 45; $attempt++) {
     try {
