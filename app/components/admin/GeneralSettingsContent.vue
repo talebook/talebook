@@ -99,7 +99,10 @@
                                     v-if="f.type === 'checkbox' "
                                     v-model="settings[f.key]"
                                     density="compact"
-                                    hide-details
+                                    :hide-details="!f.hint"
+                                    :hint="f.hint"
+                                    :persistent-hint="!!f.hint"
+                                    :class="{ 'mb-2': f.hint }"
                                     :prepend-icon="f.icon"
                                     :label="f.label"
                                     color="primary"
@@ -764,6 +767,12 @@ const cards = computed(() => [
             { icon: 'mdi-home', key: 'static_host', label: t('admin.settings.label.staticHost') },
             { icon: 'mdi-information', key: 'BOOK_NAMES_FORMAT', label: t('admin.settings.label.bookNamesFormat'), type: 'select',
                 items: [{text: t('admin.settings.option.pinyinDir'), value: 'en'}, {text: t('admin.settings.option.chineseDir'), value: 'utf8'} ]
+            },
+            {
+                key: 'SIMPLIFIED_METADATA_SEARCH',
+                label: t('admin.settings.label.simplifiedMetadataSearch'),
+                hint: t('admin.settings.message.simplifiedMetadataSearchHint'),
+                type: 'checkbox',
             },
             { icon: 'mdi-information', key: 'EPUB_VIEWER', label: t('admin.settings.label.epubViewer'), type: 'select',
                 items: [{text: t('admin.settings.option.oldEpubReader'), value: 'epubjs.html'}, {text: t('admin.settings.option.candleReader'), value: 'creader.html'}, {text: t('admin.settings.option.readestReader'), value: 'readest'} ]

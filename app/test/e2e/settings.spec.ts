@@ -86,6 +86,26 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await expect(page.locator('nav').getByRole('link', { name: '网络书库' })).toHaveCount(0);
     });
 
+    test('管理员可保存简繁通搜设置', async ({ page }) => {
+        await page.goto('/admin/settings');
+        await expect(page.locator('.loading-page')).toBeHidden();
+        await page.locator('.settings-nav-item', { hasText: '高级配置项' }).click();
+
+        const checkbox = page.getByRole('checkbox', { name: '简繁通搜' });
+        await expect(checkbox).not.toBeChecked();
+        await expect(page.getByText('搜索时将元数据统一为简体字形，保留原有元数据和书籍正文。')).toBeVisible();
+        await checkbox.check();
+        const responsePromise = page.waitForResponse(response =>
+            response.url().endsWith('/api/admin/settings') && response.request().method() === 'POST'
+        );
+        await page.getByRole('button', { name: '保存配置' }).click();
+        const response = await responsePromise;
+        expect((await response.json()).err).toBe('ok');
+
+        await page.reload();
+        await expect(checkbox).toBeChecked();
+    });
+
     test('点击导航项跳转到对应分类并高亮', async ({ page }) => {
         await page.goto('/admin/settings');
         await expect(page.locator('.loading-page')).toBeHidden();

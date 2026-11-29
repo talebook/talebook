@@ -4,6 +4,7 @@
 from collections import OrderedDict
 
 from webserver.models import AuthorAlias, BookAlias
+from webserver.services.metadata_search import simplified_search_key
 
 
 MAX_ALIAS_LENGTH = 500
@@ -101,8 +102,12 @@ class AliasService:
     def delete_book_aliases(self, book_id):
         self.session.query(BookAlias).filter(BookAlias.book_id == int(book_id)).delete()
 
-    def find_book_ids(self, keyword):
+    def find_book_ids(self, keyword, *, simplified=False):
         keyword = normalize_alias(keyword)
+        if simplified:
+            keyword = simplified_search_key(keyword)
+            rows = self.session.query(BookAlias.book_id, BookAlias.normalized_name).yield_per(500)
+            return {row.book_id for row in rows if keyword in simplified_search_key(row.normalized_name)}
         rows = self.session.query(BookAlias.book_id).filter(BookAlias.normalized_name.contains(keyword)).distinct().all()
         return {row.book_id for row in rows}
 
@@ -141,15 +146,22 @@ class AliasService:
         aliases = [value for value in names if normalize_alias(value) != normalize_alias(canonical)]
         return {"canonical": canonical, "aliases": aliases, "names": names}
 
-    def matching_author_names(self, keyword):
+    def matching_author_names(self, keyword, *, simplified=False):
         keyword = normalize_alias(keyword)
-        rows = (
-            self.session.query(AuthorAlias.canonical_normalized_name)
-            .filter(AuthorAlias.normalized_name.contains(keyword))
-            .distinct()
-            .all()
-        )
-        matching_canonicals = {row.canonical_normalized_name for row in rows}
+        if simplified:
+            keyword = simplified_search_key(keyword)
+            rows = self.session.query(AuthorAlias.canonical_normalized_name, AuthorAlias.normalized_name).yield_per(500)
+            matching_canonicals = {
+                row.canonical_normalized_name for row in rows if keyword in simplified_search_key(row.normalized_name)
+            }
+        else:
+            rows = (
+                self.session.query(AuthorAlias.canonical_normalized_name)
+                .filter(AuthorAlias.normalized_name.contains(keyword))
+                .distinct()
+                .all()
+            )
+            matching_canonicals = {row.canonical_normalized_name for row in rows}
         if not matching_canonicals:
             return []
         rows = self.session.query(AuthorAlias).filter(AuthorAlias.canonical_normalized_name.in_(matching_canonicals)).all()

@@ -72,6 +72,7 @@ from webserver.services.media_analysis import (
     has_mixed_media_formats,
     merge_media_type,
 )
+from webserver.services.metadata_search import simplified_search_key
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
 
@@ -1230,25 +1231,27 @@ class SearchBook(ListHandler):
 
         title = _("搜索：%(name)s") % {"name": name}
         alias_service = AliasService(self.session)
-        ids = set(self.cache.search(name))
-        title_alias_ids = alias_service.find_book_ids(name)
+        simplified = self.use_simplified_keywords(name)
+        ids = set(self.search_library(name))
+        title_alias_ids = alias_service.find_book_ids(name, simplified=simplified)
         ids.update(title_alias_ids)
-        for author_name in alias_service.matching_author_names(name):
+        for author_name in alias_service.matching_author_names(name, simplified=simplified):
             author_id = self.cache.get_item_id("authors", author_name)
             if author_id:
                 ids.update(self.db.get_books_for_category("authors", author_id))
-        ids = self.sort_ids_by_title_relevance(ids, name, title_alias_ids=title_alias_ids)
+        ids = self.sort_ids_by_title_relevance(ids, name, title_alias_ids=title_alias_ids, simplified=simplified)
         return self.render_book_list([], ids=ids, title=title)
 
-    def sort_ids_by_title_relevance(self, ids, keyword, title_alias_ids=None):
+    def sort_ids_by_title_relevance(self, ids, keyword, title_alias_ids=None, *, simplified=False):
         """calibre 的 cache.search() 返回的是未排序的匹配集合，书名命中和简介、标签等其他字段
         命中的结果混杂在一起。这里把书名命中的结果排到前面，同一优先级内按 id 从大到小排列。
         """
-        keyword = (keyword or "").strip().lower()
+        search_key = simplified_search_key if simplified else str.lower
+        keyword = search_key((keyword or "").strip())
         title_alias_ids = title_alias_ids or set()
 
         def sort_key(book_id):
-            book_title = (self.cache.field_for("title", book_id) or "").lower()
+            book_title = search_key(self.cache.field_for("title", book_id) or "")
             title_matched = (bool(keyword) and keyword in book_title) or book_id in title_alias_ids
             return (0 if title_matched else 1, -book_id)
 
