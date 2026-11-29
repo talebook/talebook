@@ -19,11 +19,13 @@ def test_all_supervisor_variants_run_nginx_as_talebook():
     ):
         nginx_section = read(relative_path).split("[program:nginx]", 1)[1].split("[", 1)[0]
         assert "user=talebook" in nginx_section
+        assert "command = /usr/local/sbin/nginx " in nginx_section
 
 
 def test_dockerfile_grants_only_nginx_low_port_capability_and_moves_pid():
     dockerfile = read("Dockerfile")
     assert "setcap cap_net_bind_service=+ep /usr/sbin/nginx" in dockerfile
+    assert "COPY --chmod=0755 docker/nginx.sh /usr/local/sbin/nginx" in dockerfile
     assert "COPY conf/nginx/nginx.conf /etc/nginx/nginx.conf" in dockerfile
     assert "sed -i '/^user[[:space:]]/d' /etc/nginx/nginx.conf" not in dockerfile
     assert "sed -i 's#^pid /run/nginx.pid;" not in dockerfile
