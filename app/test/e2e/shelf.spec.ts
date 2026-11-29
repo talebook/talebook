@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { mdiChevronRight, mdiFolderOutline } from '@mdi/js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -49,6 +50,47 @@ test.describe('Shelf', () => {
         await expect(page.getByTestId('book-card-title').first()).toHaveCSS('-webkit-line-clamp', '2');
         await expect(page.getByTestId('book-card-text').first()).toHaveCSS('padding-left', '12px');
         await expect(page.getByTestId('book-card-summary')).toHaveCount(0);
+    });
+
+    test('browses imported folders with the same name under different parents', async ({ page }, testInfo) => {
+        const literature = { id: 1, name: '文学' };
+        const technology = { id: 2, name: '技术' };
+        const literatureCollection = { id: 3, name: '文集' };
+        const technologyCollection = { id: 4, name: '文集' };
+        const responses = new Map([
+            ['0', { folders: [literature, technology], trail: [], books: [] }],
+            ['1', { folders: [literatureCollection], trail: [literature], books: [] }],
+            ['2', { folders: [technologyCollection], trail: [technology], books: [] }],
+            ['3', { folders: [], trail: [literature, literatureCollection], books: [books[0]] }],
+            ['4', { folders: [], trail: [technology, technologyCollection], books: [books[1]] }],
+        ]);
+        await page.route(/\/api\/shelf\?folder=/, async route => {
+            const id = new URL(route.request().url()).searchParams.get('folder') || '';
+            await route.fulfill({ json: { err: 'ok', ...responses.get(id) } });
+        });
+
+        await page.goto('/me/shelf', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('link', { name: '导入分类' }).press('Enter');
+        const literatureLink = page.getByRole('link', { name: '文学', exact: true });
+        await expect(literatureLink.locator('svg path').first()).toHaveAttribute('d', mdiFolderOutline);
+        await literatureLink.click();
+        await page.getByRole('link', { name: '文集', exact: true }).click();
+        await expect(page.getByTestId('book-card-title').filter({ hasText: books[0].title })).toBeVisible();
+        await expect(page.getByRole('link', { name: '文学', exact: true })).toBeVisible();
+        await expect(page.getByRole('navigation', { name: '分类路径' }).locator('svg path'))
+            .toHaveAttribute('d', mdiChevronRight);
+
+        await page.getByRole('link', { name: '导入分类' }).click();
+        await page.getByRole('link', { name: '技术', exact: true }).click();
+        await page.getByRole('link', { name: '文集', exact: true }).click();
+        await expect(page).toHaveURL(/folder=4$/);
+        await expect(page.getByTestId('book-card-title').filter({ hasText: books[1].title })).toBeVisible();
+        await expect(page.getByTestId('book-card-title').filter({ hasText: books[0].title })).toHaveCount(0);
+        await page.reload();
+        await expect(page.getByTestId('book-card-title').filter({ hasText: books[1].title })).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath('imported-folders.png') });
+        await page.getByRole('navigation', { name: '我的书架' }).getByRole('link', { name: '我的书架' }).click();
+        await expect(page.getByText('书架上还没有书，快去加入吧！')).toBeVisible();
     });
 
     test('restores shelf state after reloading book detail', async ({ page, request }) => {

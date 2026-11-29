@@ -74,6 +74,7 @@ from webserver.services.media_analysis import (
 )
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
+from webserver.services.shelf_folders import shelf_folder_contents
 
 
 # 调用方按能力找插件，不认识任何具体 plugin_key。
@@ -2725,6 +2726,10 @@ class BookShelf(BaseHandler):
     @js
     @auth
     def get(self, id=None):
+        folder_arg = self.get_query_argument("folder", None)
+        if folder_arg is not None:
+            return self._folder_contents(folder_arg)
+
         user_id = self.user_id()
         reading_states = (
             self.session.query(ReadingState)
@@ -2744,6 +2749,22 @@ class BookShelf(BaseHandler):
             book_data["state"] = utils.ReadingStateFormatter.format_reading_state(state_dict[book_id])
             shelf_books.append(book_data)
         return {"err": "ok", "title": _("我的书架"), "total": len(shelf_books), "books": shelf_books}
+
+    def _folder_contents(self, folder_arg):
+        invalid = {"err": "params.invalid"}
+        try:
+            folder_id = int(folder_arg)
+        except ValueError:
+            return invalid
+        visible_book_ids = set(self.db.all_book_ids()) - self._get_private_book_ids()
+        contents = shelf_folder_contents(self.session, folder_id, visible_book_ids)
+        if contents is None:
+            return invalid
+        book_ids = contents.pop("book_ids")
+        books = self.get_books(ids=book_ids) if book_ids else []
+        books.sort(key=lambda book: book["id"], reverse=True)
+        formatted = self.attach_reading_states([utils.BookFormatter(self, book).format() for book in books])
+        return {"err": "ok", "total": len(formatted), "books": formatted, **contents}
 
 
 class BookReading(BaseHandler):

@@ -32,6 +32,7 @@ from webserver.services.media_analysis import (
     merge_media_type,
 )
 from webserver.services.scan_runtime import FolderEvents, MetadataCache, file_signature, full_hash, prepared_files
+from webserver.services.shelf_folders import assign_shelf_folder, relative_folder_parts
 
 
 CONF = loader.get_settings()
@@ -394,7 +395,7 @@ class ScanService(AsyncService):
             scan_id = int(time.time())
             tasks = [(os.path.basename(path), path, path.rsplit(".", 1)[-1].lower()) for path in batch]
             with self._write_batch():
-                self._register_scan_batch(tasks, scan_id)
+                self._register_scan_batch(tasks, scan_id, root)
             imported = []
             prepared = prepared_files(batch, self._prepare_file, self._cancel.is_set)
 
@@ -491,7 +492,7 @@ class ScanService(AsyncService):
             if self._cancel.is_set():
                 break
             with self._write_batch():
-                self._register_scan_batch(tasks, scan_id)
+                self._register_scan_batch(tasks, scan_id, path_dir)
             processed += len(tasks)
         logging.info("scan %s: candidates=%d, limit=%s", path_dir, processed, limit)
         if processed:
@@ -501,7 +502,7 @@ class ScanService(AsyncService):
             )
             self._scan_metadata(iter_scan_rows(query))
 
-    def _register_scan_batch(self, tasks, scan_id):
+    def _register_scan_batch(self, tasks, scan_id, root):
         for fname, fpath, fmt in tasks:
             if self._cancel.is_set():
                 break
@@ -517,6 +518,7 @@ class ScanService(AsyncService):
                 # 只处理NEW状态的记录，其他状态跳过
                 if row.status == ScanFile.NEW or row.hash.startswith("fstat:"):
                     row.status = ScanFile.NEW
+                    self._set_row_data(row, folder_parts=relative_folder_parts(root, fpath))
                     self.save_or_rollback(row)
                 continue
 
@@ -527,6 +529,7 @@ class ScanService(AsyncService):
 
             # 创建文件对象
             row = ScanFile(fpath, temp_hash, scan_id)
+            self._set_row_data(row, folder_parts=relative_folder_parts(root, fpath))
             if not self.save_or_rollback(row):
                 continue
 
@@ -676,6 +679,7 @@ class ScanService(AsyncService):
             return False
 
     def _mark_imported(self, row, fpath, fmt, import_mode, delete_source=True):
+        assign_shelf_folder(self.session, row.book_id, (row.data or {}).get("folder_parts"))
         row.status = ScanFile.IMPORTED
         self._set_row_data(row, import_mode=import_mode)
         self.save_or_rollback(row)
@@ -726,6 +730,7 @@ class ScanService(AsyncService):
         row.book_id = book_id
         row.status = ScanFile.INDEXED
         self._ensure_indexed_item(book_id, user_id, fpath, media_type)
+        assign_shelf_folder(self.session, book_id, (row.data or {}).get("folder_parts"))
         self._set_row_data(
             row,
             import_mode=IMPORT_MODE_INDEX,
