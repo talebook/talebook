@@ -490,7 +490,7 @@ class OpdsHandler(BaseHandler):
             )
         )
 
-    def opds_search(self, query=None, offset=0):
+    async def opds_search(self, query=None, offset=0):
         try:
             offset = int(offset)
         except:
@@ -498,7 +498,10 @@ class OpdsHandler(BaseHandler):
         if query is None:
             raise web.HTTPError(404, reason="Not found")
         try:
-            ids = self.search_for_books(query)
+            if self.use_simplified_keywords(query):
+                ids = await self.search_library(query.strip())
+            else:
+                ids = self.search_for_books(query)
         except:
             raise web.HTTPError(404, reason="Search: %r not understood" % query)
         private_ids = self._get_private_book_ids()
@@ -783,9 +786,9 @@ class OpdsCategoryGroup(OpdsHandler):
 
 
 class OpdsSearch(OpdsHandler):
-    def get(self, which):
+    async def get(self, which):
         offset = self.get_argument("offset", 0)
-        self.write(self.opds_search(which, offset=offset))
+        self.write(await self.opds_search(which, offset=offset))
 
 
 def routes():

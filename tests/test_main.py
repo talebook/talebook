@@ -148,7 +148,8 @@ def temporary_book_scope(book_id, scope, collector_id=1):
     item = session.query(models.Item).filter(models.Item.book_id == book_id).first()
     created = item is None
     if created:
-        item = models.Item(book_id=book_id)
+        item = models.Item()
+        item.book_id = book_id
         session.add(item)
     original_scope = item.scope
     original_collector_id = item.collector_id

@@ -50,8 +50,10 @@ class TestSimplifiedMetadataSearch(TestWithAdminUser):
 
             main.CONF["SIMPLIFIED_METADATA_SEARCH"] = True
             self.assert_search_ids([existing], "台湾软体故事", "臺灣軟體故事")
-            self.assert_search_ids([existing], "余华", "余華", "餘華")
-            self.assert_search_ids([existing], "史蒂芬·金", "史蒂芬‧金")
+            with patch.object(cache, "get_id_map", wraps=cache.get_id_map) as get_id_map:
+                self.assert_search_ids([existing], "余华", "余華", "餘華")
+                self.assert_search_ids([existing], "史蒂芬·金", "史蒂芬‧金")
+                get_id_map.assert_not_called()
             self.assert_search_ids([existing], "悬疑奇谈", "懸疑奇談")
             self.assert_search_ids([existing], "灯塔书社", "燈塔書社")
             self.assert_search_ids([existing], "远方丛书", "遠方叢書")

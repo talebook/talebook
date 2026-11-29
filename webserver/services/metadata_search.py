@@ -1,4 +1,8 @@
+import asyncio
 import re
+from array import array
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
@@ -7,6 +11,7 @@ SEARCH_FIELDS = ("title", "authors", "tags", "publisher", "series")
 DICTIONARY = Path(__file__).resolve().parents[1] / "plugins" / "tool" / "zh_converter" / "dictionary" / "TSCharacters.txt"
 CHINESE_SEARCH_TEXT = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af·‧]")
 CALIBRE_SYNTAX = re.compile(r'[:()"\\]|(?:^|\s)(?:[=~^]|(?:and|or|not)(?=\s|$))', re.IGNORECASE)
+_SEARCH_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="metadata-search")
 
 
 @lru_cache(maxsize=1)
@@ -32,26 +37,71 @@ def supports_simplified_keywords(query):
     return bool(CHINESE_SEARCH_TEXT.search(query) and not CALIBRE_SYNTAX.search(query))
 
 
-def search_books(cache, query, *, simplified=False):
+def _revision(cache):
+    # Metadata changes invalidate Calibre's search cache. Deletions can simply
+    # discard result IDs, so also track the book count without copying the IDs.
+    return cache.clear_search_cache_count, cache.all_book_ids(type=len)
+
+
+@lru_cache(maxsize=1)
+def _build_index(cache, _revision_key):
+    with cache.read_lock:
+        snapshots = [(field, cache.get_id_map(field)) for field in SEARCH_FIELDS]
+
+    records = []
+    postings = defaultdict(lambda: array("I"))
+    for field, snapshot in snapshots:
+        for item_id, value in snapshot.items():
+            if not value or not CHINESE_SEARCH_TEXT.search(value):
+                continue
+            value = simplified_search_key(value)
+            record_id = len(records)
+            records.append((value, field, item_id))
+            for char in set(CHINESE_SEARCH_TEXT.findall(value)):
+                postings[char].append(record_id)
+    return records, postings
+
+
+def _normalized_matches(cache, keywords):
+    with cache.read_lock:
+        revision = _revision(cache)
+    records, postings = _build_index(cache, revision)
+
+    matches = {}
+    for keyword in keywords:
+        chars = set(CHINESE_SEARCH_TEXT.findall(keyword))
+        candidates = min((postings.get(char, ()) for char in chars), key=len, default=())
+        matches[keyword] = [index for index in candidates if keyword in records[index][0]]
+
+    with cache.read_lock:
+        if revision != _revision(cache):
+            return revision, {}
+        book_ids = {}
+        for keyword, candidates in matches.items():
+            hits = book_ids[keyword] = set()
+            for index in candidates:
+                _, field, item_id = records[index]
+                if field == "title":
+                    hits.add(item_id)
+                else:
+                    hits.update(cache.books_for_field(field, item_id))
+        return revision, book_ids
+
+
+async def search_books(cache, query, *, simplified=False):
     if not simplified or not supports_simplified_keywords(query):
         return cache.search(query)
 
-    # Calibre's unquoted keyword lists use AND. Union the character matches
-    # into each native term before intersecting so terms can span fields.
-    with cache.read_lock:
-        terms = query.split()
-        native = {term: set(cache.search(term)) for term in terms}
-        normalized = {term: simplified_search_key(term) for term in terms if CHINESE_SEARCH_TEXT.search(term)}
-        for field in SEARCH_FIELDS:
-            # For titles the field IDs are book IDs. Related fields are
-            # already indexed by distinct value in Calibre's live cache.
-            for item_id, value in cache.get_id_map(field).items():
-                if not value or not CHINESE_SEARCH_TEXT.search(value):
-                    continue
-                value = simplified_search_key(value)
-                matching_terms = [term for term, key in normalized.items() if key in value]
-                if matching_terms:
-                    book_ids = {item_id} if field == "title" else cache.books_for_field(field, item_id)
-                    for term in matching_terms:
-                        native[term].update(book_ids)
-        return set.intersection(*native.values())
+    terms = tuple(dict.fromkeys(query.split()))
+    normalized = {term: simplified_search_key(term) for term in terms if CHINESE_SEARCH_TEXT.search(term)}
+    keywords = set(normalized.values())
+    loop = asyncio.get_running_loop()
+    while True:
+        revision, extra = await loop.run_in_executor(_SEARCH_EXECUTOR, _normalized_matches, cache, keywords)
+        with cache.read_lock:
+            if revision != _revision(cache):
+                continue
+            # Calibre combines unquoted terms with AND. Merge each term's
+            # matches first so cross-field queries retain that behavior.
+            matches = [set(cache.search(term)) | extra.get(normalized.get(term), set()) for term in terms]
+            return set.intersection(*matches)

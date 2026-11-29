@@ -671,16 +671,13 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
     def use_simplified_keywords(self, query):
         return CONF.get("SIMPLIFIED_METADATA_SEARCH", False) and supports_simplified_keywords(query)
 
-    def search_library(self, query):
-        return search_books(self.cache, query, simplified=CONF.get("SIMPLIFIED_METADATA_SEARCH", False))
+    async def search_library(self, query):
+        return await search_books(self.cache, query, simplified=CONF.get("SIMPLIFIED_METADATA_SEARCH", False))
 
     def search_for_books(self, query):
         self.search_restriction = ""
-        query = (query or "").strip()
-        if self.use_simplified_keywords(query):
-            return self.search_library(query)
         return self.db.search_getting_ids(
-            query,
+            (query or "").strip(),
             self.search_restriction,
             sort_results=False,
             use_virtual_library=False,

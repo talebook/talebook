@@ -899,7 +899,7 @@ class AdminSSL(BaseHandler):
 class AdminBookList(BaseHandler):
     @js
     @is_admin
-    def get(self):
+    async def get(self):
         if not self.admin_user:
             return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
 
@@ -913,8 +913,8 @@ class AdminBookList(BaseHandler):
         search = self.get_argument("search", "")
         logging.debug("num=%s, page=%d, sort=%s, desc=%s" % (num, page, sort, desc))
 
+        all_ids = list(await self.search_library(search))
         self.db.sort(field=sort, ascending=(not desc))
-        all_ids = list(self.search_library(search))
         total = len(all_ids)
 
         # sort by id

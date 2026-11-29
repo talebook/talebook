@@ -1224,7 +1224,7 @@ class LibraryBook(ListHandler):
 
 class SearchBook(ListHandler):
     @js
-    def get(self):
+    async def get(self):
         name = self.get_argument("name", "")
         if not name.strip():
             return {"err": "params.invalid", "msg": _("请输入搜索关键字")}
@@ -1232,7 +1232,7 @@ class SearchBook(ListHandler):
         title = _("搜索：%(name)s") % {"name": name}
         alias_service = AliasService(self.session)
         simplified = self.use_simplified_keywords(name)
-        ids = set(self.search_library(name))
+        ids = set(await self.search_library(name))
         title_alias_ids = alias_service.find_book_ids(name, simplified=simplified)
         ids.update(title_alias_ids)
         for author_name in alias_service.matching_author_names(name, simplified=simplified):
