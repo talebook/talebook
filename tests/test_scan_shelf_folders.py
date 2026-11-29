@@ -155,8 +155,9 @@ class TestShelfFolderApi(AsyncHTTPTestCase):
                     return SimpleNamespace(id=1, username="reader", is_admin=lambda: False)
                 return None
 
-        library = Mock()
-        library.all_book_ids.return_value = {1, 2, 3}
+        library = Mock(spec_set=["get_data_as_dict", "new_api"])
+        library.new_api = Mock(spec_set=["all_book_ids"])
+        library.new_api.all_book_ids.return_value = {1, 2, 3}
         library.get_data_as_dict.side_effect = lambda ids: [{"id": book_id} for book_id in ids]
         return Application(
             [(r"/api/shelf", ShelfHandler)],

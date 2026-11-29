@@ -2756,7 +2756,7 @@ class BookShelf(BaseHandler):
             folder_id = int(folder_arg)
         except ValueError:
             return invalid
-        visible_book_ids = set(self.db.all_book_ids()) - self._get_private_book_ids()
+        visible_book_ids = set(self.cache.all_book_ids()) - self._get_private_book_ids()
         contents = shelf_folder_contents(self.session, folder_id, visible_book_ids)
         if contents is None:
             return invalid

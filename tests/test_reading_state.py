@@ -142,6 +142,39 @@ class TestBookShelf(TestWithUserLogin):
         self.assertIn("books", d)
         self.assertIn("total", d)
 
+    def test_shelf_imported_folder_lists_calibre_book(self):
+        from webserver.models import ShelfFolder, ShelfFolderBook
+        from webserver.services.shelf_folders import assign_shelf_folder
+
+        session = get_db()
+        root_name = f"导入分类回归-{uuid.uuid4().hex}"
+        assign_shelf_folder(session, BID_EPUB, [root_name, "文集"])
+        root = session.query(ShelfFolder).filter_by(parent_id=0, name=root_name).one()
+        child = session.query(ShelfFolder).filter_by(parent_id=root.id, name="文集").one()
+        root_summary = {"id": root.id, "name": root.name}
+        child_summary = {"id": child.id, "name": child.name}
+        session.commit()
+
+        try:
+            categories = self.json("/api/shelf?folder=0")
+            self.assertEqual(categories["err"], "ok", categories.get("msg"))
+            self.assertIn(root_summary, categories["folders"])
+
+            category = self.json(f"/api/shelf?folder={root_summary['id']}")
+            self.assertEqual(category["err"], "ok", category.get("msg"))
+            self.assertEqual(category["folders"], [child_summary])
+
+            leaf = self.json(f"/api/shelf?folder={child_summary['id']}")
+            self.assertEqual(leaf["err"], "ok", leaf.get("msg"))
+            self.assertEqual(leaf["trail"], [root_summary, child_summary])
+            self.assertEqual([book["id"] for book in leaf["books"]], [BID_EPUB])
+        finally:
+            session.delete(session.get(ShelfFolderBook, (child_summary["id"], BID_EPUB)))
+            session.flush()
+            session.delete(child)
+            session.delete(root)
+            session.commit()
+
     def test_shelf_post_and_list(self):
         self._clear_reading_state(BID_EPUB)
         try:
