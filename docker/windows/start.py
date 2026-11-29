@@ -26,7 +26,16 @@ def main():
         user_database=f"sqlite:///{(data / 'calibre-webserver.db').as_posix()}",
         AUDIOBOOK_ENABLED=False,
     )
-    Path(settings["settings_path"]).mkdir(parents=True, exist_ok=True)
+    for key in (
+        "with_library",
+        "settings_path",
+        "extract_path",
+        "upload_path",
+        "scan_upload_path",
+        "convert_path",
+        "progress_path",
+    ):
+        Path(settings[key]).mkdir(parents=True, exist_ok=True)
 
     sys.argv[1:1] = [
         "--host=127.0.0.1",

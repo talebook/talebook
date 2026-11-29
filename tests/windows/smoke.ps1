@@ -40,8 +40,10 @@ try {
     Test-Web 'after-restart'
     'Host browser verified first installation, sample reading and persistence after container restart.'
 } catch {
+    $failure = $_
+    $ErrorActionPreference = 'Continue'
     & docker.exe logs $id 2>&1 | Out-File -LiteralPath (Join-Path $OutputDirectory 'container.log') -Encoding utf8
-    throw
+    throw $failure
 } finally {
     & docker.exe rm -f $id 2>$null | Out-Null
     & docker.exe volume rm $id 2>$null | Out-Null

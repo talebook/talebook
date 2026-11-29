@@ -37,7 +37,11 @@ try {
                 response.request().method() === 'POST'),
             form.locator('[type=submit]').click(),
         ]);
-        expect((await installed.json()).err).toBe('ok');
+        const submitted = new URLSearchParams(installed.request().postData() ?? '');
+        const required = ['title', 'username', 'password', 'email'];
+        expect(required.filter(name => !submitted.get(name)), 'Missing installation form fields').toEqual([]);
+        const result = await installed.json();
+        expect(result.err, result.msg).toBe('ok');
     }
 
     await page.goto('/login?next=/book/1');
