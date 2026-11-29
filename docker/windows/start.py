@@ -1,0 +1,40 @@
+"""Start Talebook from the official Calibre Windows interpreter."""
+
+import runpy
+import sys
+from pathlib import Path
+
+
+def main():
+    root = Path(__file__).resolve().parent
+    data = Path("C:/talebook-data")
+    sys.path.insert(0, str(root))
+    sys.path.append(str(root / "dependencies"))
+
+    from webserver.settings import settings
+
+    linux_data = "/data/books/"
+    for key, value in settings.items():
+        if isinstance(value, str) and value.startswith(linux_data):
+            settings[key] = str(data / value.removeprefix(linux_data))
+    settings.update(
+        autoreload=False,
+        import_allowed_roots=[settings["scan_upload_path"]],
+        nuxt_env_path=str(data / "nuxt.env"),
+        user_database=f"sqlite:///{(data / 'calibre-webserver.db').as_posix()}",
+        AUDIOBOOK_ENABLED=False,
+    )
+    Path(settings["settings_path"]).mkdir(parents=True, exist_ok=True)
+
+    sys.argv[1:1] = [
+        "--host=0.0.0.0",
+        f"--path-calibre={sys.executables_location}",
+        f"--path-resources={sys.resources_location}",
+        f"--path-plugins={sys.extensions_location}",
+        f"--path-bin={sys.executables_location}",
+    ]
+    runpy.run_path(str(root / "server.py"), run_name="__main__")
+
+
+if __name__ == "__main__":
+    main()
