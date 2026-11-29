@@ -4,6 +4,8 @@ import { chromium, expect } from '@playwright/test';
 
 const [baseURL, phase, outputDirectory] = process.argv.slice(2);
 const installing = phase === 'first-install';
+const username = 'tb569';
+const password = 'Tb569SmokeTest9';
 const title = 'Windows Container Sample';
 const sample = 'TB-569 Windows container smoke test.\n';
 const browser = await chromium.launch({ channel: 'msedge', args: ['--no-proxy-server'] });
@@ -22,11 +24,12 @@ try {
     }, { timeout: 90_000 }).toBe(installing ? 'not_intalled' : 'installed');
 
     if (installing) {
-        await page.goto('/install');
-        const form = page.locator('form');
+        await page.goto('/');
+        await expect(page).toHaveURL(/\/install$/, { timeout: 30_000 });
+        const form = page.locator('form').filter({ has: page.locator('[autocomplete=new-username]') });
         await form.locator('input[type=text]').first().fill('Windows smoke library');
-        await form.locator('[autocomplete=new-username]').fill('tb569');
-        await form.locator('[autocomplete=new-password]').fill('Tb569SmokeTest9');
+        await form.locator('[autocomplete=new-username]').fill(username);
+        await form.locator('[autocomplete=new-password]').fill(password);
         await form.locator('[autocomplete=new-email]').fill('tb569@example.com');
         await page.screenshot({ path: join(outputDirectory, 'first-install.png') });
         const [installed] = await Promise.all([
@@ -37,7 +40,16 @@ try {
         expect((await installed.json()).err).toBe('ok');
     }
 
-    await page.goto('/book/1');
+    await page.goto('/login?next=/book/1');
+    const login = page.locator('form').filter({ has: page.locator('[autocomplete=current-password]') });
+    await login.locator('[autocomplete=username]').fill(username);
+    await login.locator('[autocomplete=current-password]').fill(password);
+    const [signedIn] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === '/api/user/sign_in' &&
+            response.request().method() === 'POST'),
+        login.locator('[type=submit]').click(),
+    ]);
+    expect((await signedIn.json()).err).toBe('ok');
     await expect(page.locator('h1.book-title')).toHaveText(title, { timeout: 30_000 });
     const detail = await context.request.get('/api/book/1');
     expect((await detail.json()).book.authors).toEqual(['Talebook QA']);

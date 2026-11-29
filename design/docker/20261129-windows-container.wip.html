@@ -171,6 +171,7 @@
 <p>命名卷由启动命令显式挂载。Windows LTSC 2019 上，初始镜像声明的隐式卷与显式挂载组合时会被 Windows Host Compute Service 拒绝。</p>
 <p>发布构建在 Windows Server 2022 runner 上分别生成 SPA 和 SSR 镜像。两种镜像都使用 Nginx 提供同源 HTTP 入口，SPA 读取 Nuxt 静态输出，SSR 以 Node 运行 Nitro 所生成的服务。Tornado 在容器回环地址监听，Calibre 继续使用官方 MSI 所提供的运行时。</p>
 <p>构建完成后从 Windows runner 宿主启动浏览器，完成真实安装表单、样书详情和下载，并用同一数据卷重启验证。Windows 镜像使用独立标签。来自同仓库的 PR 发布带 PR 编号和提交标识的 GHCR 镜像。</p>
+<p>首次安装选择 SQLite 时由后端使用部署环境的默认数据库路径。安装表单只提交显式配置的外部数据库地址。</p>
 </section>
 <section class="card">
 <h2>影响范围</h2>
