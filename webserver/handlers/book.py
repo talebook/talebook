@@ -890,6 +890,8 @@ class BookEdit(BaseHandler):
             except ValueError:
                 return {"err": "params.aliases.invalid", "msg": _("别名参数无效")}
         mi = self.db.get_metadata(bid, index_is_id=True)
+        original_title = mi.title
+        original_authors = tuple(mi.authors or ())
         KEYS = [
             "authors",
             "title",
@@ -923,6 +925,13 @@ class BookEdit(BaseHandler):
                         mi.set(key, " ")
                 else:
                     mi.set(key, val)
+
+        # Let Calibre regenerate sort values for changed names. A sort value
+        # copied from the old metadata can otherwise still match searches.
+        if mi.title != original_title:
+            mi.title_sort = None
+        if tuple(mi.authors or ()) != original_authors:
+            mi.author_sort = None
 
         if data.get("pubdate", None):
             # 处理DELETE魔术字符串

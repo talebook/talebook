@@ -32,6 +32,7 @@ class TestSimplifiedMetadataSearch(TestWithAdminUser):
                 self.assertEqual([book["id"] for book in self.search(keyword)], expected)
 
     def test_search_before_and_after_upload_and_metadata_edit(self):
+        from calibre.ebooks.metadata import title_sort
         from calibre.ebooks.metadata.book.base import Metadata
 
         db = self._app.settings["legacy"]
@@ -93,6 +94,9 @@ class TestSimplifiedMetadataSearch(TestWithAdminUser):
                 body=json.dumps({"title": "遠航書記", "authors": ["余華"], "aliases": ["風帆舊夢"]}),
             )
             self.assertEqual(edited["err"], "ok", edited)
+            self.assertEqual(cache.field_for("title", uploaded), "遠航書記")
+            self.assertEqual(cache.field_for("sort", uploaded), title_sort("遠航書記"))
+            self.assertEqual(cache.field_for("author_sort", uploaded), cache.author_sort_from_authors(["余華"]))
             self.assert_search_ids([], "雾港来信", "霧港來信")
             self.assert_search_ids([uploaded], "远航书记", "遠航書記")
             self.assert_search_ids([uploaded], "风帆旧梦", "風帆舊夢")
