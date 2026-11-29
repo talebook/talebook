@@ -4,8 +4,10 @@
 import datetime
 import json
 import os
+import subprocess
 import tempfile
 import urllib.parse
+from pathlib import Path
 from unittest import mock
 
 from tests.test_main import (
@@ -18,6 +20,8 @@ from tests.test_main import (
 )
 from tests.test_main import setUpModule as init
 from webserver import loader
+from webserver.handlers.base import BaseHandler
+from webserver.models import Reader
 
 
 def setUpModule():
@@ -42,6 +46,64 @@ class TestAdminPrivateBookResources(TestWithAdminUser):
             book = next(book for book in d["items"] if book["id"] == BID_EPUB)
             self.assertEqual(urllib.parse.urlsplit(book["img"]).netloc, "books.example")
             self.assertEqual(urllib.parse.urlsplit(book["thumb"]).netloc, "books.example")
+
+
+class TestAdminLibraryReconnect(TestWithAdminUser):
+    endpoint = "/api/admin/library/reconnect"
+
+    def test_reconnect_loads_books_added_by_calibredb(self):
+        from calibre.db.legacy import LibraryDatabase
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            library = root / "library"
+            library.mkdir()
+            db = LibraryDatabase(str(library), is_second_db=True)
+            self.addCleanup(db.break_cycles)
+            title = "Reconnect Regression Book"
+            book = root / "book.txt"
+            book.write_text("Written by an external Calibre process.", encoding="utf-8")
+            settings = self.get_app().settings
+            search_url = "/api/search?" + urllib.parse.urlencode({"name": title})
+            try:
+                with mock.patch.dict(settings, {"legacy": db, "cache": db.new_api}):
+                    subprocess.run(
+                        ["calibredb", "add", "--library-path", str(library), "--title", title, str(book)],
+                        check=True,
+                        capture_output=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(self.json(search_url)["books"], [])
+                    self.assertEqual(db.count(), 0)
+
+                    response = self.json(self.endpoint, method="POST", body="")
+
+                    self.assertEqual(response["err"], "ok")
+                    self.assertEqual([book["title"] for book in self.json(search_url)["books"]], [title])
+                    self.assertEqual(db.count(), 1)
+                    self.assertIs(settings["legacy"], db)
+            finally:
+                db.close()
+
+    def test_unavailable_library_returns_an_error_and_can_retry(self):
+        db = self.get_app().settings["legacy"]
+        with mock.patch.object(db.backend, "dbpath", os.path.join(db.library_path, "missing-metadata.db")):
+            with mock.patch.object(db.backend, "reopen") as reopen:
+                response = self.json(self.endpoint, method="POST", body="")
+                reopen.assert_not_called()
+        self.assertEqual(response["err"], "library.reconnect_failed")
+        self.assertTrue(response["msg"])
+        self.assertEqual(self.json(self.endpoint, method="POST", body="")["err"], "ok")
+
+    def test_regular_user_cannot_reconnect_library(self):
+        with mock.patch.object(Reader, "is_admin", return_value=False):
+            response = self.json(self.endpoint, method="POST", body="")
+        self.assertEqual(response["err"], "permission.not_admin")
+
+    def test_visitor_cannot_reconnect_library(self):
+        with mock.patch.object(BaseHandler, "user_id", return_value=None):
+            response = self.json(self.endpoint, method="POST", body="")
+        self.assertEqual(response["err"], "user.need_login")
 
 
 class TestAdminSettingsSecurity(TestWithAdminUser):
