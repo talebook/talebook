@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>电子书下载文件名预设 · ACTIVE</title>
+  <style>
+    body { margin: 0 auto; max-width: 46rem; padding: 2rem 1.25rem; font: 1rem/1.65 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.3; }
+    dt { font-weight: 600; }
+    dd { margin: 0 0 .5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>电子书下载文件名预设</h1>
+    <dl>
+      <dt>创建日期</dt><dd>2026-11-29</dd>
+      <dt>所属模块</dt><dd>webserver、app</dd>
+      <dt>状态</dt><dd>ACTIVE</dd>
+      <dt>需求来源</dt><dd>TB-566 · <a href="https://github.com/talebook/talebook/issues/938">talebook/talebook#938</a></dd>
+    </dl>
+  </header>
+  <main>
+    <section>
+      <h2>原始诉求</h2>
+      <p>下载电子书时可省略文件名前面的书籍 ID，使用书名或书名加作者名。</p>
+    </section>
+    <section>
+      <h2>目标与方案</h2>
+      <p>在通用设置的高级设置中增加下载文件名选项。管理员可选「书籍 ID-书名」「书名」「书名-作者」，默认使用现有的「书籍 ID-书名」。设置通过现有管理员接口保存并即时生效。</p>
+      <p>普通下载从书目读取书名和作者。缺少可用作者时使用书名，多位作者按书目顺序用「&amp;」连接。文件扩展名来自请求的书籍格式，标准 UTF-8 文件名参数会对空格做百分号编码，并保留旧客户端使用的兼容参数。OPDS 客户端继续使用「书籍 ID.扩展名」，PDF 在线阅读继续使用现有的内联响应。</p>
+    </section>
+    <section>
+      <h2>影响范围与兼容性</h2>
+      <p>涉及管理员通用设置、书籍附件响应和 <code>spec/书籍.md</code>。已有站点按默认预设运行，可随时切换回默认值，无需修改既有书目或格式文件。</p>
+    </section>
+    <section>
+      <h2>测试计划与结果</h2>
+      <ul>
+        <li>用 Calibre 便携版读取仓库测试书库，通过 Tornado 挂载下载处理器并请求 <code>/api/book/&lt;id&gt;.&lt;format&gt;</code>。中文和含空格文件名、EPUB/TXT/PDF 扩展名、文件内容、多作者、作者缺失、OPDS、PDF 内联和 Range 响应全部通过。</li>
+        <li>以隔离的管理员身份请求 <code>/api/admin/settings</code>，验证三种预设的默认值、即时生效、写入 <code>auto.py</code> 和非法值拦截。</li>
+        <li>Playwright 的 Chromium 用例在 <code>/admin/settings/general</code> 渲染设置页，验证默认值、键盘打开下拉框、三个选项和保存请求。</li>
+        <li><code>ruff check</code>、<code>ruff format --check</code>、<code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code> 和 <code>npm run lint</code> 通过。</li>
+      </ul>
+      <p>Windows 环境中，仓库后端 pytest 在依赖导入时受阻，完整前端打包也遇到路径权限与内存限制。以上隔离 HTTP 请求和 Chromium 设置页交互覆盖本次功能。</p>
+    </section>
+    <section>
+      <h2>界面审查</h2>
+      <p><code>interface-review full</code> 以 <code>origin/master</code> 的 <code>4bb05c55</code> 为基准，检查本地完整变更及通用设置页。新选项复用 Vuetify 下拉框、布局和保存提示，覆盖现有三种界面语言。Chromium 验证字段的可访问名称、键盘打开和保存反馈。代码与该浏览器路径中未发现高中严重度问题。</p>
+    </section>
+  </main>
+</body>
+</html>

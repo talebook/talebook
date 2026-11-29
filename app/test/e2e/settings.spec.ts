@@ -52,6 +52,35 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await expect(page.getByLabel('每本有声书保留的历史版本数')).toHaveValue('3');
     });
 
+    test('下载文件名可选择三种预设并提交', async ({ page }) => {
+        await page.route('**/api/admin/upgrade', route =>
+            route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
+        );
+        await page.goto('/admin/settings/general');
+        const section = page.locator('#sec-advancedSettings');
+        const format = section.getByRole('combobox', { name: '下载文件名' });
+        await expect(format).toBeVisible({ timeout: 30_000 });
+        const defaultSelection = section.getByText('书籍 ID-书名', { exact: true });
+        await expect(defaultSelection).toBeVisible();
+        await defaultSelection.scrollIntoViewIfNeeded();
+
+        await format.press('Enter');
+        for (const name of ['书籍 ID-书名', '书名', '书名-作者']) {
+            await expect(page.getByRole('option', { name, exact: true })).toBeVisible();
+        }
+        await page.getByRole('option', { name: '书名-作者', exact: true }).click();
+        await expect(section.getByText('书名-作者', { exact: true })).toBeVisible();
+
+        const saved = page.waitForResponse(response =>
+            response.url().endsWith('/api/admin/settings') && response.request().method() === 'POST'
+        );
+        await page.getByRole('button', { name: '保存配置' }).click();
+        const response = await saved;
+        expect(response.ok()).toBe(true);
+        expect(await response.json()).toMatchObject({ err: 'ok' });
+        expect(response.request().postDataJSON()).toMatchObject({ DOWNLOAD_FILENAME_FORMAT: 'title-author' });
+    });
+
     test('下载验证开关旁说明 OPDS 客户端的下载限制', async ({ page }) => {
         await page.goto('/admin/settings');
         await expect(page.locator('.loading-page')).toBeHidden();

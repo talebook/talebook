@@ -628,16 +628,63 @@ class TestBook(TestWithUserLogin):
         self.assertEqual(rsp.code, 206)
         self.assertEqual(rsp.body, book_body[1:])
 
+    def test_download_filename_presets(self):
+        cases = (
+            ("id-title", BID_EPUB, "epub", "1-百年孤独.epub"),
+            ("title", BID_EPUB, "epub", "百年孤独.epub"),
+            ("title-author", BID_EPUB, "epub", "百年孤独-加西亚·马尔克斯.epub"),
+            ("title-author", 6, "epub", "唐诗三百首-蘅塘退士 & 陈婉俊补注.epub"),
+            ("title", BID_TXT, "TXT", "漫漫自由路.txt"),
+            ("invalid", BID_EPUB, "epub", "1-百年孤独.epub"),
+        )
+        for naming, book_id, fmt, expected in cases:
+            with self.subTest(naming=naming, book_id=book_id), mock.patch.dict(main.CONF, DOWNLOAD_FILENAME_FORMAT=naming):
+                rsp = self.fetch(f"/api/book/{book_id}.{fmt}")
+                self.assertEqual(rsp.code, 200)
+                disposition = rsp.headers["Content-Disposition"]
+                self.assertTrue(disposition.startswith("attachment;"))
+                encoded = disposition.split("filename*=UTF-8''")[1]
+                self.assertEqual(urllib.parse.unquote(encoded), expected)
+
+    def test_download_filename_without_author(self):
+        get_book = BaseHandler.get_book_or_404
+
+        def book_without_author(handler, book_id):
+            return dict(get_book(handler, book_id), title="西方 哲学史", authors=authors)
+
+        with (
+            mock.patch.dict(main.CONF, DOWNLOAD_FILENAME_FORMAT="title-author"),
+            mock.patch.object(BaseHandler, "get_book_or_404", book_without_author),
+        ):
+            for authors in ([], ["Unknown", "佚名", " "]):
+                with self.subTest(authors=authors):
+                    rsp = self.fetch(f"/api/book/{BID_EPUB}.epub")
+                    self.assertEqual(rsp.code, 200)
+                    encoded = rsp.headers["Content-Disposition"].split("filename*=UTF-8''")[1]
+                    self.assertEqual(urllib.parse.unquote(encoded), "西方 哲学史.epub")
+                    self.assertIn("%20", encoded)
+
+    def test_opds_download_keeps_id_filename(self):
+        with mock.patch.dict(main.CONF, DOWNLOAD_FILENAME_FORMAT="title-author"):
+            rsp = self.fetch(f"/api/book/{BID_EPUB}.epub?from=opds")
+
+        self.assertEqual(rsp.code, 200)
+        self.assertEqual(rsp.headers["Content-Disposition"], f'attachment; filename="{BID_EPUB}.epub"')
+
+    @mock.patch.dict(main.CONF, DOWNLOAD_FILENAME_FORMAT="title")
     def test_pdf_download_and_inline_preview_use_distinct_dispositions(self):
         rsp = self.fetch(f"/api/book/{BID_PDF}.pdf")
         self.assertEqual(rsp.code, 200)
         self.assertEqual(rsp.headers["Content-Type"], "application/pdf")
-        self.assertTrue(rsp.headers["Content-Disposition"].startswith("attachment;"))
+        disposition = rsp.headers["Content-Disposition"]
+        self.assertTrue(disposition.startswith("attachment;"))
+        self.assertEqual(urllib.parse.unquote(disposition.split("filename*=UTF-8''")[1]), "鳄鱼怕怕牙医怕怕.pdf")
 
         rsp = self.fetch(f"/api/book/{BID_PDF}.pdf?inline=1")
         self.assertEqual(rsp.code, 200)
         self.assertEqual(rsp.headers["Content-Type"], "application/pdf")
-        self.assertTrue(rsp.headers["Content-Disposition"].startswith("inline;"))
+        disposition = rsp.headers["Content-Disposition"]
+        self.assertEqual(urllib.parse.unquote(disposition), f'inline; filename="{BID_PDF}-鳄鱼怕怕牙医怕怕.pdf"')
 
     def test_download_permission(self):
         with mock_permission() as user:

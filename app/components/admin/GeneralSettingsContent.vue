@@ -765,6 +765,17 @@ const cards = computed(() => [
             { icon: 'mdi-information', key: 'BOOK_NAMES_FORMAT', label: t('admin.settings.label.bookNamesFormat'), type: 'select',
                 items: [{text: t('admin.settings.option.pinyinDir'), value: 'en'}, {text: t('admin.settings.option.chineseDir'), value: 'utf8'} ]
             },
+            {
+                icon: 'mdi-download',
+                key: 'DOWNLOAD_FILENAME_FORMAT',
+                label: t('admin.settings.label.downloadFilenameFormat'),
+                type: 'select',
+                items: [
+                    { text: t('admin.settings.option.downloadFilenameIdTitle'), value: 'id-title' },
+                    { text: t('admin.settings.option.downloadFilenameTitle'), value: 'title' },
+                    { text: t('admin.settings.option.downloadFilenameTitleAuthor'), value: 'title-author' },
+                ],
+            },
             { icon: 'mdi-information', key: 'EPUB_VIEWER', label: t('admin.settings.label.epubViewer'), type: 'select',
                 items: [{text: t('admin.settings.option.oldEpubReader'), value: 'epubjs.html'}, {text: t('admin.settings.option.candleReader'), value: 'creader.html'}, {text: t('admin.settings.option.readestReader'), value: 'readest'} ]
             },

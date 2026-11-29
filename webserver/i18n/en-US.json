@@ -52,6 +52,7 @@
     "The port on which to listen.": "The port on which to listen.",
     "Title": "Title",
     "Unknown": "Unknown",
+    "请选择有效的下载文件名格式": "Select a valid download filename format",
     "[%(title)s] 已成功发送至Kindle邮箱 [%(mail_to)s] !!": "[%(title)s] has been successfully sent to Kindle email [%(mail_to)s] !!",
     "baidu 接口查询 %s 失败": "Baidu API query failed for %s",
     "calibre 插件 ISBN 查询 %s 失败": "Calibre plugin ISBN query failed for %s",
