@@ -239,8 +239,7 @@ jobs:
           retention-days: 1
 
   # ----------------------------------------
-  # 把各平台 digest 合并成 multi-arch manifest，并打上最终 tag。
-  # PR 不推送，跳过本 job。
+  # Windows SPA 和 SSR 分别构建、验证并发布。
   build-windows:
     name: Windows (${{ matrix.frontend }})
     needs: [changes, prepare]
@@ -316,17 +315,20 @@ jobs:
             $image = "${repository}:${tag}"
             docker tag $env:LOCAL_IMAGE $image
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            docker push $image | Out-Host
+            $digest = $null
+            docker push $image | ForEach-Object {
+              Write-Host $_
+              if ($_ -match '\bdigest:\s+(sha256:[a-f0-9]{64})\b') {
+                $digest = $Matches[1]
+              }
+            }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (!$digest) { throw "Registry digest was not recorded for $image." }
             $image
+            "$repository@$digest"
           }
-          $digests = docker image inspect $published[0] --format '{{range .RepoDigests}}{{println .}}{{end}}'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $digest = $digests | Where-Object { $_ -like "$repository@sha256:*" } | Select-Object -First 1
-          if (!$digest) { throw 'Registry digest was not recorded.' }
-          $result = @($published) + $digest
-          $result | Set-Content -Encoding UTF8 "$env:RUNNER_TEMP/windows-$env:FRONTEND/image.txt"
-          $result | Out-File -Encoding UTF8 -Append $env:GITHUB_STEP_SUMMARY
+          $published | Set-Content -Encoding UTF8 "$env:RUNNER_TEMP/windows-$env:FRONTEND/image.txt"
+          $published | Out-File -Encoding UTF8 -Append $env:GITHUB_STEP_SUMMARY
 
       - name: Upload Windows browser evidence
         if: always()
@@ -336,6 +338,9 @@ jobs:
           path: ${{ runner.temp }}/windows-${{ matrix.frontend }}
           if-no-files-found: ignore
 
+  # ----------------------------------------
+  # 合并 Linux 平台的 digest 并打上发布标签。
+  # PR 跳过此作业。
   merge:
     needs: [prepare, build]
     if: github.event_name != 'pull_request'

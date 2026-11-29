@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Windows 原生容器 · WIP</title>
+<title>Windows 原生容器 · ACTIVE</title>
 <style>
       :root {
         color-scheme: light;
@@ -158,7 +158,7 @@
 <header class="hero">
 <h1>Windows 原生容器</h1>
 <p class="sub">将 TB-569 已实测的 Calibre 启动方式与 SPA、SSR 发布入口纳入 Talebook 仓库。</p>
-<div class="chips"><span class="chip">WIP</span><span class="chip">2026-11-29</span><span class="chip">docker</span><span class="chip">TB-569</span></div>
+<div class="chips"><span class="chip active">ACTIVE</span><span class="chip">2026-11-29</span><span class="chip">docker</span><span class="chip">TB-569</span></div>
 </header>
 <section class="card">
 <h2>原始诉求与目标</h2>
@@ -186,7 +186,9 @@
   <li>后端原型验证了 Qt 6.8.2 Windows 平台、首次安装、样书详情、TXT 下载的 SHA256 以及重启后的安装状态。</li>
   <li>Windows 兼容性与工具类单测共 25 项通过。Ruff 和规格文档校验通过。</li>
 </ul>
-<p>待验证 Windows Server 2022 SPA 与 SSR 构建、宿主浏览器和 GHCR 镜像。</p>
+<p>Windows LTSC 2019 本机使用修复后的 SPA 和 SSR 镜像分别从全新命名卷启动。<code>tests/windows/smoke.ps1</code> 在宿主 Edge 中验证首次安装、登录、样书详情、TXT 正文及下载。容器重启后重新登录并复测，TXT SHA256 与原始样书一致。</p>
+<p><a href="https://github.com/talebook/talebook/actions/runs/46320936973">Windows Server 2022 Actions 运行</a>完成两种原生镜像构建。两套宿主 Edge 用例均通过，并产出首次安装和重启前后的阅读截图。发布步骤从 <code>docker push</code> 输出登记 GHCR 摘要。</p>
+<p>Windows 兼容、配置持久化、工具类和工作流过滤规则共 41 项回归通过。</p>
 </section>
 </main>
 </body>
