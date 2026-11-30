@@ -10,7 +10,7 @@
             {{ t('upgrade.current', { version: status.current?.version || currentVersion || '—' }) }}
         </p>
         <v-alert
-            v-if="status.disabled !== 'mode'"
+            v-if="status.disabled === 'loader'"
             type="info"
             variant="tonal"
             class="mb-3"

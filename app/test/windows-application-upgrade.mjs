@@ -50,6 +50,7 @@ async function install(page, context, version, expectedPhase) {
     await page.goto(settingsPath);
     const section = page.locator('#sec-updateCheck');
     await section.getByRole('button', { name: 'Check version', exact: true }).click();
+    await expect(section.getByText(/First update the container image once/)).toHaveCount(0);
     await expect(section.getByRole('heading', { name: `Checked version: ${version}` })).toBeVisible();
     await section.getByRole('button', { name: 'Download and install' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Confirm installation' }).click();
@@ -65,7 +66,11 @@ async function install(page, context, version, expectedPhase) {
         version: 'fixture-windows-good',
         error: expectedPhase === 'succeeded' ? null : 'health',
     });
-    await page.goto(settingsPath);
+    const phaseText = expectedPhase === 'succeeded'
+        ? 'Upgrade complete; reload the page'
+        : 'Previous application restored';
+    await expect(section.getByRole('status')).toContainText(phaseText, { timeout: 20_000 });
+    await section.getByRole('button', { name: 'Reload the current version' }).click();
     await expect(section).toContainText('Current application: fixture-windows-good');
     await section.screenshot({ path: join(output, `${expectedPhase}.png`) });
     console.log(`Windows Settings installed ${version}, phase=${expectedPhase}`);
@@ -120,6 +125,10 @@ try {
 
     execFileSync(python, [fixtureScript, 'advance', fixture, 'd']);
     await install(page, context, 'fixture-windows-fail', 'rolled_back');
+    await page.setViewportSize({ width: 320, height: 800 });
+    await expect(page.locator('#sec-updateCheck').getByRole('button', { name: 'Reload the current version' })).toBeVisible();
+    await page.locator('#sec-updateCheck').screenshot({ path: join(output, 'rollback-narrow.png') });
+    await page.setViewportSize({ width: 1280, height: 720 });
     await verifyBook(page, context);
     await context.close();
     context = await browser.newContext({ baseURL: baseURL(), locale: 'en-US' });

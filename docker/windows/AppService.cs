@@ -1,6 +1,5 @@
 using System;
 using System.ComponentModel;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.ServiceProcess;
 using System.Text;
@@ -20,7 +19,8 @@ public sealed class AppService : ServiceBase
 
     protected override void OnStart(string[] args)
     {
-        if (args.Length != 1 || !Regex.IsMatch(args[0], @"\AC:/(?:talebook|talebook-updates/releases/[0-9a-f]{40})\z"))
+        if (args.Length < 1 || args.Length > 2 || (args.Length == 2 && args[1] != "initialize") ||
+            !Regex.IsMatch(args[0], @"\AC:/(?:talebook|talebook-updates/releases/[0-9a-f]{40})\z"))
             throw new InvalidOperationException("Unexpected application release path.");
         Environment.SetEnvironmentVariable("CALIBRE_CONFIG_DIRECTORY", @"C:\talebook-data\calibre");
         Environment.SetEnvironmentVariable("PATH", @"C:\calibre;" + Environment.GetEnvironmentVariable("PATH"));
@@ -33,7 +33,7 @@ public sealed class AppService : ServiceBase
             var limits = new ExtendedLimits();
             limits.Basic.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             Check(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(limits)));
-            if (!File.Exists(@"C:\talebook-data\calibre-webserver.db"))
+            if (args.Length == 2)
             {
                 RequestAdditionalTime(40000);
                 IntPtr setup = StartApp(" -- --syncdb");

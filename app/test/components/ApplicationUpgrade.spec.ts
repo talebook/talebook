@@ -41,6 +41,7 @@ describe('application upgrade', () => {
         await flushPromises();
         complete({ err: 'ok', status: available });
         await flushPromises();
+        expect(wrapper.text()).not.toContain('upgrade.firstImage');
         expect(wrapper.find('pre').text()).toContain('<img');
         expect(wrapper.find('pre img').exists()).toBe(false);
         const button = wrapper.findAll('button').find(b => b.text() === 'upgrade.install')!;
@@ -59,6 +60,7 @@ describe('application upgrade', () => {
         backend.mockResolvedValue({ err: 'loader', status: { phase: 'idle', disabled: 'loader' } });
         const wrapper = render();
         await flushPromises();
+        expect(wrapper.text()).toContain('upgrade.firstImage');
         expect(wrapper.text()).toContain('upgrade.error.loader');
         expect(wrapper.find('button').attributes('disabled')).toBeDefined();
     });

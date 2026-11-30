@@ -88,6 +88,7 @@ def listen(engine, ready):
 class Supervisor:
     def __init__(self):
         self.nginx = None
+        self.initialize = True
 
     @staticmethod
     def powershell(command):
@@ -110,8 +111,12 @@ class Supervisor:
         if root != executor.BUILTIN:
             if executor.release_path(root.name) != root:
                 raise UpgradeError("release_missing")
-        subprocess.run([str(WINDOWS / "sc.exe"), "start", SERVICE, root.as_posix()], check=True, timeout=45)
+        args = [str(WINDOWS / "sc.exe"), "start", SERVICE, root.as_posix()]
+        if self.initialize:
+            args.append("initialize")
+        subprocess.run(args, check=True, timeout=45)
         self.powershell(service + "$s.WaitForStatus('Running', [TimeSpan]::FromSeconds(40))")
+        self.initialize = False
         if self.nginx is not None and self.nginx.poll() is None:
             self.nginx.terminate()
             self.nginx.wait(timeout=10)

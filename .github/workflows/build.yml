@@ -55,6 +55,7 @@ jobs:
               - 'server.py'
               - 'requirements.txt'
               - 'requirements-test.txt'
+              - 'scripts/upgrade/**'
               - 'tests/windows/**'
               - 'docker-compose.yml'
               - 'docker-compose.dev.yml'
