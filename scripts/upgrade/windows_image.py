@@ -10,7 +10,7 @@ from pathlib import Path
 def main():
     repo, context, base_id, calibre, nginx, version, sequence, commit = sys.argv[1:]
     repo, context = Path(repo), Path(context)
-    sys.path.insert(0, str(context / "dependencies"))
+    sys.path[:0] = [str(Path(__file__).resolve().parent), str(context / "dependencies")]
     from fingerprint import database_fingerprint
     from protocol import atomic_json, canonical, digest, stamp_frontend
 

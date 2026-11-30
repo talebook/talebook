@@ -148,6 +148,21 @@ def test_manual_publish_without_version_release_keeps_client_layout(artifacts):
     assert all(key.startswith("app-") for key in store.writes)
 
 
+def test_windows_package_is_verified_before_advancing_any_channel(artifacts):
+    directory, keys, write = artifacts
+    store = Store()
+    with pytest.raises(ValueError, match="architecture matrix"):
+        publisher.publish(store, directory, keys, COMMIT, VERSION, include_windows=True)
+    assert store.writes == []
+
+    write("windows-amd64")
+    publisher.publish(store, directory, keys, COMMIT, VERSION, include_windows=True)
+    assert set(store.writes[-4:]) == {
+        f"app-stable/stable-{arch}.json" for arch in {*publisher.ARCHITECTURES, "windows-amd64"}
+    }
+    assert store.data[f"app-{COMMIT}/package-windows-amd64.tar.gz"] == b"package"
+
+
 @pytest.mark.parametrize(
     "event_name,invalid",
     [

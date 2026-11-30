@@ -92,14 +92,19 @@ class Supervisor:
     @staticmethod
     def powershell(command):
         exe = WINDOWS / "WindowsPowerShell/v1.0/powershell.exe"
-        subprocess.run([str(exe), "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + command],
-                       check=True, timeout=60)
+        subprocess.run(
+            [str(exe), "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + command],
+            check=True,
+            timeout=60,
+        )
 
     def __call__(self, action):
         service = f"$s=Get-Service '{SERVICE}'; "
         if action == "stop":
-            self.powershell(service + "if ($s.Status -ne 'Stopped') { Stop-Service -InputObject $s }; "
-                            "$s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(40))")
+            self.powershell(
+                service + "if ($s.Status -ne 'Stopped') { Stop-Service -InputObject $s }; "
+                "$s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(40))"
+            )
             return
         root = executor.current_target()
         if root != executor.BUILTIN:

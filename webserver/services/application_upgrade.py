@@ -48,7 +48,9 @@ def _request_windows(request):
 
     # Read/write data and attributes without FILE_CREATE_PIPE_INSTANCE.
     access = 0x00120183
-    handle = _winapi.CreateFile(PIPE, access, 0, _winapi.NULL, _winapi.OPEN_EXISTING, _winapi.FILE_FLAG_OVERLAPPED, _winapi.NULL)
+    handle = _winapi.CreateFile(
+        PIPE, access, 0, _winapi.NULL, _winapi.OPEN_EXISTING, _winapi.FILE_FLAG_OVERLAPPED, _winapi.NULL
+    )
     with PipeConnection(handle) as client:
         _winapi.SetNamedPipeHandleState(handle, _winapi.PIPE_READMODE_MESSAGE, None, None)
         client.send_bytes(request)
