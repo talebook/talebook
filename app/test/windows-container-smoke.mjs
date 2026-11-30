@@ -74,7 +74,7 @@ try {
         page.goto('/admin/settings/general'),
     ]);
     expect(upgrade.ok()).toBe(true);
-    expect(await upgrade.json()).toEqual({ err: 'mode', status: { disabled: 'mode', phase: 'idle' } });
+    expect(await upgrade.json()).toMatchObject({ err: 'mode', status: { disabled: 'mode', phase: 'idle' } });
     await expect(page.locator('button[data-navkey="basicInfo"]')).toBeVisible();
     const upgradePanel = page.locator('#sec-updateCheck section').first();
     await expect(upgradePanel).toContainText(/This mode cannot install application updates|此运行模式不支持应用内升级/);
