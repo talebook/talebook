@@ -280,12 +280,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install 'setuptools<81' wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./docker/windows/build.ps1 -Frontend $env:FRONTEND -Tag $env:LOCAL_IMAGE -WindowsBase $env:WINDOWS_BASE -Python (Get-Command python.exe).Source
+          $upgrade = @{}
+          if ($env:FRONTEND -eq 'spa') { $upgrade.UpgradeExport = "$env:RUNNER_TEMP/windows-spa-export" }
+          ./docker/windows/build.ps1 -Frontend $env:FRONTEND -Tag $env:LOCAL_IMAGE -WindowsBase $env:WINDOWS_BASE -Python (Get-Command python.exe).Source @upgrade
 
       - name: Verify Web UI from the Windows host
         shell: powershell
         run: |
           ./tests/windows/smoke.ps1 -Image $env:LOCAL_IMAGE -OutputDirectory "$env:RUNNER_TEMP/windows-$env:FRONTEND"
+
+      - name: Verify signed SPA update and rollback from the Windows host
+        if: matrix.frontend == 'spa'
+        shell: powershell
+        run: |
+          python -m pip install 'cryptography>=38'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/windows/upgrade-smoke.ps1 -Image $env:LOCAL_IMAGE -UpgradeExport "$env:RUNNER_TEMP/windows-spa-export" -OutputDirectory "$env:RUNNER_TEMP/windows-spa-upgrade"
+
+      - name: Upload Windows application upgrade evidence
+        if: always() && matrix.frontend == 'spa'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ltsc2022-spa-upgrade
+          path: |
+            ${{ runner.temp }}/windows-spa-upgrade/*.png
+            ${{ runner.temp }}/windows-spa-upgrade/container.log
+          if-no-files-found: ignore
 
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository

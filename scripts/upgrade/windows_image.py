@@ -1,0 +1,58 @@
+"""Stamp a staged Windows SPA image with the exact packaged runtime inputs."""
+
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+
+def main():
+    repo, context, base_id, calibre, nginx, version, sequence, commit = sys.argv[1:]
+    repo, context = Path(repo), Path(context)
+    sys.path.insert(0, str(context / "dependencies"))
+    from fingerprint import database_fingerprint
+    from protocol import atomic_json, canonical, digest, stamp_frontend
+
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", version) or not re.fullmatch("[0-9a-f]{40}", commit):
+        raise ValueError("A valid version and full commit SHA are required.")
+    sequence = int(sequence)
+    if sequence <= 0:
+        raise ValueError("A positive release sequence is required.")
+    inputs = [
+        "docker/windows/requirements.lock",
+        "docker/windows/Dockerfile",
+        "docker/windows/build.ps1",
+        "docker/windows/start.ps1",
+        "docker/windows/start.py",
+        "docker/windows/start-upgrade.ps1",
+        "docker/windows/nginx.conf",
+        "docker/windows/AppService.cs",
+        "scripts/upgrade/executor.py",
+        "scripts/upgrade/protocol.py",
+        "scripts/upgrade/windows_runtime.py",
+        "scripts/upgrade/check_database.py",
+    ]
+    runtime = {
+        "base": base_id,
+        "calibre_msi": calibre,
+        "nginx_zip": nginx,
+        "files": {name: digest(repo / name) for name in inputs},
+    }
+    image = {
+        "arch": "windows-amd64",
+        "mode": "spa",
+        "version": version,
+        "sequence": sequence,
+        "commit": commit,
+        "database": database_fingerprint(context),
+        "runtime": hashlib.sha256(canonical(runtime)).hexdigest(),
+    }
+    atomic_json(context / "upgrade/image.json", image)
+    (context / "webserver/version.py").write_text(f"VERSION = {version!r}\nARCH = 'windows-amd64'\n", encoding="utf-8")
+    stamp_frontend(context / "frontend/public", version)
+    print(json.dumps(image, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

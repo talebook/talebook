@@ -20,7 +20,9 @@ def build(root, image, output, key_id, private_key, notes):
     if database_fingerprint(root) != image["database"]:
         raise ValueError("Exported source does not match image schema")
     # Set the backend version explicitly, without executable release-controlled interpolation.
-    (root / "webserver/version.py").write_text(f"VERSION = {image['version']!r}\nARCH = {image['arch']!r}\n")
+    (root / "webserver/version.py").write_text(
+        f"VERSION = {image['version']!r}\nARCH = {image['arch']!r}\n", encoding="utf-8"
+    )
     stamp_frontend(root / "app/dist", image["version"])
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f"package-{image['arch']}.tar.gz"
@@ -30,7 +32,7 @@ def build(root, image, output, key_id, private_key, notes):
             relative = path.relative_to(root)
             if any(part.startswith(".") or part == "__pycache__" for part in relative.parts):
                 continue
-            if str(relative).startswith("app/dist/logo/") or str(relative) == "app/dist/logo":
+            if relative.as_posix().startswith("app/dist/logo/") or relative.as_posix() == "app/dist/logo":
                 continue
             if path.is_symlink():
                 raise ValueError(f"Unexpected source symlink: {relative}")
@@ -43,7 +45,7 @@ def build(root, image, output, key_id, private_key, notes):
             expanded += len(content)
             if expanded > MAX_EXPANDED:
                 raise ValueError("Expanded size limit exceeded")
-            info = tarfile.TarInfo(str(path.relative_to(root)))
+            info = tarfile.TarInfo(path.relative_to(root).as_posix())
             info.size = len(content)
             info.mode = 0o644
             tar.addfile(info, io.BytesIO(content))
@@ -81,7 +83,7 @@ def main():
         args.output,
         args.key_id,
         os.environ["UPGRADE_SIGNING_KEY"].encode(),
-        args.notes.read_text(),
+        args.notes.read_text(encoding="utf-8"),
     )
 
 

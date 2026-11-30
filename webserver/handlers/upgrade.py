@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from tornado import web
@@ -60,9 +62,10 @@ class UpgradeHealth(web.RequestHandler):
             return
         conf = get_settings()
         # Remote DBs and custom layouts need a separately reviewed backup/drain adapter.
+        data = "C:/talebook-data" if os.name == "nt" else "/data/books"
         supported = (
-            conf.get("user_database") == "sqlite:////data/books/calibre-webserver.db"
-            and conf.get("with_library").rstrip("/") == "/data/books/library"
+            conf.get("user_database") == f"sqlite:///{data}/calibre-webserver.db"
+            and Path(conf["with_library"]) == Path(data) / "library"
             and not conf.get("import_auto_watch_enabled")
             and conf.get("installed") is True
         )

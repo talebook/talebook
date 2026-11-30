@@ -1,4 +1,9 @@
 $ErrorActionPreference = 'Stop'
+if (!(Test-Path 'C:\talebook\app\server\index.mjs') -and
+    (Test-Path 'C:\talebook-upgrade\image.json') -and (Test-Path 'C:\talebook-upgrade-config\config.json')) {
+    & 'C:\talebook-upgrade\start-upgrade.ps1'
+    exit $LASTEXITCODE
+}
 $env:CALIBRE_CONFIG_DIRECTORY = 'C:\talebook-data\calibre'
 $env:Path = 'C:\calibre;' + $env:Path
 New-Item -ItemType Directory -Path $env:CALIBRE_CONFIG_DIRECTORY -Force | Out-Null

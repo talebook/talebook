@@ -15,12 +15,26 @@ def test_windows_upgrade_mode_does_not_open_a_socket(monkeypatch, socket_family)
     open_socket = Mock()
     monkeypatch.setattr(application_upgrade, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(application_upgrade, "socket", SimpleNamespace(socket=open_socket, **socket_family))
+    monkeypatch.delenv("TALEBOOK_UPGRADE_MODE", raising=False)
 
     assert application_upgrade.request_executor("status") == {
         "err": "mode",
         "status": {"disabled": "mode", "phase": "idle"},
     }
     open_socket.assert_not_called()
+
+
+def test_windows_spa_routes_upgrade_to_named_pipe(monkeypatch):
+    monkeypatch.setattr(application_upgrade, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setenv("TALEBOOK_UPGRADE_MODE", "spa")
+    response = {"err": "ok", "status": {"phase": "idle"}}
+    pipe = Mock(return_value=response)
+    monkeypatch.setattr(application_upgrade, "_request_windows", pipe)
+
+    assert application_upgrade.request_executor("retention", keep=4) == response
+    assert json.loads(pipe.call_args.args[0]) == {"action": "retention", "release": None, "keep": 4}
+    pipe.side_effect = FileNotFoundError
+    assert application_upgrade.request_executor("status")["status"]["disabled"] == "loader"
 
 
 def test_missing_unix_socket_family_reports_unsupported_mode(monkeypatch):

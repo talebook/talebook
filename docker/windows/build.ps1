@@ -5,7 +5,11 @@ param(
     [string]$Frontend = 'spa',
     [string]$CalibreMsi,
     [string]$NginxZip,
-    [string]$Python
+    [string]$Python,
+    [string]$Version,
+    [string]$Commit,
+    [long]$Sequence,
+    [string]$UpgradeExport
 )
 
 $ErrorActionPreference = 'Stop'
@@ -114,9 +118,43 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $context
     }
 
+    $upgrade = Join-Path $context 'upgrade'
+    New-Item -ItemType Directory -Path $upgrade | Out-Null
+    if ($Frontend -eq 'spa') {
+        if (!$Version) { $Version = & git -C $repo describe --tags --always }
+        if (!$Commit) { $Commit = & git -C $repo rev-parse HEAD }
+        if (!$Sequence) { $Sequence = [long](& git -C $repo show -s --format=%ct HEAD) }
+        $baseId = & docker.exe image inspect --format '{{.Id}}' $WindowsBase
+        if ($LASTEXITCODE -ne 0) {
+            & docker.exe pull $WindowsBase
+            if ($LASTEXITCODE -ne 0) { throw 'Could not pull the Windows base image.' }
+            $baseId = & docker.exe image inspect --format '{{.Id}}' $WindowsBase
+            if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the Windows base image.' }
+        }
+        $tools = Join-Path $repo 'scripts/upgrade'
+        foreach ($file in 'executor.py','protocol.py','windows_runtime.py','check_database.py') {
+            Copy-Item -LiteralPath (Join-Path $tools $file) -Destination $upgrade
+        }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'start-upgrade.ps1') -Destination $upgrade
+        Add-Type -Path (Join-Path $PSScriptRoot 'AppService.cs') -ReferencedAssemblies System.ServiceProcess.dll -OutputType ConsoleApplication -OutputAssembly (Join-Path $upgrade 'AppService.exe')
+        & $Python @pythonArgs (Join-Path $tools 'windows_image.py') $repo $context $baseId $expected (Get-FileHash -LiteralPath $nginxArchive).Hash $Version $Sequence $Commit
+        if ($LASTEXITCODE -ne 0) { throw 'Could not stamp the Windows SPA image.' }
+    }
+
     $env:DOCKER_BUILDKIT = '0'
     & docker.exe build --isolation=process --build-arg "WINDOWS_BASE=$WindowsBase" --tag $Tag $context
     if ($LASTEXITCODE -ne 0) { throw "Docker build failed with exit code $LASTEXITCODE." }
+    if ($UpgradeExport) {
+        if ($Frontend -ne 'spa' -or (Test-Path -LiteralPath $UpgradeExport)) {
+            throw 'UpgradeExport needs an unused destination and a Windows SPA build.'
+        }
+        New-Item -ItemType Directory -Path (Join-Path $UpgradeExport 'app') | Out-Null
+        Copy-Item -LiteralPath (Join-Path $context 'server.py'),(Join-Path $upgrade 'image.json') -Destination $UpgradeExport
+        foreach ($item in @(@('webserver','webserver'), @('frontend/public','app/dist'))) {
+            & robocopy.exe (Join-Path $context $item[0]) (Join-Path $UpgradeExport $item[1]) /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
+            if ($LASTEXITCODE -ge 8) { throw "Could not export $($item[0])." }
+        }
+    }
 } finally {
     $env:DOCKER_BUILDKIT = $previousBuilder
     $env:API_URL = $previousApi

@@ -1,23 +1,23 @@
 """Trusted image-owned executor. Never import modules from an installed release."""
 
 import errno
-import fcntl
 import hashlib
 import io
 import json
 import logging
 import os
-import pwd
 import re
 import shutil
 import socketserver
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 from protocol import (
@@ -31,16 +31,22 @@ from protocol import (
     download,
     extract,
     fsync_dir,
+    replace,
     validate_source,
     verify,
 )
 
 
-ROOT = Path("/data/updates")
-RUN = Path("/run/talebook-release")
-BUILTIN = Path("/var/www/talebook")
-IMAGE_FILE = Path("/opt/talebook-upgrade/image.json")
-CONFIG_FILE = Path("/etc/talebook-upgrade.json")
+WINDOWS = os.name == "nt"
+if not WINDOWS:
+    import fcntl
+    import pwd
+
+ROOT = Path("C:/talebook-updates" if WINDOWS else "/data/updates")
+RUN = Path("C:/talebook-upgrade/run" if WINDOWS else "/run/talebook-release")
+BUILTIN = Path("C:/talebook" if WINDOWS else "/var/www/talebook")
+IMAGE_FILE = Path("C:/talebook-upgrade/image.json" if WINDOWS else "/opt/talebook-upgrade/image.json")
+CONFIG_FILE = Path("C:/talebook-upgrade-config/config.json" if WINDOWS else "/etc/talebook-upgrade.json")
 TERMINAL = {"idle", "available", "current", "succeeded", "failed", "rolled_back", "recovery_failed"}
 
 
@@ -55,6 +61,9 @@ def read_json(path, default=None):
 
 
 def switch(target):
+    if WINDOWS:
+        atomic_json(RUN / "current.json", target.as_posix())
+        return
     temporary = RUN / "next"
     temporary.unlink(missing_ok=True)
     temporary.symlink_to(target, target_is_directory=True)
@@ -62,13 +71,28 @@ def switch(target):
     fsync_dir(RUN)
 
 
+def current_target():
+    if WINDOWS:
+        return Path(read_json(RUN / "current.json", BUILTIN.as_posix()))
+    return (RUN / "current").resolve()
+
+
 def release_path(commit):
     if not isinstance(commit, str) or not re.fullmatch("[0-9a-f]{40}", commit):
         raise UpgradeError("release_missing")
     path = ROOT / "releases" / commit
-    if path.is_symlink() or not path.is_dir():
+    if is_link(path) or not path.is_dir():
         raise UpgradeError("release_missing")
     return path
+
+
+def is_link(path):
+    if not WINDOWS:
+        return path.is_symlink()
+    try:
+        return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    except FileNotFoundError:
+        return False
 
 
 def pin_matches(pin, image, commit):
@@ -81,7 +105,7 @@ def pin_matches(pin, image, commit):
 
 def read_record(path):
     try:
-        if path.is_symlink():
+        if is_link(path):
             return {}
         value = read_json(path, {})
         return value if isinstance(value, dict) else {}
@@ -93,7 +117,7 @@ def summary(manifest):
     return {key: manifest[key] for key in ("version", "sequence", "commit", "database") if key in manifest}
 
 
-def prepare():
+def secure_linux_storage():
     # A writable parent could rename/replace the entire root-owned release directory.
     # Disable upgrades gracefully on insecure bind mounts; keep the image application usable.
     RUN.mkdir(mode=0o755, parents=True, exist_ok=True)
@@ -110,7 +134,11 @@ def prepare():
         storage_secure = (
             storage_secure and not ROOT.is_symlink() and ROOT.stat().st_uid == 0 and not ROOT.stat().st_mode & 0o022
         )
-    if not storage_secure:
+    return storage_secure
+
+
+def prepare():
+    if not WINDOWS and not secure_linux_storage():
         switch(BUILTIN)
         atomic_json(RUN / "disabled.json", {"reason": "storage"})
         return
@@ -119,7 +147,7 @@ def prepare():
     (ROOT / "releases").mkdir(exist_ok=True)
     (ROOT / "backups").mkdir(mode=0o700, exist_ok=True)
     for staged in ROOT.glob("stage-*"):
-        if staged.is_dir() and not staged.is_symlink():
+        if staged.is_dir() and not is_link(staged):
             shutil.rmtree(staged)
     image = read_json(IMAGE_FILE)
     active = read_json(ROOT / "active.json")
@@ -168,14 +196,16 @@ def supervisor(action):
 
 def verify_database(path):
     try:
-        with sqlite3.connect(path) as connection:
+        with closing(sqlite3.connect(path)) as connection:
             result = connection.execute("PRAGMA integrity_check").fetchall()
     except sqlite3.OperationalError as exc:
         if "no such tokenizer" not in str(exc) and "no such collation" not in str(exc):
             raise UpgradeError("backup") from exc
         # Isolate Calibre from application-writable preferences/plugins as well as release code.
         with tempfile.TemporaryDirectory(prefix="calibre-check-", dir=ROOT) as config:
-            checker = subprocess.run(
+            command = (
+                ["C:/calibre/calibre-debug.exe", "-e", "C:/talebook-upgrade/check_database.py", "--", str(path)]
+                if WINDOWS else
                 [
                     sys.executable,
                     "-I",
@@ -185,12 +215,18 @@ def verify_database(path):
                     "c=Connection(sys.argv[1]); rows=list(c.execute('PRAGMA integrity_check')); "
                     "c.close(); sys.exit(0 if rows == [('ok',)] else 1)",
                     str(path),
-                ],
+                ]
+            )
+            check_env = (
+                {"SystemRoot": os.environ["SystemRoot"], "PATH": "C:/calibre;C:/Windows/System32"}
+                if WINDOWS else
+                {"PATH": os.defpath, "LANG": "C.UTF-8", "LD_LIBRARY_PATH": "/usr/lib/talebook-calibre/lib"}
+            )
+            checker = subprocess.run(
+                command,
                 env={
-                    "PATH": os.defpath,
-                    "LANG": "C.UTF-8",
+                    **check_env,
                     "CALIBRE_CONFIG_DIRECTORY": config,
-                    "LD_LIBRARY_PATH": "/usr/lib/talebook-calibre/lib",
                 },
                 capture_output=True,
                 timeout=60,
@@ -202,14 +238,14 @@ def verify_database(path):
         raise UpgradeError("backup")
 
 
-def backup_databases(destination, source=Path("/data/books")):
+def backup_databases(destination, source=Path("C:/talebook-data" if WINDOWS else "/data/books")):
     """Application and children are stopped. SQLite backup includes any committed WAL content."""
     files = []
     for directory, dirs, names in os.walk(source, followlinks=False):
-        dirs[:] = [d for d in dirs if not (Path(directory) / d).is_symlink()]
+        dirs[:] = [d for d in dirs if not is_link(Path(directory) / d)]
         for name in names:
             path = Path(directory) / name
-            if path.is_symlink():
+            if is_link(path):
                 if path.suffix in (".db", ".sqlite", ".sqlite3"):
                     raise UpgradeError("database_layout")
                 continue
@@ -228,11 +264,11 @@ def backup_databases(destination, source=Path("/data/books")):
         relative = path.relative_to(source)
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5) as src:
-            with sqlite3.connect(target) as dst:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as src:
+            with closing(sqlite3.connect(target)) as dst:
                 src.backup(dst)
         verify_database(target)
-        with target.open("rb") as stream:
+        with target.open("r+b" if WINDOWS else "rb") as stream:
             os.fsync(stream.fileno())
         inventory.append({"path": str(relative), "sha256": digest(target)})
     atomic_json(destination / "inventory.json", inventory)
@@ -243,7 +279,7 @@ def backup_databases(destination, source=Path("/data/books")):
 class Executor:
     def __init__(self):
         self.image = read_json(IMAGE_FILE)
-        if CONFIG_FILE.exists() and (CONFIG_FILE.stat().st_uid != 0 or CONFIG_FILE.stat().st_mode & 0o022):
+        if not WINDOWS and CONFIG_FILE.exists() and (CONFIG_FILE.stat().st_uid != 0 or CONFIG_FILE.stat().st_mode & 0o022):
             raise UpgradeError("source_config")
         self.config = read_json(CONFIG_FILE, {})
         self.keys = self.config.get("keys", {})
@@ -263,7 +299,7 @@ class Executor:
         self.disabled = None
         if self.image.get("mode") != "spa" or os.environ.get("TALEBOOK_UPGRADE_MODE") != "spa":
             self.disabled = "mode"
-        elif pwd.getpwnam("talebook").pw_uid == 0:
+        elif not WINDOWS and pwd.getpwnam("talebook").pw_uid == 0:
             self.disabled = "root_user"
         elif self.image.get("sequence", 0) <= 0 or not re.fullmatch("[0-9a-f]{40}", self.image.get("commit", "")):
             self.disabled = "image_metadata"
@@ -301,19 +337,20 @@ class Executor:
 
     def releases(self):
         current = self.current()["commit"]
+        builtin = current_target() == BUILTIN
         rows = [
             dict(
                 self.image,
                 id="image",
-                current=current == self.image["commit"] and (RUN / "current").resolve() == BUILTIN,
+                current=current == self.image["commit"] and builtin,
                 protected=True,
                 can_delete=False,
-                can_activate=(RUN / "current").resolve() != BUILTIN,
+                can_activate=not builtin,
                 builtin=True,
             )
         ]
         for path in sorted((ROOT / "releases").iterdir()):
-            if not re.fullmatch("[0-9a-f]{40}", path.name) or path.is_symlink() or not path.is_dir():
+            if not re.fullmatch("[0-9a-f]{40}", path.name) or is_link(path) or not path.is_dir():
                 continue
             metadata = read_record(path / "release.json")
             manifest = metadata.get("manifest")
@@ -356,7 +393,7 @@ class Executor:
     def backups(self):
         rows = []
         for path in sorted((ROOT / "backups").iterdir(), reverse=True):
-            if path.is_symlink() or not path.is_dir() or not re.fullmatch("[0-9a-f]{40}-[0-9]+", path.name):
+            if is_link(path) or not path.is_dir() or not re.fullmatch("[0-9a-f]{40}-[0-9]+", path.name):
                 continue
             metadata = read_record(path / "snapshot.json")
             if metadata and (not isinstance(metadata.get("source"), dict) or not isinstance(metadata.get("target"), dict)):
@@ -428,7 +465,7 @@ class Executor:
             fsync_dir(ROOT / "backups")
 
     def current(self):
-        if (RUN / "current").resolve() == BUILTIN:
+        if current_target() == BUILTIN:
             return self.image
         return read_json(ROOT / "active.json") or self.image
 
@@ -593,7 +630,7 @@ class Executor:
         if manifest["sequence"] <= self.current()["sequence"]:
             raise UpgradeError("stale")
         self.wait_health(idle=True)
-        old_target = (RUN / "current").resolve()
+        old_target = current_target()
         target = ROOT / "releases" / manifest["commit"]
         with tempfile.TemporaryDirectory(prefix="stage-", dir=ROOT) as temporary:
             stage = Path(temporary)
@@ -606,16 +643,24 @@ class Executor:
             logo = unpacked / "app/dist/logo"
             if logo.exists():
                 shutil.rmtree(logo)
-            logo.symlink_to("/data/books/logo", target_is_directory=True)
-            # Environment file is persistent settings, not executable release code.
-            (unpacked / "app/.env").symlink_to("/var/www/talebook/app/.env")
+            if not WINDOWS:
+                logo.symlink_to("/data/books/logo", target_is_directory=True)
+                # Environment file is persistent settings, not executable release code.
+                (unpacked / "app/.env").symlink_to("/var/www/talebook/app/.env")
+            else:
+                result = subprocess.run(
+                    ["icacls.exe", str(unpacked), "/grant:r", "*S-1-5-20:(OI)(CI)RX"],
+                    capture_output=True, timeout=60,
+                )
+                if result.returncode:
+                    raise UpgradeError("storage")
             atomic_json(unpacked / "release.json", {"manifest": manifest, "installed_at": int(time.time())})
             if target.exists():
                 # Failed, unselected release from an earlier attempt can be rebuilt safely.
                 if target == old_target:
                     raise UpgradeError("stale")
                 shutil.rmtree(target)
-            os.replace(unpacked, target)
+            replace(unpacked, target)
             fsync_dir(target.parent)
         self.switch_release(manifest, target, manual=False)
 
@@ -633,7 +678,7 @@ class Executor:
 
     def switch_release(self, manifest, target, manual):
         self.wait_health(idle=True)
-        old_target = (RUN / "current").resolve()
+        old_target = current_target()
         previous = read_json(ROOT / "active.json") if old_target != BUILTIN else None
         previous_pin = read_json(ROOT / "pin.json")
         self.save(previous=previous, previous_pin=previous_pin)
@@ -683,7 +728,10 @@ class Executor:
                 self.save(phase="recovering", error=error)
                 try:
                     # A failed supervisor start may already have left the process stopped.
-                    subprocess.run(["supervisorctl", "stop", "talebook:tornado"], capture_output=True, timeout=100)
+                    if WINDOWS:
+                        supervisor("stop")
+                    else:
+                        subprocess.run(["supervisorctl", "stop", "talebook:tornado"], capture_output=True, timeout=100)
                     switch(old_target)
                     atomic_json(ROOT / "active.json", previous)
                     atomic_json(ROOT / "pin.json", previous_pin)

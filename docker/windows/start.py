@@ -1,15 +1,18 @@
 """Start Talebook from the official Calibre Windows interpreter."""
 
+import os
 import runpy
 import sys
 from pathlib import Path
 
 
 def main():
-    root = Path(__file__).resolve().parent
+    builtin = Path(__file__).resolve().parent
+    root = Path(os.environ.get("TALEBOOK_SERVER_DIR", builtin))
+    frontend = root / "app" / ("public" if root == builtin else "dist")
     data = Path("C:/talebook-data")
     sys.path.insert(0, str(root))
-    sys.path.append(str(root / "dependencies"))
+    sys.path.append(str(builtin / "dependencies"))
 
     from webserver.settings import settings
 
@@ -19,8 +22,8 @@ def main():
             settings[key] = str(data / value.removeprefix(linux_data))
     settings.update(
         autoreload=False,
-        html_path=str(root / "app" / "public"),
-        static_path=str(root / "app" / "public"),
+        html_path=str(frontend),
+        static_path=str(frontend),
         import_allowed_roots=[settings["scan_upload_path"]],
         nuxt_env_path=str(data / "nuxt.env"),
         user_database=f"sqlite:///{(data / 'calibre-webserver.db').as_posix()}",
