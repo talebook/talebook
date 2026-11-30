@@ -72,6 +72,7 @@ async function install(page, context, version, expectedPhase) {
     await expect(section.getByRole('status')).toContainText(phaseText, { timeout: 20_000 });
     await section.getByRole('button', { name: 'Reload the current version' }).click();
     await expect(section).toContainText('Current application: fixture-windows-good');
+    await expect(page.locator('html')).toHaveAttribute('data-talebook-version', 'fixture-windows-good');
     await section.screenshot({ path: join(output, `${expectedPhase}.png`) });
     console.log(`Windows Settings installed ${version}, phase=${expectedPhase}`);
 }
@@ -120,6 +121,7 @@ try {
     page = await context.newPage();
     await signIn(page);
     await expect.poll(async () => (await status(context))?.current.version).toBe('fixture-windows-good');
+    await expect(page.locator('html')).toHaveAttribute('data-talebook-version', 'fixture-windows-good');
     await verifyBook(page, context);
     console.log('Windows container restart preserved the upgraded version, admin, book metadata and TXT.');
 

@@ -164,3 +164,4 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
         Remove-Item -LiteralPath $resolved -Recurse -Force
     }
 }
+exit 0
