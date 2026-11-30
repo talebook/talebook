@@ -127,9 +127,13 @@ try {
 
     execFileSync(python, [fixtureScript, 'advance', fixture, 'd']);
     await install(page, context, 'fixture-windows-fail', 'rolled_back');
-    await page.setViewportSize({ width: 320, height: 800 });
-    await expect(page.locator('#sec-updateCheck').getByRole('button', { name: 'Reload the current version' })).toBeVisible();
-    await page.locator('#sec-updateCheck').screenshot({ path: join(output, 'rollback-narrow.png') });
+    await page.setViewportSize({ width: 320, height: 1000 });
+    const upgradePanel = page.locator('#sec-updateCheck');
+    await expect(upgradePanel.getByRole('button', { name: 'Reload the current version' })).toBeVisible();
+    await expect.poll(() => upgradePanel.locator('.upgrade-actions').evaluate(element => element.scrollWidth - element.clientWidth), {
+        message: 'The upgrade actions fit after the settings layout reflows at 320px',
+    }).toBe(0);
+    await upgradePanel.screenshot({ path: join(output, 'rollback-narrow.png') });
     await page.setViewportSize({ width: 1280, height: 720 });
     await verifyBook(page, context);
     await context.close();
