@@ -67,6 +67,22 @@ try {
     await expect(page.locator('.novel-content')).toContainText(sample.trim(), { timeout: 90_000 });
     await page.screenshot({ path: join(outputDirectory, `${phase}-reader.png`) });
     console.log(`${phase}: browser rendered book details and TXT reader; TXT SHA256=${digest}`);
+
+    const [upgrade] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/upgrade' &&
+            response.request().method() === 'GET'),
+        page.goto('/admin/settings/general'),
+    ]);
+    expect(upgrade.ok()).toBe(true);
+    expect(await upgrade.json()).toEqual({ err: 'mode', status: { disabled: 'mode', phase: 'idle' } });
+    await expect(page.locator('button[data-navkey="basicInfo"]')).toBeVisible();
+    const upgradePanel = page.locator('#sec-updateCheck section').first();
+    await expect(upgradePanel).toContainText(/This mode cannot install application updates|此运行模式不支持应用内升级/);
+    await expect(upgradePanel.getByText(/First update the container image once|首次启用需要先更新一次容器镜像/)).toHaveCount(0);
+    await expect(upgradePanel.getByRole('button', { name: /^(Check version|检查版本)$/ })).toBeDisabled();
+    await expect(upgradePanel.getByRole('button', { name: /^(Check image version|检查镜像版本)$/ })).toBeEnabled();
+    await upgradePanel.screenshot({ path: join(outputDirectory, `${phase}-settings.png`) });
+    console.log(`${phase}: browser rendered system settings and verified Windows upgrade capabilities`);
 } finally {
     await browser.close();
 }
