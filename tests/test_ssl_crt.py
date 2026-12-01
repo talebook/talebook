@@ -82,6 +82,7 @@ class TestSSLHandlerLogic(unittest.TestCase):
         self.assertEqual(result["err"], "internal.ssl_rollback_error")
 
 
+@unittest.skipIf(os.name == "nt", "Nginx certificate installation uses POSIX locking and reload controls")
 class TestSSLCertificateManager(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()

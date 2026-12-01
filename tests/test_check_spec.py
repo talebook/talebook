@@ -1,10 +1,10 @@
 import importlib.util
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
+from tests import PYTHON_CLI
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "check_spec.py"
 REPO_ROOT = Path(__file__).parents[1]
@@ -399,7 +399,7 @@ def test_repository_spec_passes():
 def test_command_line_entry_point():
     """唯一一条子进程用例：校验命令行入口与退出码契约。"""
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(REPO_ROOT)],
+        [PYTHON_CLI, str(SCRIPT), "--root", str(REPO_ROOT)],
         capture_output=True,
         text=True,
         check=False,

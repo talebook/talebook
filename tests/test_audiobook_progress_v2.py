@@ -1,7 +1,7 @@
 import datetime
 import json
+import os
 import subprocess
-import sys
 import time
 import wave
 from types import SimpleNamespace
@@ -9,6 +9,7 @@ from unittest import mock
 
 import pytest
 
+from tests import PYTHON_CLI
 from tests.test_audiobook_reliability import (
     _revision_fixture,
     _scheduler,
@@ -294,7 +295,7 @@ def test_legacy_cli_detection(version, expected, tmp_path):
 
 def test_subprocess_receives_registered_identity_and_shared_options(running_job):
     f = running_job
-    command = [sys.executable, "-u", "-c", "import json,sys; print(json.dumps({'args':sys.argv[1:]}))"]
+    command = [PYTHON_CLI, "-u", "-c", "import json,sys; print(json.dumps({'args':sys.argv[1:]}))"]
     records = []
     with mock.patch.object(VoicebookProcess, "command", new_callable=mock.PropertyMock, return_value=command):
         assert VoicebookProcess(f.storage).run(f.job, ["generate", "book.script", "--engine", "edgetts"], records.append) == 0
@@ -306,6 +307,7 @@ def test_subprocess_receives_registered_identity_and_shared_options(running_job)
     assert not json.loads((f.storage.job_dir(f.job.id) / "events.jsonl").read_text()).get("snapshot")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="The Windows image does not ship the Voicebook producer")
 def test_pinned_voicebook_generates_real_audio_and_host_publishes(running_job):
     """Exercise the pinned producer, real JSONL snapshots, persistence and publication offline."""
     from book2audio.machine import ProgressEmitter
@@ -360,6 +362,7 @@ def test_pinned_voicebook_generates_real_audio_and_host_publishes(running_job):
     assert f.session.query(models.AudiobookChapter).filter_by(edition_id=job.edition_id).count() == 2
 
 
+@pytest.mark.skipif(os.name == "nt", reason="The Windows image does not ship the Voicebook producer")
 def test_two_processes_share_the_host_budget_and_reject_conflicting_config(tmp_path):
     from book2audio.edge_budget import EdgeBudget
 
@@ -381,7 +384,7 @@ except ValueError:
 else:
     raise AssertionError('worker config must not silently diverge')
 """
-    result = subprocess.run([sys.executable, "-c", code, path], capture_output=True, text=True, timeout=10, check=True)
+    result = subprocess.run([PYTHON_CLI, "-c", code, path], capture_output=True, text=True, timeout=10, check=True)
     admission = json.loads(result.stdout.splitlines()[0])
     assert not admission["admitted"]
     assert admission["reason"] in {"request_interval", "global_concurrency"}

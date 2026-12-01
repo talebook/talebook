@@ -274,6 +274,7 @@ jobs:
           architecture: x64
 
       - name: Build Windows image
+        id: windows_image
         shell: powershell
         run: |
           ./tests/windows/docker-readiness.ps1
@@ -305,10 +306,11 @@ jobs:
           path: |
             ${{ runner.temp }}/windows-spa-upgrade/*.png
             ${{ runner.temp }}/windows-spa-upgrade/container.log
+            ${{ runner.temp }}/windows-spa-upgrade/talebook.log
           if-no-files-found: ignore
 
       - name: Run backend regression suite in a native Windows container
-        if: matrix.frontend == 'spa'
+        if: ${{ !cancelled() && matrix.frontend == 'spa' && steps.windows_image.outcome == 'success' }}
         shell: powershell
         run: |
           ./tests/windows/server-tests.ps1 -Image $env:LOCAL_IMAGE -OutputDirectory "$env:RUNNER_TEMP/windows-server"

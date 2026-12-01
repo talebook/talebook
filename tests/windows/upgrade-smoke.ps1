@@ -67,6 +67,7 @@ try {
     $failure = $_
     $ErrorActionPreference = 'Continue'
     & docker.exe logs $id 2>&1 | Out-File -LiteralPath (Join-Path $output 'container.log') -Encoding utf8
+    & docker.exe cp "${id}:C:\talebook-data\log\talebook.log" (Join-Path $output 'talebook.log') 2>$null
     throw $failure
 } finally {
     & docker.exe rm -f $id 2>$null | Out-Null

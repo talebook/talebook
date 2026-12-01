@@ -1030,7 +1030,7 @@ class TestReferCoverUpdate(TestWithUserLogin):
         save_metadata.assert_called_once()
         saved_mi = save_metadata.call_args.args[3]
         self.assertEqual(saved_mi.cover_data, refer_mi.cover_data)
-        self.assertNotEqual(saved_mi.timestamp.strftime("%s"), original_mi.timestamp.strftime("%s"))
+        self.assertNotEqual(int(saved_mi.timestamp.timestamp()), int(original_mi.timestamp.timestamp()))
         self.assertEqual(saved_mi.title, original_mi.title)
         self.assertEqual(saved_mi.authors, original_mi.authors)
 

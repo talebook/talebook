@@ -8,9 +8,10 @@ const username = 'tb569';
 const password = 'Tb569SmokeTest9';
 const title = 'Windows Container Sample';
 const sample = 'TB-569 Windows container smoke test.\n';
-const syncBody = 'Existing WebDAV sync file from before container recreation.\n';
+const syncBody = 'Existing WebDAV sync file from before container recreation.\n'.repeat(24_000);
 const syncPath = '/books/reader/existing.txt';
 const davHeaders = { Authorization: 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64') };
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const browser = await chromium.launch({ channel: 'msedge', args: ['--no-proxy-server'] });
 
 try {
@@ -62,7 +63,6 @@ try {
     expect((await detail.json()).book.authors).toEqual(['Talebook QA']);
     const download = await context.request.get('/api/book/1.txt');
     expect(download.status()).toBe(200);
-    const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
     const digest = sha256(await download.body());
     expect(digest).toBe(sha256(sample));
 
@@ -93,13 +93,13 @@ try {
         const written = await context.request.put(syncPath, { headers: davHeaders, data: syncBody });
         expect(written.status(), await written.text()).toBe(201);
         const sync = await context.request.get(syncPath, { headers: davHeaders });
-        expect(await sync.text()).toBe(syncBody);
+        expect(sha256(await sync.body())).toBe(sha256(syncBody));
         console.log('WebDAV wrote and read the existing file before migration.');
     }
     if (phase === 'after-recreate') {
         const migrated = await context.request.get(syncPath, { headers: davHeaders });
         expect(migrated.status()).toBe(200);
-        expect(await migrated.text()).toBe(syncBody);
+        expect(sha256(await migrated.body())).toBe(sha256(syncBody));
         const path = '/books/reader/after-recreate.txt';
         const written = await context.request.put(path, { headers: davHeaders, data: 'New sync file\n' });
         expect(written.status(), await written.text()).toBe(201);

@@ -5,7 +5,6 @@ import io
 import json
 import os
 import tempfile
-import threading
 import time
 import urllib.parse
 import zipfile
@@ -83,18 +82,16 @@ class TestScan(TestWithUserLogin):
     def test_scan_background(self):
         self.async_service.return_value = True
 
-        n = threading.active_count() + 1
         d = self.json("/api/admin/scan/run", method="POST", body="")
         self.assertEqual(d["err"], "ok")
-        self.assertEqual(n + 1, threading.active_count())
 
-        # wait job done
-        time.sleep(2)
         q = ScanService().get_queue("do_scan")
-        n = q.qsize()
-        while n:
-            n = q.qsize()
-            time.sleep(0.1)
+        self.assertIsNotNone(q)
+        deadline = time.monotonic() + 10
+        while q.unfinished_tasks and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(q.unfinished_tasks, 0)
+        self.session.expire_all()
 
         row = self.session.query(ScanFile).filter(ScanFile.id == self.NEW_ROW_ID).one()
         self.assertEqual(row.status, ScanFile.READY)
@@ -330,7 +327,10 @@ class TestImport(TestWithUserLogin):
                             if mode == "index":
                                 self.assertEqual(stored, source)
                             else:
-                                self.assertTrue(os.path.basename(stored).startswith(main.safe_filename(expected) + " - "))
+                                self.assertEqual(
+                                    os.path.basename(stored),
+                                    main.utf8_construct_file_name(book_id, expected, row.author, len(fmt)) + "." + fmt,
+                                )
                             self.assertEqual(os.path.exists(source), mode != "move")
                         finally:
                             if book_id:

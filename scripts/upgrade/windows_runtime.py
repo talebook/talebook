@@ -133,7 +133,7 @@ class Supervisor:
         config.write_text(
             source.replace(
                 "http {",
-                'http {\n    map "$remote_addr:$request_uri" $maintenance_file {'
+                'http {\n    map_hash_bucket_size 64;\n    map "$remote_addr:$request_uri" $maintenance_file {'
                 "\n        default C:/talebook-upgrade/run/maintenance;"
                 f'\n        "127.0.0.1:{FRONTEND_PROBE}" "";\n    }}',
             ).replace(

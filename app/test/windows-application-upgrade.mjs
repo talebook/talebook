@@ -17,9 +17,10 @@ async function ready(context, expected) {
     await expect.poll(async () => {
         try {
             const response = await context.request.get('/api/admin/install', { timeout: 3000 });
+            if (!response.ok()) return `HTTP ${response.status()}`;
             return (await response.json()).err;
-        } catch {
-            return null;
+        } catch (error) {
+            return error.message.split('\n')[0];
         }
     }, { timeout: 90_000 }).toBe(expected);
 }

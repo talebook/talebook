@@ -77,3 +77,12 @@ python -m pip install "cryptography>=38"
 `smoke.ps1` 会验证旧布局文件的迁移，并用同一数据卷重建容器。可用 `-LegacyImage` 传入实际旧镜像，直接用旧版 WebDAV 创建迁移样本。
 
 `server-tests.ps1` 把现有后端测试目录交给镜像内的官方 Calibre Python，在独立容器中运行，并输出 JUnit 报告。Windows SPA 的 Actions 作业会上传该报告。Windows 的宿主浏览器用例还覆盖命名管道、NTFS 权限、Nginx 启动失败、日志、图标和重建持久化。Linux 的 POSIX 权限、Supervisor/Nginx 布局和 Unix socket 测试在 Linux 执行，Windows 测试报告会列出跳过原因。
+
+| Linux 专属用例 | Windows 对应验证 |
+| --- | --- |
+| `test_nginx_cache_permissions.py`、`test_self_check.py` 的 Unix UID、缓存权限及 `sh` 启动探针 | 验证 `NetworkService` 的 NTFS 读写边界、日志持久化，以及同卷重建后的写入。 |
+| `test_application_upgrade.py` 的文件模式、`umask` 和实际 Unix socket | 共用签名、回滚和状态机测试，验证 Windows 具名管道的 IPC 及运行时权限。 |
+| `test_scan_runtime.py` 的实际 inotify 事件 | 共用合成事件解析和轮询回归，验证 Windows 写入后使用 NTFS ChangeTime 刷新书目缓存。 |
+| `test_nginx_large_response.py` 的 Linux 容器缓存布局 | 通过 Nginx 写入并读取大于缓冲区的 WebDAV 文件，校验内容摘要。 |
+| `test_makefile.py` 的 Linux Docker 构建目标、`test_upgrade_release.py` 的 Ubuntu 发布脚本 | Windows 执行原生 PowerShell 构建，校验 Windows Server 镜像摘要并验证签名包。 |
+| `test_ssl_crt.py` 的 POSIX 证书文件锁、`test_venera_deployment.py` 的 Unix worker、真实 Voicebook 生成及速率配额用例 | Windows 镜像没有这些服务。测试平台能力反馈、Venera 隐藏、Voicebook 状态及共用的子进程逻辑。 |
