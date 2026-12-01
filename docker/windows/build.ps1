@@ -1,6 +1,6 @@
 param(
     [string]$Tag = 'talebook:windows',
-    [string]$WindowsBase = 'mcr.microsoft.com/windows/server:ltsc2022',
+    [string]$WindowsBase,
     [ValidateSet('spa','ssr')]
     [string]$Frontend = 'spa',
     [string]$CalibreMsi,
@@ -14,6 +14,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
+if (!$WindowsBase) {
+    $WindowsBase = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'base-image.txt') -Raw).Trim()
+    if ($WindowsBase -notmatch '^mcr\.microsoft\.com/windows/server@sha256:[0-9a-f]{64}$') {
+        throw 'The repository Windows base image must be pinned by digest.'
+    }
+}
 $engineOs = & docker.exe info --format '{{.OSType}}'
 if ($LASTEXITCODE -ne 0 -or $engineOs -ne 'windows') {
     throw 'Build requires a Docker engine in Windows containers mode.'

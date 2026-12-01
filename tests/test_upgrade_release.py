@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -148,19 +149,55 @@ def test_manual_publish_without_version_release_keeps_client_layout(artifacts):
     assert all(key.startswith("app-") for key in store.writes)
 
 
-def test_windows_package_is_verified_before_advancing_any_channel(artifacts):
+def test_windows_package_failure_cannot_block_the_linux_channel(artifacts):
     directory, keys, write = artifacts
+    windows = directory / "windows"
+    windows.mkdir()
     store = Store()
     with pytest.raises(ValueError, match="architecture matrix"):
-        publisher.publish(store, directory, keys, COMMIT, VERSION, include_windows=True)
+        publisher.publish(store, windows, keys, COMMIT, VERSION, platform="windows")
     assert store.writes == []
 
+    publisher.publish(store, directory, keys, COMMIT, VERSION, VERSION)
+    assert set(store.writes[-3:]) == {f"app-stable/stable-{arch}.json" for arch in publisher.ARCHITECTURES}
+    linux_writes = len(store.writes)
     write("windows-amd64")
-    publisher.publish(store, directory, keys, COMMIT, VERSION, include_windows=True)
-    assert set(store.writes[-4:]) == {
-        f"app-stable/stable-{arch}.json" for arch in {*publisher.ARCHITECTURES, "windows-amd64"}
-    }
+    for path in directory.glob("*-windows-amd64.*"):
+        path.rename(windows / path.name)
+    publisher.publish(store, windows, keys, COMMIT, VERSION, VERSION, platform="windows")
+    assert store.writes[linux_writes:] == [
+        f"{VERSION}/package-windows-amd64.tar.gz",
+        f"{VERSION}/stable-windows-amd64.json",
+        f"app-{COMMIT}/package-windows-amd64.tar.gz",
+        f"app-{COMMIT}/stable-windows-amd64.json",
+        "app-stable/stable-windows-amd64.json",
+    ]
     assert store.data[f"app-{COMMIT}/package-windows-amd64.tar.gz"] == b"package"
+
+
+def test_workflow_publishes_independent_platforms():
+    jobs = yaml.safe_load((ROOT / ".github/workflows/application-upgrade.yml").read_text())["jobs"]
+    assert jobs["publish"]["needs"] == ["prepare", "package"]
+    assert jobs["publish-windows"]["needs"] == ["prepare", "package-windows"]
+    assert jobs["publish"]["concurrency"] == jobs["publish-windows"]["concurrency"]
+    assert jobs["publish"]["concurrency"]["cancel-in-progress"] is False
+    for job, asset in (("publish", "pattern"), ("publish-windows", "name")):
+        download = next(step for step in jobs[job]["steps"] if step.get("uses", "").startswith("actions/download-artifact@"))
+        assert download["with"][asset] == (
+            "application-upgrade-*" if job == "publish" else "windows-application-upgrade-amd64"
+        )
+
+
+def test_windows_build_and_signing_share_the_pinned_base():
+    windows = ROOT / "docker/windows"
+    base = (windows / "base-image.txt").read_text().strip()
+    assert re.fullmatch(r"mcr\.microsoft\.com/windows/server@sha256:[0-9a-f]{64}", base)
+    assert "base-image.txt" in (windows / "build.ps1").read_text()
+    for workflow, job in (("build.yml", "build-windows"), ("application-upgrade.yml", "package-windows")):
+        jobs = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_bytes())["jobs"]
+        steps = jobs[job]["steps"]
+        build = next(step["run"] for step in steps if "./docker/windows/build.ps1" in step.get("run", ""))
+        assert "-WindowsBase" not in build
 
 
 @pytest.mark.parametrize(

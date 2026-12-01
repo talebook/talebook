@@ -1,5 +1,6 @@
 param(
     [string]$Image = 'talebook:windows',
+    [string]$LegacyImage,
     [string]$OutputDirectory = (Join-Path $PWD 'windows-smoke-results')
 )
 
@@ -25,6 +26,13 @@ function Test-Web([string]$Phase) {
     if ($LASTEXITCODE -ne 0) { throw "Host-browser verification failed during $Phase." }
 }
 
+function Start-Container([string]$ContainerImage) {
+    Invoke-Docker @(
+        'run', '-d', '--name', $id, '--isolation=process', '--network=nat',
+        '--mount', $mount, '--mount', $fixtures, $ContainerImage
+    ) | Out-Null
+}
+
 Invoke-Docker @('volume', 'create', $id) | Out-Null
 try {
     Invoke-Docker @(
@@ -32,13 +40,23 @@ try {
         '--mount', $mount, '--mount', $fixtures, '--entrypoint', 'C:\calibre\calibre-debug.exe',
         $Image, '-e', 'C:\smoke\seed_library.py'
     )
-    Invoke-Docker @(
-        'run', '-d', '--name', $id, '--isolation=process', '--network=nat', '--mount', $mount, $Image
-    ) | Out-Null
+    if ($LegacyImage) { Start-Container $LegacyImage } else { Start-Container $Image }
     Test-Web 'first-install'
     Invoke-Docker @('restart', $id) | Out-Null
     Test-Web 'after-restart'
-    'Host browser verified first installation, sample reading and persistence after container restart.'
+    $fixtureArgs = @('exec', $id, 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+        '-File', 'C:\smoke\persistence-fixture.ps1')
+    if (!$LegacyImage) { $fixtureArgs += '-EmulateLegacy' }
+    Invoke-Docker $fixtureArgs
+    $migrate = Join-Path $PSScriptRoot '../../docker/windows/migrate-webdav.ps1'
+    foreach ($copy in 1, 2) {
+        & $migrate -Container $id
+        if ($LASTEXITCODE -ne 0) { throw "WebDAV migration run $copy failed." }
+    }
+    Invoke-Docker @('rm', '-f', $id) | Out-Null
+    Start-Container $Image
+    Test-Web 'after-recreate'
+    'Host browser verified first installation, restart and recreation using the same data volume.'
 } catch {
     $failure = $_
     $ErrorActionPreference = 'Continue'

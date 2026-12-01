@@ -191,6 +191,7 @@ settings = {
     'ENABLE_WEBDAV_SERVICE' : True,
     'WEBDAV_SYNC_FOLDER' : False,
     'WEBDAV_SYNC_FOLDER_NAME' : 'reader',
+    'WEBDAV_SYNC_ROOT' : '/data',
     'FEEDBACK_URL' : 'https://github.com/talebook/talebook/issues',
     'HEADER': '欢迎访问！如果你喜欢此项目，请前往 Github <a target="_blank" href="https://github.com/talebook/talebook"> 给 talebook 点击一个Star！</a>',
     'FOOTER': '本站基于Calibre构建，感谢开源界的力量。所有资源搜集于互联网，如有侵权请邮件联系。',

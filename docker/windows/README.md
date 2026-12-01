@@ -17,6 +17,18 @@ docker run -d --name talebook-windows --isolation=process -p 8080:8080 --mount '
 
 在宿主浏览器访问 `http://localhost:8080` 并按页面提示完成首次安装。书库、数据库和配置保存在命名卷内。已有 Calibre 书库位于卷内的 `C:\talebook-data\library`。此部署入口使用 HTTP。Windows 容器的站内证书安装和有声书生成不可用。
 
+## 持久化数据
+
+WebDAV 同步文件保存在数据卷内的 `C:\talebook-data\webdav\<同步目录名>\<用户 ID>`。更换旧版容器前，暂停 WebDAV 写入并保持旧容器运行。用仓库脚本将旧容器的 `C:\data\<同步目录名>` 复制到同一个数据卷。
+
+```powershell
+./docker/windows/migrate-webdav.ps1 -Container talebook-windows
+```
+
+使用了自定义同步目录名时，通过 `-SyncFolderName` 传入原有名称。迁移保留源文件，可以重试。若目标同名文件内容不同，脚本会报出路径，保留两份原件。迁移成功后，用原数据卷重建容器。
+
+系统日志保存在 `C:\talebook-data\log\talebook.log`。自定义 `favicon.ico` 和 `link.png` 可放在 `C:\talebook-data\logo`，其余图标从镜像读取。Windows 容器的内置书源目录省略了依赖 Unix worker 的 Venera/MangaDex。
+
 ## SPA 应用内更新
 
 在受管理员控制的目录准备 `config.json`，将其以只读方式挂载到 `C:\talebook-upgrade-config`。配置沿用现有发布包的公钥格式，`keys` 的键是发行方公钥 ID，值是 Base64 编码的 Ed25519 公钥。保留目录和文件的管理员或 SYSTEM 所有权，并将写权限限制在这些受信任主体。
@@ -36,7 +48,7 @@ docker run -d --name talebook-windows --isolation=process -p 8080:8080 `
   --mount "type=bind,source=$upgradeConfig,target=C:\talebook-upgrade-config,readonly" $image
 ```
 
-管理员通过系统设置检查并安装 `windows-amd64` 应用包。签名、运行时或数据库指纹校验失败时，页面会报告结果。发布包含运行时或数据库结构变化时，通过替换镜像升级。应用进程以 Windows `NetworkService` 身份运行，镜像内的执行器负责应用切换和失败回滚。
+管理员通过系统设置检查并安装 `windows-amd64` 应用包。签名、运行时或数据库指纹校验失败时，页面会报告结果。发布包含运行时或数据库结构变化时，通过替换镜像升级。应用进程以 Windows `NetworkService` 身份运行，执行器在 Nginx 提供正确前端版本且后端通过健康检查后完成切换。启动失败时恢复上一应用版本。
 
 ## 从仓库构建和验证
 
@@ -50,7 +62,7 @@ py -3.11 -m pip install "setuptools<81" wheel
 ./tests/windows/smoke.ps1 -Image talebook:windows-ssr -OutputDirectory "$env:TEMP/windows-ssr"
 ```
 
-构建脚本校验官方 Calibre MSI 和 Nginx ZIP 的 SHA256。可用 `-CalibreMsi` 和 `-NginxZip` 传入已下载的对应文件。可用 `-WindowsBase` 指定与宿主兼容的完整 Windows 基础镜像。后端依赖有变化时同步更新 `requirements.lock`。
+构建脚本校验官方 Calibre MSI 和 Nginx ZIP 的 SHA256。可用 `-CalibreMsi` 和 `-NginxZip` 传入已下载的对应文件。镜像构建和 Windows 签名包构建均从 `base-image.txt` 读取 Windows Server 2022 基础镜像摘要。更新 Windows 基础镜像时，一起验证镜像和签名包。可用 `-WindowsBase` 指定与本地宿主兼容的基础镜像。后端依赖有变化时同步更新 `requirements.lock`。
 
 烟雾测试需要 Windows 宿主上的 Microsoft Edge。它用独立容器及临时卷验证 Calibre Qt、宿主浏览器首次安装、样书阅读和 TXT 下载，并在重启后复测。
 

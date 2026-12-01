@@ -621,6 +621,11 @@ class Executor:
             time.sleep(1)
         raise UpgradeError("busy" if idle else "health")
 
+    def wait_release(self, version):
+        self.wait_health(expected=version)
+        if WINDOWS:
+            supervisor.wait_frontend(version)
+
     def install(self):
         manifest = verify((ROOT / "candidate.json").read_bytes(), self.keys)
         compatible(manifest, self.image)
@@ -718,7 +723,7 @@ class Executor:
             )
             self.save(phase="starting")
             supervisor("start")
-            self.wait_health(expected=manifest["version"])
+            self.wait_release(manifest["version"])
             self.save(phase="succeeded", error=None)
             (RUN / "maintenance").unlink(missing_ok=True)
         except Exception as exc:
@@ -736,7 +741,7 @@ class Executor:
                     atomic_json(ROOT / "active.json", previous)
                     atomic_json(ROOT / "pin.json", previous_pin)
                     supervisor("start")
-                    self.wait_health(expected=(previous or self.image)["version"])
+                    self.wait_release((previous or self.image)["version"])
                     self.save(phase="rolled_back", error=error)
                 except Exception:
                     self.save(phase="recovery_failed", error="recovery")

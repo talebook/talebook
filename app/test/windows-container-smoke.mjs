@@ -8,6 +8,9 @@ const username = 'tb569';
 const password = 'Tb569SmokeTest9';
 const title = 'Windows Container Sample';
 const sample = 'TB-569 Windows container smoke test.\n';
+const syncBody = 'Existing WebDAV sync file from before container recreation.\n';
+const syncPath = '/books/reader/existing.txt';
+const davHeaders = { Authorization: 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64') };
 const browser = await chromium.launch({ channel: 'msedge', args: ['--no-proxy-server'] });
 
 try {
@@ -83,6 +86,45 @@ try {
     await expect(upgradePanel.getByRole('button', { name: /^(Check image version|检查镜像版本)$/ })).toBeEnabled();
     await upgradePanel.screenshot({ path: join(outputDirectory, `${phase}-settings.png`) });
     console.log(`${phase}: browser rendered system settings and verified Windows upgrade capabilities`);
+
+    if (phase === 'after-restart') {
+        const response = await context.request.post('/api/admin/settings', { data: { WEBDAV_SYNC_FOLDER: true } });
+        expect((await response.json()).err).toBe('ok');
+        const written = await context.request.put(syncPath, { headers: davHeaders, data: syncBody });
+        expect(written.status(), await written.text()).toBe(201);
+        const sync = await context.request.get(syncPath, { headers: davHeaders });
+        expect(await sync.text()).toBe(syncBody);
+        console.log('WebDAV wrote and read the existing file before migration.');
+    }
+    if (phase === 'after-recreate') {
+        const migrated = await context.request.get(syncPath, { headers: davHeaders });
+        expect(migrated.status()).toBe(200);
+        expect(await migrated.text()).toBe(syncBody);
+        const path = '/books/reader/after-recreate.txt';
+        const written = await context.request.put(path, { headers: davHeaders, data: 'New sync file\n' });
+        expect(written.status(), await written.text()).toBe(201);
+        expect(await (await context.request.get(path, { headers: davHeaders })).text()).toBe('New sync file\n');
+
+        const log = await context.request.get('/api/admin/log');
+        expect(await log.json()).toMatchObject({ err: 'ok', file: 'C:/talebook-data/log/talebook.log' });
+        const logDownload = await context.request.get('/api/admin/log/download');
+        expect(logDownload.status()).toBe(200);
+        expect(await logDownload.text()).toContain('Windows persistence fixture');
+
+        const logo = await context.request.get('/logo/link.png');
+        expect(logo.status()).toBe(200);
+        expect((await logo.body()).toString('base64')).toBe('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/B9sAAAAASUVORK5CYII=');
+        const defaultLogo = await context.request.get('/logo/favicon.ico');
+        expect(defaultLogo.status()).toBe(200);
+        expect((await defaultLogo.body()).length).toBeGreaterThan(0);
+
+        const plugins = await (await context.request.get('/api/admin/plugins')).json();
+        expect(plugins.err).toBe('ok');
+        const keys = plugins.definitions.map(plugin => plugin.plugin_key);
+        expect(keys).toContain('talebook.source.webdav');
+        expect(keys).not.toContain('talebook.source.venera');
+        console.log('Recreated container read the migrated file, wrote a new WebDAV file, downloaded its saved log, served custom and fallback icons, and omitted Venera.');
+    }
 } finally {
     await browser.close();
 }

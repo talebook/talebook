@@ -255,7 +255,6 @@ jobs:
         frontend: [spa, ssr]
     env:
       FRONTEND: ${{ matrix.frontend }}
-      WINDOWS_BASE: mcr.microsoft.com/windows/server:ltsc2022
       LOCAL_IMAGE: talebook:windows-${{ matrix.frontend }}
     steps:
       - name: Checkout
@@ -283,7 +282,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $upgrade = @{}
           if ($env:FRONTEND -eq 'spa') { $upgrade.UpgradeExport = "$env:RUNNER_TEMP/windows-spa-export" }
-          ./docker/windows/build.ps1 -Frontend $env:FRONTEND -Tag $env:LOCAL_IMAGE -WindowsBase $env:WINDOWS_BASE -Python (Get-Command python.exe).Source @upgrade
+          ./docker/windows/build.ps1 -Frontend $env:FRONTEND -Tag $env:LOCAL_IMAGE -Python (Get-Command python.exe).Source @upgrade
 
       - name: Verify Web UI from the Windows host
         shell: powershell

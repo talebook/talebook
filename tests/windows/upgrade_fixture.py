@@ -22,13 +22,17 @@ def prepare(source, fixture):
     (fixture / "config.json").write_text(json.dumps({"keys": {"fixture": public}}), encoding="utf-8")
     application = fixture.parent / "application"
     shutil.copytree(source, application)
+    server = application / "server.py"
+    original = server.read_bytes()
     try:
-        for offset, commit, version in ((1, "c" * 40, "fixture-windows-good"), (2, "d" * 40, "fixture-windows-fail")):
-            if offset == 2:
+        candidates = ("fixture-windows-good", "fixture-windows-fail", "fixture-windows-nginx-fail")
+        for offset, (letter, version) in enumerate(zip("cde", candidates, strict=True), 1):
+            commit = letter * 40
+            if letter == "d":
                 # This signed candidate intentionally fails to start its backend.
-                (application / "server.py").write_text(
-                    'raise SystemExit("Windows upgrade rollback fixture")\n', encoding="utf-8"
-                )
+                server.write_text('raise SystemExit("Windows upgrade rollback fixture")\n', encoding="utf-8")
+            else:
+                server.write_bytes(original)
             candidate = dict(image, sequence=image["sequence"] + offset, commit=commit, version=version)
             build(application, candidate, fixture / f"app-{commit}", "fixture", pem, "Disposable Windows upgrade fixture")
     finally:

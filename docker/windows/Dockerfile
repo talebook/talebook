@@ -1,5 +1,5 @@
 # escape=`
-ARG WINDOWS_BASE=mcr.microsoft.com/windows/server:ltsc2022
+ARG WINDOWS_BASE
 FROM ${WINDOWS_BASE}
 
 WORKDIR C:/talebook

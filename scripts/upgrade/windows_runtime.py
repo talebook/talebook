@@ -2,12 +2,14 @@
 
 import _winapi
 import ctypes
+import html
 import json
 import logging
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from ctypes import wintypes
 from multiprocessing.connection import PipeConnection
 from pathlib import Path
@@ -23,6 +25,7 @@ PIPE = r"\\.\pipe\talebook-upgrade"
 SERVICE = "TalebookUpgradeApp"
 WINDOWS = Path("C:/Windows/System32")
 NGINX = Path("C:/nginx/nginx.exe")
+FRONTEND_PROBE = "/__talebook_upgrade_frontend"
 
 
 class SecurityAttributes(ctypes.Structure):
@@ -125,19 +128,42 @@ class Supervisor:
         source = (executor.BUILTIN / "nginx.conf").read_text(encoding="utf-8")
         directive = 'root "' + frontend.as_posix() + '";'
         marker = "root C:/talebook/app/public;"
-        if source.count(marker) != 1:
+        if source.count(marker) != 1 or source.count("http {") != 1:
             raise UpgradeError("process")
         config.write_text(
             source.replace(
+                "http {",
+                'http {\n    map "$remote_addr:$request_uri" $maintenance_file {'
+                "\n        default C:/talebook-upgrade/run/maintenance;"
+                f'\n        "127.0.0.1:{FRONTEND_PROBE}" "";\n    }}',
+            ).replace(
                 marker,
-                directive + "\n        if (-f C:/talebook-upgrade/run/maintenance) { return 503; }"
-                "\n        location ^~ /logo/ { root C:/talebook/app/public; try_files $uri =404; }",
+                directive + "\n        if (-f $maintenance_file) { return 503; }"
+                f"\n        location = {FRONTEND_PROBE} {{ allow 127.0.0.1; deny all; try_files /index.html =404; }}",
             ),
             encoding="utf-8",
         )
         args = [str(NGINX), "-p", "C:/nginx/", "-c", str(config)]
         subprocess.run([*args, "-t"], check=True, timeout=10)
         self.nginx = subprocess.Popen(args, cwd="C:/nginx")
+
+    def wait_frontend(self, version):
+        marker = f'<html data-talebook-version="{html.escape(version, quote=True)}"'.encode()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if self.nginx.poll() is not None:
+                logging.error("Nginx exited before serving frontend %s: exit %s", version, self.nginx.returncode)
+                raise UpgradeError("health")
+            try:
+                with opener.open(f"http://127.0.0.1:8080{FRONTEND_PROBE}", timeout=2) as response:
+                    if response.status == 200 and marker in response.read(4096) and self.nginx.poll() is None:
+                        return
+            except OSError:
+                pass
+            time.sleep(0.25)
+        logging.error("Nginx did not serve the expected frontend %s", version)
+        raise UpgradeError("health")
 
     def close(self):
         if self.nginx is not None and self.nginx.poll() is None:
@@ -159,6 +185,7 @@ def main():
         raise RuntimeError("The Windows upgrade control pipe did not start.")
     try:
         supervisor("start")
+        supervisor.wait_frontend(engine.current()["version"])
         failures = 0
         while listener.is_alive():
             time.sleep(4)

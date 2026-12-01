@@ -73,7 +73,7 @@ async function install(page, context, version, expectedPhase) {
     await section.getByRole('button', { name: 'Reload the current version' }).click();
     await expect(section).toContainText('Current application: fixture-windows-good');
     await expect(page.locator('html')).toHaveAttribute('data-talebook-version', 'fixture-windows-good');
-    await section.screenshot({ path: join(output, `${expectedPhase}.png`) });
+    await section.screenshot({ path: join(output, `${version}-${expectedPhase}.png`) });
     console.log(`Windows Settings installed ${version}, phase=${expectedPhase}`);
 }
 
@@ -114,6 +114,8 @@ try {
     context = await restart(context);
     page = await context.newPage();
     await signIn(page);
+    const internalProbe = await context.request.get('/__talebook_upgrade_frontend');
+    expect(internalProbe.status()).toBe(403);
     await install(page, context, 'fixture-windows-good', 'succeeded');
     await verifyBook(page, context);
 
@@ -127,6 +129,9 @@ try {
 
     execFileSync(python, [fixtureScript, 'advance', fixture, 'd']);
     await install(page, context, 'fixture-windows-fail', 'rolled_back');
+    await verifyBook(page, context);
+    execFileSync(python, [fixtureScript, 'advance', fixture, 'e']);
+    await install(page, context, 'fixture-windows-nginx-fail', 'rolled_back');
     await page.setViewportSize({ width: 320, height: 1000 });
     const upgradePanel = page.locator('#sec-updateCheck');
     await expect(upgradePanel.getByRole('button', { name: 'Reload the current version' })).toBeVisible();

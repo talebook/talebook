@@ -52,6 +52,15 @@ try {
         '--mount', $data, '--mount', $updates, '--mount', $config, $fixtureImage) | Out-Null
     & node.exe $browserTest $id $fixture $fixtureScript $Python $output
     if ($LASTEXITCODE -ne 0) { throw 'The host browser failed Windows application-upgrade verification.' }
+    $ErrorActionPreference = 'Continue'
+    $logs = & docker.exe logs $id 2>&1
+    $logExit = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($logExit -ne 0 -or !($logs | Select-String -Quiet 'bind\(\).*failed') -or
+        !($logs | Select-String -Quiet 'Nginx exited before serving frontend fixture-windows-nginx-fail')) {
+        throw 'The expected Nginx bind failure and failed frontend readiness check were not recorded.'
+    }
+    'Verified actual Nginx bind failure and rollback before accepting the candidate.'
     Invoke-Docker @('exec', '--user', 'NT AUTHORITY\NetworkService', $id,
         'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\talebook-upgrade\upgrade-permissions.ps1')
 } catch {

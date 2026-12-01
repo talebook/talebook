@@ -11,6 +11,9 @@ def main():
     root = Path(os.environ.get("TALEBOOK_SERVER_DIR", builtin))
     frontend = root / "app" / ("public" if root == builtin else "dist")
     data = Path("C:/talebook-data")
+    log_dir = data / "log"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    (data / "logo").mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(root))
     sys.path.append(str(builtin / "dependencies"))
 
@@ -27,6 +30,7 @@ def main():
         import_allowed_roots=[settings["scan_upload_path"]],
         nuxt_env_path=str(data / "nuxt.env"),
         user_database=f"sqlite:///{(data / 'calibre-webserver.db').as_posix()}",
+        WEBDAV_SYNC_ROOT=str(data / "webdav"),
         AUDIOBOOK_ENABLED=False,
     )
     for key in (
@@ -43,6 +47,7 @@ def main():
     sys.argv[1:1] = [
         "--host=127.0.0.1",
         "--port=8000",
+        f"--log-file-prefix={(log_dir / 'talebook.log').as_posix()}",
         f"--path-calibre={sys.executables_location}",
         f"--path-resources={sys.resources_location}",
         f"--path-plugins={sys.extensions_location}",

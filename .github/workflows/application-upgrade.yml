@@ -180,14 +180,17 @@ jobs:
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
-          name: application-upgrade-windows-amd64
+          name: windows-application-upgrade-amd64
           path: output/
           if-no-files-found: error
   publish:
     if: github.event_name == 'release' || inputs.publish
-    needs: [prepare, package, package-windows]
+    needs: [prepare, package]
     runs-on: ubuntu-latest
     environment: application-upgrade-publish
+    concurrency:
+      group: application-upgrade-channel-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -205,7 +208,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           UPGRADE_TRUSTED_KEYS: ${{ vars.UPGRADE_TRUSTED_KEYS }}
-          UPGRADE_INCLUDE_WINDOWS: '1'
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          python3 -m pip install 'cryptography>=38'
+          python3 scripts/upgrade/github_publish.py
+  publish-windows:
+    if: github.event_name == 'release' || inputs.publish
+    needs: [prepare, package-windows]
+    runs-on: ubuntu-latest
+    environment: application-upgrade-publish
+    concurrency:
+      group: application-upgrade-channel-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-application-upgrade-amd64
+          path: output
+      - name: Publish immutable Windows resources, then Windows channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          UPGRADE_TRUSTED_KEYS: ${{ vars.UPGRADE_TRUSTED_KEYS }}
+          UPGRADE_PLATFORM: windows
           RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
