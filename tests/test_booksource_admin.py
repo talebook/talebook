@@ -2,6 +2,7 @@
 # -*- coding: UTF-8 -*-
 """书源管理接口测试。"""
 
+import datetime
 import json
 from unittest import mock
 
@@ -84,9 +85,15 @@ class TestBookSourceAdmin(TestWithAdminUser):
         # 一个源在确认前离开可用范围，另一条匹配源是选择后才加入的。
         self.json("/api/admin/booksource/toggle", method="POST", body=json.dumps({"id": ids[0], "enabled": False}))
         later = models.BookSourceModel(dict(CSS_SOURCE, bookSourceUrl="https://later.example", bookSourceName="匹配新增"))
+        later.create_time = datetime.datetime.fromisoformat(selection["selected_before"])
         session.add(later)
         session.commit()
-        scope = {"enabled": "true", "q": "匹配", "before": selection["selected_before"]}
+        scope = {
+            "enabled": "true",
+            "q": "匹配",
+            "before": selection["selected_before"],
+            "through_id": selection["selected_through_id"],
+        }
         response = self.json(
             "/api/admin/booksource/toggle",
             method="POST",
@@ -98,7 +105,12 @@ class TestBookSourceAdmin(TestWithAdminUser):
 
         # DELETE 使用 JSON 请求体；不把未选中的失效源或可用源一并删除。
         selection = self.json("/api/admin/booksource/list?enabled=false&selection=ids")
-        scope = {"enabled": "false", "q": "", "before": selection["selected_before"]}
+        scope = {
+            "enabled": "false",
+            "q": "",
+            "before": selection["selected_before"],
+            "through_id": selection["selected_through_id"],
+        }
         removed = self.json(
             "/api/admin/booksource",
             method="DELETE",

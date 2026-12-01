@@ -380,6 +380,16 @@ def test_links_outside_spec_are_not_checked(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_links_in_generated_app_are_not_checked(tmp_path):
+    write_spec(tmp_path, {"书籍.md": build_doc()})
+    dist = tmp_path / "app" / "dist"
+    dist.mkdir(parents=True)
+    (dist / "Generated.md").write_text("[已删除](../../spec/不存在.md)", encoding="utf-8")
+
+    result = run_check(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_registered_plugin_must_be_documented(tmp_path):
     write_spec(tmp_path, {"书籍.md": build_doc()}, with_plugins=True)
 

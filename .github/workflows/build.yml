@@ -351,14 +351,28 @@ jobs:
             $image = "${repository}:${tag}"
             docker tag $env:LOCAL_IMAGE $image
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $digest = $null
-            docker push $image | ForEach-Object {
-              Write-Host $_
-              if ($_ -match '\bdigest:\s+(sha256:[a-f0-9]{64})\b') {
-                $digest = $Matches[1]
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              $digest = $null
+              $previousPreference = $ErrorActionPreference
+              try {
+                $ErrorActionPreference = 'Continue'
+                $push = @(docker push $image 2>&1)
+                $pushExit = $LASTEXITCODE
+              } finally {
+                $ErrorActionPreference = $previousPreference
               }
+              $push | ForEach-Object {
+                $line = $_.ToString()
+                Write-Host $line
+                if ($line -match '\bdigest:\s+(sha256:[a-f0-9]{64})\b') {
+                  $digest = $Matches[1]
+                }
+              }
+              if ($pushExit -eq 0) { break }
+              if ($attempt -eq 3 -or !($push | Select-String -SimpleMatch -Quiet 'unknown blob')) { exit $pushExit }
+              Write-Warning 'The registry reported an unknown blob. Retrying the same image push.'
+              Start-Sleep -Seconds (3 * $attempt)
             }
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if (!$digest) { throw "Registry digest was not recorded for $image." }
             $image
             "$repository@$digest"

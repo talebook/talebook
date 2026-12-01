@@ -543,6 +543,11 @@ def _batch_source_query(session, req):
         return None
     if cutoff.tzinfo is not None:
         return None
+    through_id = scope.get("through_id")
+    if through_id is not None:
+        if type(through_id) is not int or through_id < 1:
+            return None
+        query = query.filter(BookSourceModel.id <= through_id)
     query = query.filter((BookSourceModel.create_time.is_(None)) | (BookSourceModel.create_time <= cutoff))
     return _filter_book_sources(query, scope["enabled"], "", scope["q"])
 
@@ -569,7 +574,12 @@ class BookSourceList(BaseHandler):
             cutoff = datetime.datetime.now()
             query = query.filter((BookSourceModel.create_time.is_(None)) | (BookSourceModel.create_time <= cutoff))
             ids = [sid for (sid,) in query.with_entities(BookSourceModel.id).order_by(BookSourceModel.id)]
-            return {"err": "ok", "ids": ids, "selected_before": cutoff.isoformat()}
+            return {
+                "err": "ok",
+                "ids": ids,
+                "selected_before": cutoff.isoformat(),
+                "selected_through_id": ids[-1] if ids else None,
+            }
         total = query.count()
         try:
             page = max(1, int(self.get_argument("page", 1)))

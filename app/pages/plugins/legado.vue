@@ -778,7 +778,9 @@ const selectMatchingSources = async () => {
         }
         selected.value = rsp.ids;
         eligibleCrossPageIds.value = rsp.ids.length ? new Set(rsp.ids) : null;
-        selectionScope.value = rsp.ids.length ? { ...filter, before: rsp.selected_before } : null;
+        selectionScope.value = rsp.ids.length
+            ? { ...filter, before: rsp.selected_before, through_id: rsp.selected_through_id }
+            : null;
     } catch {
         if (request === selectionRequest) $alert?.('error', t('booksource.selectMatchingError'));
     } finally {
