@@ -35,8 +35,9 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
             await expect(page.locator('.settings-nav-group', { hasText: g })).toBeVisible();
         }
 
-        // 元数据来源和全局设备已迁入插件中心，系统设置保留 14 个分类。
-        await expect(page.locator('.settings-section')).toHaveCount(14);
+        // 系统设置包含重连所用的 Calibre 书库分类。
+        await expect(page.locator('.settings-section')).toHaveCount(15);
+        await expect(page.getByRole('button', { name: 'Calibre 书库', exact: true })).toBeVisible();
         await expect(page.locator('.settings-nav-item', { hasText: '互联网书籍信息源' })).toHaveCount(0);
         await expect(page.locator('.settings-nav-item', { hasText: '全局设备管理' })).toHaveCount(0);
 
@@ -50,6 +51,35 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
 
         await page.locator('.settings-nav-item', { hasText: '有声书版本设置' }).click();
         await expect(page.getByLabel('每本有声书保留的历史版本数')).toHaveValue('3');
+    });
+
+    test('下载文件名可选择三种预设并提交', async ({ page }) => {
+        await page.route('**/api/admin/upgrade', route =>
+            route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
+        );
+        await page.goto('/admin/settings/general');
+        const section = page.locator('#sec-advancedSettings');
+        const format = section.getByRole('combobox', { name: '下载文件名' });
+        await expect(format).toBeVisible({ timeout: 30_000 });
+        const defaultSelection = section.getByText('书籍 ID-书名', { exact: true });
+        await expect(defaultSelection).toBeVisible();
+        await defaultSelection.scrollIntoViewIfNeeded();
+
+        await format.press('Enter');
+        for (const name of ['书籍 ID-书名', '书名', '书名-作者']) {
+            await expect(page.getByRole('option', { name, exact: true })).toBeVisible();
+        }
+        await page.getByRole('option', { name: '书名-作者', exact: true }).click();
+        await expect(section.getByText('书名-作者', { exact: true })).toBeVisible();
+
+        const saved = page.waitForResponse(response =>
+            response.url().endsWith('/api/admin/settings') && response.request().method() === 'POST'
+        );
+        await page.getByRole('button', { name: '保存配置' }).click();
+        const response = await saved;
+        expect(response.ok()).toBe(true);
+        expect(await response.json()).toMatchObject({ err: 'ok' });
+        expect(response.request().postDataJSON()).toMatchObject({ DOWNLOAD_FILENAME_FORMAT: 'title-author' });
     });
 
     test('下载验证开关旁说明 OPDS 客户端的下载限制', async ({ page }) => {
@@ -87,7 +117,10 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
     });
 
     test('管理员可保存简繁通搜设置', async ({ page }) => {
-        await page.goto('/admin/settings');
+        await page.route('**/api/admin/upgrade', route =>
+            route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
+        );
+        await page.goto('/admin/settings/general');
         await expect(page.locator('.loading-page')).toBeHidden();
         await page.locator('.settings-nav-item', { hasText: '高级配置项' }).click();
 

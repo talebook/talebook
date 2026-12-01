@@ -499,8 +499,8 @@ class BookRefer(BaseHandler):
                     task_name = "%s#%s" % (task_name, unit["key"])
                 self._plugin_task_keys[task_name] = unit["key"]
 
-                def _plugin_lookup(_unit=unit):
-                    return _unit["call"]("search_books", query) or []
+                def _plugin_lookup(_call=unit["call"]):
+                    return _call("search_books", query) or []
 
                 tasks[task_name] = _plugin_lookup
 
@@ -1132,24 +1132,31 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         path = book["fmt_%s" % fmt]
         if not os.path.exists(path):
             raise web.HTTPError(404, reason=_("格式文件不存在: %s") % path)
-        book["fmt"] = fmt
-        book["title"] = urllib.parse.quote_plus(book["title"])
-        fname = "%(id)d-%(title)s.%(fmt)s" % book
-        att = "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (fname, fname)
-        if self.is_opds:
-            att = 'attachment; filename="%(id)d.%(fmt)s"' % book
-
         # PDF 保留正确的媒体类型；只有在线阅读入口显式要求时才内联展示。
         # 普通下载和 OPDS 都必须返回 attachment，避免下载按钮退化为浏览器预览。
-        if fmt == "pdf":
-            self.set_header("Content-Type", "application/pdf")
-            if self.is_inline and not self.is_opds:
-                self.set_header("Content-Disposition", f'inline; filename="{fname}"'.encode("UTF-8"))
-            else:
-                self.set_header("Content-Disposition", att.encode("UTF-8"))
+        if self.is_opds:
+            disposition = f'attachment; filename="{book_id}.{fmt}"'
+        elif fmt == "pdf" and self.is_inline:
+            filename = urllib.parse.quote_plus(f"{book_id}-{book['title']}.{fmt}")
+            disposition = f'inline; filename="{filename}"'
         else:
-            self.set_header("Content-Disposition", att.encode("UTF-8"))
-            self.set_header("Content-Type", "application/octet-stream")
+            title = book["title"]
+            naming = CONF.get("DOWNLOAD_FILENAME_FORMAT")
+            if naming == "title-author":
+                authors = (name.strip() for name in (book.get("authors") or ()))
+                author = " & ".join(name for name in authors if name not in ("", "Unknown", "未知", "未知作者", "佚名"))
+                stem = f"{title}-{author}" if author else title
+            elif naming == "title":
+                stem = title
+            else:
+                stem = f"{book_id}-{title}"
+            filename = f"{stem}.{fmt}"
+            fallback = urllib.parse.quote_plus(filename)
+            encoded = urllib.parse.quote(filename, safe="")
+            disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
+
+        self.set_header("Content-Disposition", disposition)
+        self.set_header("Content-Type", "application/pdf" if fmt == "pdf" else "application/octet-stream")
         return path
 
     def get_content_type(self):

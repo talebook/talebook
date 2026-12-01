@@ -109,6 +109,43 @@ test.describe('Admin Pages', () => {
         expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(320);
     });
 
+    test('Reconnecting the Calibre library shows failure and allows retry', async ({ page }) => {
+        await page.route('**/api/admin/upgrade', route =>
+            route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
+        );
+        let completeFirstRequest!: () => void;
+        const firstRequest = new Promise<void>(resolve => { completeFirstRequest = resolve; });
+        let attempts = 0;
+        await page.route('**/api/admin/library/reconnect', async route => {
+            expect(route.request().method()).toBe('POST');
+            attempts += 1;
+            if (attempts === 1) {
+                await firstRequest;
+                await route.fulfill({ json: { err: 'library.reconnect_failed' } });
+            } else {
+                await route.fulfill({ json: { err: 'ok' } });
+            }
+        });
+
+        await page.goto('/admin/settings/general');
+        await page.getByRole('button', { name: 'Calibre 书库', exact: true }).click();
+        const section = page.locator('#sec-calibreLibrary');
+        const reconnect = section.getByRole('button', { name: '重新连接到 Calibre 书库' });
+        const status = section.getByRole('status');
+        await reconnect.click();
+        try {
+            await expect(reconnect).toBeDisabled();
+        } finally {
+            completeFirstRequest();
+        }
+        await expect(status).toHaveText('重连 Calibre 书库失败。请检查书库目录是否可访问，再重试。');
+        await expect(reconnect).toBeEnabled();
+
+        await reconnect.click();
+        await expect(status).toHaveText('已重新连接 Calibre 书库。可以在书库中查看最新内容。');
+        expect(attempts).toBe(2);
+    });
+
     test('Books page interactions', async ({ page }) => {
         await page.goto('/admin/books');
         await expect(page.locator('.loading-page')).toBeHidden();

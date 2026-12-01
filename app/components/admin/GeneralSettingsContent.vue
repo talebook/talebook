@@ -348,6 +348,29 @@
                             </div>
                         </template>
 
+                        <template v-if="card.key === 'calibreLibrary'">
+                            <p class="text-body-2 text-medium-emphasis mb-3">
+                                {{ t('admin.settings.message.reconnectLibraryHelp') }}
+                            </p>
+                            <v-btn
+                                variant="outlined"
+                                :loading="libraryReconnecting"
+                                :disabled="libraryReconnecting"
+                                @click="reconnectLibrary"
+                            >
+                                {{ t('admin.settings.button.reconnectLibrary') }}
+                            </v-btn>
+                            <div role="status" aria-atomic="true">
+                                <p
+                                    v-if="libraryReconnectMessage"
+                                    class="text-body-2 mt-3 mb-0"
+                                    :class="{ 'text-error': libraryReconnectFailed }"
+                                >
+                                    {{ libraryReconnectMessage }}
+                                </p>
+                            </div>
+                        </template>
+
                         <template v-if="card.show_db">
                             <div class="pa-2">
                                 <p class="text-body-2 text-medium-emphasis mb-4">
@@ -544,6 +567,9 @@ const trashSizes = ref({ trash: 0, upload: 0 });
 const trashSizeTexts = ref({ trash: '', upload: '' });
 const trashLoading = ref(false);
 const trashConfirmDialog = ref(false);
+const libraryReconnecting = ref(false);
+const libraryReconnectMessage = ref('');
+const libraryReconnectFailed = ref(false);
 const updateInfo = ref({
     current_version: '',
     latest_version: '',
@@ -769,6 +795,17 @@ const cards = computed(() => [
                 items: [{text: t('admin.settings.option.pinyinDir'), value: 'en'}, {text: t('admin.settings.option.chineseDir'), value: 'utf8'} ]
             },
             {
+                icon: 'mdi-download',
+                key: 'DOWNLOAD_FILENAME_FORMAT',
+                label: t('admin.settings.label.downloadFilenameFormat'),
+                type: 'select',
+                items: [
+                    { text: t('admin.settings.option.downloadFilenameIdTitle'), value: 'id-title' },
+                    { text: t('admin.settings.option.downloadFilenameTitle'), value: 'title' },
+                    { text: t('admin.settings.option.downloadFilenameTitleAuthor'), value: 'title-author' },
+                ],
+            },
+            {
                 key: 'SIMPLIFIED_METADATA_SEARCH',
                 label: t('admin.settings.label.simplifiedMetadataSearch'),
                 hint: t('admin.settings.message.simplifiedMetadataSearchHint'),
@@ -798,6 +835,11 @@ const cards = computed(() => [
         ],
     },
 
+    {
+        key: 'calibreLibrary',
+        title: t('admin.settings.section.calibreLibrary'),
+        fields: [],
+    },
     {
         key: 'databaseManagement',
         title: t('admin.settings.section.databaseManagement'),
@@ -829,7 +871,7 @@ const navGroupDefs = [
     { key: 'site', titleKey: 'admin.settings.group.site', keys: ['basicInfo', 'bookCategories', 'friendshipLinks'] },
     { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'socialLogin', 'captchaSettings'] },
     { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings'] },
-    { key: 'system', titleKey: 'admin.settings.group.system', keys: ['advancedSettings', 'databaseManagement', 'sslManagement', 'trashManagement', 'updateCheck'] },
+    { key: 'system', titleKey: 'admin.settings.group.system', keys: ['advancedSettings', 'calibreLibrary', 'databaseManagement', 'sslManagement', 'trashManagement', 'updateCheck'] },
 ];
 
 // section 渲染顺序（与导航顺序一致，供 scroll-spy 判定使用）
@@ -1006,6 +1048,27 @@ const test_email = () => {
 
 const run = (func) => {
     if (func === 'test_email') test_email();
+};
+
+const reconnectLibrary = async () => {
+    if (libraryReconnecting.value) return;
+    libraryReconnecting.value = true;
+    libraryReconnectMessage.value = '';
+    const failureMessage = t('admin.settings.message.reconnectLibraryFailed');
+    try {
+        const rsp = await $backend('/admin/library/reconnect', { method: 'POST' });
+        libraryReconnectFailed.value = rsp.err !== 'ok';
+        if (rsp.err === 'ok') {
+            libraryReconnectMessage.value = t('admin.settings.message.reconnectLibrarySuccess');
+        } else {
+            libraryReconnectMessage.value = rsp.err === 'library.reconnect_failed' ? failureMessage : (rsp.msg || failureMessage);
+        }
+    } catch {
+        libraryReconnectFailed.value = true;
+        libraryReconnectMessage.value = failureMessage;
+    } finally {
+        libraryReconnecting.value = false;
+    }
 };
 
 const testDbConnection = () => {

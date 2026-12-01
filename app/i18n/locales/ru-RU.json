@@ -923,7 +923,8 @@
         "captchaSettings": "Настройки CAPTCHA",
         "trashManagement": "Управление корзиной",
         "updateCheck": "Проверить обновления",
-        "databaseManagement": "Управление базой данных"
+        "databaseManagement": "Управление базой данных",
+        "calibreLibrary": "Библиотека Calibre"
       },
       "group": {
         "site": "Сайт",
@@ -939,6 +940,7 @@
         "checkUpdate": "Проверить обновления",
         "viewRelease": "Открыть выпуск",
         "testDbConnection": "Проверить подключение",
+        "reconnectLibrary": "Переподключиться к библиотеке Calibre",
         "migrateDb": "Перенести базу данных",
         "forceMigrateDb": "Принудительный перенос"
       },
@@ -969,6 +971,7 @@
         "metaSelectedSource": "Выберите активные источники метаданных",
         "staticHost": "Домен CDN",
         "bookNamesFormat": "Формат имён каталогов",
+        "downloadFilenameFormat": "Имя скачиваемого файла",
         "simplifiedMetadataSearch": "Поиск по упрощённым и традиционным китайским иероглифам",
         "epubViewer": "Читалка EPUB",
         "avatarService": "Служба аватаров",
@@ -1025,6 +1028,9 @@
         "dbMysql": "MySQL / MariaDB",
         "tls": "TLS (используется большинством почтовых служб)",
         "pinyinDir": "Имена каталогов на пиньине (лучшая совместимость)",
+        "downloadFilenameIdTitle": "ID книги-Название",
+        "downloadFilenameTitle": "Название",
+        "downloadFilenameTitleAuthor": "Название-Автор",
         "chineseDir": "Имена каталогов на китайском (UTF8)",
         "oldEpubReader": "Читалка EPUB (старая версия)",
         "candleReader": "Candle Reader (бета, с комментариями к главам)",
@@ -1054,6 +1060,9 @@
         "upToDate": "Установлена последняя версия",
         "updateAvailable": "Доступна версия {version}. Обновитесь для получения новых функций и исправлений безопасности.",
         "checkError": "Не удалось проверить обновления",
+        "reconnectLibraryHelp": "Если вы добавили или изменили книги в Calibre, переподключитесь, чтобы загрузить последние изменения.",
+        "reconnectLibrarySuccess": "Подключение к библиотеке Calibre восстановлено. Последние изменения доступны в библиотеке.",
+        "reconnectLibraryFailed": "Не удалось переподключиться к библиотеке Calibre. Проверьте доступ к папке библиотеки и повторите попытку.",
         "dbInfo": "Данные Talebook (пользователи, полки, настройки) можно перенести в MySQL/MariaDB. Метаданные книг Calibre останутся в SQLite. После переноса перезапустите сервер.",
         "dbMigrateWarning": "Все данные текущей базы будут скопированы в новую. Потребуется перезапуск сервера. Действие нельзя отменить — сначала создайте резервную копию!",
         "dbMigrateConfirmTitle": "Подтвердить перенос базы данных?",

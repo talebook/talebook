@@ -983,6 +983,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
     smtp_password: 'password',
     smtp_encryption: 'SSL',
     AUDIOBOOK_BACKUP_RETENTION: 3,
+    DOWNLOAD_FILENAME_FORMAT: 'id-title',
   }
 })));
 

@@ -938,7 +938,8 @@
         "captchaSettings": "CAPTCHA Settings",
         "trashManagement": "Trash Management",
         "updateCheck": "Check for Updates",
-        "databaseManagement": "Database Management"
+        "databaseManagement": "Database Management",
+        "calibreLibrary": "Calibre Library"
       },
       "group": {
         "site": "Site",
@@ -954,6 +955,7 @@
         "checkUpdate": "Check for Updates",
         "viewRelease": "View Release",
         "testDbConnection": "Test Connection",
+        "reconnectLibrary": "Reconnect to Calibre Library",
         "migrateDb": "Migrate Database",
         "forceMigrateDb": "Force Migrate"
       },
@@ -984,6 +986,7 @@
         "metaSelectedSource": "Select enabled metadata sources",
         "staticHost": "CDN domain",
         "bookNamesFormat": "Directory naming format",
+        "downloadFilenameFormat": "Download filename",
         "simplifiedMetadataSearch": "Search across simplified and traditional Chinese",
         "epubViewer": "EPUB Reader",
         "avatarService": "Avatar service",
@@ -1043,6 +1046,9 @@
         "dbMysql": "MySQL / MariaDB",
         "tls": "TLS (most email services use this)",
         "pinyinDir": "Use Pinyin directory names (better compatibility)",
+        "downloadFilenameIdTitle": "Book ID-Title",
+        "downloadFilenameTitle": "Title",
+        "downloadFilenameTitleAuthor": "Title-Author",
         "chineseDir": "Use Chinese directory names (UTF8, more beautiful)",
         "oldEpubReader": "Epub Reader (Old Version)",
         "candleReader": "Candle Reader (Beta, supports chapter comments)",
@@ -1072,6 +1078,9 @@
         "upToDate": "Already up to date",
         "updateAvailable": "New version {version} available. Please update to get the latest features and security fixes.",
         "checkError": "Failed to check for updates",
+        "reconnectLibraryHelp": "Reconnect to load the latest changes after adding or editing books in Calibre.",
+        "reconnectLibrarySuccess": "Reconnected to the Calibre library. The latest changes are now available in the library.",
+        "reconnectLibraryFailed": "Could not reconnect to the Calibre library. Check that the library folder is accessible and try again.",
         "dbInfo": "Talebook's own data (users, bookshelves, configuration) can be migrated to MySQL/MariaDB. Calibre book metadata remains in SQLite. A server restart is required after migration.",
         "dbMigrateWarning": "Migration will copy all current database data to the new database. A server restart is required. This action cannot be undone — please backup first!",
         "dbMigrateConfirmTitle": "Confirm database migration?",
