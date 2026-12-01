@@ -73,3 +73,7 @@ python -m pip install "cryptography>=38"
 ./docker/windows/build.ps1 -Frontend spa -Tag talebook:windows-spa -UpgradeExport "$env:TEMP/talebook-spa-export"
 ./tests/windows/upgrade-smoke.ps1 -Image talebook:windows-spa -UpgradeExport "$env:TEMP/talebook-spa-export" -OutputDirectory "$env:TEMP/talebook-spa-upgrade"
 ```
+
+`smoke.ps1` 会验证旧布局文件的迁移，并用同一数据卷重建容器。可用 `-LegacyImage` 传入实际旧镜像，直接用旧版 WebDAV 创建迁移样本。
+
+`server-tests.ps1` 把现有后端测试目录交给镜像内的官方 Calibre Python，在独立容器中运行，并输出 JUnit 报告。Windows SPA 的 Actions 作业会上传该报告。Windows 的宿主浏览器用例还覆盖命名管道、NTFS 权限、Nginx 启动失败、日志、图标和重建持久化。Linux 的 POSIX 权限、Supervisor/Nginx 布局和 Unix socket 测试在 Linux 执行，Windows 测试报告会列出跳过原因。

@@ -181,7 +181,8 @@ def engine(tmp_path, monkeypatch, signed):
     ]:
         monkeypatch.setattr(ex, name, value)
     monkeypatch.setenv("TALEBOOK_UPGRADE_MODE", "spa")
-    monkeypatch.setattr(ex.pwd, "getpwnam", lambda _: Mock(pw_uid=1000, pw_gid=1000))
+    if not ex.WINDOWS:
+        monkeypatch.setattr(ex.pwd, "getpwnam", lambda _: Mock(pw_uid=1000, pw_gid=1000))
     ex.switch(builtin)
     return ex.Executor()
 
@@ -274,7 +275,7 @@ def test_interrupted_upgrade_recovers_previous(engine, signed, phase):
     p.atomic_json(ex.ROOT / "state.json", {"phase": phase, "previous": None})
     ex.prepare()
     expected = target if phase == "downloading" else ex.BUILTIN
-    assert (ex.RUN / "current").resolve() == expected
+    assert ex.current_target() == expected
     assert ex.read_json(ex.ROOT / "state.json")["error"] == "interrupted"
 
 
@@ -285,13 +286,13 @@ def test_newer_image_and_incompatible_rebuild_win(engine, signed):
     (target / "server.py").write_text("pass")
     p.atomic_json(ex.ROOT / "active.json", manifest)
     ex.prepare()
-    assert (ex.RUN / "current").resolve() == target
+    assert ex.current_target() == target
     p.atomic_json(ex.IMAGE_FILE, dict(engine.image, sequence=3))
     ex.prepare()
-    assert (ex.RUN / "current").resolve() == ex.BUILTIN
+    assert ex.current_target() == ex.BUILTIN
     p.atomic_json(ex.IMAGE_FILE, dict(engine.image, runtime="f" * 64))
     ex.prepare()
-    assert (ex.RUN / "current").resolve() == ex.BUILTIN
+    assert ex.current_target() == ex.BUILTIN
 
 
 def test_response_timeout_and_size():
@@ -362,7 +363,8 @@ def test_real_files_install_and_failed_start_restore_application_only(engine, si
     p.atomic_json(ex.ROOT / "watermark.json", {"manifest_hash": hashlib.sha256(p.canonical(manifest)).hexdigest()})
     monkeypatch.setattr(engine, "package", lambda *a: archive)
     calls = []
-    monkeypatch.setattr(ex, "supervisor", lambda action: calls.append(action))
+    supervisor = Mock(side_effect=calls.append)
+    monkeypatch.setattr(ex, "supervisor", supervisor)
     monkeypatch.setattr(ex.subprocess, "run", lambda *a, **kw: Mock(returncode=0))
     backups = []
 
@@ -383,15 +385,18 @@ def test_real_files_install_and_failed_start_restore_application_only(engine, si
     assert calls[0] == "stop"
     assert engine.state["phase"] == ("rolled_back" if bad_health else "succeeded")
     expected = ex.BUILTIN if bad_health else ex.ROOT / "releases" / manifest["commit"]
-    assert (ex.RUN / "current").resolve() == expected
+    assert ex.current_target() == expected
+    if ex.WINDOWS:
+        supervisor.wait_frontend.assert_called_once_with("v1" if bad_health else "v2")
     assert not (ex.RUN / "maintenance").exists()
 
 
+@pytest.mark.skipif(ex.WINDOWS, reason="Linux deployment relies on POSIX ownership and mode bits")
 def test_insecure_parent_disables_upgrade_without_losing_builtin(engine):
     ex.ROOT.parent.chmod(0o777)
     ex.prepare()
     assert ex.read_json(ex.RUN / "disabled.json")["reason"] == "storage"
-    assert (ex.RUN / "current").resolve() == ex.BUILTIN
+    assert ex.current_target() == ex.BUILTIN
     assert ex.DisabledExecutor("storage").command({"action": "install"})["err"] == "storage"
     ex.ROOT.parent.chmod(0o700)
 
@@ -432,7 +437,7 @@ def test_manual_rollback_below_image_survives_rebuild_and_new_image_wins(engine,
     p.atomic_json(ex.ROOT / "active.json", current)
     ex.switch(current_path)
     monkeypatch.setattr(engine, "wait_health", lambda **kw: None)
-    monkeypatch.setattr(ex, "supervisor", lambda action: None)
+    monkeypatch.setattr(ex, "supervisor", Mock())
     monkeypatch.setattr(ex, "backup_databases", snapshot_stub)
     p.atomic_json(ex.ROOT / "watermark.json", {"sequence": 9})
     engine.activate(old["commit"])
@@ -443,12 +448,12 @@ def test_manual_rollback_below_image_survives_rebuild_and_new_image_wins(engine,
     assert saved["target"]["commit"] == old["commit"]
     assert saved["database"] == current["database"]
     # Destroy the ephemeral runtime pointer; prepare must reconstruct it from /data alone.
-    (ex.RUN / "current").unlink()
+    (ex.RUN / ("current.json" if ex.WINDOWS else "current")).unlink()
     ex.prepare()
-    assert (ex.RUN / "current").resolve() == old_path
+    assert ex.current_target() == old_path
     p.atomic_json(ex.IMAGE_FILE, dict(engine.image, commit="f" * 40))
     ex.prepare()
-    assert (ex.RUN / "current").resolve() == ex.BUILTIN
+    assert ex.current_target() == ex.BUILTIN
 
 
 def test_manual_switch_to_builtin_without_migration_field(engine, signed, monkeypatch):
@@ -458,11 +463,11 @@ def test_manual_switch_to_builtin_without_migration_field(engine, signed, monkey
     p.atomic_json(ex.ROOT / "active.json", current)
     ex.switch(current_path)
     monkeypatch.setattr(engine, "wait_health", lambda **kw: None)
-    monkeypatch.setattr(ex, "supervisor", lambda action: None)
+    monkeypatch.setattr(ex, "supervisor", Mock())
     monkeypatch.setattr(ex, "backup_databases", snapshot_stub)
     engine.activate("image")
     assert engine.state["phase"] == "succeeded"
-    assert (ex.RUN / "current").resolve() == ex.BUILTIN
+    assert ex.current_target() == ex.BUILTIN
     assert ex.read_json(ex.ROOT / "active.json") is None
 
 
@@ -530,7 +535,7 @@ def test_interrupted_switch_restores_previous_pin(engine, signed):
     p.atomic_json(ex.ROOT / "pin.json", None)
     p.atomic_json(ex.ROOT / "state.json", {"phase": "starting", "previous": previous, "previous_pin": pin})
     ex.prepare()
-    assert (ex.RUN / "current").resolve() == path
+    assert ex.current_target() == path
     assert ex.read_json(ex.ROOT / "pin.json") == pin
 
 
@@ -561,7 +566,7 @@ def test_manual_switch_failure_preserves_selection_and_cleanup_does_not_rollback
     pin = {"commit": previous["commit"], "image": {k: engine.image[k] for k in ("commit", "runtime", "database")}}
     p.atomic_json(ex.ROOT / "pin.json", pin)
     ex.switch(previous_path)
-    monkeypatch.setattr(ex, "supervisor", lambda action: None)
+    monkeypatch.setattr(ex, "supervisor", Mock())
     monkeypatch.setattr(ex.subprocess, "run", lambda *a, **kw: Mock(returncode=0))
     monkeypatch.setattr(ex, "backup_databases", snapshot_stub)
 
@@ -575,12 +580,12 @@ def test_manual_switch_failure_preserves_selection_and_cleanup_does_not_rollback
     if cleanup_failure:
         assert engine.state["phase"] == "succeeded"
         assert engine.state["cleanup_error"] == "internal"
-        assert (ex.RUN / "current").resolve() == target_path
+        assert ex.current_target() == target_path
     else:
         assert engine.state["phase"] == "rolled_back"
         assert ex.read_json(ex.ROOT / "pin.json") == pin
         assert ex.read_json(ex.ROOT / "active.json") == previous
-        assert (ex.RUN / "current").resolve() == previous_path
+        assert ex.current_target() == previous_path
     assert not (ex.RUN / "maintenance").exists()
 
 
@@ -589,11 +594,12 @@ def test_retention_disk_error_is_reported_without_changing_application(engine, m
     result = engine.command({"action": "retention", "keep": 2})
     assert result["err"] == "disk"
     assert result["status"]["cleanup_error"] == "disk"
-    assert (ex.RUN / "current").resolve() == ex.BUILTIN
+    assert ex.current_target() == ex.BUILTIN
     assert not engine.lock.locked()
 
 
 @pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.skipif(ex.WINDOWS, reason="Linux startup rejects or repairs POSIX group-writable mode bits")
 def test_group_writable_umask_does_not_block_startup(engine, existing):
     # Some NAS Docker engines start containers with umask 0002 (issue #1086).
     shutil.rmtree(ex.RUN)
@@ -606,10 +612,11 @@ def test_group_writable_umask_does_not_block_startup(engine, existing):
     finally:
         os.umask(previous)
     assert not ex.RUN.stat().st_mode & 0o022
-    assert (ex.RUN / "current").resolve() == ex.BUILTIN
+    assert ex.current_target() == ex.BUILTIN
     assert not (ex.RUN / "disabled.json").exists()
 
 
+@pytest.mark.skipif(ex.WINDOWS, reason="Windows does not use a POSIX umask for the trusted executor")
 def test_executor_resets_umask_before_creating_files(engine, monkeypatch):
     monkeypatch.setattr(ex.sys, "argv", ["executor.py", "prepare"])
     previous = os.umask(0o002)
@@ -621,6 +628,7 @@ def test_executor_resets_umask_before_creating_files(engine, monkeypatch):
     assert current == 0o022
 
 
+@pytest.mark.skipif(ex.WINDOWS, reason="Windows validates ACLs instead of POSIX group-writable mode bits")
 def test_group_writable_runtime_with_entries_is_still_rejected(engine):
     # Entries inside a writable runtime directory could be planted, so only an empty one is repaired.
     ex.RUN.chmod(0o775)

@@ -2,8 +2,15 @@
 
 import io
 import json
+import os
 import subprocess
 from importlib.metadata import version
+
+import pytest
+
+
+if os.name == "nt":
+    pytest.skip("The Windows image disables the Voicebook/ffmpeg audiobook producer", allow_module_level=True)
 
 import aiohttp
 import edge_tts

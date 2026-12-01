@@ -7,7 +7,6 @@ Only temporary files under /tmp are changed; no application accounts are edited.
 
 import contextlib
 import os
-import pwd
 import shutil
 import stat
 import subprocess
@@ -18,11 +17,18 @@ from pathlib import Path
 from unittest import mock
 
 
+if os.name == "posix":
+    import pwd
+
+
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "docker/prepare-nginx-permissions.sh"
 
 
-@unittest.skipUnless(os.geteuid() == 0 and shutil.which("chown"), "requires root in an isolated test container")
+@unittest.skipUnless(
+    os.name == "posix" and os.geteuid() == 0 and shutil.which("chown"),
+    "requires the Linux Nginx startup helper and POSIX UID ownership",
+)
 class TestNginxCachePermissions(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

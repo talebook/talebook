@@ -12,12 +12,13 @@ import sys
 import time
 import unittest
 import urllib
+from pathlib import Path
 from unittest import mock
 
 from tornado import testing, web
 
 
-testdir = os.path.dirname(os.path.realpath(__file__))
+testdir = Path(__file__).resolve().parent.as_posix()
 projdir = os.path.realpath(testdir + "/../../")
 sys.path.append(projdir)
 

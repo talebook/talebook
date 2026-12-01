@@ -50,7 +50,10 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         pass
 
 
-@unittest.skipUnless(shutil.which("nginx") and os.geteuid() == 0, "requires Nginx and root in an isolated test container")
+@unittest.skipUnless(
+    os.name == "posix" and shutil.which("nginx") and os.geteuid() == 0,
+    "requires Linux Nginx layouts and changing UID ownership",
+)
 class TestNginxLargeResponse(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

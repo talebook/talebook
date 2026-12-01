@@ -29,7 +29,8 @@ def occupy_frontend_port(args, **kwargs):
     if args[0] == str(NGINX) and "-t" not in args and executor.current_target().name == "e" * 40:
         config = Path(args[-1])
         source = config.read_text(encoding="utf-8")
-        assert source.count("listen 8080;") == 1
+        if source.count("listen 8080;") != 1:
+            raise RuntimeError("Expected one Windows frontend listener.")
         config.write_text(source.replace("listen 8080;", f"listen 127.0.0.1:{occupied.getsockname()[1]};"), encoding="utf-8")
     return spawn(args, **kwargs)
 

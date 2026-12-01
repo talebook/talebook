@@ -126,8 +126,8 @@ class Supervisor:
         config = executor.RUN / "nginx.conf"
         frontend = root / "app" / ("public" if root == executor.BUILTIN else "dist")
         source = (executor.BUILTIN / "nginx.conf").read_text(encoding="utf-8")
-        directive = 'root "' + frontend.as_posix() + '";'
-        marker = "root C:/talebook/app/public;"
+        directive = 'root "' + frontend.as_posix() + '";\n        index index.html;'
+        marker = "root C:/talebook/app/public;\n        index index.html;"
         if source.count(marker) != 1 or source.count("http {") != 1:
             raise UpgradeError("process")
         config.write_text(

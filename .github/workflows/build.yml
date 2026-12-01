@@ -276,8 +276,8 @@ jobs:
       - name: Build Windows image
         shell: powershell
         run: |
-          docker version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/windows/docker-readiness.ps1
+          ./docker/windows/wait-runner-docker.ps1
           python -m pip install 'setuptools<81' wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $upgrade = @{}
@@ -305,6 +305,20 @@ jobs:
           path: |
             ${{ runner.temp }}/windows-spa-upgrade/*.png
             ${{ runner.temp }}/windows-spa-upgrade/container.log
+          if-no-files-found: ignore
+
+      - name: Run backend regression suite in a native Windows container
+        if: matrix.frontend == 'spa'
+        shell: powershell
+        run: |
+          ./tests/windows/server-tests.ps1 -Image $env:LOCAL_IMAGE -OutputDirectory "$env:RUNNER_TEMP/windows-server"
+
+      - name: Upload Windows backend test report
+        if: always() && matrix.frontend == 'spa'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ltsc2022-server-tests
+          path: ${{ runner.temp }}/windows-server/windows-server.xml
           if-no-files-found: ignore
 
       - name: Log in to GitHub Container Registry

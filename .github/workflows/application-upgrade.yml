@@ -161,6 +161,7 @@ jobs:
           architecture: x64
       - name: Build Windows SPA and export application
         run: |
+          ./docker/windows/wait-runner-docker.ps1
           python -m pip install 'setuptools<81' wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./docker/windows/build.ps1 -Frontend spa -Tag upgrade-candidate:windows -Python (Get-Command python.exe).Source -Version $env:RELEASE_VERSION -Commit $env:RELEASE_COMMIT -Sequence $env:SEQUENCE -UpgradeExport ./export

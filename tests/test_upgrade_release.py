@@ -211,6 +211,7 @@ def test_windows_build_and_signing_share_the_pinned_base():
         ("workflow_dispatch", "outside_master"),
     ],
 )
+@pytest.mark.skipif(os.name == "nt", reason="The release input resolver runs in a GitHub Ubuntu Bash step")
 def test_workflow_resolves_annotated_tag_and_validates_manual_commit(tmp_path, event_name, invalid):
     workflow = yaml.safe_load((ROOT / ".github/workflows/application-upgrade.yml").read_text())
     step = next(x for x in workflow["jobs"]["prepare"]["steps"] if x.get("id") == "release")
