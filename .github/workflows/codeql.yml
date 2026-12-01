@@ -101,3 +101,6 @@ jobs:
       uses: github/codeql-action/analyze@v4
       with:
         category: "/language:${{matrix.language}}"
+        # The repository uses CodeQL default setup, which rejects SARIF from this workflow.
+        # Keep running the queries on main without publishing their results to Code Scanning.
+        upload: never
