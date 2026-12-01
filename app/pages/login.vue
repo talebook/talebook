@@ -21,17 +21,32 @@ import { useRouter } from 'vue-router';
 import { useMainStore } from '@/stores/main';
 import { useI18n } from 'vue-i18n';
 import LoginForm from '~/components/LoginForm.vue';
+import { normalizeBasePath, withBasePath } from '~/utils/base-path';
 
 const router = useRouter();
 const route = useRoute();
 const store = useMainStore();
 const { t } = useI18n();
 const { $backend } = useNuxtApp();
+const basePath = normalizeBasePath(useRuntimeConfig().app.baseURL);
 
 const postLoginPath = computed(() => {
     const next = route.query.next;
     return typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') ? next : '/';
 });
+
+function returnAfterLogin(alreadyLoggedIn = false) {
+    const target = withBasePath(postLoginPath.value, basePath);
+    const appPath = target.slice(basePath.length) || '/';
+    // 阅读页由 Talebook 后端生成，必须发起浏览器页面请求。
+    if (/^\/read\/[0-9]+(?:[?#]|$)/.test(appPath)) {
+        window.location.replace(target);
+    } else if (alreadyLoggedIn) {
+        router.replace(appPath);
+    } else {
+        router.push(appPath);
+    }
+}
 
 // 控制是否显示导航栏（可作为开关使用）
 const showNavbar = true; // 后期可通过配置或环境变量控制
@@ -43,7 +58,7 @@ onMounted(async () => {
         const rsp = await $backend('/user/info');
         store.login(rsp);
         if (rsp.user && rsp.user.is_login) {
-            router.replace(postLoginPath.value);
+            returnAfterLogin(true);
         }
     } catch (e) {
         // ignore error
@@ -52,7 +67,7 @@ onMounted(async () => {
 
 const onLoginSuccess = () => {
     store.setNavbar(true);
-    router.push(postLoginPath.value);
+    returnAfterLogin();
 };
 
 useHead(() => ({

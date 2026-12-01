@@ -19,6 +19,7 @@ import tornado.escape
 from tornado import web
 
 from webserver import demo_mode, loader, utils
+from webserver.base_path import public_url
 from webserver.constants import (
     CALIBRE_ERROR_FLAG,
     MEDIA_TYPE_COMIC,
@@ -92,12 +93,15 @@ def reader_resource_revision(path):
     return "%x-%x" % (stat.st_mtime_ns, stat.st_size)
 
 
-def require_online_read_permission(handler, structured=False):
+def require_online_read_permission(handler, structured=False, *, login_next=None):
     """Apply the permission policy shared by /read and reader resources."""
     guest_like = not handler.current_user or demo_mode.is_demo_restricted(CONF, handler.current_user)
     if guest_like:
         if not CONF["ALLOW_GUEST_READ"]:
-            handler.redirect("/login")
+            login_url = "/login"
+            if login_next and not handler.current_user:
+                login_url += "?" + urllib.parse.urlencode({"next": login_next})
+            handler.redirect(login_url)
             return False
     elif handler.current_user.can_read():
         if not handler.current_user.is_active():
@@ -1791,7 +1795,7 @@ class BookRead(BaseHandler):
 
     def get(self, id):
         guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
-        if not require_online_read_permission(self):
+        if not require_online_read_permission(self, login_next=public_url(self.request.uri)):
             return
 
         book = self.get_book_or_404(id)

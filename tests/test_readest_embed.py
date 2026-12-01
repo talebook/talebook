@@ -140,6 +140,28 @@ class TestReadestEmbed(TestWithUserLogin):
         self.assertEqual(resource.code, 302)
         self.assertEqual(bootstrap.headers["Location"], "/login")
 
+    def test_guest_login_preserves_reading_url_and_reader_under_base_path(self):
+        read_path = f"/read/{BID_EPUB}?reader=candle"
+        with (
+            mock.patch.dict(CONF, {"ALLOW_GUEST_READ": False}),
+            mock.patch.object(BaseHandler, "get_current_user", return_value=None),
+            mock.patch("webserver.base_path.BASE_PATH", "/qa/books"),
+        ):
+            response = self.fetch(read_path, follow_redirects=False)
+        self.assertEqual(response.code, 302)
+        login = urllib.parse.urlsplit(response.headers["Location"])
+        self.assertEqual(login.path, "/qa/books/login")
+        self.assertEqual(urllib.parse.parse_qs(login.query), {"next": ["/qa/books" + read_path]})
+
+    def test_signed_in_demo_reader_keeps_login_fallback(self):
+        with (
+            mock.patch.dict(CONF, {"ALLOW_GUEST_READ": False}),
+            mock.patch("webserver.demo_mode.is_demo_restricted", return_value=True),
+        ):
+            response = self.fetch(f"/read/{BID_EPUB}?reader=candle", follow_redirects=False)
+        self.assertEqual(response.code, 302)
+        self.assertEqual(response.headers["Location"], "/login")
+
     def test_guest_can_open_readest_without_kosync_capability(self):
         with mock.patch.dict(CONF, {"ALLOW_GUEST_READ": True}):
             with mock.patch.object(BaseHandler, "get_current_user", return_value=None):

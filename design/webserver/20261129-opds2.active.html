@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Talebook OPDS 2.0 与在线阅读</title>
+  <style>
+    body { max-width: 50rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Talebook OPDS 2.0 与在线阅读</h1>
+  <p>创建于 2026-11-29 · webserver · ACTIVE · <a href="https://github.com/talebook/talebook/issues/1111">GitHub #1111</a></p>
+  <h2>原始诉求</h2>
+  <p>OPDS 客户端能够浏览 Talebook 书库，读者可在整本书传输完成前打开在线阅读首屏。继续兼容现有 Atom 客户端。</p>
+  <h2>方案</h2>
+  <p>为 OPDS 2.0 提供独立 JSON 入口 <code>/opds/v2/</code>。复用目录分类、搜索、分页限制与私藏书过滤，并在同一条书目中发布封面、现有下载链接和 EPUB 网页阅读入口。旧目录路径保持原有响应。</p>
+  <p>墨客直连 Talebook。它调用 <code>/api/book/&lt;id&gt;/reader-bootstrap?engine=readest</code>，对授权 EPUB 地址发送 HEAD 和单字节 GET，检查媒体类型、长度、ETag 和 Content-Range，随后由阅读器请求 ZIP 中对应的字节片段。</p>
+  <p>JSON 目录的 <code>alternate</code> 链接打开 Talebook 网页阅读器。站点位于域名根路径时打开 Readest，子路径部署时打开按条目读取 EPUB 的 Candle，适配 Readest 当前使用域名根路径的静态资源和接口。客户端要能打开 HTML 链接，网页按 Talebook 既有策略检查登录、可见性和阅读验证码。</p>
+  <p>OPDS 2.0 使用带对外主机和子路径的绝对链接。Readium 的 Windows 目录浏览器在将相对 URL 转成绝对 URL 时会混入文件系统路径。Candle 在正文视图触发 <code>rendered</code> 时撤去遮罩，连续模式的相邻章节预取继续进行。预取期间发起的章节跳转排队交给 epub.js，避免两个显示任务同时改动视图。Candle 修复位于 <code>candle-reader</code> 仓库，宿主通过现有 npm 包同步流程接收新版本。</p>
+  <p>关闭游客阅读时，从书目进入的未登录读者先去站内登录页。<code>next</code> 保留公开子路径、原书路径与阅读器查询参数。登录成功后由浏览器向服务端请求阅读页，其他站内页面继续由前端路由处理。已登录的演示账号沿用原有登录回退，避免循环跳转。</p>
+  <h2>测试结果</h2>
+  <ul>
+    <li>在 Windows 的 Calibre 8.16.2 和 Tornado 6.5.10 环境运行 OPDS 与 Readest 相关测试，35 项通过，1 项为既有跳过。新增覆盖登录地址的子路径和阅读器参数，以及演示账号的登录回退。</li>
+    <li>从真实 Talebook 的 OPDS 2.0 书目打开 <code>alternate</code>。Windows Edge 158 的内嵌 Readest 显示 EPUB 3 正文首屏时，服务端发送了 9 个 <code>206</code> 响应，正文资源合计 119,136 字节，占 8,390,832 字节样书的 1.42%。同时确认 HEAD 和单字节探测返回一致的 ETag 和总长度。</li>
+    <li>墨客源码的在线预检测试运行 55 项并全部通过。该组测试覆盖客户端的启动信息校验和 Range 检查。首屏测量使用 Readest 网页客户端。</li>
+    <li>Windows Edge 158.0.4370.45 在 <code>/qa/books</code>、冷缓存和 766 × 803 视窗下打开 12,588,148 字节的 EPUB 3，下一章图片延迟 3 秒。已发布的 Candle 26.10.9 在 4.57 秒时撤去遮罩并完成交互检查，累计发送 12,587,352 字节。候选构建在 1.00 秒时正文可点击、目录可打开，只发送 1,876 字节书内资源，图片仍在等待。无延迟的本地回环样本中，预取在交互检查前已完成，发送 12,587,352 字节书内资源。</li>
+    <li>Readium OPDS Browser（<code>r2-streamer-js</code> 1.0.51）实际添加子路径目录、浏览书目并点击在线阅读链接。Edge 中的 Candle 在 1.06 秒通过交互检查，累计发送 1,876 字节书内资源（0.015%）。Thorium Desktop 3.5.1 的独立 QA 记录为先以 HTTP 200 下载 12,591,524 字节再完成整本导入。</li>
+    <li>Candle 的 82 项 Playwright 回归全部通过，新增用例在下一章图片等待时点击目录项，并验证图片放行后到达目标章节。</li>
+    <li>另用真实 Talebook 后端、Nuxt 4.3.0 生产构建和本地剥前缀代理关闭游客阅读。从 Readium 书目进入 Edge 后，登录表单只提交一次，原阅读地址从 HTTP 302 变为 200，Candle 显示原书 EPUB 3 正文。已登录后再次打开登录页会直接返回原书，站外目标回到站内首页。</li>
+    <li>计量仅统计成功的书内资源响应体。生产 Nginx、移动端客户端和其他格式尚未做首屏实测。</li>
+  </ul>
+</main>
+</body>
+</html>

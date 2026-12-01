@@ -118,4 +118,20 @@ test.describe('Login prompt', () => {
         await expect(page).toHaveURL(/\/me\/shelf$/);
         await expect(page.getByText('查看收藏到个人书架的书籍。')).toBeVisible();
     });
+
+    test('returns to the server-rendered reader after standalone login', async ({ page }) => {
+        const readPath = '/read/123?reader=candle';
+        await page.route(/\/read\/123\?reader=candle$/, route =>
+            route.fulfill({ contentType: 'text/html', body: '<p>Reader document</p>' })
+        );
+        await page.goto('/login?next=' + encodeURIComponent(readPath));
+
+        const form = page.locator('.login-container');
+        await form.getByLabel('用户名').fill('admin');
+        await form.getByLabel('密码').fill('admin');
+        await form.getByRole('button', { name: '登录', exact: true }).click();
+
+        await expect(page).toHaveURL(/\/read\/123\?reader=candle$/);
+        await expect(page.getByText('Reader document')).toBeVisible();
+    });
 });

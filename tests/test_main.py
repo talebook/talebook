@@ -1446,7 +1446,7 @@ class TestOpds(TestWithUserLogin):
     def parse_xml(self, text):
         from xml.parsers.expat import ParserCreate
 
-        ParserCreate()
+        ParserCreate().Parse(text, True)
 
     def test_opds(self):
         rsp = self.fetch("/opds/")
@@ -1521,6 +1521,117 @@ class TestOpds(TestWithUserLogin):
         rsp = self.fetch("/opds/nav/%s" % b"Otitle".hex())
         self.assertEqual(rsp.code, 401)
         main.CONF["INVITE_MODE"] = False
+
+
+class TestOpds2(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        settings = mock.patch.dict(main.CONF, {"OPDS_ENABLED": True, "opds_max_ungrouped_items": 100})
+        settings.start()
+        self.addCleanup(settings.stop)
+
+    def opds_feed(self, url):
+        response = self.fetch(url.removeprefix(self.get_url("")))
+        self.assertEqual(response.code, 200, response.body)
+        self.assertEqual(response.headers["Content-Type"], "application/opds+json")
+        return json.loads(response.body)
+
+    def test_catalog_navigation_pagination_and_legacy_atom(self):
+        with mock.patch.dict(main.CONF, {"opds_max_items": 1}):
+            root = self.opds_feed("/opds/v2/")
+            self.assertEqual(root["links"][0]["href"], self.get_url("/opds/v2/"))
+            title_url = next(link["href"] for link in root["navigation"] if link["href"].endswith(b"Otitle".hex()))
+            first = self.opds_feed(title_url)
+            links = {link["rel"]: link["href"] for link in first["links"]}
+            page2 = self.opds_feed(links["next"])
+            self.assertEqual(page2["metadata"]["currentPage"], 2)
+            self.assertEqual(len(page2["publications"]), 1)
+            self.assertNotEqual(first["publications"], page2["publications"])
+            last = self.opds_feed(links["last"])
+            self.assertEqual(last["metadata"]["currentPage"], first["metadata"]["numberOfItems"])
+            self.assertFalse(any(link["rel"] == "next" for link in last["links"]))
+            authors_url = next(link["href"] for link in root["navigation"] if link["href"].endswith(b"Nauthors".hex()))
+            categories = self.opds_feed(authors_url)
+            category = self.opds_feed(categories["navigation"][0]["href"])
+            self.assertIn("publications", category)
+
+        legacy = self.fetch("/opds/")
+        self.assertEqual(legacy.code, 200)
+        self.assertTrue(legacy.headers["Content-Type"].startswith("application/atom+xml"))
+        self.assertIn(b"/opds/nav/", legacy.body)
+
+    def test_category_groups_link_to_category_navigation(self):
+        with mock.patch.dict(main.CONF, {"opds_max_ungrouped_items": 2}):
+            groups = self.opds_feed("/opds/v2/nav/" + b"Nauthors".hex())
+            group = self.opds_feed(groups["navigation"][0]["href"])
+            category = self.opds_feed(group["navigation"][0]["href"])
+            self.assertTrue(category["publications"])
+
+    def test_search_template_and_empty_results(self):
+        root = self.opds_feed("/opds/v2/")
+        search = next(link for link in root["links"] if link["rel"] == "search")
+        self.assertTrue(search["templated"])
+        self.assertEqual(search["href"], self.get_url("/opds/v2/search{?query}"))
+        search_url = "/opds/v2/search?" + urllib.parse.urlencode({"query": "韩寒"})
+        result = self.opds_feed(search_url)
+        self.assertGreater(result["metadata"]["numberOfItems"], 0)
+        self.assertEqual(result["links"][0]["href"], self.get_url(search_url))
+        empty = self.opds_feed("/opds/v2/search?query=TALEBOOK_NOEXIST_QUERY_XYZ%2B")
+        self.assertEqual(empty["publications"], [])
+        self.assertEqual(empty["metadata"]["numberOfItems"], 0)
+        self.assertTrue(empty["links"][0]["href"].endswith("TALEBOOK_NOEXIST_QUERY_XYZ%2B"))
+
+    def test_epub_publication_links_and_byte_range(self):
+        with mock.patch.dict(main.CONF, {"ALLOW_GUEST_READ": True, "ALLOW_GUEST_DOWNLOAD": True}):
+            feed = self.opds_feed("/opds/v2/nav/" + b"Otitle".hex())
+            book = next(
+                item
+                for item in feed["publications"]
+                if any(link["href"] == self.get_url(f"/api/book/{BID_EPUB}.epub?from=opds") for link in item["links"])
+            )
+            self.assertEqual(book["images"][0]["href"], self.get_url(f"/get/cover/{BID_EPUB}.jpg"))
+            download = next(link for link in book["links"] if link["rel"] == "http://opds-spec.org/acquisition")
+            self.assertEqual(download["type"], "application/epub+zip")
+            response = self.fetch(download["href"].removeprefix(self.get_url("")), headers={"Range": "bytes=0-0"})
+            self.assertEqual(response.code, 206, response.body)
+            self.assertEqual(response.body, b"P")
+            self.assertTrue(response.headers["Content-Disposition"].startswith("attachment;"))
+            reader = next(link for link in book["links"] if link["rel"] == "alternate")
+            self.assertEqual(reader["type"], "text/html")
+            response = self.fetch(reader["href"].removeprefix(self.get_url("")), follow_redirects=False)
+            self.assertEqual(response.code, 302)
+            self.assertEqual(response.headers["Location"], f"/readest/talebook-launch.html?bookId={BID_EPUB}")
+
+    def test_private_books_are_filtered_and_link_prefix_is_applied(self):
+        with (
+            mock.patch.object(BaseHandler, "_get_private_book_ids", return_value={BID_EPUB}),
+            mock.patch.dict(main.CONF, {"opds_url_prefix": "/library"}),
+        ):
+            root = self.opds_feed("/opds/v2/")
+            self.assertEqual(root["links"][0]["href"], self.get_url("/library/opds/v2/"))
+            self.assertTrue(all(link["href"].startswith(self.get_url("/library/opds/v2/")) for link in root["navigation"]))
+            feed = self.opds_feed("/opds/v2/nav/" + b"Otitle".hex())
+            links = [link["href"] for book in feed["publications"] for link in book["links"]]
+            self.assertTrue(links)
+            self.assertTrue(all(href.startswith(self.get_url("/library/")) for href in links))
+            self.assertNotIn(self.get_url(f"/library/api/book/{BID_EPUB}.epub?from=opds"), links)
+            self.assertTrue(any(href.endswith("?reader=candle") for href in links))
+
+    def test_v2_checks_invitation_and_service_setting(self):
+        with mock.patch.dict(main.CONF, {"INVITE_MODE": True}):
+            response = self.fetch("/opds/v2/", follow_redirects=False)
+            self.assertEqual(response.code, 401)
+            self.assertEqual(response.headers["WWW-Authenticate"], "Basic")
+        with mock.patch.dict(main.CONF, {"OPDS_ENABLED": False}):
+            self.assertEqual(self.fetch("/opds/v2/", follow_redirects=False).code, 404)
+        self.assertEqual(self.fetch("/opds/v2/nav/f").code, 404)
+
+    def test_v2_links_use_public_proxy_host(self):
+        response = self.fetch("/opds/v2/", headers={"X-Forwarded-Host": "books.example.test:8443"})
+        self.assertEqual(response.code, 200)
+        root = json.loads(response.body)
+        self.assertEqual(root["links"][0]["href"], "http://books.example.test:8443/opds/v2/")
+        self.assertTrue(all(link["href"].startswith("http://books.example.test:8443/") for link in root["navigation"]))
 
 
 class TestJsonResponse(TestApp):
