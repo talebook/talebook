@@ -128,6 +128,30 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
         finally:
             conf["SHOW_NETWORK_LIBRARY"] = previous_show_network_library
 
+    def test_settings_save_download_filename_format(self):
+        conf = loader.get_settings()
+        key = "DOWNLOAD_FILENAME_FORMAT"
+        self.assertEqual(self.json("/api/admin/settings")["settings"][key], "id-title")
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value=tmpdir),
+            mock.patch.dict(conf, nuxt_env_path=os.path.join(tmpdir, ".env")),
+        ):
+            response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: "title-author"}))
+            self.assertEqual(response["err"], "ok")
+            self.assertEqual(self.json("/api/admin/settings")["settings"][key], "title-author")
+            saved = {}
+            path = os.path.join(tmpdir, "auto.py")
+            with open(path, encoding="utf-8") as file:
+                exec(compile(file.read(), path, "exec"), saved)
+            self.assertEqual(saved["settings"][key], "title-author")
+
+            for invalid in ("{title}-{author}", None, ["title"]):
+                with self.subTest(invalid=invalid):
+                    response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: invalid}))
+                    self.assertEqual(response["err"], "params.download_filename_format")
+            self.assertEqual(self.json("/api/admin/settings")["settings"][key], "title-author")
+
     def test_settings_update_preserves_internal_settings(self):
         """页面保存只覆盖白名单字段，数据库、主题和其它内部配置应保留"""
         conf = loader.get_settings()

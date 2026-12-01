@@ -15,6 +15,7 @@ from tornado.options import options as tornado_options
 
 from webserver import demo_mode, loader, utils
 from webserver.base.trash_manager import TrashManager
+from webserver.constants import DOWNLOAD_FILENAME_FORMATS
 from webserver.handlers.admin_opds_sources import AdminOpdsSources
 from webserver.handlers.base import BaseHandler, auth, is_admin, js
 from webserver.i18n import _
@@ -444,6 +445,9 @@ class AdminSettings(BaseHandler):
         if invite_mode and not invite_code:
             return {"err": "params.invite_code_required", "msg": _("访问码不能为空")}
 
+        if "DOWNLOAD_FILENAME_FORMAT" in data and data["DOWNLOAD_FILENAME_FORMAT"] not in DOWNLOAD_FILENAME_FORMATS:
+            return {"err": "params.download_filename_format", "msg": _("请选择有效的下载文件名格式")}
+
         # 验证：上传相关的大小类配置必须是合法的大小字符串（如 4MB），
         # 否则会导致 /api/user/info 或 Tornado max_buffer_size 在解析时抛异常
         for size_key in ("MAX_UPLOAD_SIZE", "UPLOAD_CHUNK_THRESHOLD", "UPLOAD_CHUNK_SIZE"):
@@ -501,6 +505,7 @@ class AdminSettings(BaseHandler):
             "ALLOW_FEEDBACK",
             "FEEDBACK_URL",
             "BOOK_NAMES_FORMAT",
+            "DOWNLOAD_FILENAME_FORMAT",
             "BOOK_NAV",
             "EPUB_VIEWER",
             "FRIENDS",
