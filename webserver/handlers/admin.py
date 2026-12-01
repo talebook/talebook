@@ -637,6 +637,25 @@ def _get_database_url(handler, allow_sqlite=True):
     return db_url
 
 
+class AdminLibraryReconnect(BaseHandler):
+    @js
+    @is_admin
+    def post(self):
+        try:
+            with self.cache.write_lock:
+                # Do not let SQLite create an empty DB if the library mount is missing.
+                if not os.path.isfile(self.db.dbpath):
+                    raise FileNotFoundError(self.db.dbpath)
+                # Follow Calibre's reload sequence without replacing the shared DB object.
+                self.db.backend.reopen()
+                self.cache.reload_from_db()
+                self.db.data.refresh(clear_caches=False)
+        except Exception:
+            logging.exception("Failed to reconnect the Calibre library")
+            return {"err": "library.reconnect_failed", "msg": _("重连 Calibre 书库失败。请检查书库目录是否可访问，再重试。")}
+        return {"err": "ok"}
+
+
 class AdminTestDB(BaseHandler):
     """Test whether a database connection is reachable.
 
@@ -1471,6 +1490,7 @@ def routes():
         (r"/api/admin/users/batch", AdminUsersBatch),
         (r"/api/admin/install", AdminInstall),
         (r"/api/admin/settings", AdminSettings),
+        (r"/api/admin/library/reconnect", AdminLibraryReconnect),
         (r"/api/admin/testmail", AdminTestMail),
         (r"/api/admin/testdb", AdminTestDB),
         (r"/api/admin/migratedb", AdminMigrateDB),
