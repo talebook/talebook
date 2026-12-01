@@ -385,6 +385,47 @@ class TestImport(TestWithUserLogin):
                         if os.path.exists(source):
                             os.unlink(source)
 
+    @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
+    def test_scan_appending_pdf_adds_cover_to_existing_book(self, auto_fill):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        from webserver.i18n import _
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        session.rollback()
+        with tempfile.TemporaryDirectory() as directory:
+            title = "PDF cover append scan"
+            txt = os.path.join(directory, title + ".txt")
+            with open(txt, "wb") as stream:
+                stream.write(b"existing book")
+            book_id = legacy.import_book(Metadata(title, [_("佚名")]), [txt])
+            os.unlink(txt)
+            source = os.path.join(directory, title + ".pdf")
+            with open(source, "wb") as stream:
+                stream.write(minimal_pdf())
+            row = None
+            try:
+                self.assertFalse(legacy.new_api.field_for("cover", book_id))
+                with mock.patch("calibre.ebooks.metadata.meta.get_metadata", return_value=Metadata("PDF", ["Unknown"])):
+                    ScanService().do_scan(directory)
+                    session.rollback()
+                    row = session.query(ScanFile).filter(ScanFile.path == source).one()
+                    self.assertEqual(row.status, ScanFile.READY)
+                    ScanService().do_import([row.hash], 1, import_mode="copy")
+                session.rollback()
+                session.refresh(row)
+                self.assertEqual(row.status, ScanFile.IMPORTED)
+                self.assertEqual(row.book_id, book_id)
+                self.assertTrue(legacy.new_api.has_format(book_id, "PDF"))
+                assert_pdf_cover(legacy.cover(book_id, index_is_id=True))
+            finally:
+                legacy.delete_book(book_id)
+                session.query(Item).filter(Item.book_id == book_id).delete()
+                if row is not None:
+                    session.delete(row)
+                session.commit()
+
     def _cleanup_external_books(self, book_ids):
         legacy = self.get_app().settings["legacy"]
         session = self.get_app().settings["ScopedSession"]

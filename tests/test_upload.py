@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
+import asyncio
 import io
 import json
 import tempfile
+import threading
 import unittest
 import urllib.parse
 import warnings
 import zipfile
+from pathlib import Path
 from unittest import mock
 
 from PIL import Image
+from tornado.testing import gen_test
 
 from tests.test_main import TestApp, TestWithUserLogin, testdir
 from tests.test_main import setUpModule as init
@@ -289,7 +293,7 @@ class TestUploadFormatSecurity(TestWithUserLogin):
 class TestUploadChunk(TestWithUserLogin):
     """分片上传（/api/book/upload/chunk + /api/book/upload/complete）测试"""
 
-    def _upload_chunk(self, upload_id, chunk_index, total_chunks, data):
+    def _chunk_request(self, upload_id, chunk_index, total_chunks, data):
         boundary = "----TalebookChunkBoundary"
         body = (
             "--%s\r\n"
@@ -302,13 +306,97 @@ class TestUploadChunk(TestWithUserLogin):
             chunk_index,
             total_chunks,
         )
-        rsp = self.fetch(url, method="POST", body=body, headers=headers)
+        return url, {"method": "POST", "body": body, "headers": headers}
+
+    def _upload_chunk(self, upload_id, chunk_index, total_chunks, data):
+        url, options = self._chunk_request(upload_id, chunk_index, total_chunks, data)
+        rsp = self.fetch(url, **options)
         self.assertEqual(rsp.code, 200)
         return json.loads(rsp.body)
 
     def _complete_upload(self, upload_id, filename, total_chunks):
         body = urllib.parse.urlencode({"upload_id": upload_id, "filename": filename, "total_chunks": total_chunks})
         return self.json("/api/book/upload/complete", method="POST", body=body)
+
+    @gen_test(timeout=30)
+    async def test_pdf_upload_and_chunk_completion_render_without_blocking_requests(self):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        from webserver.handlers.book import CONF
+        from webserver.i18n import _
+        from webserver.models import Item
+        from webserver.services.import_metadata import ensure_pdf_cover
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        loop = asyncio.get_running_loop()
+        with tempfile.TemporaryDirectory() as directory:
+            for chunked in (False, True):
+                with self.subTest(chunked=chunked):
+                    title = "PDF cover attach chunked" if chunked else "PDF cover attach upload"
+                    name = title + ".pdf"
+                    source = Path(directory, title + ".txt")
+                    source.write_text("existing book", encoding="utf-8")
+                    book_id = legacy.import_book(Metadata(title, [_("佚名")]), [str(source)])
+                    self.assertFalse(legacy.new_api.field_for("cover", book_id))
+                    original_timestamp = legacy.new_api.field_for("timestamp", book_id)
+                    started = asyncio.Event()
+                    release = threading.Event()
+
+                    def delayed_cover(path, mi, started=started, release=release):
+                        loop.call_soon_threadsafe(started.set)
+                        if not release.wait(8):
+                            raise TimeoutError("upload held the request loop")
+                        ensure_pdf_cover(path, mi)
+
+                    try:
+                        with (
+                            mock.patch.dict(CONF, {"upload_path": directory, "auto_fill_meta": False}),
+                            mock.patch(
+                                "calibre.ebooks.metadata.meta.get_metadata",
+                                side_effect=lambda *args, **kwargs: Metadata("PDF", ["Unknown"]),
+                            ),
+                            mock.patch("webserver.services.import_metadata.ensure_pdf_cover", side_effect=delayed_cover),
+                        ):
+                            if chunked:
+                                upload_id = "cover-review"
+                                data = minimal_pdf()
+                                for index, part in enumerate((data[:200], data[200:])):
+                                    chunk_url, options = self._chunk_request(upload_id, index, 2, part)
+                                    chunk = await self.http_client.fetch(self.get_url(chunk_url), **options)
+                                    self.assertEqual(json.loads(chunk.body)["err"], "ok")
+                                url = "/api/book/upload/complete"
+                                body = urllib.parse.urlencode({"upload_id": upload_id, "filename": name, "total_chunks": 2})
+                            else:
+                                url = "/api/book/upload"
+                                body = ""
+                            with mock.patch(
+                                "webserver.handlers.book.BookUpload.get_upload_file",
+                                side_effect=[(name, minimal_pdf()), (None, None)] if not chunked else [(None, None)],
+                            ):
+                                response = self.http_client.fetch(self.get_url(url), method="POST", body=body)
+                                try:
+                                    await asyncio.wait_for(started.wait(), timeout=4)
+                                    quick = await self.http_client.fetch(
+                                        self.get_url("/api/book/upload"), method="POST", body="", request_timeout=4
+                                    )
+                                    self.assertEqual(json.loads(quick.body)["err"], "params.ebook")
+                                    self.assertFalse(response.done())
+                                finally:
+                                    release.set()
+                                    result = json.loads((await response).body)
+
+                        self.assertEqual(result["err"], "ok")
+                        self.assertEqual(result["book_id"], book_id)
+                        self.assertTrue(legacy.new_api.has_format(book_id, "PDF"))
+                        self.assertGreater(legacy.new_api.field_for("timestamp", book_id), original_timestamp)
+                        assert_pdf_cover(legacy.cover(book_id, index_is_id=True))
+                        self.assertFalse(list(Path(directory).glob("pdf-upload-*")))
+                    finally:
+                        legacy.delete_book(book_id)
+                        session.rollback()
+                        session.query(Item).filter(Item.book_id == book_id).delete()
+                        session.commit()
 
     def test_chunk_invalid_upload_id_rejected(self):
         d = self._upload_chunk("../../evil", 0, 1, b"data")

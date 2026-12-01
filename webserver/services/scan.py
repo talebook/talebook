@@ -22,7 +22,14 @@ from webserver.services.external_index import (
     EXTERNAL_INDEX_FLAG,
     add_external_index_record,
 )
-from webserver.services.import_metadata import filename_metadata, import_book_file, matching_import_books
+from webserver.services.import_metadata import (
+    add_book_format,
+    ensure_pdf_cover,
+    filename_metadata,
+    import_book_file,
+    matching_import_books,
+    materialize_metadata_cover,
+)
 from webserver.services.media_analysis import (
     COMIC_CONTAINER_FORMATS,
     MANAGED_DOCUMENT_FORMATS,
@@ -210,17 +217,8 @@ class ScanService(AsyncService):
         result = {"metadata": mi, "analysis": analysis, "signature": signature, "hash": digest}
         # A cover pathname may refer to a Calibre temporary directory. Retain the
         # actual bytes so reuse never depends on its lifetime.
-        if getattr(mi, "cover", None):
-            try:
-                with open(mi.cover, "rb") as cover:
-                    data = cover.read(8 * 1024 * 1024 + 1)
-                if len(data) <= 8 * 1024 * 1024:
-                    mi.cover_data = ("jpg", data)
-                    mi.cover = None
-                else:
-                    return result
-            except OSError:
-                return result
+        if mi.cover and not materialize_metadata_cover(mi):
+            return result
         self._metadata_cache.put(path, signature, result)
         return result
 
@@ -837,7 +835,9 @@ class ScanService(AsyncService):
                 # 同名同作者，添加格式到现有书籍
                 row.book_id = same_author_book_id
                 logging.info("import [%s] from %s with format %s", repr(mi.title), fpath, fmt)
-                self.db.add_format(row.book_id, fmt.upper(), fpath, True)
+                if fmt == "pdf" and not self.db.new_api.field_for("cover", row.book_id):
+                    ensure_pdf_cover(fpath, mi)
+                add_book_format(self.db, row.book_id, mi, fpath, fmt)
                 self._set_item_media_type(row.book_id, user_id, analysis.media_type)
                 self._mark_imported(row, fpath, fmt, import_mode)
                 if fmt in MANAGED_DOCUMENT_FORMATS:

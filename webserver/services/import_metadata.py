@@ -1,8 +1,12 @@
 """Metadata and conservative duplicate matching for imported documents."""
 
+import datetime
+import io
 import logging
 import os
 import subprocess
+
+from PIL import Image
 
 from webserver.i18n import _
 from webserver.services.media_analysis import MANAGED_DOCUMENT_FORMATS
@@ -14,8 +18,31 @@ def filename_metadata(path):
     return Metadata(os.path.splitext(os.path.basename(path))[0], [_("佚名")])
 
 
-def _ensure_pdf_cover(path, mi):
-    if (mi.cover_data and mi.cover_data[1]) or mi.cover:
+def materialize_metadata_cover(mi):
+    """Retain cover bytes before Calibre's temporary cover path disappears."""
+    if mi.cover_data and mi.cover_data[1]:
+        mi.cover = None
+        return True
+    if not mi.cover:
+        return False
+    max_bytes = 8 * 1024 * 1024
+    try:
+        with open(mi.cover, "rb") as cover:
+            data = cover.read(max_bytes + 1)
+        if not data or len(data) > max_bytes:
+            return False
+        with Image.open(io.BytesIO(data)) as image:
+            fmt = image.format.lower()
+            image.verify()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return False
+    mi.cover_data = (fmt, data)
+    mi.cover = None
+    return True
+
+
+def ensure_pdf_cover(path, mi):
+    if materialize_metadata_cover(mi):
         return
 
     # The slim Calibre runtime ships Poppler but has no calibre-parallel worker
@@ -35,12 +62,33 @@ def _ensure_pdf_cover(path, mi):
         return
     if result.stdout:
         mi.cover_data = ("jpeg", result.stdout)
+        mi.cover = None
 
 
 def import_book_file(db, mi, path, fmt):
     if fmt == "pdf":
-        _ensure_pdf_cover(path, mi)
+        ensure_pdf_cover(path, mi)
     return db.import_book(mi, [path])
+
+
+def read_pdf_upload_metadata(path):
+    from calibre.ebooks.metadata.meta import get_metadata
+
+    with open(path, "rb") as stream:
+        mi = get_metadata(stream, stream_type="pdf", use_libprs_metadata=True)
+    ensure_pdf_cover(path, mi)
+    return mi
+
+
+def add_book_format(db, book_id, mi, path, fmt):
+    added = db.add_format(book_id, fmt.upper(), path, True)
+    if not added or fmt != "pdf" or not (mi.cover_data and mi.cover_data[1]):
+        return
+    cache = db.new_api
+    with cache.write_lock:
+        if not cache.field_for("cover", book_id):
+            db.set_cover(book_id, mi.cover_data[1])
+            cache.set_field("timestamp", {book_id: datetime.datetime.now(datetime.timezone.utc)})
 
 
 def matching_import_books(mi, fmt, books):
