@@ -42,7 +42,7 @@ from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.plugins.runtime.domains import MetadataQuery
 from webserver.plugins.runtime.protocol import UpstreamError
 from webserver.plugins.runtime.triggers import TRIGGER_AUTO, trigger_of
-from webserver.services.aliases import AliasService, clean_aliases
+from webserver.services.aliases import AliasService, clean_aliases, find_simplified_alias_matches
 from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.booksource.metadata import (
@@ -1239,12 +1239,18 @@ class SearchBook(ListHandler):
             return {"err": "params.invalid", "msg": _("请输入搜索关键字")}
 
         title = _("搜索：%(name)s") % {"name": name}
-        alias_service = AliasService(self.session)
         simplified = self.use_simplified_keywords(name)
         ids = set(await self.search_library(name))
-        title_alias_ids = alias_service.find_book_ids(name, simplified=simplified)
+        if simplified:
+            title_alias_ids, author_names = await asyncio.to_thread(
+                find_simplified_alias_matches, self.settings["SessionMaker"], name
+            )
+        else:
+            alias_service = AliasService(self.session)
+            title_alias_ids = alias_service.find_book_ids(name)
+            author_names = alias_service.matching_author_names(name)
         ids.update(title_alias_ids)
-        for author_name in alias_service.matching_author_names(name, simplified=simplified):
+        for author_name in author_names:
             author_id = self.cache.get_item_id("authors", author_name)
             if author_id:
                 ids.update(self.db.get_books_for_category("authors", author_id))

@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import get_ident
 from unittest.mock import patch
 
 from tests.test_main import Q, TestWithAdminUser, get_db, temporary_book_scope
@@ -31,6 +32,38 @@ class TestSimplifiedMetadataSearch(TestWithAdminUser):
             with self.subTest(keyword=keyword):
                 self.assertEqual([book["id"] for book in self.search(keyword)], expected)
 
+    def test_long_search_runs_one_unrestricted_native_query_in_a_worker(self):
+        from calibre.db.search import Search
+
+        query = " ".join(f"罕見詞{i}" for i in range(60))
+        request_thread = get_ident()
+        native_calls = []
+        alias_threads = []
+        native_search = Search.__call__
+        find_book_ids = AliasService.find_book_ids
+
+        def trace_native_search(search, cache, text, restriction, **kwargs):
+            if "罕見詞" in text:
+                native_calls.append((text, kwargs.get("book_ids"), get_ident()))
+            return native_search(search, cache, text, restriction, **kwargs)
+
+        def trace_alias_search(aliases, keyword, **kwargs):
+            if keyword == query:
+                alias_threads.append(get_ident())
+            return find_book_ids(aliases, keyword, **kwargs)
+
+        with (
+            patch.dict(main.CONF, {"SIMPLIFIED_METADATA_SEARCH": True}),
+            patch.object(Search, "__call__", trace_native_search),
+            patch.object(AliasService, "find_book_ids", trace_alias_search),
+        ):
+            self.assert_search_ids([], query)
+
+        self.assertEqual([(text, book_ids) for text, book_ids, _ in native_calls], [(query, None)])
+        self.assertNotEqual(native_calls[0][2], request_thread)
+        self.assertEqual(len(alias_threads), 1)
+        self.assertNotEqual(alias_threads[0], request_thread)
+
     def test_search_before_and_after_upload_and_metadata_edit(self):
         from calibre.ebooks.metadata import title_sort
         from calibre.ebooks.metadata.book.base import Metadata
@@ -41,6 +74,7 @@ class TestSimplifiedMetadataSearch(TestWithAdminUser):
         metadata.tags = ["懸疑奇談"]
         metadata.publisher = "燈塔書社"
         metadata.series = "遠方叢書"
+        metadata.comments = "只在簡介中的關鍵字"
 
         with TemporaryDirectory() as directory, patch.dict(main.CONF, {"upload_path": directory}):
             main.CONF["SIMPLIFIED_METADATA_SEARCH"] = False
@@ -59,6 +93,7 @@ class TestSimplifiedMetadataSearch(TestWithAdminUser):
             self.assert_search_ids([existing], "灯塔书社", "燈塔書社")
             self.assert_search_ids([existing], "远方丛书", "遠方叢書")
             self.assert_search_ids([existing], "台湾软体故事 余华", "臺灣軟體故事 餘華")
+            self.assert_search_ids([existing], "台湾软体故事 簡介中的關鍵字")
             self.assert_search_ids([], "台湾软件故事")
             self.assertEqual(self.search("台湾软体故事")[0]["title"], metadata.title)
             for keyword in ("余华", "余華", "餘華"):

@@ -11,6 +11,12 @@ MAX_ALIAS_LENGTH = 500
 MAX_ALIASES_PER_ITEM = 50
 
 
+def find_simplified_alias_matches(session_factory, keyword):
+    with session_factory() as session:
+        aliases = AliasService(session)
+        return aliases.find_book_ids(keyword, simplified=True), aliases.matching_author_names(keyword, simplified=True)
+
+
 class AliasConflictError(ValueError):
     pass
 

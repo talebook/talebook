@@ -88,20 +88,40 @@ def _normalized_matches(cache, keywords):
         return revision, book_ids
 
 
+@lru_cache(maxsize=1)
+def _worker_search(cache, _revision_key):
+    from calibre.db.search import Search
+
+    # The request thread still uses Calibre's own mutable parser/result caches.
+    return Search(cache, "saved_searches", cache.field_metadata.get_search_terms())
+
+
+def _search_simplified(cache, query):
+    terms = tuple(dict.fromkeys(query.split()))
+    normalized = {term: simplified_search_key(term) for term in terms if CHINESE_SEARCH_TEXT.search(term)}
+    keywords = set(normalized.values())
+    while True:
+        revision, extra = _normalized_matches(cache, keywords)
+        with cache.read_lock:
+            if revision != _revision(cache):
+                continue
+            search = _worker_search(cache, revision)
+            native = search(cache, query, "")
+            candidates = set().union(*extra.values()).difference(native)
+            # Additional results must match at least one term via the index.
+            # Ask Calibre only about their missing terms to preserve AND.
+            for term in terms:
+                if not candidates:
+                    break
+                missing = candidates.difference(extra.get(normalized.get(term), ()))
+                if missing:
+                    candidates.difference_update(missing - search(cache, term, "", book_ids=missing))
+            return native | candidates
+
+
 async def search_books(cache, query, *, simplified=False):
     if not simplified or not supports_simplified_keywords(query):
         return cache.search(query)
 
-    terms = tuple(dict.fromkeys(query.split()))
-    normalized = {term: simplified_search_key(term) for term in terms if CHINESE_SEARCH_TEXT.search(term)}
-    keywords = set(normalized.values())
     loop = asyncio.get_running_loop()
-    while True:
-        revision, extra = await loop.run_in_executor(_SEARCH_EXECUTOR, _normalized_matches, cache, keywords)
-        with cache.read_lock:
-            if revision != _revision(cache):
-                continue
-            # Calibre combines unquoted terms with AND. Merge each term's
-            # matches first so cross-field queries retain that behavior.
-            matches = [set(cache.search(term)) | extra.get(normalized.get(term), set()) for term in terms]
-            return set.intersection(*matches)
+    return await loop.run_in_executor(_SEARCH_EXECUTOR, _search_simplified, cache, query)
