@@ -60,6 +60,7 @@ py -3.11 -m pip install "setuptools<81" wheel
 ./docker/windows/build.ps1 -Frontend ssr -Tag talebook:windows-ssr
 ./tests/windows/smoke.ps1 -Image talebook:windows-spa -OutputDirectory "$env:TEMP/windows-spa"
 ./tests/windows/smoke.ps1 -Image talebook:windows-ssr -OutputDirectory "$env:TEMP/windows-ssr"
+./tests/windows/server-tests.ps1 -Image talebook:windows-spa -OutputDirectory "$env:TEMP/windows-server"
 ```
 
 构建脚本校验官方 Calibre MSI 和 Nginx ZIP 的 SHA256。可用 `-CalibreMsi` 和 `-NginxZip` 传入已下载的对应文件。镜像构建和 Windows 签名包构建均从 `base-image.txt` 读取 Windows Server 2022 基础镜像摘要。更新 Windows 基础镜像时，一起验证镜像和签名包。可用 `-WindowsBase` 指定与本地宿主兼容的基础镜像。后端依赖有变化时同步更新 `requirements.lock`。
