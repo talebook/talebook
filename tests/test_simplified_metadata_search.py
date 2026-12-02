@@ -8,7 +8,7 @@ from tests.test_main import Q, TestWithAdminUser, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init
 from webserver import loader, main, models
 from webserver.handlers.base import BaseHandler
-from webserver.services.aliases import AliasService
+from webserver.services.aliases import AliasService, find_simplified_alias_matches
 from webserver.services.metadata_search import simplified_search_key
 
 
@@ -40,22 +40,21 @@ class TestSimplifiedMetadataSearch(TestWithAdminUser):
         native_calls = []
         alias_threads = []
         native_search = Search.__call__
-        find_book_ids = AliasService.find_book_ids
 
         def trace_native_search(search, cache, text, restriction, **kwargs):
             if "罕見詞" in text:
                 native_calls.append((text, kwargs.get("book_ids"), get_ident()))
             return native_search(search, cache, text, restriction, **kwargs)
 
-        def trace_alias_search(aliases, keyword, **kwargs):
+        def trace_alias_search(session_factory, keyword):
             if keyword == query:
                 alias_threads.append(get_ident())
-            return find_book_ids(aliases, keyword, **kwargs)
+            return find_simplified_alias_matches(session_factory, keyword)
 
         with (
             patch.dict(main.CONF, {"SIMPLIFIED_METADATA_SEARCH": True}),
             patch.object(Search, "__call__", trace_native_search),
-            patch.object(AliasService, "find_book_ids", trace_alias_search),
+            patch("webserver.handlers.book.find_simplified_alias_matches", trace_alias_search),
         ):
             self.assert_search_ids([], query)
 
