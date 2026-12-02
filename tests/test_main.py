@@ -1631,7 +1631,13 @@ class TestOpds2(TestWithUserLogin):
         self.assertEqual(response.code, 200)
         root = json.loads(response.body)
         self.assertEqual(root["links"][0]["href"], "http://books.example.test:8443/opds/v2/")
-        self.assertTrue(all(link["href"].startswith("http://books.example.test:8443/") for link in root["navigation"]))
+        self.assertTrue(root["navigation"])
+        for link in root["navigation"]:
+            with self.subTest(href=link["href"]):
+                url = urllib.parse.urlsplit(link["href"])
+                self.assertEqual(url.scheme, "http")
+                self.assertEqual(url.hostname, "books.example.test")
+                self.assertEqual(url.port, 8443)
 
 
 class TestJsonResponse(TestApp):
