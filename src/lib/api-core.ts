@@ -67,6 +67,7 @@ export async function readApiJson<T extends ApiEnvelope>(
     throw new MokeApiError(fallbackMessage, 'server.invalid_response', response.status);
   }
 
+  // 即使 HTTP 状态失败，也优先保留服务端 JSON 中的业务错误码和提示。
   if (!response.ok) {
     throw new MokeApiError(
       String(data.msg || `服务器返回 ${response.status}。`),

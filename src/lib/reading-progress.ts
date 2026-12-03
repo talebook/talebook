@@ -96,6 +96,7 @@ function markProgressUnsupported(error: unknown) {
   if (!(error instanceof MokeApiError)) return;
   if (error.status !== 404 && error.code !== 'page.not_found' && error.code !== 'handler.not_found' && error.code !== 'api.not_found') return;
 
+  // 旧服务端缺少进度接口时，记住探测结果，避免后续翻页反复请求同一个不存在的接口。
   const { capabilities, setServerCapabilities } = useServerStore.getState();
   if (!capabilities.readingProgressApi) return;
 

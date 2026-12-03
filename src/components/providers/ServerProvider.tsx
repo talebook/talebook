@@ -28,6 +28,7 @@ export function ServerProvider({ children }: { children: React.ReactNode }) {
     if (publicPaths.includes(pathname) || isExtensionPath) return;
     if (!serverUrl) return;
 
+    // 切换书库或离开当前页面后，旧请求的结果不能写入当前连接状态。
     let cancelled = false;
 
     const checkAccess = async () => {
