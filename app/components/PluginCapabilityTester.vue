@@ -147,6 +147,7 @@ const { t } = useI18n();
 const { $backend } = useNuxtApp();
 
 const availableKinds = computed<ProbeKind[]>(() => {
+    // 管理端测试使用站点级连接，只展示支持由实例持有连接的能力。
     if (!props.plugin.connection_owners?.includes('instance')) return [];
     const capabilities = props.plugin.capabilities || [];
     const kinds: ProbeKind[] = [];

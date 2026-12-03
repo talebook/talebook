@@ -10,6 +10,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
         }
     }
     if (!store.user.is_login) {
+        // 保存完整目标地址，让独立登录页在登录后恢复查询参数和页面锚点。
         return navigateTo({ path: '/login', query: { next: to.fullPath } });
     }
 });
