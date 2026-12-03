@@ -44,6 +44,7 @@ def parse_review_file(content, source, file_format="csv", mapping=None):
         rows = list(csv.DictReader(io.StringIO(content.lstrip("\ufeff"))))
     aliases = GOODREADS_ALIASES if source == "goodreads" else STORYGRAPH_ALIASES if source == "storygraph" else {}
     result = []
+    # Prefer the source's stable ID, with ISBN or the row position as a fallback for ID-less files.
     for index, row in enumerate(rows, 1):
         external_id = (
             _mapped_value(row, "external_id", aliases, mapping) or _mapped_value(row, "isbn", aliases, mapping) or index

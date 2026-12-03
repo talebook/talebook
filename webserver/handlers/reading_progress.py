@@ -82,6 +82,7 @@ class BookReadingProgress(BaseHandler):
             return {"err": "params.invalid", "msg": _("阅读进度参数错误")}
         if len(json.dumps(progress)) > self.MAX_PROGRESS_BYTES:
             return {"err": "params.invalid", "msg": _("阅读进度数据过大")}
+        # 旧客户端和条件写入更新同一行。SQLite 中两条路径都先取写锁，确保按顺序更新。
         progress_service.lock_progress_transaction(self.session)
         reading_state = progress_service.save_progress(self.session, book_id, user_id, progress)
         self.session.commit()
@@ -193,6 +194,8 @@ class ConditionalReadingProgress(ProgressHandler):
         path = self.cache.format_abspath(book_id, book_format)
         if path is None:
             return {"err": "progress.file_unavailable"}
+        # 散列需要读取整个 EPUB。先结束查询事务，再把文件读取交给线程，
+        # 避免阻塞请求循环，也避免文件读取期间占用数据库事务。
         self.session.rollback()
         try:
             fingerprint = await asyncio.to_thread(progress_service.BookFingerprint.read, path)
@@ -205,6 +208,7 @@ class ConditionalReadingProgress(ProgressHandler):
             return {"err": "progress.unavailable"}
 
     def finish_progress(self, book_id, book_format, fingerprint, data):
+        # 散列完成后，才在同一个事务中复查权限、书库文件和进度版本。
         progress_service.lock_progress_transaction(self.session)
         with self.cache.read_lock:
             self.refresh_principal()
@@ -231,6 +235,7 @@ class ConditionalReadingProgress(ProgressHandler):
             if data is not None:
                 result = self.apply_write(result, data)
             self.session.flush()
+            # 文件若在本次操作中被替换，连同进度和重试回执一起撤销。
             if not fingerprint.matches(path):
                 self.session.rollback()
                 return {"err": "progress.file_unavailable"}
@@ -246,6 +251,8 @@ class ConditionalReadingProgress(ProgressHandler):
         write_id = data["write_id"]
         payload_hash = progress_service.digest([book_id, result["format"], data])
         receipt = self.session.get(ProgressReceipt, (instance, account, write_id))
+        # 同一请求可能已提交、只是响应丢失。先识别重试，再比较进度版本，
+        # 否则第一次提交产生的新版本会让重试被误判成冲突。
         if receipt is not None:
             if receipt.payload_hash != payload_hash:
                 return {**result, "err": "progress.write_id_reused"}

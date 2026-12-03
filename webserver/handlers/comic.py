@@ -24,6 +24,7 @@ COMIC_PROGRESS_VERSION = 1
 MAX_COMIC_PROGRESS_BYTES = 2048
 COMIC_PAGE_TOKEN_NAME = "comic-page-v1"
 COMIC_PAGE_TOKEN_MAX_AGE_DAYS = 1
+# Both comic hosts use this upstream revision to version the reader module and stylesheet together.
 KOMGA_READER_VERSION = "d49a2e808601c7fc9b892a6c019a92eed017fd16"
 
 

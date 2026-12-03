@@ -294,6 +294,7 @@
     window.addEventListener('pagehide', () => {
       active = false;
       window.clearTimeout(saveTimer);
+      // The debounce timer cannot fire after navigation, so flush any still-queued page here.
       if (pendingProgress) {
         const body = JSON.stringify({ progress: toStoredProgress(pendingProgress) });
         navigator.sendBeacon(progressUrl, new Blob([body], { type: 'application/json' }));

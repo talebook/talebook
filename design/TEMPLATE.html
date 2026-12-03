@@ -367,6 +367,7 @@
         let ticking = false;
         const syncCurrentSection = () => {
           ticking = false;
+          // 保留第一节作为页首默认项，遇到还未进入阅读区的章节就停止查找。
           let currentSection = sections[0];
           for (const section of sections) {
             if (section.getBoundingClientRect().top <= 84) currentSection = section;
@@ -381,6 +382,7 @@
         const scheduleCurrentSectionSync = () => {
           if (ticking) return;
           ticking = true;
+          // 一帧内只测量一次章节位置，合并滚动和窗口尺寸变化。
           requestAnimationFrame(syncCurrentSection);
         };
 

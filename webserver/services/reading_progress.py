@@ -33,6 +33,8 @@ def digest(value):
 
 
 def instance_id(session, library_id):
+    # 同一个 Talebook 数据库可以切换 Calibre 书库。实例标识同时绑定两者，
+    # 避免不同书库里相同的书籍 ID 被客户端当成同一本书。
     identity = session.get(ProgressIdentity, 1)
     if identity is None:
         identity = ProgressIdentity(id=1, value=uuid.uuid4().hex)
@@ -82,6 +84,8 @@ def progress_snapshot(session, state, scope):
         .filter(ProgressReceipt.file_version.is_not(None))
         .scalar()
     )
+    # EPUB 定位依赖文件版本。只有回执能确认进度来自当前文件时才允许直接恢复，
+    # 旧客户端或旧文件留下的进度只供预览。
     if written_file == scope["file_version"]:
         current.update(source="conditional", position={"kind": POSITION_KIND, **progress})
     else:
@@ -116,6 +120,7 @@ class BookFingerprint:
         return cls(path, path_stamp, version)
 
     def matches(self, path):
+        # 事务内只校验路径和文件属性。完整内容的散列已在事务开始前计算。
         try:
             return self.path == path and self.stamp == file_stamp(os.stat(path))
         except OSError:

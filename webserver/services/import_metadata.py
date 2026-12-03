@@ -85,6 +85,7 @@ def add_book_format(db, book_id, mi, path, fmt):
     if not added or fmt != "pdf" or not (mi.cover_data and mi.cover_data[1]):
         return
     cache = db.new_api
+    # 仅为没有封面的现有书籍补图。在写锁内检查再写入，保留其他请求刚保存的封面。
     with cache.write_lock:
         if not cache.field_for("cover", book_id):
             db.set_cover(book_id, mi.cover_data[1])

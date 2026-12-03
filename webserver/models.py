@@ -584,6 +584,7 @@ class ReadingState(Base, SQLAlchemyMixin):
     def set_progress(self, progress):
         self.progress = progress or {}
         now = datetime.datetime.now()
+        # The version includes this timestamp, so identical writes still advance it.
         if self.progress_update_time is not None and now <= self.progress_update_time:
             now = self.progress_update_time + datetime.timedelta(microseconds=1)
         self.progress_update_time = now

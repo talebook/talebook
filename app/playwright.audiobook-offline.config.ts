@@ -6,6 +6,7 @@ export default defineConfig({
     workers: 1,
     retries: 0,
     timeout: 180000,
+    // Stopping the Playwright launcher can leave the named Docker fixture running.
     globalTeardown: './test/offline-teardown.ts',
     use: {
         baseURL: 'http://127.0.0.1:3010',

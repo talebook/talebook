@@ -50,6 +50,7 @@ assert(/^[1-9][0-9]*$/.test(bookId));
           const started = Date.now();
           await page.goto(base + `/read/${bookId}?reader=readest`);
           await page.waitForFunction(() => /\d+\s*\/\s*\d+/.test(document.body.innerText), null, { timeout: 90000 });
+          // The page counter can appear before the book is readable; wait for content in a visible frame too.
           await page.waitForFunction(() => {
             const walk = root => [...root.querySelectorAll('*')].some(el => {
               if (el.shadowRoot && walk(el.shadowRoot)) return true;

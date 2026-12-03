@@ -26,6 +26,7 @@ export default defineNuxtPlugin((nuxtApp) => {
 
   nuxtApp.$router.afterEach((to) => {
     store.releaseLoginRequirement(to.path);
+    // 跳转进行中继续拦截并发请求的重复导航，真正到达后再等离开目标页时清理记录。
     for (const [targetPath, reached] of activeRedirects) {
       if (to.path === targetPath) {
         activeRedirects.set(targetPath, true);
@@ -50,6 +51,7 @@ export default defineNuxtPlugin((nuxtApp) => {
   }
 
   async function redirectOnce(target, logMessage) {
+    // 多个请求可能拼出不同的 next 参数，查询参数不同的目标仍视为同一次跳转。
     const targetPath = target.split('?')[0];
     const route = currentRoute();
     if (route.path === targetPath || activeRedirects.has(targetPath)) {
@@ -99,6 +101,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     if (process.server) {
       const headers = backendHeaders;
       server = config.public.api_url;
+      // SSR 直接访问后端，转发浏览器会话和代理信息，供后端识别登录状态与对外地址。
       args.headers = {
         'cookie': headers.cookie,
         'X-Forwarded-Host': headers.host,
@@ -121,6 +124,7 @@ export default defineNuxtPlugin((nuxtApp) => {
       args.headers = new Headers(args.headers);
       args.headers.set('X-Talebook-App-Version', applicationVersion);
     }
+    // 在发请求时记下页面路径，让响应处理能区分页面初始化失败与页面内操作失败。
     const pageLoadPath = pageLoading ? loadingPath : null;
     const quietMaintenance = args.quietMaintenance === true;
     delete args.quietMaintenance;

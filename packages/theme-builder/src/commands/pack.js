@@ -50,6 +50,7 @@ function crc32(buf) {
 /**
  * Create a ZIP archive from a directory using only Node.js built-in modules.
  * Structure: local file headers + compressed data + central directory + EOCD.
+ * This writer uses classic ZIP records with 16-bit counts and 32-bit sizes and offsets.
  */
 async function createZipFromDir(sourceDir, outputPath) {
     const files = await collectFiles(sourceDir, sourceDir);

@@ -22,6 +22,7 @@ def _compile(pattern):
             _compiled_cache[pattern] = re.compile(pattern)
         except re.error as err:
             logging.debug("booksource: bad ad regex %r: %s", pattern, err)
+            # 缓存无效规则，避免每次清理新章节时重复编译并记录同一错误。
             _compiled_cache[pattern] = None
     return _compiled_cache[pattern]
 

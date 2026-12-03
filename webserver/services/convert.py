@@ -239,7 +239,7 @@ class ConvertService(AsyncService):
             self.db.add_format(book_id, new_fmt, f, index_is_id=True)
             logging.info("added new book: %s", new_path)
 
-        # Write metadata to the new file (including cover)
+        # add_format copied the result into Calibre. Update that stored copy before deleting the temporary conversion.
         try:
             from calibre.ebooks.metadata.meta import set_metadata
 

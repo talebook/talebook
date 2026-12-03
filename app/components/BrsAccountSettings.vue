@@ -304,6 +304,7 @@ async function submit() {
         const response = await callBrs(target, mode.value);
         if (response.err !== 'ok') throw new Error(response.msg || response.err || t('brs.failed'));
         if (mode.value === 'login') {
+            // 只有 BRS 确认登录成功后，才把这组凭证存进 Talebook 连接。
             await saveConnection(target);
             password.value = '';
             setNotice('success', t('brs.loginSuccess'));
