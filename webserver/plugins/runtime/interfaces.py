@@ -187,6 +187,7 @@ def contract_violations(provider, manifest=None):
         problems.append("manifest 必须是 dict")
         return problems
     if manifest is not None:
+        # Runtime protocol checks detect missing members. Dispatch still validates action inputs.
         raw = manifest.raw
         for capability in raw["capabilities"]:
             interface = CAPABILITY_INTERFACES.get(capability)
