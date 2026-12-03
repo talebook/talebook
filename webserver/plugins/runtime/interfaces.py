@@ -113,7 +113,7 @@ class SourceProvider(Protocol):
 
 @runtime_checkable
 class TransformProvider(Protocol):
-    """书籍工具：统一经 /api/plugins/<plugin_key>/tool[/preview|/run] 暴露，不再各自注册路由。"""
+    """书籍工具共用 /api/plugins/<plugin_key>/exec/tool.<action>，由平台按动作选择契约方法。"""
 
     supported_formats: frozenset
     supports_auto_trigger: bool
