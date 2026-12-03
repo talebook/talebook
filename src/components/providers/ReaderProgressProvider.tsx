@@ -26,6 +26,7 @@ export function ReaderProgressProvider({ children }: { children: React.ReactNode
         if (!progress) return;
 
         const bookId = progress.moke_book_id;
+        // 按书合并连续翻页事件，多窗口阅读时每本书保留自己的待保存位置。
         pendingRef.current.set(bookId, progress);
 
         const existingTimer = timersRef.current.get(bookId);
@@ -50,6 +51,7 @@ export function ReaderProgressProvider({ children }: { children: React.ReactNode
     return () => {
       unlisten?.();
       for (const timer of timersRef.current.values()) clearTimeout(timer);
+      // 清理定时器后仍尝试提交最后的位置，避免丢掉尚未触发保存的进度。
       for (const [bookId, progress] of pendingRef.current.entries()) {
         void saveReadingProgress(bookId, progress);
       }
