@@ -241,6 +241,7 @@ export default function UserHistoryPage() {
 async function filterReadingStateBooks(serverUrl: string, books: HistoryItem[]) {
   const states = await Promise.all(
     books.map(async (book) => {
+      // 优先复用历史条目里的状态，缺失时才为这本书追加查询。
       if (typeof book.state?.read_state === 'number') return book.state.read_state;
 
       try {

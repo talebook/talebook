@@ -241,6 +241,7 @@ export default function LibraryPage() {
       const initData = await readApiJson<{ err?: string; msg?: string; task_id?: string | number }>(initRes, '网络搜索任务解析失败。');
       const taskId = initData.task_id;
       if (taskId == null) throw new Error('网络搜索任务创建失败。');
+      // 搜索任务可能分批返回结果，轮询时持续刷新列表，最多尝试 60 次。
       // Poll until finished
       let done = false;
       let attempts = 0;

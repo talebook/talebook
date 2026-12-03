@@ -9,6 +9,7 @@ export default function HomePage() {
   const { serverUrl, hasHydrated } = useServerStore();
 
   useEffect(() => {
+    // 等本地服务器配置恢复后再选首页，避免启动时误跳到连接页。
     if (!hasHydrated) return;
     if (!serverUrl) {
       router.replace('/welcome');

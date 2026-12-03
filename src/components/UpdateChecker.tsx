@@ -15,6 +15,7 @@ export function UpdateChecker() {
   const dismissPrompt = useUpdateStore((s) => s.dismissPrompt);
 
   useEffect(() => {
+    // 布局会随页面挂载，更新 store 在每次应用启动时只安排一次自动检查。
     void initialize();
   }, [initialize]);
 

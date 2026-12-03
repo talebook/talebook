@@ -245,6 +245,7 @@ export function BookTable({
         onTouchMove: () => {
           if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
         },
+        // 长按打开菜单后，拦下松手产生的点击，避免同时打开图书详情。
         onClick: (e: React.MouseEvent) => {
           if (didLongPress) { e.preventDefault(); e.stopPropagation(); }
         },

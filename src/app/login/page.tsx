@@ -60,6 +60,7 @@ export default function LoginPage() {
 
       if (res.err === 'ok') {
         setShowCaptcha(false);
+        // 再请求一次用户信息，确认登录响应建立了可复用的会话。
         const info = await fetchCurrentUser();
         if (!info.isLogin || !info.user) {
           logout();

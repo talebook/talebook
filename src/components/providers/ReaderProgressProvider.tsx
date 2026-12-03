@@ -16,6 +16,7 @@ export function ReaderProgressProvider({ children }: { children: React.ReactNode
   useEffect(() => {
     if (process.env.NEXT_PUBLIC_APP_PLATFORM !== 'tauri') return;
     if (!serverUrl) return;
+    // 能力检查尚未完成时先监听，收到服务器明确不支持的结果后再停用。
     if (capabilityChecked && !progressSupported) return;
 
     let unlisten: (() => void) | undefined;
