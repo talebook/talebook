@@ -13,7 +13,7 @@ services:
       - "8080:80"
       - "8443:443"
     environment:
-      # 如果需要上传ssl证书，请将PUID与PGID设置为0（root用户）
+      # 启动脚本将证书目录交给应用账户，上传证书可继续使用非 root 的 PUID/PGID。
       - PUID=1000
       - PGID=1000
       - TZ=Asia/Shanghai
