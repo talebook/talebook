@@ -241,6 +241,7 @@ class ComicArchiveService:
 
         archive_lock = self._enter_read(real_path)
         try:
+            # Another request may have filled the cache while this request waited for the archive lock.
             with self._cache_lock:
                 cached = self._cache.get(key)
                 if cached:
