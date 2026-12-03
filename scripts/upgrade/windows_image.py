@@ -19,6 +19,7 @@ def main():
     sequence = int(sequence)
     if sequence <= 0:
         raise ValueError("A positive release sequence is required.")
+    # These image-owned inputs pin each package to the exact runtime it was built for.
     inputs = [
         "docker/windows/requirements.lock",
         "docker/windows/Dockerfile",
