@@ -34,6 +34,7 @@ def create_webdav_app(calibre_cache, sqlite_session):
         "host": "0.0.0.0",
         "port": 8080,
         "app_title": "Talebook/WebDAV",
+        # Reverse proxy strips the public prefix before dispatch. WsgiDAV still needs it for generated URLs.
         "mount_path": BASE_PATH,
         "provider_mapping": {
             "/books": provider,

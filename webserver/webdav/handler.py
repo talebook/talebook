@@ -71,7 +71,7 @@ class WebDAVHandler(BaseHandler):
             self._finished = True
             return
 
-        # Handle collection URL without trailing slash - redirect to add slash.
+        # Canonicalize the WebDAV root. Requests for child resources keep their original path.
         request_path = self.request.path
         if request_path == "/books" or (
             request_path.startswith("/books/") and not request_path.endswith("/") and self.request.method == "GET"
