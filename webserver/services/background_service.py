@@ -353,7 +353,7 @@ class BackgroundService:
             return pool[0].to_dict()
 
     def _cleanup_audio_tasks(self):
-        """清理音频转换任务的旧记录，保留24小时内的记录，最多保留10条"""
+        """保留最新 10 条及 24 小时内的音频转换记录。"""
         # 计算24小时前的时间
         time_threshold = datetime.datetime.now() - datetime.timedelta(hours=24)
 

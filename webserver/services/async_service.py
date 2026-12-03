@@ -26,6 +26,7 @@ class AsyncService(metaclass=SingletonType):
     _local = threading.local()
 
     def upgrade_busy(self):
+        # unfinished_tasks 同时计入排队任务和已取出但尚未完成的任务。升级要等两者都结束。
         return any(queue.unfinished_tasks for _, queue in self.running.values())
 
     def setup(self, calibre_db=None, session_maker=None):
