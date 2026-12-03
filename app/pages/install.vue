@@ -317,6 +317,7 @@ const do_install = async () => {
     data.append('code', code.value);
     data.append('invite', invite.value);
     data.append('title', title.value);
+    // SQLite 路径由服务端按部署环境选择，安装表单只传外部数据库地址。
     if (db_type.value !== 'sqlite') {
         data.append('user_database', buildUserDatabaseUrl());
     }
