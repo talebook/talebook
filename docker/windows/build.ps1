@@ -156,6 +156,7 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
         }
         New-Item -ItemType Directory -Path (Join-Path $UpgradeExport 'app') | Out-Null
         Copy-Item -LiteralPath (Join-Path $context 'server.py'),(Join-Path $upgrade 'image.json') -Destination $UpgradeExport
+        # Windows SPA 升级包把已构建的公用资源放入 app/dist，供升级后的启动器读取。
         foreach ($item in @(@('webserver','webserver'), @('frontend/public','app/dist'))) {
             & robocopy.exe (Join-Path $context $item[0]) (Join-Path $UpgradeExport $item[1]) /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
             if ($LASTEXITCODE -ge 8) { throw "Could not export $($item[0])." }

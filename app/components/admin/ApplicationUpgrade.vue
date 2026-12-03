@@ -549,6 +549,7 @@ const command = async (action, values = {}) => {
         schedule();
     }
 };
+// 镜像检查与应用包升级是独立入口，当前运行模式禁用应用包时仍可查询镜像版本。
 const checkImage = async () => {
     pending.value = true;
     error.value = '';

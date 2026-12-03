@@ -148,6 +148,7 @@ class Supervisor:
         self.nginx = subprocess.Popen(args, cwd="C:/nginx")
 
     def wait_frontend(self, version):
+        # 进程已启动不代表已切换版本。用页面中的构建标记确认 Nginx 正在提供目标前端。
         marker = f'<html data-talebook-version="{html.escape(version, quote=True)}"'.encode()
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         deadline = time.monotonic() + 15
