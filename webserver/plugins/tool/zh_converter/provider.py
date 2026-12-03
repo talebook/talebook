@@ -54,6 +54,7 @@ class ZhConverterTransformPlugin(TextTransformPlugin):
             "direction": str(params.get("direction") or ""),
             "use_a5": bool(params.get("use_a5")),
             "convert_title": bool(params.get("convert_title")),
+            # Source metadata comes from the stored book selected by the platform.
             "title": book.get("title") or "Unknown",
             "authors": [str(author) for author in (book.get("authors") or [])],
         }
