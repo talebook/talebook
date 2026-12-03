@@ -16,6 +16,7 @@ export function ServerProvider({ children }: { children: React.ReactNode }) {
   const isExtensionPath = pathname.startsWith('/extensions');
 
   useEffect(() => {
+    // 持久化连接尚未恢复时，空地址只是初始值，不能据此跳到欢迎页。
     if (!hasHydrated) return;
     if (publicPaths.includes(pathname) || isExtensionPath) return;
     if (!serverUrl) {
