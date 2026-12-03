@@ -277,7 +277,7 @@ fn ext_disable_extension(
 ) -> Result<(), String> {
     lifecycle::validate_extension_name(&name)?;
 
-    // 先取出拓展信息，释放锁，再杀进程和持久化（防死锁）
+    // 先移除认证记录，后续请求会被拒绝。停止子进程时释放锁，其他拓展仍可访问。
     let ext = {
         let mut enabled = state.enabled.lock().unwrap();
         enabled
