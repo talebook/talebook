@@ -169,6 +169,7 @@ class TestBookShelf(TestWithUserLogin):
             self.assertEqual(leaf["trail"], [root_summary, child_summary])
             self.assertEqual([book["id"] for book in leaf["books"]], [BID_EPUB])
         finally:
+            # The HTTP requests need committed rows. Remove the link before deleting its folders.
             session.delete(session.get(ShelfFolderBook, (child_summary["id"], BID_EPUB)))
             session.flush()
             session.delete(child)
