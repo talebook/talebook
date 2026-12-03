@@ -51,6 +51,7 @@ function normalizeText(directory) {
   }
 }
 normalizeText(target);
+// Talebook owns the launcher markup. Refresh its preload block against the new Reader entry point.
 const launcherPath = path.join(target, 'talebook-launch.html');
 if (existsSync(launcherPath)) {
   writeFileSync(launcherPath, updateLauncherPreloads(
