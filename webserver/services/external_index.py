@@ -147,6 +147,7 @@ def rename_items_preserving_external_paths(db, session, field, rename_map, book_
     try:
         return db.new_api.rename_items(field, rename_map)
     finally:
+        # Restore the surviving format mappings even if Calibre fails to rename the category.
         for book_id, paths in paths_by_book.items():
             for fmt, path in paths.items():
                 if os.path.exists(path):
