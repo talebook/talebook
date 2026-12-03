@@ -11,9 +11,11 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import time
 import urllib
 from collections.abc import Mapping
+from contextlib import contextmanager
 
 import tornado.escape
 from tornado import web
@@ -62,7 +64,12 @@ from webserver.services.external_index import (
     set_metadata_preserving_external_paths,
 )
 from webserver.services.extract import ExtractService
-from webserver.services.import_metadata import filename_metadata, matching_import_books
+from webserver.services.import_metadata import (
+    add_book_format,
+    filename_metadata,
+    matching_import_books,
+    read_pdf_upload_metadata,
+)
 from webserver.services.mail import MailService
 from webserver.services.media_analysis import (
     COMIC_CONTAINER_FORMATS,
@@ -86,6 +93,7 @@ CONF = loader.get_settings()
 # 元数据来源可能发生不可取消的阻塞 I/O；全进程共享固定容量，避免每个
 # 请求各建线程池而让超时任务无限累积线程。
 _METADATA_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="metadata-lookup")
+_PDF_UPLOAD_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdf-upload")
 
 
 def reader_resource_revision(path):
@@ -1446,9 +1454,16 @@ class BookUploadBase(BaseHandler):
         item.save()
         return item
 
-    def import_uploaded_book(self, fpath, fmt):
-        from calibre.ebooks.metadata.meta import get_metadata
+    @contextmanager
+    def _upload_staging_path(self, fpath, fmt):
+        if fmt != "pdf":
+            yield fpath
+            return
+        # A concurrent upload of the same filename can arrive while PDF metadata is being read.
+        with tempfile.TemporaryDirectory(prefix="pdf-upload-", dir=os.path.dirname(fpath)) as directory:
+            yield os.path.join(directory, os.path.basename(fpath))
 
+    async def import_uploaded_book(self, fpath, fmt):
         try:
             analysis = analyze_media_file(fpath, fmt)
         except InvalidMediaError as err:
@@ -1463,7 +1478,12 @@ class BookUploadBase(BaseHandler):
             from calibre.ebooks.metadata.book.base import Metadata
 
             mi = Metadata(os.path.splitext(os.path.basename(fpath))[0], [_("佚名")])
+        elif fmt == "pdf":
+            loop = asyncio.get_running_loop()
+            mi = await loop.run_in_executor(_PDF_UPLOAD_EXECUTOR, read_pdf_upload_metadata, fpath)
         else:
+            from calibre.ebooks.metadata.meta import get_metadata
+
             with open(fpath, "rb") as stream:
                 mi = get_metadata(stream, stream_type=fmt, use_libprs_metadata=True)
                 mi.title = utils.super_strip(mi.title)
@@ -1513,12 +1533,11 @@ class BookUploadBase(BaseHandler):
         # 如果存在同名同作者书籍，添加格式到该书籍
         if same_author_book_id:
             logging.info("import [%s] from %s with format %s", repr(mi.title), fpath, fmt)
-            self.db.add_format(same_author_book_id, fmt.upper(), fpath, True)
+            add_book_format(self.db, same_author_book_id, mi, fpath, fmt)
             book_id = same_author_book_id
             self._save_media_type(book_id, analysis.media_type)
         else:
-            fpaths = [fpath]
-            book_id = self.db.import_book(mi, fpaths)
+            book_id = self.db.import_book(mi, [fpath])
             self.user_history("upload_history", {"id": book_id, "title": mi.title})
             item = Item()
             item.book_id = book_id
@@ -1571,7 +1590,7 @@ class BookUpload(BookUploadBase):
         return (filename, p["body"])
 
     @js
-    def post(self):
+    async def post(self):
         err = self.check_upload_permission()
         if err:
             return err
@@ -1605,11 +1624,12 @@ class BookUpload(BookUploadBase):
         fpath = os.path.realpath(fpath)
         if not fpath.startswith(upload_dir + os.sep):
             return {"err": "params.filename", "msg": _("文件名不合法")}
-        with open(fpath, "wb") as f:
-            f.write(data)
-        logging.debug("save upload file into [%s]", fpath)
+        with self._upload_staging_path(fpath, fmt) as staged_path:
+            with open(staged_path, "wb") as f:
+                f.write(data)
+            logging.debug("save upload file into [%s]", staged_path)
 
-        return self.import_uploaded_book(fpath, fmt)
+            return await self.import_uploaded_book(staged_path, fmt)
 
 
 class BookUploadChunk(BookUploadBase):
@@ -1679,7 +1699,7 @@ class BookUploadComplete(BookUploadBase):
     """合并所有分片为完整文件，并复用普通上传的入库逻辑"""
 
     @js
-    def post(self):
+    async def post(self):
         if not CONF.get("UPLOAD_CHUNK_ENABLED", True):
             return {"err": "params.chunk_disabled", "msg": _("分片上传功能已禁用")}
 
@@ -1747,21 +1767,22 @@ class BookUploadComplete(BookUploadBase):
             shutil.rmtree(chunk_dir, ignore_errors=True)
             return {"err": "params.filename", "msg": _("文件名不合法")}
 
-        try:
-            with open(fpath, "wb") as out:
-                for p in chunk_paths:
-                    with open(p, "rb") as part:
-                        shutil.copyfileobj(part, out, length=1024 * 1024)
-        except OSError:
-            self._remove_rejected_upload(fpath)
-            raise
+        with self._upload_staging_path(fpath, fmt) as staged_path:
+            try:
+                with open(staged_path, "wb") as out:
+                    for p in chunk_paths:
+                        with open(p, "rb") as part:
+                            shutil.copyfileobj(part, out, length=1024 * 1024)
+            except OSError:
+                self._remove_rejected_upload(staged_path)
+                raise
 
-        # 合并成功后才清理分片目录；若合并过程中出现非预期异常（如磁盘写满），
-        # 分片会保留在磁盘上以便用户重新调用/complete重试，而不是被静默丢弃
-        shutil.rmtree(chunk_dir, ignore_errors=True)
+            # 合并成功后才清理分片目录；若合并过程中出现非预期异常（如磁盘写满），
+            # 分片会保留在磁盘上以便用户重新调用/complete重试，而不是被静默丢弃
+            shutil.rmtree(chunk_dir, ignore_errors=True)
 
-        logging.debug("save chunked upload file into [%s]", fpath)
-        return self.import_uploaded_book(fpath, fmt)
+            logging.debug("save chunked upload file into [%s]", staged_path)
+            return await self.import_uploaded_book(staged_path, fmt)
 
 
 @functools.lru_cache(maxsize=1)

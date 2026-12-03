@@ -13,6 +13,7 @@ from unittest import mock
 
 from tests.test_main import TestWithUserLogin, testdir
 from tests.test_main import setUpModule as init
+from tests.test_pdf_import_cover import assert_pdf_cover, minimal_pdf
 from webserver import handlers, loader, main
 from webserver.models import Item, ScanFile
 from webserver.services.external_index import delete_external_index_book_record
@@ -344,6 +345,86 @@ class TestImport(TestWithUserLogin):
                             session.commit()
                             if os.path.exists(source):
                                 os.unlink(source)
+
+    @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
+    def test_pdf_scan_import_generates_cover(self, auto_fill):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        with tempfile.TemporaryDirectory() as directory:
+            for mode in ("copy", "move"):
+                with self.subTest(mode=mode):
+                    source = os.path.join(directory, f"PDF cover scan {mode}.pdf")
+                    with open(source, "wb") as stream:
+                        stream.write(minimal_pdf() + f"% {mode}\n".encode("ascii"))
+                    row = None
+                    book_id = None
+                    try:
+                        with mock.patch(
+                            "calibre.ebooks.metadata.meta.get_metadata", return_value=Metadata("PDF", ["Unknown"])
+                        ):
+                            ScanService().do_scan(directory)
+                            session.rollback()
+                            row = session.query(ScanFile).filter(ScanFile.path == source).one()
+                            self.assertEqual(row.status, ScanFile.READY)
+                            ScanService().do_import([row.hash], 1, import_mode=mode)
+                        session.rollback()
+                        session.refresh(row)
+                        book_id = row.book_id
+                        self.assertEqual(row.status, ScanFile.IMPORTED)
+                        assert_pdf_cover(legacy.cover(book_id, index_is_id=True))
+                        self.assertEqual(os.path.exists(source), mode == "copy")
+                    finally:
+                        if book_id:
+                            legacy.delete_book(book_id)
+                            session.query(Item).filter(Item.book_id == book_id).delete()
+                        if row is not None:
+                            session.delete(row)
+                        session.commit()
+                        if os.path.exists(source):
+                            os.unlink(source)
+
+    @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
+    def test_scan_appending_pdf_adds_cover_to_existing_book(self, auto_fill):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        from webserver.i18n import _
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        session.rollback()
+        with tempfile.TemporaryDirectory() as directory:
+            title = "PDF cover append scan"
+            txt = os.path.join(directory, title + ".txt")
+            with open(txt, "wb") as stream:
+                stream.write(b"existing book")
+            book_id = legacy.import_book(Metadata(title, [_("佚名")]), [txt])
+            os.unlink(txt)
+            source = os.path.join(directory, title + ".pdf")
+            with open(source, "wb") as stream:
+                stream.write(minimal_pdf())
+            row = None
+            try:
+                self.assertFalse(legacy.new_api.field_for("cover", book_id))
+                with mock.patch("calibre.ebooks.metadata.meta.get_metadata", return_value=Metadata("PDF", ["Unknown"])):
+                    ScanService().do_scan(directory)
+                    session.rollback()
+                    row = session.query(ScanFile).filter(ScanFile.path == source).one()
+                    self.assertEqual(row.status, ScanFile.READY)
+                    ScanService().do_import([row.hash], 1, import_mode="copy")
+                session.rollback()
+                session.refresh(row)
+                self.assertEqual(row.status, ScanFile.IMPORTED)
+                self.assertEqual(row.book_id, book_id)
+                self.assertTrue(legacy.new_api.has_format(book_id, "PDF"))
+                assert_pdf_cover(legacy.cover(book_id, index_is_id=True))
+            finally:
+                legacy.delete_book(book_id)
+                session.query(Item).filter(Item.book_id == book_id).delete()
+                if row is not None:
+                    session.delete(row)
+                session.commit()
 
     def _cleanup_external_books(self, book_ids):
         legacy = self.get_app().settings["legacy"]
