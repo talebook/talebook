@@ -98,6 +98,7 @@ def _track_flushed_aliases(session, _flush_context):
 
 @event.listens_for(Session, "do_orm_execute")
 def _track_bulk_alias_writes(state):
+    # Bulk ORM writes bypass the flush hook, so flag them here for commit-time invalidation.
     if state.is_insert or state.is_update or state.is_delete:
         mapper = state.bind_mapper
         if mapper is not None and mapper.class_ in _ALIAS_MODELS:

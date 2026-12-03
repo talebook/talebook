@@ -46,6 +46,7 @@ def _revision(cache):
 
 @lru_cache(maxsize=1)
 def _build_index(cache, _revision_key):
+    # Capture field maps under the read lock, then build postings outside it to keep catalog writes moving.
     with cache.read_lock:
         snapshots = [(field, cache.get_id_map(field)) for field in SEARCH_FIELDS]
 
