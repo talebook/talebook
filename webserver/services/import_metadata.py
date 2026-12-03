@@ -50,6 +50,7 @@ def ensure_pdf_cover(path, mi):
     try:
         renderer = "pdftoppm"
         if os.name == "nt":
+            # Resolve the renderer through Calibre on Windows. The Linux container uses Poppler on PATH.
             from calibre.ebooks.metadata.pdf import get_tools
 
             _, renderer = get_tools()
