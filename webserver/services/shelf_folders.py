@@ -9,6 +9,7 @@ def relative_folder_parts(root, filename):
     try:
         parts = Path(os.path.relpath(os.path.dirname(filename), root)).parts
     except ValueError:
+        # Windows 上扫描文件和根目录不同盘时无法计算相对路径，跳过书架目录分配。
         return []
     return list(parts) if parts and parts[0] != ".." else []
 
@@ -40,6 +41,7 @@ def shelf_folder_contents(session, folder_id, visible_book_ids):
             continue
         if assigned_id == folder_id:
             direct_books.append(book_id)
+        # 父目录可能没有直属书籍。沿可见书的目录向上标记，保留读者进入子目录所需的路径。
         while assigned_id in folders and assigned_id not in visible_folders:
             visible_folders.add(assigned_id)
             assigned_id = folders[assigned_id].parent_id

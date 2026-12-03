@@ -136,6 +136,7 @@ useHead({
 onMounted(() => {
     mainStore.setNavbar(true);
     watch(folder, async (id, _, onCleanup) => {
+        // 目录切换后，旧请求可能更晚返回。只让当前请求更新列表、错误和加载状态。
         let current = true;
         onCleanup(() => { current = false; });
         loading.value = true;
