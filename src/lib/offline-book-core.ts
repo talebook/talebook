@@ -12,6 +12,7 @@ export function sanitizeOfflineFileName(fileName: string): string {
 }
 
 export async function hasEpubCentralDirectory(blob: Blob): Promise<boolean> {
+  // ZIP 结束记录可能带有注释，只读文件尾部最长的记录区即可检查下载是否截断。
   const eocdLength = 22;
   const maxCommentLength = 0xffff;
   const tail = new Uint8Array(

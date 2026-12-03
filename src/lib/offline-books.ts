@@ -107,6 +107,7 @@ export async function saveOfflineBook(input: {
     }
   }
 
+  // 桌面阅读器需要真实文件路径。浏览器没有这个文件系统入口，因此把书的内容存进 IndexedDB。
   const record: OfflineBookRecord = {
     id: makeOfflineBookKey(input.serverUrl, input.bookId),
     serverUrl: input.serverUrl,

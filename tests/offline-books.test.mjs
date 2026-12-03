@@ -17,6 +17,7 @@ test('EPUB requires a ZIP central directory at the end of the file', async () =>
     new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
     new Uint8Array([0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
   ]);
+  // 模拟下载中断。文件仍有 ZIP 开头标记，但缺少尾部的目录结束记录。
   const truncatedEpub = new Blob([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4])]);
 
   assert.equal(await hasEpubCentralDirectory(validEpub), true);
