@@ -81,6 +81,7 @@ class WebDAVHandler(BaseHandler):
                 self._finished = True
                 return
 
+        # The WSGI container owns the response after delegation; Tornado must skip its normal finish.
         self._handle_request()
         self._finished = True
 

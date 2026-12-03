@@ -77,6 +77,7 @@ def create_webdav_app(calibre_cache, sqlite_session):
             context = original_get_context(self, environ, dav_res)
             if hasattr(dav_res, "get_member_list") and context.get("rows"):
                 original_names = [m.get_display_name() for m in dav_res.get_member_list()]
+                # Keep only rows admitted by the directory browser, including its ignore filters.
                 name_to_row = {row["display_name"]: row for row in context["rows"]}
 
                 sorted_rows = []
