@@ -11,6 +11,7 @@ from webserver.services.aliases import AliasService, find_simplified_alias_match
 
 @pytest.fixture
 def alias_database(tmp_path):
+    # 使用磁盘上的 SQLite 测试库，让请求线程和重建索引的线程能用各自的连接访问同一份数据。
     path = (tmp_path / "aliases.db").as_posix()
     engine = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False})
     BookAlias.__table__.create(engine)
