@@ -40,6 +40,7 @@ export function useMetadataPage(fetchPage, { key, enabled = true, pageSize = 100
       total.value = result.total || 0;
       unfilteredTotal.value = result.unfiltered_total ?? total.value;
       // A deletion may leave the current page beyond the last page.
+      // 更新页码会触发 watcher 重新请求最后一页，避免展示越界响应。
       if (page.value > pages.value) {
         page.value = pages.value;
         return;
