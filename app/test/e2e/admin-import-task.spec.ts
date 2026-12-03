@@ -7,6 +7,7 @@ test('stop task by keyboard, retain results, and allow retry at narrow width', a
     await page.route('**/api/admin/import/task', async route => {
         if (route.request().method() === 'DELETE') {
             if (failCancel) return route.fulfill({ json: { err: 'error', msg: '停止失败，请重试' } });
+            // Accepting cancellation leaves the task active until the next poll sees it finish.
             task = { ...task, cancelled: true };
         }
         return route.fulfill({ json: { err: 'ok', task } });
