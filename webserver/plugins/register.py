@@ -56,6 +56,7 @@ SOURCE_PROVIDERS = (
     WATCH_FOLDER_PROVIDER,
     TOMATO_DOWNLOADER_PROVIDER,
 )
+# Venera uses a Unix worker, so only expose it on platforms that can run that worker.
 if os.name != "nt":
     SOURCE_PROVIDERS += (VENERA_PROVIDER,)
 
