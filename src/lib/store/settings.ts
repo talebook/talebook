@@ -2,9 +2,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 interface SettingsState {
-  // Manual force switch. Auto e-ink styling is handled in CSS via media queries
-  // (@media (update: slow), (max-color: 1)); this just adds the .eink class for
-  // devices the media queries don't catch (e.g. desktop Tauri WebView).
+  // The root layout sets data-eink on <html> from this preference. CSS also
+  // detects slow refresh or monochrome displays independently of this switch.
   eink: boolean;
   setEink: (v: boolean) => void;
 }
