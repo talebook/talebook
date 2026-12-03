@@ -47,6 +47,7 @@ def test_reuses_single_level_category_and_hides_unavailable_branches(session):
 @pytest.mark.parametrize(("mode", "automatic"), [("copy", False), ("move", False), ("index", False), ("copy", True)])
 def test_scan_and_import_preserve_relative_folders_and_are_idempotent(session, tmp_path, monkeypatch, mode, automatic):
     root = tmp_path / "扫描根目录"
+    # 两个同名目录位于不同分支。根目录下的书用来检查导入时不会生成多余的分类。
     paths = ["文学/中国文学/文集/呐喊.epub", "技术/文集/数据库.epub", "独立/单层.epub", "直属.epub"]
     for relative_path in paths:
         filename = root / relative_path
