@@ -36,12 +36,14 @@ function Copy-SyncTree([string]$Source, [string]$Destination) {
         if ($item.PSIsContainer) {
             Copy-SyncTree $item.FullName $target
         } elseif (Test-Path -LiteralPath $target) {
+            # Reruns may encounter a completed copy. Keep matching files and stop on conflicts.
             Assert-Plain (Get-Item -LiteralPath $target -Force)
             if (!(Test-Path -LiteralPath $target -PathType Leaf) -or
                 (Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $item.FullName).Hash) {
                 throw "WebDAV file conflicts with existing data: $target"
             }
         } else {
+            # Publish only a complete copy, using a temporary file on the destination volume.
             $temporary = Join-Path $Destination ([guid]::NewGuid().ToString('N') + '.tmp')
             try {
                 [IO.File]::Copy($item.FullName, $temporary)
