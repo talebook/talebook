@@ -34,6 +34,7 @@ def simplified_search_key(value):
 
 
 def supports_simplified_keywords(query):
+    # 字段筛选和布尔表达式保留 Calibre 原生语义，简繁索引只补充普通关键词。
     return bool(CHINESE_SEARCH_TEXT.search(query) and not CALIBRE_SYNTAX.search(query))
 
 
@@ -70,10 +71,12 @@ def _normalized_matches(cache, keywords):
     matches = {}
     for keyword in keywords:
         chars = set(CHINESE_SEARCH_TEXT.findall(keyword))
+        # 命中的字段必须包含关键词的每个汉字。从最短的候选列表开始，再检查完整关键词。
         candidates = min((postings.get(char, ()) for char in chars), key=len, default=())
         matches[keyword] = [index for index in candidates if keyword in records[index][0]]
 
     with cache.read_lock:
+        # 索引建在元数据快照上。扫描期间若有写入，调用方会按新版本重新查询。
         if revision != _revision(cache):
             return revision, {}
         book_ids = {}
