@@ -113,6 +113,7 @@ def serve():
 
                 done = threading.Event()
 
+                # Keep lease and cancellation checks running while the synthetic provider is held.
                 def control():
                     while not done.wait(0.2):
                         on_control()

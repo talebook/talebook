@@ -1367,6 +1367,7 @@ class AudiobookScheduler:
             write_conditions = self._worker_write_conditions(session, job)
             data = dict(job.data or {})
             invocation = data.get("voicebook_invocation") or {}
+            # A retry starts a new invocation. Accept v2 events only for its task and attempt before advancing sequence.
             if invocation.get("version") == 2:
                 if (
                     event.get("schema") != PROGRESS_SCHEMA

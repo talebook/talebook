@@ -1136,6 +1136,7 @@ class PlaybackSessionUpdate(BaseHandler):
         chapter = self.session.get(AudiobookChapter, int(body.get("chapter_id", 0)))
         if not chapter or chapter.edition_id != row.edition_id:
             return {"err": "params.invalid", "msg": _("章节无效")}
+        # Listening time comes from a bounded heartbeat delta. Seeking changes position without adding time by itself.
         delta = max(0, min(60_000, int(body.get("listened_delta_ms", 0))))
         row.current_ms = max(0, int(body.get("position_ms", 0)))
         row.listened_ms += delta
