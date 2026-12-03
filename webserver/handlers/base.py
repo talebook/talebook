@@ -669,10 +669,10 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         item.save()
 
     def use_simplified_keywords(self, query):
-        return CONF.get("SIMPLIFIED_METADATA_SEARCH", False) and supports_simplified_keywords(query)
+        return supports_simplified_keywords(query)
 
     async def search_library(self, query):
-        return await search_books(self.cache, query, simplified=CONF.get("SIMPLIFIED_METADATA_SEARCH", False))
+        return await search_books(self.cache, query)
 
     def search_for_books(self, query):
         self.search_restriction = ""

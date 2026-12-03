@@ -83,6 +83,9 @@ class SettingsLoader(dict):
         except:
             pass
 
+        # Discard the retired search switch from existing configuration files.
+        self.pop("SIMPLIFIED_METADATA_SEARCH", None)
+
     def dumpfile(self, filename="auto.py"):
         s = "\n".join("%-30s: %s," % (repr(k), repr(v)) for k, v in sorted(self.items()))
         code = (

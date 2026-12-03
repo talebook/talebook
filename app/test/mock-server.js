@@ -17,7 +17,6 @@ let inviteMode = false;
 let isInvited = true;
 let demoMode = false;
 let showNetworkLibrary = true;
-let simplifiedMetadataSearch = false;
 let networkSourceState = 'ready';
 let indexOverride = null;
 let readingBooksOverride = null;
@@ -177,7 +176,6 @@ router.post('/_test/reset', eventHandler(async (event) => {
   isInvited = body?.invited !== false;
   demoMode = !!(body && body.demoMode);
   showNetworkLibrary = body?.showNetworkLibrary !== false;
-  simplifiedMetadataSearch = false;
   networkSourceState = body?.networkSourceState || 'ready';
   indexOverride = body?.indexData || null;
   readingBooksOverride = body?.readingBooks ?? null;
@@ -975,7 +973,6 @@ router.get('/api/admin/settings', eventHandler(() => ({
     site_title: 'Talebook Mock',
     ALLOW_REGISTER: true,
     SHOW_NETWORK_LIBRARY: showNetworkLibrary,
-    SIMPLIFIED_METADATA_SEARCH: simplifiedMetadataSearch,
     SOCIALS: [],
     FRIENDS: [],
     smtp_server: 'smtp.example.com',
@@ -991,9 +988,6 @@ router.post('/api/admin/settings', eventHandler(async (event) => {
   const body = await readBody(event);
   if (body?.SHOW_NETWORK_LIBRARY !== undefined) {
     showNetworkLibrary = body.SHOW_NETWORK_LIBRARY !== false;
-  }
-  if (typeof body?.SIMPLIFIED_METADATA_SEARCH === 'boolean') {
-    simplifiedMetadataSearch = body.SIMPLIFIED_METADATA_SEARCH;
   }
   return { err: 'ok', msg: 'Settings saved' };
 }));

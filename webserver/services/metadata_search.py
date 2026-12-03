@@ -119,8 +119,8 @@ def _search_simplified(cache, query):
             return native | candidates
 
 
-async def search_books(cache, query, *, simplified=False):
-    if not simplified or not supports_simplified_keywords(query):
+async def search_books(cache, query):
+    if not supports_simplified_keywords(query):
         return cache.search(query)
 
     loop = asyncio.get_running_loop()

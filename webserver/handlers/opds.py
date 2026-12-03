@@ -931,9 +931,9 @@ class Opds2CategoryGroup(Opds2Handler, OpdsCategoryGroup):
 
 
 class Opds2Search(Opds2Handler):
-    def get(self):
+    async def get(self):
         query = self.get_argument("query")
-        self.write(self.opds_search(query, offset=self.get_argument("offset", 0)))
+        self.write(await self.opds_search(query, offset=self.get_argument("offset", 0)))
 
 
 def routes():

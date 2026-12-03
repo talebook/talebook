@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import get_ident
@@ -6,7 +7,7 @@ from unittest.mock import patch
 
 from tests.test_main import Q, TestWithAdminUser, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init
-from webserver import loader, main, models
+from webserver import loader, main, models, settings
 from webserver.handlers.base import BaseHandler
 from webserver.services.aliases import AliasService, find_simplified_alias_matches
 from webserver.services.metadata_search import simplified_search_key
@@ -52,7 +53,6 @@ class TestSimplifiedMetadataSearch(TestWithAdminUser):
             return find_simplified_alias_matches(session_factory, keyword)
 
         with (
-            patch.dict(main.CONF, {"SIMPLIFIED_METADATA_SEARCH": True}),
             patch.object(Search, "__call__", trace_native_search),
             patch("webserver.handlers.book.find_simplified_alias_matches", trace_alias_search),
         ):
@@ -76,13 +76,9 @@ class TestSimplifiedMetadataSearch(TestWithAdminUser):
         metadata.comments = "只在簡介中的關鍵字"
 
         with TemporaryDirectory() as directory, patch.dict(main.CONF, {"upload_path": directory}):
-            main.CONF["SIMPLIFIED_METADATA_SEARCH"] = False
             existing = db.create_book_entry(metadata)
             self.addCleanup(db.delete_book, existing, permanent=True)
-            native_ids = cache.search("台湾软体故事")
-            self.assertEqual(existing in native_ids, existing in {b["id"] for b in self.search("台湾软体故事")})
 
-            main.CONF["SIMPLIFIED_METADATA_SEARCH"] = True
             self.assert_search_ids([existing], "台湾软体故事", "臺灣軟體故事")
             with patch.object(cache, "get_id_map", wraps=cache.get_id_map) as get_id_map:
                 self.assert_search_ids([existing], "余华", "余華", "餘華")
@@ -145,19 +141,43 @@ class TestSimplifiedMetadataSearch(TestWithAdminUser):
         session.query(models.Item).filter_by(book_id=book_id).delete()
         session.commit()
 
-    def test_admin_setting_persists_a_boolean(self):
+    def test_upgrade_ignores_legacy_disabled_search_setting(self):
+        from calibre.ebooks.metadata.book.base import Metadata
+
         path = "/api/admin/settings"
         key = "SIMPLIFIED_METADATA_SEARCH"
-        with (
-            TemporaryDirectory() as directory,
-            patch.object(loader.SettingsLoader, "set_store_path", return_value=directory),
-            patch.dict(main.CONF, {"nuxt_env_path": str(Path(directory) / ".env"), key: False}),
-        ):
-            self.assertIs(self.json(path)["settings"][key], False)
-            response = self.json(path, method="POST", body=json.dumps({key: "false"}))
-            self.assertEqual(response["err"], "params.simplified_metadata_search")
+        db = self._app.settings["legacy"]
+        existing = db.create_book_entry(Metadata("升級之前的舊書", ["餘華"]))
+        self.addCleanup(db.delete_book, existing, permanent=True)
 
-            response = self.json(path, method="POST", body=json.dumps({key: True}))
-            self.assertEqual(response["err"], "ok", response)
-            self.assertIs(self.json(path)["settings"][key], True)
-            self.assertRegex((Path(directory) / "auto.py").read_text(encoding="utf-8"), rf"'{key}'\s*:\s*True,")
+        with TemporaryDirectory() as directory:
+            auto_path = Path(directory) / "auto.py"
+            legacy_config = f"settings = {{{key!r}: False, 'site_title': 'Old library'}}\n"
+            auto_path.write_text(legacy_config, encoding="utf-8")
+            with (
+                patch.dict(settings.settings, {"settings_path": directory}),
+                patch.object(sys, "path", sys.path.copy()),
+                patch.dict(sys.modules),
+            ):
+                sys.modules.pop("auto", None)
+                sys.modules.pop("manual", None)
+                upgraded = loader.SettingsLoader()
+
+            # Keep the live fixture's application settings and apply the persisted overrides.
+            overrides = {name: upgraded[name] for name in ("settings_path", "site_title")}
+            overrides["nuxt_env_path"] = str(Path(directory) / ".env")
+            self.assertNotIn(key, upgraded)
+            with patch.dict(main.CONF, overrides):
+                self.assertEqual(auto_path.read_text(encoding="utf-8"), legacy_config)
+                self.assert_search_ids([existing], "升级之前的旧书", "升級之前的舊書")
+                current = self.json(path)["settings"]
+                self.assertNotIn(key, current)
+                self.assertEqual(current["site_title"], "Old library")
+
+                response = self.json(path, method="POST", body=json.dumps({key: False, "site_title": "New library"}))
+                self.assertEqual(response["err"], "ok", response)
+                self.assertNotIn(key, response["rsp"])
+                saved = auto_path.read_text(encoding="utf-8")
+                self.assertNotIn(key, saved)
+                self.assertRegex(saved, r"'site_title'\s*:\s*'New library',")
+                self.assert_search_ids([existing], "升级之前的旧书", "升級之前的舊書")

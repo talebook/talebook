@@ -153,7 +153,6 @@ settings = {
     'smtp_password'     : "password",
     'auto_fill_meta'    : False,
     'auto_fill_keep_cover': True,
-    'SIMPLIFIED_METADATA_SEARCH': False,
     'META_SELECTED_SOURCES': ["douban_v2", "baidu", "google", "amazon", "xinhua", "booksource"],
     'ai_api_url'        : "https://api.openai.com/v1/chat/completions",
     'ai_api_key'        : "",

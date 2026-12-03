@@ -439,8 +439,6 @@ class AdminSettings(BaseHandler):
         if not self.admin_user:
             return {"err": "permission", "msg": _("无权访问此接口")}
         data = tornado.escape.json_decode(self.request.body)
-        if "SIMPLIFIED_METADATA_SEARCH" in data and not isinstance(data["SIMPLIFIED_METADATA_SEARCH"], bool):
-            return {"err": "params.simplified_metadata_search", "msg": _("简繁通搜设置必须为布尔值")}
         # 验证：如果启用了私人图书馆模式，访问码不能为空
         invite_mode = data.get("INVITE_MODE", False)
         invite_code = data.get("INVITE_CODE", "")
@@ -509,7 +507,6 @@ class AdminSettings(BaseHandler):
             "BOOK_NAMES_FORMAT",
             "DOWNLOAD_FILENAME_FORMAT",
             "BOOK_NAV",
-            "SIMPLIFIED_METADATA_SEARCH",
             "EPUB_VIEWER",
             "FRIENDS",
             "FOOTER",

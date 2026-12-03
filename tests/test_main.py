@@ -1577,6 +1577,8 @@ class TestOpds2(TestWithUserLogin):
         result = self.opds_feed(search_url)
         self.assertGreater(result["metadata"]["numberOfItems"], 0)
         self.assertEqual(result["links"][0]["href"], self.get_url(search_url))
+        traditional_url = "/opds/v2/search?" + urllib.parse.urlencode({"query": "韓寒"})
+        self.assertEqual(self.opds_feed(traditional_url)["publications"], result["publications"])
         empty = self.opds_feed("/opds/v2/search?query=TALEBOOK_NOEXIST_QUERY_XYZ%2B")
         self.assertEqual(empty["publications"], [])
         self.assertEqual(empty["metadata"]["numberOfItems"], 0)
@@ -1600,7 +1602,7 @@ class TestOpds2(TestWithUserLogin):
             response = self.fetch(url, headers={"Range": "bytes=0-0"})
             self.assertEqual(response.code, 206, response.body)
             self.assertEqual(response.body, b"P")
-            self.assertEqual(response.headers["Content-Range"], f'bytes 0-0/{head.headers["Content-Length"]}')
+            self.assertEqual(response.headers["Content-Range"], f"bytes 0-0/{head.headers['Content-Length']}")
             self.assertTrue(response.headers["Content-Disposition"].startswith("attachment;"))
 
     def test_private_books_are_filtered_and_link_prefix_is_applied(self):

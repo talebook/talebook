@@ -99,10 +99,7 @@
                                     v-if="f.type === 'checkbox' "
                                     v-model="settings[f.key]"
                                     density="compact"
-                                    :hide-details="!f.hint"
-                                    :hint="f.hint"
-                                    :persistent-hint="!!f.hint"
-                                    :class="{ 'mb-2': f.hint }"
+                                    hide-details
                                     :prepend-icon="f.icon"
                                     :label="f.label"
                                     color="primary"
@@ -804,12 +801,6 @@ const cards = computed(() => [
                     { text: t('admin.settings.option.downloadFilenameTitle'), value: 'title' },
                     { text: t('admin.settings.option.downloadFilenameTitleAuthor'), value: 'title-author' },
                 ],
-            },
-            {
-                key: 'SIMPLIFIED_METADATA_SEARCH',
-                label: t('admin.settings.label.simplifiedMetadataSearch'),
-                hint: t('admin.settings.message.simplifiedMetadataSearchHint'),
-                type: 'checkbox',
             },
             { icon: 'mdi-information', key: 'EPUB_VIEWER', label: t('admin.settings.label.epubViewer'), type: 'select',
                 items: [{text: t('admin.settings.option.oldEpubReader'), value: 'epubjs.html'}, {text: t('admin.settings.option.candleReader'), value: 'creader.html'}, {text: t('admin.settings.option.readestReader'), value: 'readest'} ]

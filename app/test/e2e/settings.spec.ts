@@ -80,6 +80,7 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         expect(response.ok()).toBe(true);
         expect(await response.json()).toMatchObject({ err: 'ok' });
         expect(response.request().postDataJSON()).toMatchObject({ DOWNLOAD_FILENAME_FORMAT: 'title-author' });
+        expect(response.request().postDataJSON()).not.toHaveProperty('SIMPLIFIED_METADATA_SEARCH');
     });
 
     test('下载验证开关旁说明 OPDS 客户端的下载限制', async ({ page }) => {
@@ -116,7 +117,7 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await expect(page.locator('nav').getByRole('link', { name: '网络书库' })).toHaveCount(0);
     });
 
-    test('管理员可保存简繁通搜设置', async ({ page }) => {
+    test('系统设置已移除简繁通搜开关和说明', async ({ page }) => {
         await page.route('**/api/admin/upgrade', route =>
             route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
         );
@@ -124,19 +125,9 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await expect(page.locator('.loading-page')).toBeHidden();
         await page.locator('.settings-nav-item', { hasText: '高级配置项' }).click();
 
-        const checkbox = page.getByRole('checkbox', { name: '简繁通搜' });
-        await expect(checkbox).not.toBeChecked();
-        await expect(page.getByText('搜索时将元数据统一为简体字形，保留原有元数据和书籍正文。')).toBeVisible();
-        await checkbox.check();
-        const responsePromise = page.waitForResponse(response =>
-            response.url().endsWith('/api/admin/settings') && response.request().method() === 'POST'
-        );
-        await page.getByRole('button', { name: '保存配置' }).click();
-        const response = await responsePromise;
-        expect((await response.json()).err).toBe('ok');
-
-        await page.reload();
-        await expect(checkbox).toBeChecked();
+        await expect(page.locator('#sec-advancedSettings').getByRole('combobox', { name: '下载文件名' })).toBeVisible();
+        await expect(page.getByText('简繁通搜', { exact: true })).toHaveCount(0);
+        await expect(page.getByText('搜索时将元数据统一为简体字形，保留原有元数据和书籍正文。')).toHaveCount(0);
     });
 
     test('点击导航项跳转到对应分类并高亮', async ({ page }) => {
