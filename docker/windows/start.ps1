@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+# SPA upgrade images start through the loader. SSR images start the services below.
 if (!(Test-Path 'C:\talebook\app\server\index.mjs') -and
     (Test-Path 'C:\talebook-upgrade\image.json') -and (Test-Path 'C:\talebook-upgrade-config\config.json')) {
     & 'C:\talebook-upgrade\start-upgrade.ps1'
@@ -28,6 +29,7 @@ try {
         $services += Start-Process -FilePath (Join-Path $PSScriptRoot 'app\node.exe') -ArgumentList $ssr -PassThru -WindowStyle Hidden
     }
     $services += Start-Process -FilePath $nginx -ArgumentList $nginxArgs -PassThru -WindowStyle Hidden
+    # Fail the container if any managed service exits, so the runtime can report or restart it.
     while ($true) {
         foreach ($service in $services) {
             if ($service.HasExited) {

@@ -53,6 +53,7 @@ def _request_windows(request):
     )
     with PipeConnection(handle) as client:
         _winapi.SetNamedPipeHandleState(handle, _winapi.PIPE_READMODE_MESSAGE, None, None)
+        # 使用字节消息发送 JSON，避免升级请求使用 Python 对象序列化。
         client.send_bytes(request)
         if not client.poll(5):
             raise TimeoutError("Upgrade executor did not respond")
