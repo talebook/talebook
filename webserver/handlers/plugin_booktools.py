@@ -185,6 +185,7 @@ def _tool_source(handler, provider, book_id):
 
 
 def _tool_input(provider, params, book, fmt, src):
+    # provider 只负责解释表单选项。实际输入文件和格式取自平台解析出的书库记录。
     return ToolInput.from_dict({**provider.tool_input(params, book), "path": src, "format": fmt})
 
 

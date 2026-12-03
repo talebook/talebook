@@ -201,6 +201,7 @@ function labelFor(kindValue: ProbeKind) {
     })[kindValue];
 }
 
+// 能力自测与正式调用共用 exec 路由。查询字段放在 params 内，由各能力处理。
 function requestFor(kindValue: ProbeKind) {
     const pluginKey = props.plugin.plugin_key;
     if (kindValue === 'source') {
