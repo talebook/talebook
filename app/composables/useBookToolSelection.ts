@@ -51,6 +51,7 @@ export function useBookToolSelection(options: SelectionOptions = {}) {
                     id: Number(book.id),
                     label: `${book.title} — ${(book.authors || []).join(', ')} [${(book.formats || []).join('/')}]`,
                 }));
+            // 搜索结果改变时保留已选书籍，让下拉框仍能显示它的标题。
             if (!selectedId && previousSelected && !nextOptions.some(book => book.id === previousSelected.id)) {
                 nextOptions.unshift(previousSelected);
             }
