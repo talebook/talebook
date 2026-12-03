@@ -85,6 +85,7 @@ class TestBookSourceAdmin(TestWithAdminUser):
         # 一个源在确认前离开可用范围，另一条匹配源是选择后才加入的。
         self.json("/api/admin/booksource/toggle", method="POST", body=json.dumps({"id": ids[0], "enabled": False}))
         later = models.BookSourceModel(dict(CSS_SOURCE, bookSourceUrl="https://later.example", bookSourceName="匹配新增"))
+        # Reuse the same timestamp to exercise the selected ID boundary when the clock alone cannot distinguish rows.
         later.create_time = datetime.datetime.fromisoformat(selection["selected_before"])
         session.add(later)
         session.commit()
