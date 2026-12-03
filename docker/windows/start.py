@@ -9,6 +9,7 @@ from pathlib import Path
 def main():
     builtin = Path(__file__).resolve().parent
     root = Path(os.environ.get("TALEBOOK_SERVER_DIR", builtin))
+    # The image installs frontend files under public; an upgrade release ships them under dist.
     frontend = root / "app" / ("public" if root == builtin else "dist")
     data = Path("C:/talebook-data")
     log_dir = data / "log"

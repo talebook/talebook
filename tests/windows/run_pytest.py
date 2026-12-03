@@ -13,6 +13,7 @@ os.environ["PATH"] = "C:/calibre;C:/test-node;C:/test-git/cmd;" + os.environ["PA
 temporary = Path("C:/tmp")
 temporary.mkdir(exist_ok=True)
 os.environ.update(TEMP=str(temporary), TMP=str(temporary))
+# tempfile caches its first directory lookup. Re-read TEMP/TMP for the test suite.
 tempfile.tempdir = None
 
 import pytest
