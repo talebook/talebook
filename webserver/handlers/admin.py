@@ -15,6 +15,7 @@ from tornado.options import options as tornado_options
 
 from webserver import demo_mode, loader, utils
 from webserver.base.trash_manager import TrashManager
+from webserver.constants import DOWNLOAD_FILENAME_FORMATS
 from webserver.handlers.admin_opds_sources import AdminOpdsSources
 from webserver.handlers.base import BaseHandler, auth, is_admin, js
 from webserver.i18n import _
@@ -444,6 +445,9 @@ class AdminSettings(BaseHandler):
         if invite_mode and not invite_code:
             return {"err": "params.invite_code_required", "msg": _("访问码不能为空")}
 
+        if "DOWNLOAD_FILENAME_FORMAT" in data and data["DOWNLOAD_FILENAME_FORMAT"] not in DOWNLOAD_FILENAME_FORMATS:
+            return {"err": "params.download_filename_format", "msg": _("请选择有效的下载文件名格式")}
+
         # 验证：上传相关的大小类配置必须是合法的大小字符串（如 4MB），
         # 否则会导致 /api/user/info 或 Tornado max_buffer_size 在解析时抛异常
         for size_key in ("MAX_UPLOAD_SIZE", "UPLOAD_CHUNK_THRESHOLD", "UPLOAD_CHUNK_SIZE"):
@@ -501,6 +505,7 @@ class AdminSettings(BaseHandler):
             "ALLOW_FEEDBACK",
             "FEEDBACK_URL",
             "BOOK_NAMES_FORMAT",
+            "DOWNLOAD_FILENAME_FORMAT",
             "BOOK_NAV",
             "EPUB_VIEWER",
             "FRIENDS",
@@ -635,6 +640,25 @@ def _get_database_url(handler, allow_sqlite=True):
     if parsed.port is not None and not (1 <= parsed.port <= 65535):
         raise ValueError(_("端口号范围无效，应在 1-65535 之间"))
     return db_url
+
+
+class AdminLibraryReconnect(BaseHandler):
+    @js
+    @is_admin
+    def post(self):
+        try:
+            with self.cache.write_lock:
+                # Do not let SQLite create an empty DB if the library mount is missing.
+                if not os.path.isfile(self.db.dbpath):
+                    raise FileNotFoundError(self.db.dbpath)
+                # Follow Calibre's reload sequence without replacing the shared DB object.
+                self.db.backend.reopen()
+                self.cache.reload_from_db()
+                self.db.data.refresh(clear_caches=False)
+        except Exception:
+            logging.exception("Failed to reconnect the Calibre library")
+            return {"err": "library.reconnect_failed", "msg": _("重连 Calibre 书库失败。请检查书库目录是否可访问，再重试。")}
+        return {"err": "ok"}
 
 
 class AdminTestDB(BaseHandler):
@@ -1471,6 +1495,7 @@ def routes():
         (r"/api/admin/users/batch", AdminUsersBatch),
         (r"/api/admin/install", AdminInstall),
         (r"/api/admin/settings", AdminSettings),
+        (r"/api/admin/library/reconnect", AdminLibraryReconnect),
         (r"/api/admin/testmail", AdminTestMail),
         (r"/api/admin/testdb", AdminTestDB),
         (r"/api/admin/migratedb", AdminMigrateDB),

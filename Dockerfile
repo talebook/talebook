@@ -60,7 +60,7 @@ RUN mkdir -p /var/lib/apt/lists/partial && \
     fi
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg unar && \
+    apt-get install -y --no-install-recommends authbind ffmpeg unar && \
     rm -rf /var/lib/apt/lists/*
 
 # 针对 ARM32 架构的特殊处理
@@ -72,6 +72,7 @@ RUN if [ "$TARGETARCH" = "arm" ] && [ "$TARGETVARIANT" = "v7" ]; then \
 
 # Install the Talebook-owned main config, then let an unprivileged Nginx bind 80/443.
 COPY conf/nginx/nginx.conf /etc/nginx/nginx.conf
+COPY --chmod=0755 docker/nginx.sh /usr/local/sbin/nginx
 RUN if ! id -u talebook > /dev/null 2>&1; then \
     useradd -u 911 -U -d /var/www/talebook -s /bin/false talebook && \
     usermod -G users talebook && \
@@ -215,7 +216,7 @@ COPY scripts/upgrade/protocol.py scripts/upgrade/executor.py scripts/upgrade/fin
 COPY webserver/self_check.py /opt/talebook-upgrade/self_check.py
 COPY Dockerfile requirements.txt /opt/talebook-contract/
 COPY conf/ /opt/talebook-contract/conf/
-COPY docker/start.sh docker/prepare-nginx-permissions.sh /opt/talebook-contract/docker/
+COPY docker/start.sh docker/prepare-nginx-permissions.sh docker/prepare-nginx-capability.sh docker/nginx.sh /opt/talebook-contract/docker/
 COPY webserver/models.py webserver/migrate_db.py webserver/self_check.py /opt/talebook-contract/webserver/
 RUN python3 /opt/talebook-upgrade/fingerprint.py /opt/talebook-contract /opt/talebook-upgrade/image.json \
     "$TARGETARCH$TARGETVARIANT" "$GIT_VERSION" "$UPGRADE_SEQUENCE" "$GIT_COMMIT"

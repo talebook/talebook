@@ -958,7 +958,8 @@
         "captchaSettings": "人机验证设置",
         "trashManagement": "回收站管理",
         "updateCheck": "检查更新",
-        "databaseManagement": "数据库管理"
+        "databaseManagement": "数据库管理",
+        "calibreLibrary": "Calibre 书库"
       },
       "group": {
         "site": "站点",
@@ -974,6 +975,7 @@
         "checkUpdate": "检查更新",
         "viewRelease": "查看发布",
         "testDbConnection": "测试连接",
+        "reconnectLibrary": "重新连接到 Calibre 书库",
         "migrateDb": "迁移数据库",
         "forceMigrateDb": "强制迁移"
       },
@@ -1004,6 +1006,7 @@
         "metaSelectedSource": "选择启用的元数据源",
         "staticHost": "CDN 域名",
         "bookNamesFormat": "目录和文件名模式",
+        "downloadFilenameFormat": "下载文件名",
         "epubViewer": "EPUB 阅读器",
         "avatarService": "可使用 www.gravatar.com 或 cravatar.cn 头像服务",
         "maxUploadSize": "允许上传的最大文件大小；开启分片后作为分片合并后的总大小上限 (例如 100MB)",
@@ -1062,6 +1065,9 @@
         "dbSqlite": "SQLite",
         "dbMysql": "MySQL / MariaDB",
         "pinyinDir": "使用拼音字母目录名 (兼容性高)",
+        "downloadFilenameIdTitle": "书籍 ID-书名",
+        "downloadFilenameTitle": "书名",
+        "downloadFilenameTitleAuthor": "书名-作者",
         "chineseDir": "使用中文目录名 (UTF8 编码，更美观)",
         "oldEpubReader": "Epub Reader（旧版）",
         "candleReader": "Candle Reader（Beta 版，支持章评功能）",
@@ -1090,6 +1096,9 @@
         "upToDate": "已是最新版本",
         "updateAvailable": "发现新版本 {version}，请及时更新以获取最新功能和安全修复",
         "checkError": "检查更新失败",
+        "reconnectLibraryHelp": "在 Calibre 中添加或编辑图书后，可重连书库以读取最新内容。",
+        "reconnectLibrarySuccess": "已重新连接 Calibre 书库。可以在书库中查看最新内容。",
+        "reconnectLibraryFailed": "重连 Calibre 书库失败。请检查书库目录是否可访问，再重试。",
         "dbInfo": "Talebook 自身数据（用户、书架、配置等）支持迁移至 MySQL/MariaDB，Calibre 书籍元数据仍保持使用 SQLite。迁移完成后需重启服务器生效。",
         "dbMigrateWarning": "迁移将把当前数据库所有数据复制到新数据库，完成后需要重启服务器。操作不可逆，请提前备份！",
         "dbMigrateConfirmTitle": "确认迁移数据库？",
