@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows PDF 首页封面回退</title>
+<style>
+body { margin: 2rem auto; max-width: 48rem; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header><h1>Windows PDF 首页封面回退</h1><p>2026-12-03 · webserver · ACTIVE · TB-569 / PR #1121</p></header>
+<main>
+<h2>原始诉求与目标</h2>
+<p>官方 Calibre 随 Windows 镜像提供的 Poppler 可执行文件位于内部二进制目录。上传或扫描入库得到无封面的元数据时，Talebook 应按现有规则使用 PDF 首页生成封面。</p>
+<h2>方案</h2>
+<p>Windows 复用 Calibre 定位附带 Poppler 的函数，取得 <code>pdftoppm.exe</code> 路径。普通启动和应用更新模式沿用各自的默认配置及现有子进程超时。Linux 继续通过部署环境的 PATH 调用 Poppler。</p>
+<p>改动限于后端回退的二进制定位。<code>spec/元数据.md</code> 已描述首页封面规则，页面、交互及接口契约沿用原有实现。</p>
+<h2>测试结果</h2>
+<ul>
+<li>Windows 10 LTSC 2019 原生进程隔离容器使用官方 Calibre 8.5.0。普通启动和应用更新模式均使用默认启动配置。测试夹具只为合成 PDF 清空元数据封面。两种模式的上传、目录复制和目录移动均生成了与首页颜色一致的 800×1200 JPEG，服务日志确认 Poppler 目录未加入 PATH。</li>
+<li><code>tests/windows/server-tests.ps1</code> 完整后端套件 2215 项通过、0 项失败、89 项跳过。新增的无封面回归通过。首轮仅按 <code>-k pdf</code> 筛选时，一条上传用例撞到测试库的预置书目 ID。该用例在完整套件中通过，独立 HTTP 验收也通过了上传封面检查。</li>
+<li>Linux 在 GitHub Actions 执行 <code>make pytest</code>，2264 项通过、0 项失败、41 项跳过。现有 PDF 首页回退、目录入库、普通上传和分片完成用例通过。新增 Windows 专用用例按平台跳过。</li>
+</ul>
+</main>
+</body>
+</html>
