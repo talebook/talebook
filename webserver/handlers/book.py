@@ -1149,6 +1149,7 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
             else:
                 stem = f"{book_id}-{title}"
             filename = f"{stem}.{fmt}"
+            # filename 保留旧客户端使用的编码，filename* 用百分号编码表示 UTF-8 文件名。
             fallback = urllib.parse.quote_plus(filename)
             encoded = urllib.parse.quote(filename, safe="")
             disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
