@@ -113,6 +113,7 @@ class MetaList(ListHandler):
                 items = list(grouped.values())
         unfiltered_total = len(items)
         if query:
+            # Match on normalized text while keeping the stored names for display.
             search_key = str.casefold
             if meta in {"author", "publisher", "series", "tag"} and self.use_simplified_keywords(query):
                 search_key = simplified_search_key
