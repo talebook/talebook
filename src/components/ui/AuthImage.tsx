@@ -32,6 +32,7 @@ export function AuthImage({ src, fallback, alt = '', ...imgProps }: AuthImagePro
 
     fetchImageObjectUrl(src)
       .then((url) => {
+        // 来源变化或组件卸载后，迟到的响应仍可能创建 URL，需要在这里释放。
         if (cancelled) {
           URL.revokeObjectURL(url);
           return;

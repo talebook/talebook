@@ -65,6 +65,7 @@ export const useServerStore = create<ServerState>()(
       isConnected: false,
       token: '',
       user: null,
+      // 服务器地址、会话和能力探测属于同一个连接。切换地址时丢弃旧会话和能力。
       setServer: (protocol, host, port) => {
         const url = `${protocol}://${host}${port ? `:${port}` : ''}`;
         set({ serverUrl: url, protocol, host, port, isConnected: true, token: '', user: null, capabilities: DEFAULT_SERVER_CAPABILITIES });
@@ -84,6 +85,7 @@ export const useServerStore = create<ServerState>()(
       setHasHydrated: (hasHydrated) => {
         set({ hasHydrated });
       },
+      // 退出只清除会话，保留地址供下次登录。断开连接时才清除服务端配置。
       logout: () => {
         set((state) => ({ isConnected: Boolean(state.serverUrl), token: '', user: null }));
       },
