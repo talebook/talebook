@@ -118,6 +118,7 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
     });
 
     test('系统设置已移除简繁通搜开关和说明', async ({ page }) => {
+        // Keep the upgrade panel idle while checking the unrelated settings controls.
         await page.route('**/api/admin/upgrade', route =>
             route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
         );
