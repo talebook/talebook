@@ -168,6 +168,7 @@ class FolderEvents:
         self.watches = {}
         self.pending = {}
         self.rescan = False
+        # Leave the event source disabled so the watcher uses its periodic scan on Windows.
         if os.name == "nt":
             return
         try:
