@@ -150,6 +150,7 @@ const refresh = async () => {
         const rsp = await $backend('/admin/discovery');
         if (disposed) return;
         if (rsp.err !== 'ok') throw new Error('discovery status');
+        // 轮询只刷新服务端生效值和运行状态，保留设置页中还未保存的端点草稿。
         status.value = rsp.status;
         overridden.value = rsp.overridden;
         interfaces.value = rsp.interfaces;

@@ -266,6 +266,7 @@ class DiscoveryManager:
                 raise ValueError("公开地址或所选接口已不可用；暂停发布，不能猜测 NAT 映射")
             self.instance_id = stable_instance_id(config["settings_path"])
             name = public_name(config)
+            # 用完整配置给端点编号。某个接口暂时不可用时，其余广播记录的服务名仍保持稳定。
             indexes = {endpoint["url"]: index for index, endpoint in enumerate(endpoints, 1)}
             signatures = {
                 interface: json.dumps(
@@ -279,6 +280,7 @@ class DiscoveryManager:
                 )
                 for interface in {i for e in eligible for i in e["interfaces"]}
             }
+            # 只重建发生变化的接口，定时刷新时保留仍有效的广播记录。
             obsolete = [p for p in self.resources if signatures.get(p.interface) != p.signature]
             self.resources = [p for p in self.resources if p not in obsolete]
             results = await asyncio.gather(*(p.close() for p in obsolete), return_exceptions=True)
