@@ -17,6 +17,7 @@ def dns_name(packet, offset):
         seen.add(offset)
         length = packet[offset]
         if length & 0xC0 == 0xC0:
+            # 指针跳转只用于读取名字。调用者仍从原指针后面继续解析记录。
             if end is None:
                 end = offset + 2
             offset = ((length & 0x3F) << 8) | packet[offset + 1]

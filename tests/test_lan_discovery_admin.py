@@ -30,6 +30,7 @@ class DiscoveryAdminTest(TestWithAdminUser):
         )
         self.conf_patch.start()
         self.manager = self._app.settings["discovery_manager"]
+        # 单测只检查保存后是否通知发布器，避免真的在测试机器上广播。
         self._app.settings["discovery_manager"] = mock.Mock()
         self.endpoint = {"url": "http://192.168.50.10:8080", "addresses": ["192.168.50.10"], "interfaces": ["eth0"]}
 
