@@ -96,6 +96,7 @@ _PDF_UPLOAD_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thre
 
 
 def reader_resource_revision(path):
+    # 启动描述和正文请求共用这个标识。两次请求之间文件发生变化时，正文接口会拒绝旧版本。
     stat = os.stat(path)
     return "%x-%x" % (stat.st_mtime_ns, stat.st_size)
 

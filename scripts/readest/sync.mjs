@@ -11,6 +11,8 @@ if (!process.argv[2] || source === target || source.startsWith(target + path.sep
     !existsSync(path.join(source, '_next/static'))) {
   throw new Error('Pass the upstream Reader-only export directory (out/readest)');
 }
+// Build the pinned upstream revision with the manifest's patches, then pass its Reader-only export here.
+// The launcher and other host files are maintained by Talebook and survive each sync.
 const manifest = JSON.parse(readFileSync(path.join(target, 'TALEBOOK_SOURCE.json'), 'utf8'));
 const retained = new Set([...manifest.hostFiles, 'TALEBOOK_SOURCE.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md']);
 const existingText = new Map();
