@@ -139,6 +139,7 @@ const endpointsLocked = computed(() => overridden.value.includes('LAN_DISCOVERY_
 const previewName = computed(() => overridden.value.includes('site_title') ? effectiveName.value : props.modelValue.site_title);
 const setSetting = (key, value) => emit('update:modelValue', { ...props.modelValue, [key]: value });
 const splitList = value => (value || '').split(/[,\s]+/).filter(Boolean);
+// 保留端点已选的网卡名称，方便查看或移除当前探测列表里缺失的网卡。
 const interfaceNames = endpoint => [...new Set([...Object.keys(interfaces.value), ...endpoint.interfaces])];
 const setEndpoint = (index, key, value) => setSetting('LAN_DISCOVERY_ENDPOINTS', endpoints.value.map((e, i) => i === index ? { ...e, [key]: value } : e));
 const addEndpoint = () => setSetting('LAN_DISCOVERY_ENDPOINTS', [...endpoints.value, { url: '', addresses: [], interfaces: [] }]);
