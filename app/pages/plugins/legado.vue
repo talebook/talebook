@@ -778,6 +778,7 @@ const selectMatchingSources = async () => {
         }
         selected.value = rsp.ids;
         eligibleCrossPageIds.value = rsp.ids.length ? new Set(rsp.ids) : null;
+        // 批量操作带回全选时的筛选条件和时间，避免把后来导入的书源纳入本次选择。
         selectionScope.value = rsp.ids.length ? { ...filter, before: rsp.selected_before } : null;
     } catch {
         if (request === selectionRequest) $alert?.('error', t('booksource.selectMatchingError'));
