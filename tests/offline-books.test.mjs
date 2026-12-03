@@ -32,6 +32,7 @@ function makeAsyncRequest(operation) {
     onerror: null,
   };
 
+  // Let the IndexedDB consumer attach its handlers before the fake request finishes.
   queueMicrotask(() => {
     try {
       request.result = operation();
