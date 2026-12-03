@@ -693,6 +693,7 @@ class VoicebookProcess:
                 finally:
                     output.put(finished)
 
+            # Read stdout separately so a silent producer cannot block lease and cancellation checks.
             reader = threading.Thread(target=read_output, name=f"voicebook-output-{job.id}", daemon=True)
             reader.start()
             heartbeat = max(0.05, float(CONF.get("AUDIOBOOK_HEARTBEAT_SECONDS", 3)))
@@ -704,6 +705,7 @@ class VoicebookProcess:
             output_finished = False
             control = {}
             last_control_at = 0.0
+            # Drain through the EOF marker so a final event can still be saved after the process exits.
             while process.poll() is None or not output_finished:
                 try:
                     line = output.get(timeout=heartbeat)
@@ -1088,6 +1090,7 @@ class AudiobookScheduler:
             if not (version_dir / Path(*relative.parts)).is_file():
                 raise ValueError("已提交的修订资产不完整")
 
+        # Publish the candidate manifest only after its referenced asset directory is complete.
         manifest_path = edition_dir / "manifests" / f"job-{job.id}.v2.json"
         _atomic_text(manifest_path, json.dumps(committed, ensure_ascii=False, indent=2) + "\n")
         return manifest_path
