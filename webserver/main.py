@@ -367,6 +367,7 @@ def main():
     http_server.listen(options.port, options.host)
     loop = tornado.ioloop.IOLoop.current()
     manager = app.settings["discovery_manager"]
+    # HTTP 开始监听后，由同一个 IOLoop 管理发现服务的启动和关闭。
     loop.add_callback(manager.start)
 
     async def shutdown():
@@ -387,6 +388,7 @@ def main():
     try:
         loop.start()
     finally:
+        # 事件循环异常退出时也要释放发现服务占用的资源。
         loop.run_sync(manager.close)
 
 

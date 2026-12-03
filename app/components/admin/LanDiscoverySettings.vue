@@ -162,6 +162,7 @@ const refresh = async () => {
     } catch {
         if (!disposed) loadError.value = true;
     } finally {
+        // 本次请求结束后再排下一次轮询，慢响应期间只保留一个在途请求。
         if (!disposed) timer = setTimeout(refresh, 2000);
     }
 };
