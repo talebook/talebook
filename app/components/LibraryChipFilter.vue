@@ -255,6 +255,7 @@ const visibleItems = computed(() => {
         return items;
     }
 
+    // 从远端页选中的值可能不在首屏选项里，补回当前值供用户核对。
     const selected = props.items.find(item => item.name === props.modelValue)
         || (props.loadPage ? { id: `selected-${props.modelValue}`, name: props.modelValue } : null);
     return selected ? [...items, selected] : items;

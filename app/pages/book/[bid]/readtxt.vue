@@ -434,6 +434,7 @@ const init = async () => {
         announcement.value = queLen > 0
             ? t('book.initialQueueMessage', { count: queLen })
             : t('book.preparing');
+        // 倒计时只显示预估，解析完成以服务端轮询结果为准。
         const updateTip = () => {
             if (wait.value <= 0) {
                 clearInterval(countdown);

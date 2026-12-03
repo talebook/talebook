@@ -288,6 +288,7 @@ const filteredAnnotations = computed(() => {
 });
 
 const rollbackTargets = computed(() => {
+    // 用来源、连接和导入批次区分回滚范围，统计的是来源记录数。
     const groups = new Map();
     for (const annotation of myAnnotations.value) {
         for (const source of annotation.sources || []) {
