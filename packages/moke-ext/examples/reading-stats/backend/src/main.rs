@@ -191,7 +191,7 @@ fn ws_client_loop(
             }
         }
 
-        // 断线：停止当前会话计时
+        // 断线时可能收不到关书事件，立即结算时长，避免把重连等待计入阅读。
         stats.lock().unwrap().stop_reading();
         thread::sleep(Duration::from_secs(5));
     }
