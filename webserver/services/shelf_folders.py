@@ -27,6 +27,7 @@ def assign_shelf_folder(session, book_id, parts):
             session.add(folder)
             session.flush()
         parent_id = folder.id
+    # 避免重复扫描创建同一关联，同时允许一本书出现在不同目录中。
     if session.get(ShelfFolderBook, (parent_id, book_id)) is None:
         session.add(ShelfFolderBook(folder_id=parent_id, book_id=book_id))
 
