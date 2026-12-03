@@ -88,7 +88,7 @@ pub fn validate_manifest(manifest: &Manifest) -> Result<(), String> {
     // 1. 名称：只能包含小写字母、数字和连字符，最长 64 字符
     validate_name(&manifest.name)?;
 
-    // 2. 版本：必须是合法 semver
+    // 2. 版本只接受三段数字（major.minor.patch）。
     validate_version(&manifest.version)?;
 
     // 3. api_version：如填写则必须为 "1"
@@ -99,7 +99,7 @@ pub fn validate_manifest(manifest: &Manifest) -> Result<(), String> {
         ));
     }
 
-    // 4. display_name：不能为空，最长 128 字符
+    // 4. display_name 不能为空，长度按 UTF-8 字节计算。
     if manifest.display_name.is_empty() {
         return Err("display_name 不能为空".into());
     }

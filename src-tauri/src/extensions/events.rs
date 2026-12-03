@@ -36,7 +36,7 @@ struct Client {
 // ---------------------------------------------------------------------------
 
 /// 启动 WebSocket 服务器，返回 (实际端口, 广播发送端)。
-/// 如果首选端口被占用，自动尝试下一个端口（最多 10 次）。
+/// 如果首选端口被占用，依次尝试后续最多 10 个端口。
 pub fn start(
     enabled: Arc<Mutex<HashMap<String, EnabledExtension>>>,
     start_port: u16,
@@ -84,7 +84,7 @@ pub fn start(
                         }
                     };
 
-                    // 读取认证和订阅消息（非阻塞超时）
+                    // 认证读取暂用带超时的阻塞模式，认证后切回非阻塞供广播循环使用。
                     match authenticate_and_subscribe(&mut ws, &enabled) {
                         Ok((name, subs)) => {
                             log::info!("WS 认证成功: {name}, 订阅: {subs:?}");
@@ -120,7 +120,7 @@ pub fn start(
                 broadcast_to_clients(&mut clients, &msg.event, &payload);
             }
 
-            // 3. 处理客户端消息（pong、unsubscribe 等）并清理断线
+            // 3. 更新客户端活动时间、回复心跳并清理断线。
             clients.retain_mut(|client| {
                 match client.ws.read() {
                     Ok(tungstenite::Message::Text(text)) => {
