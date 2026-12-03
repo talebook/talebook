@@ -119,6 +119,7 @@ const loading = ref(true);
 const failed = ref(false);
 const folder = computed(() => route.query.folder ?? null);
 
+// 无 folder 参数时展示个人书架。目录根使用 0，仍走导入分类接口。
 function shelfLocation(id = null) {
     const query = { ...route.query };
     if (id === null) {

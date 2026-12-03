@@ -679,6 +679,7 @@ class ScanService(AsyncService):
             return False
 
     def _mark_imported(self, row, fpath, fmt, import_mode, delete_source=True):
+        # 目录归类随导入状态一起保存。旧扫描记录没有目录信息时会跳过。
         assign_shelf_folder(self.session, row.book_id, (row.data or {}).get("folder_parts"))
         row.status = ScanFile.IMPORTED
         self._set_row_data(row, import_mode=import_mode)

@@ -2756,6 +2756,7 @@ class BookShelf(BaseHandler):
             folder_id = int(folder_arg)
         except ValueError:
             return invalid
+        # 目录树从当前读者可见的书籍推导，隐藏书籍所属的目录也按同一规则过滤。
         visible_book_ids = set(self.cache.all_book_ids()) - self._get_private_book_ids()
         contents = shelf_folder_contents(self.session, folder_id, visible_book_ids)
         if contents is None:
