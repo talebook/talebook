@@ -1,5 +1,6 @@
 const appPlatform = process.env['NEXT_PUBLIC_APP_PLATFORM'];
 const isDev = process.env['NODE_ENV'] === 'development';
+// Packaged builds load static files directly. The web target keeps the Next server.
 const exportOutput = appPlatform !== 'web' && !isDev;
 
 /** @type {import('next').NextConfig} */
