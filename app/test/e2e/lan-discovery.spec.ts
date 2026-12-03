@@ -19,6 +19,7 @@ test('discovery edits, saved intent, publication error and mobile preview', asyn
         expect(body.LAN_DISCOVERY_ENDPOINTS[0]).toEqual({
             url: 'https://books.home.arpa:8443/team/books', addresses: ['192.168.50.10'], interfaces: ['eth0'],
         });
+        // Saving config succeeds even when the subsequent UDP publication fails.
         status = { ...status, enabled: body.LAN_DISCOVERY_ENABLED, endpoints: body.LAN_DISCOVERY_ENDPOINTS,
             status: { state: 'error', error: 'UDP 5353 test bind failure', instance_id: null } };
         await route.fulfill({ json: { err: 'ok' } });
