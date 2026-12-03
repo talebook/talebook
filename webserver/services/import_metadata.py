@@ -48,9 +48,14 @@ def ensure_pdf_cover(path, mi):
     # The slim Calibre runtime ships Poppler but has no calibre-parallel worker
     # for its built-in PDF cover extraction.
     try:
+        renderer = "pdftoppm"
+        if os.name == "nt":
+            from calibre.ebooks.metadata.pdf import get_tools
+
+            _, renderer = get_tools()
         with open(path, "rb") as pdf:
             result = subprocess.run(
-                ["pdftoppm", "-f", "1", "-l", "1", "-singlefile", "-cropbox", "-scale-to", "1200", "-jpeg", "-"],
+                [renderer, "-f", "1", "-l", "1", "-singlefile", "-cropbox", "-scale-to", "1200", "-jpeg", "-"],
                 stdin=pdf,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,

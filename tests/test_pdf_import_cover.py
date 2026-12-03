@@ -1,4 +1,6 @@
 import io
+import os
+import shutil
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest import mock
@@ -6,7 +8,7 @@ from unittest import mock
 import pytest
 from PIL import Image
 
-from webserver.services.import_metadata import add_book_format, import_book_file
+from webserver.services.import_metadata import add_book_format, ensure_pdf_cover, import_book_file
 
 
 def minimal_pdf():
@@ -49,6 +51,20 @@ def test_import_renders_pdf_without_cover(tmp_path):
 
     assert mi.cover_data[0] == "jpeg"
     db.import_book.assert_called_once_with(mi, [path])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Calibre bundles Poppler outside the application's PATH")
+def test_windows_pdf_cover_uses_calibres_bundled_poppler(tmp_path, monkeypatch):
+    pdf = tmp_path / "PDF 首页.pdf"
+    pdf.write_bytes(minimal_pdf())
+    mi = SimpleNamespace(cover_data=(None, None), cover=None)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert shutil.which("pdftoppm.exe") is None
+
+    ensure_pdf_cover(pdf, mi)
+
+    assert mi.cover_data[0] == "jpeg"
+    assert_pdf_cover(mi.cover_data[1])
 
 
 def test_import_preserves_existing_pdf_cover():
