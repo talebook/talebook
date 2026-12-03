@@ -266,6 +266,7 @@ def tool_run(handler, plugin_key):
         work_dir = _tool_workdir()
         rollback_state = {}
 
+        # 插件先在临时目录生成结果，平台在 finalize 中负责写回书库和保留覆盖前的备份。
         def finalize(output):
             value = output.to_dict()
             updates = provider.book_updates(value)

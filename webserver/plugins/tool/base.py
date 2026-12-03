@@ -34,9 +34,8 @@ class BuiltinCapabilityProvider:
 class TextTransformPlugin(BuiltinCapabilityProvider):
     """正文工具共享契约；具体子类必须实现真实 preview/apply。
 
-    书籍工具统一经 ``/api/plugins/<plugin_key>/tool[/preview|/run]`` 暴露，HTTP 层不认识
-    具体插件：取哪种格式、接受哪些参数、允许哪些写回方式、新书后缀与元数据同步都由
-    插件在这里自述，新增工具不需要再改 handler 或注册路由。
+    书籍工具统一经 ``/api/plugins/<plugin_key>/exec/tool.<action>`` 暴露。
+    格式、参数、写回方式、新书后缀与元数据同步规则由插件声明，新增工具只需注册 provider。
     """
 
     # 写回方式：new 另存为新书；overwrite 覆盖原书对应格式（可回滚）。

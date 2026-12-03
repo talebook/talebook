@@ -101,6 +101,7 @@ watch(bookId, () => {
     success.value = '';
 });
 
+// 预览和写回使用同一组替换规则，让预览结果对应实际保存的内容。
 function ruleParams() {
     return { pattern: pattern.value, replacement: replacement.value, use_regex: useRegex.value };
 }
