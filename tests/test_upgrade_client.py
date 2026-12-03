@@ -12,6 +12,7 @@ from webserver.services import application_upgrade
 
 @pytest.mark.parametrize("socket_family", [{}, {"AF_UNIX": 1}])
 def test_windows_upgrade_mode_does_not_open_a_socket(monkeypatch, socket_family):
+    # Some Windows Python builds expose AF_UNIX. Windows mode must still avoid opening it.
     open_socket = Mock()
     monkeypatch.setattr(application_upgrade, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(application_upgrade, "socket", SimpleNamespace(socket=open_socket, **socket_family))

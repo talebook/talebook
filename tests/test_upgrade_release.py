@@ -161,6 +161,7 @@ def test_windows_package_failure_cannot_block_the_linux_channel(artifacts):
     publisher.publish(store, directory, keys, COMMIT, VERSION, VERSION)
     assert set(store.writes[-3:]) == {f"app-stable/stable-{arch}.json" for arch in publisher.ARCHITECTURES}
     linux_writes = len(store.writes)
+    # Give Windows only its own artifacts so a partial matrix cannot look like a Linux release.
     write("windows-amd64")
     for path in directory.glob("*-windows-amd64.*"):
         path.rename(windows / path.name)

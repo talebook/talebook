@@ -54,6 +54,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "WebDAV migration run $copy failed." }
     }
     Invoke-Docker @('rm', '-f', $id) | Out-Null
+    # Reuse the same data volume to verify persisted state after replacing the container.
     Start-Container $Image
     Test-Web 'after-recreate'
     'Host browser verified first installation, restart and recreation using the same data volume.'
