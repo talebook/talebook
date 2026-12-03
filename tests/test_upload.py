@@ -340,6 +340,7 @@ class TestUploadChunk(TestWithUserLogin):
                     book_id = legacy.import_book(Metadata(title, [_("佚名")]), [str(source)])
                     self.assertFalse(legacy.new_api.field_for("cover", book_id))
                     original_timestamp = legacy.new_api.field_for("timestamp", book_id)
+                    # Hold the cover worker until a second request proves the I/O loop is free.
                     started = asyncio.Event()
                     release = threading.Event()
 
