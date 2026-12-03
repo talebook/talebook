@@ -32,6 +32,7 @@ def build(root, image, output, key_id, private_key, notes):
             relative = path.relative_to(root)
             if any(part.startswith(".") or part == "__pycache__" for part in relative.parts):
                 continue
+            # Use archive-style paths on every host. The runtime mounts the persistent logo separately.
             if relative.as_posix().startswith("app/dist/logo/") or relative.as_posix() == "app/dist/logo":
                 continue
             if path.is_symlink():
