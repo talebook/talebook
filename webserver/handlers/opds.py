@@ -535,6 +535,7 @@ class OpdsHandler(BaseHandler):
         ids = [i for i in ids if i not in private_ids]
         if not ids and not self.allow_empty_acquisition:
             raise web.HTTPError(404, reason="No results found")
+        # 翻页和订阅链接保留读者的原始查询，让下一页沿用相同的搜索语义。
         page_url = url_for("opdssearch", query=query)
         return self.get_opds_acquisition_feed(ids, offset, page_url, url_for("opds"), "calibre-search:" + query)
 

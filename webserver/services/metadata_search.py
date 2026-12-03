@@ -17,6 +17,7 @@ _SEARCH_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="metadat
 @lru_cache(maxsize=1)
 def _character_table():
     mapping = {"‧": "·"}
+    # 逐字符取词典首选字形，保持搜索键稳定，避免词组转换改写书名。
     with DICTIONARY.open(encoding="utf-8") as lines:
         for line in lines:
             if not line.strip() or line.startswith("#"):

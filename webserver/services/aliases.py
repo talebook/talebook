@@ -84,6 +84,7 @@ def find_simplified_alias_matches(session_factory, keyword):
         with _alias_indexes_lock:
             engine = session.get_bind().engine
             cache = _alias_indexes.get(engine)
+            # 同一数据库的工作线程共用索引，切换数据库时从独立快照开始。
             if cache is None:
                 cache = _alias_indexes[engine] = _AliasSearchCache()
         snapshot = cache.snapshot(session)
