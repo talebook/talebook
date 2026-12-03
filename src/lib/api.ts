@@ -283,6 +283,7 @@ export async function discoverServerCapabilities(serverUrl: string): Promise<Ser
   const info = await infoResponse.json().catch(() => ({} as UserInfoResponse)) as UserInfoResponse;
   const sampleBookId = await findSampleBookId(serverUrl);
 
+  // 空书库缺少样本时仍保留单书接口，避免把无藏书误判成旧服务端。
   const [shelfApi, readingStatsApi, networkSourcesApi, readingStateApi, readingProgressApi] = await Promise.all([
     probeJsonEndpoint(serverUrl, '/api/shelf'),
     probeJsonEndpoint(serverUrl, '/api/reading/stats'),
