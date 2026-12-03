@@ -69,6 +69,7 @@ class UpgradeHealth(web.RequestHandler):
             and not conf.get("import_auto_watch_enabled")
             and conf.get("installed") is True
         )
+        # Include persisted jobs so readiness still sees queued work after a process restart.
         with self.application.settings["SessionMaker"]() as session:
             durable_busy = (
                 session.query(AudiobookJob.id)
