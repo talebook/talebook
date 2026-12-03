@@ -294,6 +294,7 @@ class DiscoveryManager:
                 publisher = factory(interface, inventory[interface])
                 publisher.signature = signatures[interface]
                 publisher.indexes = indexes
+                # 先登记资源，部分接口注册失败时也能统一关闭已经启动的发布器。
                 self.resources.append(publisher)
                 new_resources.append(publisher)
             results = await asyncio.gather(

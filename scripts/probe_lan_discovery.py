@@ -98,6 +98,7 @@ def main():
                 record["elapsed"] = round(time.monotonic() - start, 3)
                 if record["type"] not in (1, 12, 16, 28, 33):
                     continue
+                # TTL 为零表示发送方正在撤回这条记录。
                 if record["ttl"] == 0:
                     goodbyes.add(record["type"])
                 else:
