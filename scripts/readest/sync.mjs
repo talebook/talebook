@@ -29,6 +29,8 @@ for (const name of readdirSync(target)) {
 for (const name of readdirSync(source)) {
   if (!retained.has(name)) cpSync(path.join(source, name), path.join(target, name), {recursive: true});
 }
+// Either page can be the first navigation under an obsolete Readest worker.
+// Put its cleanup module ahead of the exported Next.js script tags on both pages.
 for (const name of ['reader.html', '404.html']) {
   const filename = path.join(target, name);
   const html = readFileSync(filename, 'utf8');
