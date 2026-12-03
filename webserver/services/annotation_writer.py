@@ -151,6 +151,7 @@ def resolve_book(session, connection, source_book, calibre_db, allowed_book_ids=
             session.flush()
 
     candidates = book_candidates(calibre_db, source_book, allowed_book_ids)
+    # Auto-link only a single strong candidate. Ambiguous matches need the reader to confirm the edition.
     strong = [value for value in candidates if value["confidence"] >= STRONG_MATCH]
     if len(strong) != 1:
         return None, candidates[:20], "confirmation_required" if candidates else "unmatched"
@@ -268,6 +269,7 @@ def locate_epub_quote(calibre_db, book_id, quote):
                     if not getattr(text_node, "is_text", False):
                         continue
                     raw = str(text_node)
+                    # Search normalized text, then map the match back to offsets in the original EPUB text node.
                     normalized_raw, offsets = _normalized_offsets(raw)
                     start = normalized_raw.find(normalized_quote)
                     while start >= 0:
