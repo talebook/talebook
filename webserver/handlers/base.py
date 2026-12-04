@@ -22,6 +22,7 @@ from webserver.i18n import _, set_language
 # import social_tornado.handlers
 from webserver.models import Item, Message, Reader, ReadingState
 from webserver.services.external_index import is_external_index_format
+from webserver.services.metadata_search import search_books, supports_simplified_keywords
 
 
 messages = defaultdict(list)
@@ -666,6 +667,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         item.count_visit += kwargs.get("count_visit", 0)
         item.count_download += kwargs.get("count_download", 0)
         item.save()
+
+    def use_simplified_keywords(self, query):
+        return supports_simplified_keywords(query)
+
+    async def search_library(self, query):
+        return await search_books(self.cache, query)
 
     def search_for_books(self, query):
         self.search_restriction = ""

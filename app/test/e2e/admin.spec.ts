@@ -110,6 +110,9 @@ test.describe('Admin Pages', () => {
     });
 
     test('Reconnecting the Calibre library shows failure and allows retry', async ({ page }) => {
+        await page.route('**/api/admin/upgrade', route =>
+            route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
+        );
         let completeFirstRequest!: () => void;
         const firstRequest = new Promise<void>(resolve => { completeFirstRequest = resolve; });
         let attempts = 0;
@@ -125,6 +128,7 @@ test.describe('Admin Pages', () => {
         });
 
         await page.goto('/admin/settings/general');
+        await page.getByRole('button', { name: 'Calibre 书库', exact: true }).click();
         const section = page.locator('#sec-calibreLibrary');
         const reconnect = section.getByRole('button', { name: '重新连接到 Calibre 书库' });
         const status = section.getByRole('status');
