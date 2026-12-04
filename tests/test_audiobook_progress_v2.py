@@ -208,6 +208,29 @@ def test_scheduler_heartbeat_does_not_hide_stalled_progress(running_job):
     assert job.data["generation"]["completed"] == 1
 
 
+def test_inspection_stays_live_without_events_while_worker_renews_lease(running_job):
+    f = running_job
+    job = f.job
+    job.status = "inspecting"
+    job.phase = "INSPECTING"
+    job.update_time = datetime.datetime.now() - datetime.timedelta(minutes=1)
+    invocation = {**job.data["voicebook_invocation"], "last_received_at": "2020-01-01T00:00:00+00:00"}
+    job.data = {**job.data, "voicebook_invocation": invocation}
+    f.session.commit()
+    assert audiobook_job_generation(job)["connection"] == "stale"
+
+    assert f.scheduler._control(job.id)["lease_owned"]
+    job = refresh(f)
+    generation = _job_dict(job)["generation"]
+    assert generation["connection"] == "live"
+    assert generation["attempt_id"] == invocation["attempt_id"]
+    assert generation["snapshot"] is None
+
+    job.lease_until = datetime.datetime.now() - datetime.timedelta(seconds=1)
+    f.session.commit()
+    assert audiobook_job_generation(job)["connection"] == "interrupted"
+
+
 def test_generator_completed_does_not_complete_host_and_failed_event_keeps_reason(running_job):
     f = running_job
     f.scheduler._consume_event(

@@ -155,24 +155,36 @@ def _reset_generation_progress(job):
 
 
 def audiobook_job_generation(job):
-    """Public generation state is independent of the scheduler's lease heartbeat."""
+    """Use worker liveness for inspection and producer progress for synthesis."""
     data = job.data or {}
     invocation = data.get("voicebook_invocation") or {}
     snapshot = data.get("generation")
     connection = "idle"
     if job.status in {"inspecting", "generating"}:
         connection = "unknown"
+        stale_after = max(3, float(CONF.get("AUDIOBOOK_PROGRESS_STALE_SECONDS", 15)))
         received = invocation.get("last_received_at") or invocation.get("started_at")
         if received:
             try:
                 age = (
                     datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(received)
                 ).total_seconds()
-                connection = "stale" if age > max(3, float(CONF.get("AUDIOBOOK_PROGRESS_STALE_SECONDS", 15))) else "live"
+                connection = "stale" if age > stale_after else "live"
             except (TypeError, ValueError):
                 pass
-        if job.lease_until and job.lease_until < utcnow():
+        now = utcnow()
+        if job.lease_until and job.lease_until <= now:
             connection = "interrupted"
+        elif (
+            job.status == "inspecting"
+            and invocation
+            and job.lease_owner
+            and job.lease_until
+            and job.update_time
+            and (now - job.update_time).total_seconds() <= stale_after
+        ):
+            # Voicebook inspection reports phase boundaries, with no intermediate progress events.
+            connection = "live"
     if data.get("generation_interrupted"):
         connection = "interrupted"
     return {

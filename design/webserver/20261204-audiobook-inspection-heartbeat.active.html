@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>有声书角色识别进度</title>
+</head>
+<body>
+<header><h1>有声书角色识别进度</h1><p>2026-12-04 · webserver · ACTIVE · TB-569</p></header>
+<main>
+<section><h2>诉求与目标</h2>
+<p>早期 Voicebook 在角色识别期间只报告开始和完成。一次较慢的识别有新鲜的任务租约与工作者心跳，却会在事件陈旧阈值后显示进度中断。</p>
+</section>
+<section><h2>方案</h2>
+<p>角色识别采用当前调用的任务心跳判断活跃状态。事件负责报告实际工作量，浏览器轮询错误继续单独提示。生成阶段仍按生产者事件判断进度是否陈旧。到期租约优先标记中断。</p>
+</section>
+<section><h2>测试</h2>
+<ul>
+<li>Windows 原生容器使用独立书库和慢速识别夹具。旧镜像在轮询返回 HTTP 200 时误报中断。修复后，同一尝试在只有开始事件的情况下保持识别状态。</li>
+<li>宿主 Edge 中断进度请求后保留同一尝试，恢复请求后页面清除断连提示。真实识别器识别出测试书中的张三和李四，任务进入待审查，浏览器打开角色审查页。</li>
+<li>回归用例覆盖过期租约、心跳恢复和语音合成的事件陈旧检测。界面审查覆盖任务列表和单任务页共享的进度组件，以及打开审查页面的状态变化。沿用现有布局、文字和颜色，没有发现需要阻塞交付的问题。</li>
+</ul>
+</section>
+</main>
+</body>
+</html>
