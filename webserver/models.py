@@ -441,6 +441,24 @@ class ScanFile(Base, SQLAlchemyMixin):
         self.update_time = datetime.datetime.now()
 
 
+class ShelfFolder(Base):
+    __tablename__ = "shelf_folders"
+    __table_args__ = (UniqueConstraint("parent_id", "name_key"),)
+
+    id = Column(Integer, primary_key=True)
+    # Zero represents the root so that top-level names share the uniqueness constraint.
+    parent_id = Column(Integer, nullable=False)
+    name = Column(String(255), nullable=False)
+    name_key = Column(String(64), nullable=False)
+
+
+class ShelfFolderBook(Base):
+    __tablename__ = "shelf_folder_books"
+
+    folder_id = Column(Integer, ForeignKey("shelf_folders.id"), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
+
+
 class OpdsSource(Base, SQLAlchemyMixin):
     """OPDS 源配置表 - 用于保存用户配置的 OPDS 服务器信息"""
 
