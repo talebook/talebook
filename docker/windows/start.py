@@ -32,7 +32,7 @@ def main():
         nuxt_env_path=str(data / "nuxt.env"),
         user_database=f"sqlite:///{(data / 'calibre-webserver.db').as_posix()}",
         WEBDAV_SYNC_ROOT=str(data / "webdav"),
-        AUDIOBOOK_ENABLED=False,
+        VOICEBOOK_COMMAND=[sys.executable, "-e", str(builtin / "voicebook.py"), "--"],
     )
     for key in (
         "with_library",

@@ -134,7 +134,6 @@
                 data-testid="voicebook-health-warning"
             >
                 {{ t('audiobook.voicebookUnavailable') }}
-                <span v-if="detail.generation.health.reason">：{{ detail.generation.health.reason }}</span>
             </v-alert>
             <v-alert
                 v-if="detail.generation?.permitted && detail.generation?.capacity && !detail.generation.capacity.ok"
@@ -462,6 +461,8 @@
                                 item-title="title"
                                 item-value="value"
                                 :label="t('audiobook.ttsEngine')"
+                                :hint="t(generation.engine === 'qwen3tts' ? 'audiobook.qwenOnlineHint' : 'audiobook.edgeOnlineHint')"
+                                persistent-hint
                                 variant="outlined"
                             />
                         </v-col>

@@ -29,6 +29,7 @@ function Test-Web([string]$Phase) {
 function Start-Container([string]$ContainerImage) {
     Invoke-Docker @(
         'run', '-d', '--name', $id, '--isolation=process', '--network=nat',
+        '--env', 'QWEN3TTS_BASE_URL=http://127.0.0.1:8765',
         '--mount', $mount, '--mount', $fixtures, $ContainerImage
     ) | Out-Null
 }
@@ -56,6 +57,7 @@ try {
     Invoke-Docker @('rm', '-f', $id) | Out-Null
     # Reuse the same data volume to verify persisted state after replacing the container.
     Start-Container $Image
+    Invoke-Docker @('exec', '-d', $id, 'C:\calibre\calibre-debug.exe', '-e', 'C:\smoke\audiobook_provider.py')
     Test-Web 'after-recreate'
     'Host browser verified first installation, restart and recreation using the same data volume.'
 } catch {

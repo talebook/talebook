@@ -5,6 +5,7 @@ param(
     [string]$Frontend = 'spa',
     [string]$CalibreMsi,
     [string]$NginxZip,
+    [string]$FfmpegZip,
     [string]$Python,
     [string]$Version,
     [string]$Commit,
@@ -91,6 +92,24 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
     & robocopy.exe (Join-Path $work 'nginx') (Join-Path $context 'nginx') /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
     if ($LASTEXITCODE -ge 8) { throw 'Could not stage Nginx.' }
 
+    $ffmpegName = 'ffmpeg-9.1-essentials_build'
+    if ($FfmpegZip) {
+        $ffmpegArchive = (Resolve-Path -LiteralPath $FfmpegZip).Path
+    } else {
+        $ffmpegArchive = Join-Path $work "$ffmpegName.zip"
+        & curl.exe --fail --location --retry 3 --output $ffmpegArchive "https://github.com/GyanD/codexffmpeg/releases/download/9.1/$ffmpegName.zip"
+        if ($LASTEXITCODE -ne 0) { throw 'Could not download FFmpeg for Windows.' }
+    }
+    if ((Get-FileHash -LiteralPath $ffmpegArchive -Algorithm SHA256).Hash -ne 'B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD') {
+        throw 'FFmpeg Windows ZIP SHA256 mismatch.'
+    }
+    Expand-Archive -LiteralPath $ffmpegArchive -DestinationPath $work
+    $ffmpegSource = Join-Path $work $ffmpegName
+    $ffmpeg = New-Item -ItemType Directory -Path (Join-Path $context 'ffmpeg')
+    foreach ($file in 'bin/ffmpeg.exe','bin/ffprobe.exe','LICENSE') {
+        Copy-Item -LiteralPath (Join-Path $ffmpegSource $file) -Destination $ffmpeg.FullName
+    }
+
     if ($CalibreMsi) {
         $msi = (Resolve-Path -LiteralPath $CalibreMsi).Path
     } else {
@@ -114,13 +133,18 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
     & robocopy.exe $calibre (Join-Path $context 'calibre') /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
     if ($LASTEXITCODE -ge 8) { throw 'Could not stage the Calibre runtime.' }
 
-    & $Python @pythonArgs -m pip install --no-build-isolation --no-deps --requirement (Join-Path $PSScriptRoot 'requirements.lock') --target (Join-Path $context 'dependencies')
+    $dependencies = Join-Path $context 'dependencies'
+    & $Python @pythonArgs -m pip install --no-build-isolation --no-deps --requirement (Join-Path $PSScriptRoot 'requirements.lock') --target $dependencies
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the Windows backend dependencies.' }
+    $voicebook = @(Get-Content -LiteralPath (Join-Path $repo 'requirements.txt') | Where-Object { $_ -match '^voicebook-tool @ https://github\.com/talebook/voicebook/archive/[0-9a-f]{40}\.tar\.gz$' })
+    if ($voicebook.Count -ne 1) { throw 'Expected one commit-pinned Voicebook requirement.' }
+    & $Python @pythonArgs -m pip install --no-deps --target $dependencies $voicebook[0]
+    if ($LASTEXITCODE -ne 0) { throw 'Could not install Voicebook for Windows.' }
 
     & robocopy.exe (Join-Path $repo 'webserver') (Join-Path $context 'webserver') /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD __pycache__ /XF *.pyc auto.py manual.py
     if ($LASTEXITCODE -ge 8) { throw 'Could not stage the Talebook backend.' }
     Copy-Item -LiteralPath (Join-Path $repo 'server.py') -Destination $context
-    foreach ($file in 'Dockerfile','start.ps1','start.py','nginx.conf') {
+    foreach ($file in 'Dockerfile','start.ps1','start.py','voicebook.py','nginx.conf') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $context
     }
 
@@ -143,7 +167,7 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
         }
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'start-upgrade.ps1') -Destination $upgrade
         Add-Type -Path (Join-Path $PSScriptRoot 'AppService.cs') -ReferencedAssemblies System.ServiceProcess.dll -OutputType ConsoleApplication -OutputAssembly (Join-Path $upgrade 'AppService.exe')
-        & $Python @pythonArgs (Join-Path $tools 'windows_image.py') $repo $context $baseId $expected (Get-FileHash -LiteralPath $nginxArchive).Hash $Version $Sequence $Commit
+        & $Python @pythonArgs (Join-Path $tools 'windows_image.py') $repo $context $baseId $expected (Get-FileHash -LiteralPath $nginxArchive).Hash $voicebook[0] $Version $Sequence $Commit
         if ($LASTEXITCODE -ne 0) { throw 'Could not stamp the Windows SPA image.' }
     }
 
@@ -156,7 +180,7 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
         }
         New-Item -ItemType Directory -Path (Join-Path $UpgradeExport 'app') | Out-Null
         Copy-Item -LiteralPath (Join-Path $context 'server.py'),(Join-Path $upgrade 'image.json') -Destination $UpgradeExport
-        # Windows SPA 升级包把已构建的公用资源放入 app/dist，供升级后的启动器读取。
+        # The Windows SPA launcher serves the public assets of installed releases from app/dist.
         foreach ($item in @(@('webserver','webserver'), @('frontend/public','app/dist'))) {
             & robocopy.exe (Join-Path $context $item[0]) (Join-Path $UpgradeExport $item[1]) /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
             if ($LASTEXITCODE -ge 8) { throw "Could not export $($item[0])." }

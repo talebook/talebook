@@ -124,6 +124,47 @@ try {
         expect(keys).toContain('talebook.source.webdav');
         expect(keys).not.toContain('talebook.source.venera');
         console.log('Recreated container read the migrated file, wrote a new WebDAV file, downloaded its saved log, served custom and fallback icons, and omitted Venera.');
+
+        const voices = await (await context.request.get('/api/audio-voices')).json();
+        expect(voices.err, voices.msg).toBe('ok');
+        expect(new Set(voices.catalog.voices.map(voice => voice.engine))).toEqual(new Set(['edgetts', 'qwen3tts']));
+        const preview = await context.request.get(voices.catalog.voices.find(voice => voice.preview_url).preview_url);
+        expect(preview.headers()['content-type']).toContain('audio/mpeg');
+        expect((await preview.body()).length).toBeGreaterThan(100);
+
+        await page.goto('/audios/create?book=1');
+        await expect(page.getByTestId('selected-book-panel')).toContainText('TXT');
+        const engine = page.getByRole('combobox', { name: /语音引擎|Speech engine/i });
+        await engine.focus();
+        await page.keyboard.press('ArrowDown');
+        await page.getByRole('option', { name: 'Qwen3 TTS', exact: true }).click();
+        await expect(page.getByText(/需要服务器连接 Qwen|server needs access to the Qwen/i)).toBeVisible();
+        const [accepted] = await Promise.all([
+            page.waitForResponse(response => new URL(response.url()).pathname === '/api/book/1/audio-jobs' &&
+                response.request().method() === 'POST'),
+            page.getByTestId('submit-create-wizard').click(),
+        ]);
+        const created = await accepted.json();
+        expect(created.err, created.msg).toBe('ok');
+        const jobID = created.job.id;
+        await expect.poll(async () => {
+            const response = await context.request.get('/api/audio-jobs');
+            const result = await response.json();
+            const job = result.jobs.find(item => item.id === jobID);
+            if (job?.status === 'failed') throw new Error(`Audiobook generation failed: ${job.error_message}`);
+            return job?.status;
+        }, { timeout: 90_000 }).toBe('completed');
+
+        await page.goto(`/audio/${created.job.edition_id}`);
+        const media = page.waitForResponse(response => response.url().includes('/media/audio/') &&
+            [200, 206].includes(response.status()));
+        await page.getByTestId('play-audiobook').click();
+        const chapter = await media;
+        expect(chapter.headers()['content-type']).toContain('audio/mpeg');
+        expect((await chapter.body()).length).toBeGreaterThan(100);
+        await expect(page.getByTestId('player-toggle')).toHaveAttribute('aria-label', /暂停|Pause/);
+        await page.screenshot({ path: join(outputDirectory, 'audiobook-playback.png') });
+        console.log('Voicebook generated and published MP3 from TXT through the loopback provider. Edge played the chapter.');
     }
 } finally {
     await browser.close();

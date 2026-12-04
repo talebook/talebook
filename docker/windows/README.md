@@ -15,7 +15,11 @@ docker volume create talebook-windows-data
 docker run -d --name talebook-windows --isolation=process -p 8080:8080 --mount 'type=volume,source=talebook-windows-data,target=C:\talebook-data' $image
 ```
 
-在宿主浏览器访问 `http://localhost:8080` 并按页面提示完成首次安装。书库、数据库和配置保存在命名卷内。已有 Calibre 书库位于卷内的 `C:\talebook-data\library`。此部署入口使用 HTTP。Windows 容器的站内证书安装和有声书生成不可用。
+在宿主浏览器访问 `http://localhost:8080` 并按页面提示完成首次安装。书库、数据库和配置保存在命名卷内。已有 Calibre 书库位于卷内的 `C:\talebook-data\library`。此部署入口使用 HTTP。Windows 容器不提供站内证书安装。
+
+Windows SPA 和 SSR 镜像均内置 Voicebook、FFmpeg 和 FFprobe。有声书生成使用 Edge 或 Qwen 的在线语音服务，需要容器能访问所选服务。Edge 使用 HTTPS 和安全 WebSocket。Qwen 默认请求 `https://qwen3ttsai.com/api/qwen3tts/generate`。常规启动的容器可通过环境变量 `QWEN3TTS_BASE_URL` 指向兼容服务。两项引擎都受服务可用性和限流约束。已发布的有声书可直接从书库播放。通过站内应用更新的 Windows SPA 实例需要先用包含音频运行时的镜像重建容器，重用原数据卷。
+
+镜像中的 FFmpeg 及 FFprobe 来自 [Gyan FFmpeg 9.1 Windows 构建](https://github.com/GyanD/codexffmpeg/releases/tag/9.1)。其许可随二进制置于 `C:\talebook\ffmpeg\LICENSE`，源代码见 [FFmpeg 9.1](https://github.com/FFmpeg/FFmpeg/tree/n9.1)。
 
 ## 持久化数据
 
@@ -86,4 +90,4 @@ python -m pip install "cryptography>=38"
 | `test_scan_runtime.py` 的实际 inotify 事件 | 共用合成事件解析和轮询回归，验证 Windows 写入后使用 NTFS ChangeTime 刷新书目缓存。 |
 | `test_nginx_large_response.py` 的 Linux 容器缓存布局 | 通过 Nginx 写入并读取大于缓冲区的 WebDAV 文件，校验内容摘要。 |
 | `test_makefile.py` 的 Linux Docker 构建目标、`test_upgrade_release.py` 的 Ubuntu 发布脚本 | Windows 执行原生 PowerShell 构建，校验 Windows Server 镜像摘要并验证签名包。 |
-| `test_ssl_crt.py` 的 POSIX 证书文件锁、`test_venera_deployment.py` 的 Unix worker、真实 Voicebook 生成及速率配额用例 | Windows 镜像没有这些服务。测试平台能力反馈、Venera 隐藏、Voicebook 状态及共用的子进程逻辑。 |
+| `test_ssl_crt.py` 的 POSIX 证书文件锁、`test_venera_deployment.py` 的 Unix worker | Windows 镜像没有站内证书管理和 Venera worker。测试平台能力反馈和 Venera 隐藏。 |

@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def main():
-    repo, context, base_id, calibre, nginx, version, sequence, commit = sys.argv[1:]
+    repo, context, base_id, calibre, nginx, voicebook, version, sequence, commit = sys.argv[1:]
     repo, context = Path(repo), Path(context)
     sys.path[:0] = [str(Path(__file__).resolve().parent), str(context / "dependencies")]
     from fingerprint import database_fingerprint
@@ -26,6 +26,7 @@ def main():
         "docker/windows/build.ps1",
         "docker/windows/start.ps1",
         "docker/windows/start.py",
+        "docker/windows/voicebook.py",
         "docker/windows/start-upgrade.ps1",
         "docker/windows/nginx.conf",
         "docker/windows/AppService.cs",
@@ -38,6 +39,7 @@ def main():
         "base": base_id,
         "calibre_msi": calibre,
         "nginx_zip": nginx,
+        "voicebook": voicebook,
         "files": {name: digest(repo / name) for name in inputs},
     }
     image = {

@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), "C:/test-dependencies"]
 sys.path.append("C:/talebook/dependencies")
-os.environ["PATH"] = "C:/calibre;C:/test-node;C:/test-git/cmd;" + os.environ["PATH"]
+os.environ["PATH"] = "C:/calibre;C:/talebook/ffmpeg;C:/test-node;C:/test-git/cmd;" + os.environ["PATH"]
 temporary = Path("C:/tmp")
 temporary.mkdir(exist_ok=True)
 os.environ.update(TEMP=str(temporary), TMP=str(temporary))

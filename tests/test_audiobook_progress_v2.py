@@ -2,6 +2,7 @@ import datetime
 import json
 import os
 import subprocess
+import sys
 import time
 import wave
 from types import SimpleNamespace
@@ -223,6 +224,27 @@ def test_generator_completed_does_not_complete_host_and_failed_event_keeps_reaso
     assert f.job.error_message == "累计等待已耗尽"
 
 
+def test_provider_network_error_gives_actionable_message(running_job):
+    f = running_job
+    f.scheduler._consume_event(
+        f.job.id,
+        event(
+            f.job,
+            1,
+            event="failed",
+            status="failed",
+            code="QwenTTSAPIError",
+            message="HTTPS connection failed",
+            reason="network_error",
+            retryable=True,
+        ),
+    )
+    job = refresh(f)
+    assert job.error_code == "QwenTTSAPIError"
+    assert job.error_message == "无法连接所选在线语音服务。请检查服务器网络，或切换语音引擎后重试。"
+    assert job.data["generation_retryable"] is True
+
+
 @pytest.mark.parametrize("problem", ["incomplete", "empty_audio", "invalid_timeline"])
 def test_unusable_output_never_completes_host(running_job, problem):
     f = running_job
@@ -307,7 +329,6 @@ def test_subprocess_receives_registered_identity_and_shared_options(running_job)
     assert not json.loads((f.storage.job_dir(f.job.id) / "events.jsonl").read_text()).get("snapshot")
 
 
-@pytest.mark.skipif(os.name == "nt", reason="The Windows image does not ship the Voicebook producer")
 def test_pinned_voicebook_generates_real_audio_and_host_publishes(running_job):
     """Exercise the pinned producer, real JSONL snapshots, persistence and publication offline."""
     from book2audio.machine import ProgressEmitter
@@ -317,7 +338,8 @@ def test_pinned_voicebook_generates_real_audio_and_host_publishes(running_job):
     directory = f.storage.edition_dir(f.job.edition_id)
     script = directory / "book.script"
     script.write_text(
-        script.read_text().replace("[旁白] 第一章。", "\n".join(f"[旁白] 测试片段{i}。" for i in range(4))), encoding="utf-8"
+        script.read_text(encoding="utf-8").replace("[旁白] 第一章。", "\n".join(f"[旁白] 测试片段{i}。" for i in range(4))),
+        encoding="utf-8",
     )
     records = []
 
@@ -362,7 +384,6 @@ def test_pinned_voicebook_generates_real_audio_and_host_publishes(running_job):
     assert f.session.query(models.AudiobookChapter).filter_by(edition_id=job.edition_id).count() == 2
 
 
-@pytest.mark.skipif(os.name == "nt", reason="The Windows image does not ship the Voicebook producer")
 def test_two_processes_share_the_host_budget_and_reject_conflicting_config(tmp_path):
     from book2audio.edge_budget import EdgeBudget
 
@@ -384,7 +405,13 @@ except ValueError:
 else:
     raise AssertionError('worker config must not silently diverge')
 """
-    result = subprocess.run([PYTHON_CLI, "-c", code, path], capture_output=True, text=True, timeout=10, check=True)
+    if os.name == "nt" and hasattr(sys, "executables_location"):
+        script = tmp_path / "budget_probe.py"
+        script.write_text("import sys\nsys.path.append('C:/talebook/dependencies')\n" + code, encoding="utf-8")
+        command = [sys.executable, "-e", str(script), "--", path]
+    else:
+        command = [PYTHON_CLI, "-c", code, path]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=10, check=True)
     admission = json.loads(result.stdout.splitlines()[0])
     assert not admission["admitted"]
     assert admission["reason"] in {"request_interval", "global_concurrency"}
