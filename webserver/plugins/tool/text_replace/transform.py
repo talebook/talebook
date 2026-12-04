@@ -140,6 +140,7 @@ def preview(fmt: str, path: str, pattern: str, replacement: str, use_regex: bool
         for s in entry_samples:
             s["index"] += offset
             samples.append(s)
+        # A full sample list ends the preview early. The write path processes all entries.
         if len(samples) >= SAMPLE_MAX:
             break
         offset += len(full_text)

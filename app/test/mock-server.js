@@ -162,7 +162,7 @@ app.use(eventHandler((event) => {
   });
 }));
 
-// Control API for tests
+// Rebuild mutable fixtures between cases because the browser suite shares one mock server.
 router.post('/_test/reset', eventHandler(async (event) => {
   const body = await readBody(event);
   console.log('[Mock] Reset called with:', body);

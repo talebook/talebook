@@ -74,6 +74,7 @@ class MetadataCache:
                 self._remove(path)
                 return None
             self.entries.move_to_end(path)
+            # 下游可以修改元数据，返回副本以免污染后续扫描的缓存结果。
             return clone_prepared(entry[1])
 
     def _remove(self, path):
@@ -130,6 +131,7 @@ def prepared_files(paths, prepare, cancelled, capacity=8):
                 try:
                     result = prepare(path)
                 except Exception as err:
+                    # 把错误连同路径交给导入线程记录，其余文件仍可继续预处理。
                     result = err
                 if not put((path, result)):
                     break

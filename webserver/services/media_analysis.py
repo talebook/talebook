@@ -329,6 +329,7 @@ def _validate_comic_rar(path, declared_format):
 def _read_zip_entry(archive, info, limit, label):
     if info.file_size > limit:
         _invalid("epub.resource_too_large", "%s 体积过大" % label)
+    # 目录声明只做快速预检。实际读取也有上限，以检测解压结果是否超限。
     try:
         with archive.open(info) as stream:
             data = stream.read(limit + 1)
@@ -366,6 +367,7 @@ def _local_name(element):
 
 
 def _epub_xhtml_image(archive, info, page_path, manifest_by_path):
+    # 超过检查预算时返回 limit，调用方保留未知分类。None 表示当前页无法确认为单图。
     if info.file_size > MAX_EPUB_XHTML_BYTES:
         return "limit"
     data = _read_zip_entry(archive, info, MAX_EPUB_XHTML_BYTES, "EPUB 页面")

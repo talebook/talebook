@@ -41,6 +41,7 @@ test.describe('Book Detail Page', () => {
                     },
                 } });
             });
+            // Navigate in the browser so Playwright can intercept the book-detail request.
             await page.locator(`a[href="/book/${bookId}"]`).first().click();
             await expect(page.getByTestId('online-reading-unsupported')).toBeDisabled({ timeout: 15_000 });
             await expect(page.getByTestId('open-online-reader')).toHaveCount(0);

@@ -19,6 +19,7 @@ export function readerPreloads(readerHtml, exportRoot) {
     if (href.split('/').some(part => part === '.' || part === '..')) continue;
     const as = script ? 'script' : 'style';
     if (!href.endsWith(script ? '.js' : '.css')) continue;
+    // Resolve symlinks before checking containment so a local link cannot point outside the export.
     const filename = realpathSync(path.join(root, href.slice('/readest/'.length)));
     if (!filename.startsWith(root + path.sep)) throw new Error('Preload asset escapes Reader export');
     const stat = statSync(filename);

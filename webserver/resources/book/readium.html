@@ -111,6 +111,7 @@
                     $("#msg").html("系统异常");
                     return;
                 }
+                // Wait for the extracted EPUB container; retry with a fresh URL to avoid a cached miss.
                 $.ajax({
                     url: epub_url + "/META-INF/container.xml?"+Math.random(),
                     success: function(data) {

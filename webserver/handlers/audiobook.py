@@ -645,6 +645,7 @@ class AudiobookJobAction(BaseHandler):
 
 class AudiobookWorkspace(BaseHandler):
     def _reserve_review(self, job):
+        # Hold the job row through script edits or confirmation so they cannot race.
         from webserver.services.audiobook import AudiobookLeaseLost
 
         try:
@@ -1136,6 +1137,7 @@ class PlaybackSessionUpdate(BaseHandler):
         chapter = self.session.get(AudiobookChapter, int(body.get("chapter_id", 0)))
         if not chapter or chapter.edition_id != row.edition_id:
             return {"err": "params.invalid", "msg": _("章节无效")}
+        # Accumulate the reported delta separately from the resume position, with a one-minute cap per update.
         delta = max(0, min(60_000, int(body.get("listened_delta_ms", 0))))
         row.current_ms = max(0, int(body.get("position_ms", 0)))
         row.listened_ms += delta

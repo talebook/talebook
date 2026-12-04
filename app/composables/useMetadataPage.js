@@ -19,9 +19,11 @@ export function useMetadataPage(fetchPage, { key, enabled = true, pageSize = 100
   const failed = ref(false);
   let sequence = 0;
 
+  // 先同步回到第一页，等页面相关状态合并更新后再发请求。
   watch([() => toValue(key), normalizedQuery], () => { page.value = 1; }, { flush: 'sync' });
 
   const reload = async () => {
+    // 禁用或离开时也会使旧请求失效，避免晚到的结果刷新已关闭的面板。
     const request = ++sequence;
     if (!toValue(enabled)) {
       loading.value = false;
@@ -38,6 +40,7 @@ export function useMetadataPage(fetchPage, { key, enabled = true, pageSize = 100
       total.value = result.total || 0;
       unfilteredTotal.value = result.unfiltered_total ?? total.value;
       // A deletion may leave the current page beyond the last page.
+      // 更新页码会触发 watcher 重新请求最后一页，避免展示越界响应。
       if (page.value > pages.value) {
         page.value = pages.value;
         return;

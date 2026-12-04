@@ -25,6 +25,7 @@ export function bookSummary(comments: unknown): string {
                     pending.push(' ');
                 }
             }
+            // 栈按后进先出遍历，逆序入栈以保留原文顺序。
             for (let index = node.children.length - 1; index >= 0; index--) {
                 pending.push(node.children[index]);
             }

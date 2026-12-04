@@ -219,6 +219,7 @@ const initialize = async () => {
     const enabled = await fetchConfig();
     if (disposed) return;
     loading.value = false;
+    // 让加载态先退出，等验证码容器插入页面后再初始化供应商组件。
     await nextTick();
     try {
         if (!enabled) throw new Error(t('captcha.loadFailed'));

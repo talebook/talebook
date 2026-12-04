@@ -72,6 +72,7 @@ class SourceCatalogService:
             definition = self.runtime._definition_of(connection)
             capabilities = frozenset(definition.capabilities or []) & SOURCE_CAPABILITIES
             download_mode = str(provider.download_mode)
+            # Legado 和 OPDS 的连接提供统一的调用入口，每条旧书源记录仍保留自己的配置和标识。
             if plugin_key == LEGADO_PLUGIN_ID:
                 sources = (
                     self.session.query(BookSourceModel)

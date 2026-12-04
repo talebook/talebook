@@ -53,6 +53,7 @@ settings = {
     "opds_max_tags_shown"      : 10240,
     "opds_max_items"           : 50,
     "opds_max_ungrouped_items" : 100,
+    # Public prefix for feed links behind a proxy. An empty value uses the app's base path.
     "opds_url_prefix"          : "",
 
     "db_engine_args": {
