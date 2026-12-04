@@ -245,7 +245,6 @@ const dbTypeItems = computed(() => [
 ]);
 
 const buildUserDatabaseUrl = () => {
-    if (db_type.value === 'sqlite') return 'sqlite:////data/books/calibre-webserver.db';
     const user = encodeURIComponent(db_user.value);
     const pass = encodeURIComponent(db_pass.value);
     return `mysql+pymysql://${user}:${pass}@${db_host.value}:${db_port.value}/${db_name.value}?charset=utf8mb4`;
@@ -318,7 +317,10 @@ const do_install = async () => {
     data.append('code', code.value);
     data.append('invite', invite.value);
     data.append('title', title.value);
-    data.append('user_database', buildUserDatabaseUrl());
+    // SQLite 路径由服务端按部署环境选择，安装表单只传外部数据库地址。
+    if (db_type.value !== 'sqlite') {
+        data.append('user_database', buildUserDatabaseUrl());
+    }
 
     tips.value = $t('install.writingConfig');
 

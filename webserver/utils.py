@@ -4,6 +4,7 @@
 
 import datetime
 import logging
+import math
 import re
 
 from webserver.constants import MEDIA_TYPE_UNKNOWN
@@ -88,7 +89,7 @@ class SimpleBookFormatter:
 
     def format(self):
         b = self.book
-        b["ts"] = b["timestamp"].strftime("%s")
+        b["ts"] = str(math.floor(b["timestamp"].timestamp()))
         return {
             "id": b["id"],
             "title": b["title"],

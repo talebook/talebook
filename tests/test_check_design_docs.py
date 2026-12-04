@@ -1,9 +1,9 @@
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
+from tests import PYTHON_CLI
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "check_design_docs.py"
 TEMPLATE = Path(__file__).parents[1] / "design" / "TEMPLATE.html"
@@ -27,7 +27,7 @@ def write_design(repo_root, relative_path, body=None):
 
 def run_check(repo_root):
     return subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(repo_root)],
+        [PYTHON_CLI, str(SCRIPT), "--root", str(repo_root)],
         capture_output=True,
         text=True,
         check=False,

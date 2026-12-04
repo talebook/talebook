@@ -14,11 +14,38 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 
+if os.name == "nt":
+    import msvcrt
+    from ctypes import wintypes
+
+    class FileBasicInfo(ctypes.Structure):
+        _fields_ = [
+            ("creation_time", ctypes.c_longlong),
+            ("last_access_time", ctypes.c_longlong),
+            ("last_write_time", ctypes.c_longlong),
+            ("change_time", ctypes.c_longlong),
+            ("attributes", wintypes.DWORD),
+        ]
+
+    get_file_info = ctypes.WinDLL("kernel32", use_last_error=True).GetFileInformationByHandleEx
+    get_file_info.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.POINTER(FileBasicInfo), wintypes.DWORD]
+    get_file_info.restype = wintypes.BOOL
+
+    def windows_change_time(path):
+        info = FileBasicInfo()
+        with open(path, "rb") as stream:
+            if not get_file_info(msvcrt.get_osfhandle(stream.fileno()), 0, ctypes.byref(info), ctypes.sizeof(info)):
+                raise ctypes.WinError(ctypes.get_last_error())
+        return info.change_time
+
+
 def file_signature(path):
     stat = os.stat(path, follow_symlinks=False)
     if os.path.islink(path):
         raise OSError("symbolic links are not scan candidates")
-    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+    # Python 3.11 exposes creation time as st_ctime on Windows.
+    change_time = windows_change_time(path) if os.name == "nt" else stat.st_ctime_ns
+    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, change_time]
 
 
 def clone_prepared(value):
@@ -143,6 +170,9 @@ class FolderEvents:
         self.watches = {}
         self.pending = {}
         self.rescan = False
+        # Leave the event source disabled so the watcher uses its periodic scan on Windows.
+        if os.name == "nt":
+            return
         try:
             self.libc = ctypes.CDLL(None, use_errno=True)
             self.fd = self.libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)

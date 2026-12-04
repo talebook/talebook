@@ -1,5 +1,7 @@
 """内置插件的唯一装配入口；类型包不维护第二份隐式注册表。"""
 
+import os
+
 from webserver.plugins.annotation.brs import PROVIDER as BRS_PROVIDER
 from webserver.plugins.combo.open_library import PROVIDER as OPEN_LIBRARY_PROVIDER
 from webserver.plugins.combo.weread.provider import PROVIDER as WEREAD_PROVIDER
@@ -53,8 +55,11 @@ SOURCE_PROVIDERS = (
     WEBDAV_PROVIDER,
     WATCH_FOLDER_PROVIDER,
     TOMATO_DOWNLOADER_PROVIDER,
-    VENERA_PROVIDER,
 )
+# Venera uses a Unix worker, so only expose it on platforms that can run that worker.
+if os.name != "nt":
+    SOURCE_PROVIDERS += (VENERA_PROVIDER,)
+
 META_PROVIDERS = (
     DOUBAN_V2_PROVIDER,
     BAIKE_PROVIDER,

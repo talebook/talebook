@@ -2,6 +2,7 @@
 
 import os
 import struct
+import sys
 import tempfile
 import threading
 import unittest
@@ -132,11 +133,14 @@ class TestFilePreparation(unittest.TestCase):
 
     def test_unavailable_event_backend_waits_for_periodic_reconciliation(self):
         monitor = FolderEvents(self.temp.name, ["pdf"])
+        if os.name == "nt":
+            self.assertEqual(monitor.fd, -1)
         monitor.close()
         with mock.patch("webserver.services.scan_runtime.time.sleep") as sleep:
             self.assertEqual(monitor.wait(1), ([], False))
         sleep.assert_called_once_with(1)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Native inotify uses a Linux kernel interface")
     def test_real_inotify_receives_close_write(self):
         monitor = FolderEvents(self.temp.name, ["pdf"])
         self.addCleanup(monitor.close)

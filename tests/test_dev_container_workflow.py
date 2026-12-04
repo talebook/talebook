@@ -103,6 +103,8 @@ def test_build_workflow_filters_docker_jobs_to_image_inputs():
             "server.py",
             "requirements.txt",
             "requirements-test.txt",
+            "scripts/upgrade/**",
+            "tests/windows/**",
             "docker-compose.yml",
             "docker-compose.dev.yml",
             ".github/workflows/build.yml",

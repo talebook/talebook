@@ -97,6 +97,13 @@ def truncate_utf8(value, byte_limit):
     return value.encode("utf-8")[:byte_limit].decode("utf-8", errors="ignore")
 
 
+def truncate_calibre_name(value, char_limit, byte_limit):
+    value = safe_filename(value)
+    if os.name == "nt":
+        value = value.encode("utf-16-le")[: 2 * char_limit].decode("utf-16-le", errors="ignore")
+    return truncate_utf8(value[:char_limit], byte_limit)
+
+
 # the codes is from calibre source code. just change 'ascii_filename' to 'safe_filename'
 def utf8_construct_path_name(book_id, title, author):
     from calibre.db.backend import DB, WINDOWS_RESERVED_NAMES
@@ -104,8 +111,8 @@ def utf8_construct_path_name(book_id, title, author):
     book_id = " (%d)" % book_id
     lm = DB.PATH_LIMIT - (len(book_id) // 2) - 2
     # Keep Calibre's character budget; separately enforce the filesystem byte limit.
-    author = truncate_utf8(safe_filename(author)[:lm], 255)
-    title = truncate_utf8(safe_filename(title.lstrip())[:lm], 255 - len(book_id)).rstrip()
+    author = truncate_calibre_name(author, lm, 255)
+    title = truncate_calibre_name(title.lstrip(), lm, 255 - len(book_id)).rstrip()
     if not title:
         title = "Unknown"[:lm]
     try:
@@ -129,8 +136,8 @@ def utf8_construct_file_name(book_id, title, author, extlen):
         raise ValueError("Extension length too long: %d" % extlen)
     # Reserve bytes for the extension, its dot, and the " - " separator.
     byte_limit = (255 - extlen - 4) // 2
-    author = truncate_utf8(safe_filename(author)[:lm], byte_limit)
-    title = truncate_utf8(safe_filename(title.lstrip())[:lm], byte_limit).rstrip()
+    author = truncate_calibre_name(author, lm, byte_limit)
+    title = truncate_calibre_name(title.lstrip(), lm, byte_limit).rstrip()
     if not title:
         title = "Unknown"[:lm]
     name = title + " - " + author

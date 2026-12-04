@@ -2,6 +2,7 @@
 """校验 spec/ 领域规格文档的结构、互链与实现对照的可核对性。"""
 
 import argparse
+import os
 import re
 from pathlib import Path
 
@@ -180,15 +181,24 @@ def check_plugin_coverage(spec_root, repo_root, errors):
                 errors.append(f"插件 {plugin_id} 已注册但在 spec/插件/ 下没有归属")
 
 
+def inbound_markdown_files(spec_root, repo_root):
+    app = repo_root / "app"
+    for directory, dirs, filenames in os.walk(repo_root):
+        root = Path(directory)
+        excluded = {"node_modules", ".git"}
+        if root == app:
+            excluded.update({"dist", ".nuxt", ".output"})
+        dirs[:] = sorted(d for d in dirs if d not in excluded and root / d != spec_root)
+        yield from (root / name for name in sorted(filenames) if name.endswith(".md"))
+
+
 def check_inbound_links(spec_root, repo_root, errors):
     """仓库内其他 Markdown 指向 spec/ 的链接必须有效。
 
     门禁只扫 spec/ 目录时，document/ 一类文档里指向 spec/ 的链接改错或失效都不会被
     发现——CONTEXT.md 删除后 document/PluginGuide.md 留下死链，正是这样漏掉的。
     """
-    for source in sorted(repo_root.rglob("*.md")):
-        if spec_root in source.parents or "node_modules" in source.parts or ".git" in source.parts:
-            continue
+    for source in inbound_markdown_files(spec_root, repo_root):
         try:
             text = source.read_text(encoding="utf-8")
         except (OSError, UnicodeError):

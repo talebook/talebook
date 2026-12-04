@@ -55,6 +55,8 @@ jobs:
               - 'server.py'
               - 'requirements.txt'
               - 'requirements-test.txt'
+              - 'scripts/upgrade/**'
+              - 'tests/windows/**'
               - 'docker-compose.yml'
               - 'docker-compose.dev.yml'
               - '.github/workflows/build.yml'
@@ -238,8 +240,157 @@ jobs:
           retention-days: 1
 
   # ----------------------------------------
-  # 把各平台 digest 合并成 multi-arch manifest，并打上最终 tag。
-  # PR 不推送，跳过本 job。
+  # Windows SPA 和 SSR 分别构建、验证并发布。
+  build-windows:
+    name: Windows (${{ matrix.frontend }})
+    needs: [changes, prepare]
+    if: needs.changes.outputs.docker == 'true'
+    runs-on: windows-2022
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        frontend: [spa, ssr]
+    env:
+      FRONTEND: ${{ matrix.frontend }}
+      LOCAL_IMAGE: talebook:windows-${{ matrix.frontend }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+
+      - name: Build Windows image
+        id: windows_image
+        shell: powershell
+        run: |
+          ./tests/windows/docker-readiness.ps1
+          ./docker/windows/wait-runner-docker.ps1
+          python -m pip install 'setuptools<81' wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $upgrade = @{}
+          if ($env:FRONTEND -eq 'spa') { $upgrade.UpgradeExport = "$env:RUNNER_TEMP/windows-spa-export" }
+          ./docker/windows/build.ps1 -Frontend $env:FRONTEND -Tag $env:LOCAL_IMAGE -Python (Get-Command python.exe).Source @upgrade
+
+      - name: Verify Web UI from the Windows host
+        shell: powershell
+        run: |
+          ./tests/windows/smoke.ps1 -Image $env:LOCAL_IMAGE -OutputDirectory "$env:RUNNER_TEMP/windows-$env:FRONTEND"
+
+      - name: Verify signed SPA update and rollback from the Windows host
+        if: matrix.frontend == 'spa'
+        shell: powershell
+        run: |
+          python -m pip install 'cryptography>=38'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/windows/upgrade-smoke.ps1 -Image $env:LOCAL_IMAGE -UpgradeExport "$env:RUNNER_TEMP/windows-spa-export" -OutputDirectory "$env:RUNNER_TEMP/windows-spa-upgrade"
+
+      - name: Upload Windows application upgrade evidence
+        if: always() && matrix.frontend == 'spa'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ltsc2022-spa-upgrade
+          path: |
+            ${{ runner.temp }}/windows-spa-upgrade/*.png
+            ${{ runner.temp }}/windows-spa-upgrade/container.log
+            ${{ runner.temp }}/windows-spa-upgrade/talebook.log
+          if-no-files-found: ignore
+
+      - name: Run backend regression suite in a native Windows container
+        if: ${{ !cancelled() && matrix.frontend == 'spa' && steps.windows_image.outcome == 'success' }}
+        shell: powershell
+        run: |
+          ./tests/windows/server-tests.ps1 -Image $env:LOCAL_IMAGE -OutputDirectory "$env:RUNNER_TEMP/windows-server"
+
+      - name: Upload Windows backend test report
+        if: always() && matrix.frontend == 'spa'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ltsc2022-server-tests
+          path: ${{ runner.temp }}/windows-server/windows-server.xml
+          if-no-files-found: ignore
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.GHCR_REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Windows image
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: powershell
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SAFE_REF: ${{ needs.prepare.outputs.safe_ref_name }}
+        run: |
+          $repository = "$env:GHCR_REGISTRY/$env:IMAGE_NAME".ToLowerInvariant()
+          $variant = "windows-$env:FRONTEND-ltsc2022"
+          if ($env:PR_NUMBER) {
+            $sha = $env:GITHUB_SHA.Substring(0, 12)
+            $tags = @("pr-$env:PR_NUMBER-$variant-$sha")
+          } else {
+            $tags = @("$variant-$($env:SAFE_REF.ToLowerInvariant())")
+            if ($env:GITHUB_REF_TYPE -eq 'tag') { $tags += $variant }
+          }
+          $published = foreach ($tag in $tags) {
+            $image = "${repository}:${tag}"
+            docker tag $env:LOCAL_IMAGE $image
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              $digest = $null
+              $previousPreference = $ErrorActionPreference
+              try {
+                $ErrorActionPreference = 'Continue'
+                $push = @(docker push $image 2>&1)
+                $pushExit = $LASTEXITCODE
+              } finally {
+                $ErrorActionPreference = $previousPreference
+              }
+              $push | ForEach-Object {
+                $line = $_.ToString()
+                Write-Host $line
+                if ($line -match '\bdigest:\s+(sha256:[a-f0-9]{64})\b') {
+                  $digest = $Matches[1]
+                }
+              }
+              if ($pushExit -eq 0) { break }
+              if ($attempt -eq 3 -or !($push | Select-String -SimpleMatch -Quiet 'unknown blob')) { exit $pushExit }
+              Write-Warning 'The registry reported an unknown blob. Retrying the same image push.'
+              Start-Sleep -Seconds (3 * $attempt)
+            }
+            if (!$digest) { throw "Registry digest was not recorded for $image." }
+            $image
+            "$repository@$digest"
+          }
+          $published | Set-Content -Encoding UTF8 "$env:RUNNER_TEMP/windows-$env:FRONTEND/image.txt"
+          $published | Out-File -Encoding UTF8 -Append $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload Windows browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ltsc2022-${{ matrix.frontend }}
+          path: ${{ runner.temp }}/windows-${{ matrix.frontend }}
+          if-no-files-found: ignore
+
+  # ----------------------------------------
+  # 合并 Linux 平台的 digest 并打上发布标签。
+  # PR 跳过此作业。
   merge:
     needs: [prepare, build]
     if: github.event_name != 'pull_request'

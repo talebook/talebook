@@ -14,7 +14,9 @@ test.describe('Legado cross-page selection', () => {
             const eligible = params.get('enabled') === 'true' && !params.get('q');
             if (params.get('selection') === 'ids') {
                 selectionReads += 1;
-                return route.fulfill({ json: { err: 'ok', ids: eligible ? ids : [], selected_before: before } });
+                return route.fulfill({
+                    json: { err: 'ok', ids: eligible ? ids : [], selected_before: before, selected_through_id: ids.at(-1) },
+                });
             }
             const offset = (Number(params.get('page')) - 1) * 50;
             return route.fulfill({
@@ -71,7 +73,10 @@ test.describe('Legado cross-page selection', () => {
         page.once('dialog', dialog => dialog.accept());
         await deleteSelection.click();
         await expect.poll(() => deletes.length).toBe(1);
-        expect(deletes[0]).toEqual({ ids: ids.slice(0, -1), selection_filter: { enabled: 'true', q: '', before } });
+        expect(deletes[0]).toEqual({
+            ids: ids.slice(0, -1),
+            selection_filter: { enabled: 'true', q: '', before, through_id: ids.at(-1) },
+        });
         await expect(deleteSelection).toBeDisabled();
 
         await page.locator('.v-pagination').getByRole('button').filter({ hasText: /^1$/ }).click();
