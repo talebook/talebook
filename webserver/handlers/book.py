@@ -30,7 +30,7 @@ from webserver.constants import (
 )
 from webserver.handlers.base import BaseHandler, ListHandler, auth, js
 from webserver.handlers.captcha import book_captcha_enabled, require_book_captcha
-from webserver.i18n import _
+from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import (
     AudiobookEdition,
     Item,
@@ -1830,15 +1830,17 @@ class BookRead(BaseHandler):
     def render_readest(self, book):
         book_id = book["id"]
         revision = reader_resource_revision(book["fmt_epub"])
-        launch = urllib.parse.urlencode(
-            {
-                "file": public_url(readest_resource_url(book_id, revision)),
-                "moke": "1",
-                "mokeBookId": str(book_id),
-                "mokeReturnTo": "/library",
-                "mokeKOSync": "1" if self.current_user else "0",
-            }
-        )
+        launch_params = {
+            "file": public_url(readest_resource_url(book_id, revision)),
+            "moke": "1",
+            "mokeBookId": str(book_id),
+            "mokeReturnTo": "/library",
+            "mokeKOSync": "1" if self.current_user else "0",
+        }
+        ui_language = self.get_cookie("i18n_redirected", "")
+        if ui_language in UI_LANGUAGES:
+            launch_params["mokeSystemLanguage"] = ui_language
+        launch = urllib.parse.urlencode(launch_params)
         launch_tag = '<meta name="talebook-reader-launch" content="%s">' % html.escape(launch, quote=True)
         page = readest_export_html().replace("<head>", "<head>" + launch_tag, 1)
         # The host URL is outside Next.js's /readest base path. Its launch data

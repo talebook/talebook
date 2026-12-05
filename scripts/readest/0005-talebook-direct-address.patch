@@ -1,18 +1,36 @@
 diff --git a/apps/readest-app/src/__tests__/helpers/mokeLaunchContext.test.ts b/apps/readest-app/src/__tests__/helpers/mokeLaunchContext.test.ts
-index 538c794..ae1ca7f 100644
+index 538c794..52420ea 100644
 --- a/apps/readest-app/src/__tests__/helpers/mokeLaunchContext.test.ts
 +++ b/apps/readest-app/src/__tests__/helpers/mokeLaunchContext.test.ts
-@@ -2,11 +2,41 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+@@ -2,11 +2,59 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
  
  import {
    bootstrapMokeLaunchContext,
 +  getTalebookReadBasePath,
++  getTalebookSystemLanguage,
 +  readMokeLaunchParams,
    mokeProgressStorageKey,
    readPersistedMokeDebugPanel,
  } from '@/helpers/mokeLaunchContext';
  
  describe('bootstrapMokeLaunchContext', () => {
++  it('reads the Talebook locale from the launch document and ignores legacy URL guesses', () => {
++    window.history.replaceState({}, '', '/read/42?mokeSystemLanguage=en-US');
++    expect(getTalebookSystemLanguage()).toBeUndefined();
++
++    const launch = document.createElement('meta');
++    launch.name = 'talebook-reader-launch';
++    launch.content = 'mokeSystemLanguage=ru-RU';
++    document.head.append(launch);
++    try {
++      expect(getTalebookSystemLanguage()).toBe('ru-RU');
++      launch.content = 'moke=1';
++      expect(getTalebookSystemLanguage()).toBeUndefined();
++    } finally {
++      launch.remove();
++    }
++  });
++
 +  it('reads launch parameters from a Talebook document at the book address', () => {
 +    window.history.replaceState({}, '', '/read/42?reader=readest&file=ignored.epub');
 +    const launch = document.createElement('meta');
@@ -112,15 +130,21 @@ index 41419f4..868d797 100644
          await invoke('moke_navigate', { path: returnTarget.path });
        } catch (error) {
 diff --git a/apps/readest-app/src/helpers/mokeLaunchContext.ts b/apps/readest-app/src/helpers/mokeLaunchContext.ts
-index f029e4e..8ee59dc 100644
+index f029e4e..8fde490 100644
 --- a/apps/readest-app/src/helpers/mokeLaunchContext.ts
 +++ b/apps/readest-app/src/helpers/mokeLaunchContext.ts
-@@ -21,9 +21,31 @@ export function mokeProgressStorageKey(serverUrl: string, mokeBookId: string): s
+@@ -21,9 +21,37 @@ export function mokeProgressStorageKey(serverUrl: string, mokeBookId: string): s
    return `${MOKE_PROGRESS_STORAGE_PREFIX}${encodeURIComponent(serverUrl)}:${encodeURIComponent(mokeBookId)}`;
  }
  
 +function getTalebookLaunchMeta() {
 +  return document.querySelector<HTMLMetaElement>('meta[name="talebook-reader-launch"]');
++}
++
++export function getTalebookSystemLanguage(): string | undefined {
++  const launch = getTalebookLaunchMeta();
++  if (!launch) return undefined;
++  return new URLSearchParams(launch.content).get('mokeSystemLanguage') || undefined;
 +}
 +
 +/** The current book route supplies the deployment prefix only for Talebook's document. */
@@ -148,6 +172,49 @@ index f029e4e..8ee59dc 100644
    if (params.get('moke') !== '1') return;
  
    // Cross-document View Transitions are attached to the navigation itself,
+diff --git a/apps/readest-app/src/i18n/i18n.ts b/apps/readest-app/src/i18n/i18n.ts
+index 4c8c0f5..04a9deb 100644
+--- a/apps/readest-app/src/i18n/i18n.ts
++++ b/apps/readest-app/src/i18n/i18n.ts
+@@ -2,6 +2,7 @@ import i18n from 'i18next';
+ import LanguageDetector from 'i18next-browser-languagedetector';
+ import translatableLngs from '../../i18n-langs.json';
+ import { initReactI18next } from 'react-i18next';
++import { getTalebookReadBasePath } from '@/helpers/mokeLaunchContext';
+ 
+ // 'en' is the source language and not listed in the translatable set.
+ const SUPPORTED_LNGS = ['en', ...translatableLngs];
+@@ -9,7 +10,9 @@ const SUPPORTED_LNGS = ['en', ...translatableLngs];
+ const isBrowser = typeof window !== 'undefined';
+ // Moke ships Readest beneath `/readest`; i18next's absolute URL would
+ // otherwise escape that prefix and request the host app's nonexistent locales.
+-const publicBasePath = process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'tauri' ? '/readest' : '';
++const embeddedBasePath = process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'tauri' ? '/readest' : '';
++const talebookBasePath = isBrowser ? getTalebookReadBasePath() : null;
++const publicBasePath = talebookBasePath === null ? embeddedBasePath : `${talebookBasePath}/readest`;
+ 
+ const initI18n = async () => {
+   if (isBrowser) {
+@@ -17,7 +20,7 @@ const initI18n = async () => {
+     i18n.use(HttpApi);
+   }
+ 
+-  i18n
++  const ready = i18n
+     .use(LanguageDetector)
+     .use(initReactI18next)
+     .init({
+@@ -58,8 +61,9 @@ const initI18n = async () => {
+       console.log('Language changed to', lng);
+     }
+   });
++  return ready;
+ };
+ 
+-initI18n();
++export const i18nReady = initI18n();
+ 
+ export default i18n;
 diff --git a/apps/readest-app/src/services/mokeRemoteSource.ts b/apps/readest-app/src/services/mokeRemoteSource.ts
 index 818d568..08a5b07 100644
 --- a/apps/readest-app/src/services/mokeRemoteSource.ts
@@ -221,3 +288,30 @@ index 3c67446..693f67f 100644
          return requestTalebookKOSync({
            serverUrl: this.config.serverUrl,
            endpoint,
+diff --git a/apps/readest-app/src/store/settingsStore.ts b/apps/readest-app/src/store/settingsStore.ts
+index 77ea18c..b0248fa 100644
+--- a/apps/readest-app/src/store/settingsStore.ts
++++ b/apps/readest-app/src/store/settingsStore.ts
+@@ -1,9 +1,10 @@
+-import i18n from '@/i18n/i18n';
++import i18n, { i18nReady } from '@/i18n/i18n';
+ import { create } from 'zustand';
+ import { SystemSettings } from '@/types/settings';
+ import { EnvConfigType } from '@/services/environment';
+ import { initDayjs } from '@/utils/time';
+ import { broadcastGlobalSettings } from '@/utils/settingsSync';
++import { getTalebookSystemLanguage } from '@/helpers/mokeLaunchContext';
+ 
+ export type FontPanelView = 'main-fonts' | 'custom-fonts';
+ 
+@@ -63,8 +64,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
+   setRequestedSubPage: (subPage) => set({ requestedSubPage: subPage }),
+ 
+   applyUILanguage: (uiLanguage?: string) => {
+-    const locale = uiLanguage ? uiLanguage : navigator.language;
+-    i18n.changeLanguage(locale);
++    const locale = uiLanguage || getTalebookSystemLanguage() || navigator.language;
++    void i18nReady.then(() => i18n.changeLanguage(locale));
+     initDayjs(locale);
+   },
+ }));

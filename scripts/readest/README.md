@@ -72,7 +72,13 @@ READEST_BASELINE_URL=http://127.0.0.1:39209 READEST_CANDIDATE_URL=http://127.0.0
 
 在 0003 后应用 `0004-talebook-kosync-proxy.patch` 。Talebook 同源嵌入网页的 KOSync 请求改为 `POST /api/kosync` ，不再经过 Readest 官方代理避免被瀏覽器的 cors 政策阻擋。原生 Tauri 与独立 Readest 的传输方式保留。独立 React 产物不能使用 Nuxt 插件，使用 `public/kosync-transport.js` 作为本站 API 适配器；该文件与 Talebook 的同名上游文件必须保持一致，更新时一起修改补丁、重建产物并运行前端测试。
 
-`0005-talebook-direct-address.patch` 让 Readest 在 `/read/<id>` 读取 Talebook 页面提供的 EPUB 启动数据。旧版 Readest 链接仍可通过查询参数启动。宿主路由和静态导出应随同一个 Talebook 版本更新。
+`0005-talebook-direct-address.patch` 让 Readest 在 `/read/<id>` 读取 Talebook 页面提供的 EPUB 启动数据。Readest 选择「系统语言」时读取宿主传入的界面语言。手动选择优先，宿主语言缺失时继续使用浏览器语言。旧版 Readest 链接仍可通过查询参数启动。宿主路由和静态导出应随同一个 Talebook 版本更新。
+
+在启用 Readest 并有可访客阅读的 EPUB 的 Talebook 实例上验证界面语言。测试使用独立浏览器会话和英文浏览器区域设置。
+
+```bash
+READEST_BASE_URL=http://127.0.0.1:8080 READEST_BOOK_ID=1 node --test scripts/readest/language-browser.test.cjs
+```
 
 ```bash
 git apply /path/to/talebook/scripts/readest/0003-progressive-navigation.patch

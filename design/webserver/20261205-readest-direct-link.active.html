@@ -20,14 +20,16 @@
       <p>站点默认使用 Readest 时直接打开短地址。显式选择 Readest 时保留 <code>reader=readest</code>，确保在默认使用其他阅读器的站点刷新后仍选中 Readest。</p>
       <h2>方案</h2>
       <p>Talebook 在现有书籍可见性、在线阅读权限和人机验证之后，用 Readest 导出的页面呈现 EPUB。页面提供受保护的同源资源版本以及当前会话的 KOSync 能力。Readest 读取页面数据，旧入口继续读取查询参数。返回书库使用站内导航。</p>
+      <p>直达页从 Talebook 当前访问者的界面语言 Cookie 传入中文、英文或俄文。Readest 选用系统语言时跟随宿主。手动选择优先，缺少宿主语言时沿用浏览器语言。直达页使用当前部署路径下的 Readest 语言资源。</p>
       <p>影响范围包括 <code>webserver/handlers/book.py</code>、Readest 的宿主补丁和静态产物，以及 <code>spec/阅读器.md</code>。</p>
       <h2>测试结果</h2>
       <ul>
-        <li>Readest 固定基线加宿主补丁执行 <code>pnpm test</code>，4 项契约测试和 119 项组件及服务测试通过。KOSync 测试覆盖登录能力标记、同源认证请求和进度请求路由。</li>
+        <li>Readest 固定基线加宿主补丁执行 <code>pnpm test</code>，4 项契约测试和 120 项组件及服务测试通过。KOSync 测试覆盖登录能力标记、同源认证请求和进度请求路由。</li>
         <li><code>pnpm build</code> 在 Web 模式下通过，包含 TypeScript 检查。执行 <code>node scripts/readest/sync.mjs</code> 同步静态导出。Nginx 配置和静态同步的 Node 测试通过。</li>
         <li>从真实 <code>BookRead</code> 方法生成页面，以隔离书籍和权限依赖核对权限与人机验证的执行顺序、游客和登录状态、缓存与 CSP。Edge 使用仓库 EPUB 样本验证根路径和带部署前缀的短地址、刷新、显式选择、旧链接和返回书库。</li>
-        <li>针对分支运行 <code>interface-review full</code>，覆盖阅读入口、加载后的桌面和窄屏页面以及返回与恢复路径。检查范围是路由和宿主传入的数据，未发现由本次改动引入的高或中级问题。</li>
-        <li>当前 Windows 环境缺少完整 Talebook 与 Calibre 依赖，后端 pytest 在收集阶段停止。本地验证使用隔离的 EPUB 服务，真实部署的访问权限和外部 KOSync 服务仍需集成环境确认。</li>
+        <li>用真实 Windows Calibre、Tornado 和 Nginx 实例运行 <code>node --test scripts/readest/language-browser.test.cjs</code>。英文 Edge 验证缺少宿主语言时显示英文，切换 Talebook 到简体中文和俄文并重开短地址时跟随站点，手动选英文后重开保持英文，恢复系统语言后再次跟随站点。</li>
+        <li>分支级 <code>interface-review full</code> 覆盖短地址、加载、返回和恢复路径，并检查语言设置的手动选择及系统语言截图。未发现由本次改动引入的高或中级界面问题。</li>
+        <li>首次本地验证中，完整后端 pytest 在测试收集阶段停止。此次语言回归在独立的真实后端运行。外部 KOSync 服务仍需部署环境联调。</li>
       </ul>
     </main>
   </body>

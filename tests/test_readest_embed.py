@@ -69,6 +69,20 @@ class TestReadestEmbed(TestWithUserLogin):
             response = self.fetch("/read/%d" % BID_EPUB, follow_redirects=False)
         self.assertEqual(self.readest_launch_params(response)["mokeBookId"], str(BID_EPUB))
 
+    def test_readest_launch_passes_visitor_interface_language(self):
+        with mock.patch.dict(CONF, {"EPUB_VIEWER": "readest"}):
+            for language in ("zh-CN", "en-US", "ru-RU"):
+                with self.subTest(language=language):
+                    response = self.fetch(
+                        "/read/%d" % BID_EPUB,
+                        headers={"Cookie": "i18n_redirected=" + language, "Accept-Language": "en-US"},
+                        follow_redirects=False,
+                    )
+                    self.assertEqual(self.readest_launch_params(response)["mokeSystemLanguage"], language)
+
+            response = self.fetch("/read/%d" % BID_EPUB, headers={"Cookie": "i18n_redirected=unknown"})
+            self.assertNotIn("mokeSystemLanguage", self.readest_launch_params(response))
+
     def test_explicit_candle_overrides_readest_default(self):
         with mock.patch.dict(CONF, {"EPUB_VIEWER": "readest"}):
             response = self.fetch("/read/%d?reader=candle" % BID_EPUB)
