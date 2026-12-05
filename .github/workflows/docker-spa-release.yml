@@ -30,7 +30,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      image: ${{ steps.index.outputs.image }}
       windows_config_digest: ${{ steps.index.outputs.windows_config_digest }}
       windows_os_version: ${{ steps.index.outputs.windows_os_version }}
     steps:
@@ -85,7 +84,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 30
     env:
-      IMAGE: ${{ needs.publish.outputs.image }}
+      VERSION: ${{ inputs.version }}
       WINDOWS_CONFIG_DIGEST: ${{ needs.publish.outputs.windows_config_digest }}
       WINDOWS_OS_VERSION: ${{ needs.publish.outputs.windows_os_version }}
     steps:
@@ -95,16 +94,17 @@ jobs:
         run: |
           ./tests/windows/docker-readiness.ps1
           ./docker/windows/wait-runner-docker.ps1
-          docker pull $env:IMAGE
+          $ref = "docker.io/$($env:GITHUB_REPOSITORY.ToLowerInvariant()):$env:VERSION"
+          docker pull $ref
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $raw = docker image inspect $env:IMAGE
+          $raw = docker image inspect $ref
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $image = @(($raw -join [Environment]::NewLine) | ConvertFrom-Json)[0]
           if ($image.Os -ne 'windows' -or $image.Architecture -ne 'amd64' -or
               $image.OsVersion -ne $env:WINDOWS_OS_VERSION -or $image.Id -ne $env:WINDOWS_CONFIG_DIGEST) {
             throw 'The pulled image does not match the Windows manifest and config verified on Docker Hub.'
           }
-          "$($env:IMAGE) $($image.Id) $($image.Os)/$($image.Architecture) $($image.OsVersion)" |
+          "$ref $($image.Id) $($image.Os)/$($image.Architecture) $($image.OsVersion)" |
             Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          docker run --rm --isolation=process --entrypoint 'C:\calibre\calibre-debug.exe' $env:IMAGE --version
+          docker run --rm --isolation=process --entrypoint 'C:\calibre\calibre-debug.exe' $ref --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
