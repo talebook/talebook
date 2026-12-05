@@ -1,5 +1,5 @@
 name: TB-569 Docker Hub v26.12.04 backfill
-# Use the Windows os.version from the verified config in the index descriptor.
+# Resolve the Windows descriptor by digest and set its verified os.version.
 
 on:
   push:

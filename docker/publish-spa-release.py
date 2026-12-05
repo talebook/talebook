@@ -37,7 +37,7 @@ def platforms(index):
     result = {}
     for descriptor in index["manifests"]:
         platform = descriptor["platform"]
-        name = f'{platform["os"]}/{platform["architecture"]}'
+        name = f"{platform['os']}/{platform['architecture']}"
         variant = platform.get("variant")
         if variant and (name, variant) != ("linux/arm64", "v8"):
             name += f"/{variant}"
@@ -92,8 +92,7 @@ def main():
         linux_sources = [original_ref]
     else:
         expected = {
-            platform: (read_digest((args.linux_digests / name).read_text().strip()), None)
-            for platform, name in LINUX.items()
+            platform: (read_digest((args.linux_digests / name).read_text().strip()), None) for platform, name in LINUX.items()
         }
         linux_sources = [f"{hub}@{digest}" for digest, _ in expected.values()]
     expected[WINDOWS] = (windows_digest, os_version)
@@ -106,15 +105,17 @@ def main():
         raise ValueError("Docker Hub Windows manifest differs from the GHCR source")
     # Buildx infers OS and architecture from a single image, but its generated
     # descriptor may omit os.version. Supply the value from the verified config.
+    # Omit mediaType so Buildx resolves the intended digest in the destination repository.
     with tempfile.TemporaryDirectory() as temp_dir:
         descriptor = Path(temp_dir) / "windows.json"
         descriptor.write_text(
-            json.dumps({
-                "mediaType": source_manifest["mediaType"],
-                "digest": windows_digest,
-                "size": len(raw_manifest),
-                "platform": {"os": "windows", "architecture": "amd64", "os.version": os_version},
-            }),
+            json.dumps(
+                {
+                    "digest": windows_digest,
+                    "size": len(raw_manifest),
+                    "platform": {"os": "windows", "architecture": "amd64", "os.version": os_version},
+                }
+            ),
             encoding="utf-8",
         )
         create = ["docker", "buildx", "imagetools", "create", "--tag", tag, "--file", str(descriptor)]
