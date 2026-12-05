@@ -1,6 +1,7 @@
 """Publish and verify the four-platform Docker Hub SPA version tag."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -70,7 +71,10 @@ def main():
     tag = f"{hub}:{args.version}"
     windows_digest = read_digest(args.windows_digest)
     source = f"ghcr.io/{repo}@{windows_digest}"
-    source_manifest = crane_json("manifest", source)
+    raw_manifest = output("crane", "manifest", source).encode()
+    if f"sha256:{hashlib.sha256(raw_manifest).hexdigest()}" != windows_digest:
+        raise ValueError("The source manifest bytes do not match the requested Windows digest")
+    source_manifest = json.loads(raw_manifest)
     config_digest = read_digest(source_manifest["config"]["digest"])
     config = crane_json("config", source)
     os_version = config.get("os.version", "")
@@ -100,15 +104,26 @@ def main():
     subprocess.run(["crane", "copy", source, windows_tag], check=True)
     if output("crane", "digest", windows_tag) != windows_digest:
         raise ValueError("Docker Hub Windows manifest differs from the GHCR source")
-    sources = [*linux_sources, f"{hub}@{windows_digest}"]
-    create = ["docker", "buildx", "imagetools", "create", "--tag", tag]
-    verify(json.loads(output(*create, "--dry-run", *sources)), expected)
-
-    if args.original_index and output("crane", "digest", tag) != original:
-        # A previous successful run may already have published this exact index.
-        verify(crane_json("manifest", tag), expected)
-    else:
-        subprocess.run([*create, *sources], check=True)
+    # Buildx infers OS and architecture from a single image, but its generated
+    # descriptor may omit os.version. Supply the value from the verified config.
+    with tempfile.TemporaryDirectory() as temp_dir:
+        descriptor = Path(temp_dir) / "windows.json"
+        descriptor.write_text(
+            json.dumps({
+                "mediaType": source_manifest["mediaType"],
+                "digest": windows_digest,
+                "size": len(raw_manifest),
+                "platform": {"os": "windows", "architecture": "amd64", "os.version": os_version},
+            }),
+            encoding="utf-8",
+        )
+        create = ["docker", "buildx", "imagetools", "create", "--tag", tag, "--file", str(descriptor)]
+        verify(json.loads(output(*create, "--dry-run", *linux_sources)), expected)
+        if args.original_index and output("crane", "digest", tag) != original:
+            # A previous successful run may already have published this exact index.
+            verify(crane_json("manifest", tag), expected)
+        else:
+            subprocess.run([*create, *linux_sources], check=True)
 
     # Read back as an anonymous client to verify the public tag, not just a
     # locally assembled index or a response scoped to the publisher's credentials.
