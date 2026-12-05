@@ -8,15 +8,15 @@ SPA 和 SSR 镜像均包含 Talebook Web、后端及官方 Windows Calibre 8.5.0
 
 | 宿主 | Windows SPA 镜像构建号 | 隔离模式 | 验证状态 |
 | --- | --- | --- | --- |
-| Windows 10 Enterprise LTSC 2019（17763） | 17763 | `process`（本机验收组合） | 本机验收证据见 TB-569 |
+| Windows 10 Enterprise LTSC 2019（17763） | 17763 | `process`（本机验收组合） | 17763.8276 宿主从 `v26.12.04` 拉取后通过首次安装、样书读写和同卷重建。该虚拟机尝试 `hyperv` 时，Windows 在创建虚拟机阶段报缺少所需功能 |
 | Windows Server 2019 LTSC（17763） | 17763 | `process` | 微软支持的组合，待在 Server 2019 宿主复测 |
 | Windows 10 Enterprise LTSC 2021（19044） | 17763 | `hyperv` | 待在对应宿主验证正式标签选择、启动及书库读写 |
 | Windows 10 22H2 Pro / Enterprise（19045） | 17763 | `hyperv` | 待在对应宿主验证正式标签选择、启动及书库读写 |
-| Windows Server 2022（20348） | 20348 | `process` | 已用 Windows Server 2022 Actions runner 实拉 `v26.12.04` 并启动 Calibre |
+| Windows Server 2022（20348） | 20348 | `process` | Actions runner 从同一个 `v26.12.04` 选中 20348.5873，首次安装、样书读写和同卷重建通过。[验收日志](https://github.com/talebook/talebook/actions/runs/47526015243/job/145694250215) |
 
 微软为 Windows 10 Pro / Enterprise 列出的受支持组合使用 Hyper-V 隔离。虚拟机内使用该模式还需要嵌套虚拟化。Windows 10 家庭版缺少原生 Windows 容器功能。Qt 6.8 的 x64 支持从 Windows 10 1809 开始。[Windows 容器要求](https://learn.microsoft.com/windows/virtualization/windowscontainers/deploy-containers/system-requirements) · [容器版本兼容性](https://learn.microsoft.com/windows/virtualization/windowscontainers/deploy-containers/version-compatibility) · [Qt 6.8 支持范围](https://doc.qt.io/qt-6.8/windows.html)
 
-从 `v26.12.04` 起，Docker Hub 的版本标签包含 Windows Server 2022 x64 SPA 镜像。Docker Engine 会根据宿主的容器模式选择对应平台。GHCR 也提供独立的 `ghcr.io/talebook/talebook:windows-spa-ltsc2022` 和 `ghcr.io/talebook/talebook:windows-ssr-ltsc2022` 标签，可加 `-<版本标签>` 固定版本。主分支构建用 `-master` 后缀。同仓库 PR 的预览镜像标签和摘要见对应 Actions 运行的 `windows-ltsc2022-spa` 和 `windows-ltsc2022-ssr` 产物。
+Docker Hub 的 `v26.12.04` 同时包含原有的三个 Linux 平台和 Windows x64 SPA 的 17763、20348 镜像。Docker Engine 根据宿主选择平台和 Windows 镜像版本。需要显式选择 17763 镜像时，可使用 `talebook/talebook:windows-spa-ltsc2019-v26.12.04`。GHCR 也提供独立的 `ghcr.io/talebook/talebook:windows-spa-ltsc2022` 和 `ghcr.io/talebook/talebook:windows-ssr-ltsc2022` 标签，可加 `-<版本标签>` 固定版本。主分支构建用 `-master` 后缀。同仓库 PR 的预览镜像标签和摘要见对应 Actions 运行的 `windows-ltsc2022-spa` 和 `windows-ltsc2022-ssr` 产物。
 
 ```powershell
 $image = 'talebook/talebook:v26.12.04'
