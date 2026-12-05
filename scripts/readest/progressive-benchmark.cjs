@@ -68,10 +68,12 @@ assert(/^[1-9][0-9]*$/.test(bookId));
           assert(page.frames().length > 1);
           const network = [...requests.values()];
           const bootstrap = network.find(r => r.path.endsWith('/reader-bootstrap'));
-          const reader = network.find(r => r.type === 'Document' && r.path === '/readest/reader.html');
+          const reader = network.find(r => r.type === 'Document' && r.path === '/readest/reader.html') ??
+            network.find(r => r.type === 'Document' && r.path === `/read/${bookId}`);
+          assert(reader, 'Expected the Readest document');
           const earlyAssets = network.filter(r => r.path.startsWith('/readest/_next/static/') && r.startMs < reader.startMs);
           const result = { variant: index ? 'progressive' : 'baseline', trial, readyMs,
-            bootstrapEndMs: bootstrap.endMs, readerStartMs: reader.startMs,
+            bootstrapEndMs: bootstrap?.endMs ?? null, readerStartMs: reader.startMs,
             earlyAssetCount: earlyAssets.length,
             staticBytes: network.filter(r => r.path.startsWith('/readest/_next/static/')).reduce((sum, r) => sum + (r.bytes || 0), 0),
             earlyAssets, network, errors };
