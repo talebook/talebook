@@ -1,6 +1,8 @@
 import json
 import os
+import re
 import urllib.parse
+from html import unescape
 from pathlib import Path
 from unittest import mock
 
@@ -23,14 +25,39 @@ def setUpModule():
 
 
 class TestReadestEmbed(TestWithUserLogin):
-    def test_readest_entry_keeps_book_read_permission_gate(self):
+    def readest_launch_params(self, response):
+        self.assertEqual(response.code, 200)
+        self.assertNotIn("Location", response.headers)
+        self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+        self.assertEqual(response.headers["Cross-Origin-Embedder-Policy"], "require-corp")
+        self.assertIn("script-src 'self' 'wasm-unsafe-eval'", response.headers["Content-Security-Policy"])
+        self.assertNotIn(b'"nextExport":true', response.body)
+        tag = re.search(r'<meta name="talebook-reader-launch" content="([^"]+)">', response.body.decode("utf-8"))
+        self.assertIsNotNone(tag)
+        return dict(urllib.parse.parse_qsl(unescape(tag[1])))
+
+    def test_explicit_readest_includes_authorized_resource_and_signed_in_capability(self):
         response = self.fetch("/read/%d?reader=readest" % BID_EPUB, follow_redirects=False)
-        self.assertEqual(response.code, 302)
-        location = urllib.parse.urlsplit(response.headers["Location"])
-        query = urllib.parse.parse_qs(location.query)
-        self.assertEqual(location.path, "/readest/talebook-launch.html")
-        self.assertEqual(query["bookId"], [str(BID_EPUB)])
-        self.assertEqual(set(query), {"bookId"})
+        bootstrap = self.json("/api/book/%d/reader-bootstrap?engine=readest" % BID_EPUB)
+        self.assertEqual(
+            self.readest_launch_params(response),
+            {
+                "file": bootstrap["resource"]["url"],
+                "moke": "1",
+                "mokeBookId": str(BID_EPUB),
+                "mokeReturnTo": "/library",
+                "mokeKOSync": "1",
+            },
+        )
+
+    def test_readest_entry_keeps_book_read_permission_gate(self):
+        url = "/read/%d?reader=readest" % BID_EPUB
+        with mock_permission() as user:
+            user.set_permission("R")
+            self.assertEqual(self.fetch(url).code, 403)
+        with temporary_book_scope(BID_EPUB, "private", collector_id=1):
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                self.assertEqual(self.fetch(url).code, 404)
 
     def test_candle_fallback_keeps_existing_reader(self):
         response = self.fetch("/read/%d?reader=candle" % BID_EPUB)
@@ -40,9 +67,7 @@ class TestReadestEmbed(TestWithUserLogin):
     def test_readest_can_be_selected_as_default_reader(self):
         with mock.patch.dict(CONF, {"EPUB_VIEWER": "readest"}):
             response = self.fetch("/read/%d" % BID_EPUB, follow_redirects=False)
-        self.assertEqual(response.code, 302)
-        location = urllib.parse.urlsplit(response.headers["Location"])
-        self.assertEqual(location.path, "/readest/talebook-launch.html")
+        self.assertEqual(self.readest_launch_params(response)["mokeBookId"], str(BID_EPUB))
 
     def test_explicit_candle_overrides_readest_default(self):
         with mock.patch.dict(CONF, {"EPUB_VIEWER": "readest"}):
@@ -136,17 +161,22 @@ class TestReadestEmbed(TestWithUserLogin):
                     follow_redirects=False,
                 )
                 resource = self.fetch("/read/resource/%d.epub" % BID_EPUB, follow_redirects=False)
+                reader = self.fetch("/read/%d?reader=readest" % BID_EPUB, follow_redirects=False)
         self.assertEqual(bootstrap.code, 302)
         self.assertEqual(resource.code, 302)
         self.assertEqual(bootstrap.headers["Location"], "/login")
+        self.assertEqual(reader.code, 302)
+        self.assertEqual(reader.headers["Location"], "/login")
 
     def test_guest_can_open_readest_without_kosync_capability(self):
         with mock.patch.dict(CONF, {"ALLOW_GUEST_READ": True}):
             with mock.patch.object(BaseHandler, "get_current_user", return_value=None):
                 bootstrap = self.fetch("/api/book/%d/reader-bootstrap?engine=readest" % BID_EPUB)
+                reader = self.fetch("/read/%d?reader=readest" % BID_EPUB, follow_redirects=False)
         self.assertEqual(bootstrap.code, 200)
         self.assertEqual(bootstrap.headers["Cache-Control"], "private, no-store")
         self.assertIs(json.loads(bootstrap.body)["capabilities"]["kosync"], False)
+        self.assertEqual(self.readest_launch_params(reader)["mokeKOSync"], "0")
 
     def test_private_book_owner_admin_and_other_user(self):
         with temporary_book_scope(BID_EPUB, "private", collector_id=1):
