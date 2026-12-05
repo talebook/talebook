@@ -374,11 +374,24 @@ jobs:
               Start-Sleep -Seconds (3 * $attempt)
             }
             if (!$digest) { throw "Registry digest was not recorded for $image." }
+            if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:FRONTEND -eq 'spa' -and $tag -eq $tags[0]) {
+              New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/docker-release-windows" | Out-Null
+              $digest | Set-Content -Encoding ASCII "$env:RUNNER_TEMP/docker-release-windows/digest"
+            }
             $image
             "$repository@$digest"
           }
           $published | Set-Content -Encoding UTF8 "$env:RUNNER_TEMP/windows-$env:FRONTEND/image.txt"
           $published | Out-File -Encoding UTF8 -Append $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the Windows SPA release digest
+        if: github.ref_type == 'tag' && matrix.frontend == 'spa'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-spa-release-digest
+          path: ${{ runner.temp }}/docker-release-windows/digest
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Upload Windows browser evidence
         if: always()
@@ -423,7 +436,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # SPA 镜像：两个 registry 中的 talebook/talebook:latest / <ver> / master / <branch>，
+      # SPA 镜像：两个 registry 中的 talebook/talebook:latest / master / <branch>，
+      # 以及 GHCR 的 <ver>。Docker Hub 的 <ver> 由 release-spa-index 发布。
       # 以及 Docker Hub 的 calibre-webserver:latest / master（仅 talebook/talebook 仓库）
       - name: Create SPA manifest
         run: |
@@ -431,7 +445,10 @@ jobs:
             IMAGE="${TARGET_REGISTRY}/${IMAGE_NAME}"
             TAGS=()
             if [[ $GITHUB_REF == refs/tags/* ]]; then
-              TAGS+=("-t" "${IMAGE}:latest" "-t" "${IMAGE}:${GITHUB_REF_NAME}")
+              TAGS+=("-t" "${IMAGE}:latest")
+              if [[ "$TARGET_REGISTRY" == "$GHCR_REGISTRY" ]]; then
+                TAGS+=("-t" "${IMAGE}:${GITHUB_REF_NAME}")
+              fi
             fi
             if [[ "$GITHUB_REF" == "refs/heads/master" ]]; then
               TAGS+=("-t" "${IMAGE}:master")
@@ -483,3 +500,13 @@ jobs:
           GHCR_REGISTRY: ${{ env.GHCR_REGISTRY }}
           IMAGE_NAME: ${{ env.IMAGE_NAME }}
           SAFE_REF_NAME: ${{ needs.prepare.outputs.safe_ref_name }}
+
+  release-spa-index:
+    needs: [build, build-windows]
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/docker-spa-release.yml
+    with:
+      version: ${{ github.ref_name }}
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}

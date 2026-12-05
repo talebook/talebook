@@ -1,6 +1,8 @@
 import re
+import runpy
 from pathlib import Path
 
+import pytest
 import yaml
 
 
@@ -117,6 +119,53 @@ def test_build_workflow_filters_docker_jobs_to_image_inputs():
         "DOCKER_CHANGED": "${{ steps.filter.outputs.docker }}",
     }
     assert '[[ "$REF_TYPE" == "tag" || "$DOCKER_CHANGED" == "true" ]]' in decide["run"]
+
+
+def test_docker_hub_spa_version_waits_for_the_release_builds():
+    jobs = workflow("build.yml")["jobs"]
+    release = jobs["release-spa-index"]
+    assert release["needs"] == ["build", "build-windows"]
+    assert release["if"] == "github.ref_type == 'tag'"
+    assert release["uses"] == "./.github/workflows/docker-spa-release.yml"
+    assert release["with"]["version"] == "${{ github.ref_name }}"
+
+    digest = workflow_step(jobs["build-windows"], "Upload the Windows SPA release digest")
+    assert digest["if"] == "github.ref_type == 'tag' && matrix.frontend == 'spa'"
+    assert digest["with"]["name"] == "windows-spa-release-digest"
+
+    publish = workflow_step(jobs["merge"], "Create SPA manifest")["run"]
+    assert re.search(
+        r'if \[\[ "\$TARGET_REGISTRY" == "\$GHCR_REGISTRY" \]\]; then\s+'
+        r'TAGS\+=\("-t" "\$\{IMAGE\}:\$\{GITHUB_REF_NAME\}"\)',
+        publish,
+    )
+    pull = workflow("docker-spa-release.yml")["jobs"]["verify-windows-pull"]
+    assert pull["runs-on"] == "windows-2022"
+    assert pull["needs"] == "publish"
+    assert ":$env:VERSION" in pull["steps"][-1]["run"]
+    assert "docker pull $ref" in pull["steps"][-1]["run"]
+
+
+def test_spa_release_index_rejects_digest_changes_and_wrong_windows_build():
+    verify = runpy.run_path(str(ROOT / "docker" / "publish-spa-release.py"))["verify"]
+    entries = [
+        ("linux/amd64", {"os": "linux", "architecture": "amd64"}, "a"),
+        ("linux/arm64", {"os": "linux", "architecture": "arm64"}, "b"),
+        ("linux/arm/v7", {"os": "linux", "architecture": "arm", "variant": "v7"}, "c"),
+        ("windows/amd64", {"os": "windows", "architecture": "amd64", "os.version": "10.0.20348.5873"}, "d"),
+    ]
+    manifests = [{"platform": platform, "digest": f"sha256:{digit * 64}"} for _, platform, digit in entries]
+    expected = {name: (f"sha256:{digit * 64}", platform.get("os.version")) for name, platform, digit in entries}
+    verify({"manifests": manifests}, expected)
+
+    manifests[0]["digest"] = f"sha256:{'e' * 64}"
+    with pytest.raises(ValueError, match="Unexpected platforms"):
+        verify({"manifests": manifests}, expected)
+    manifests[0]["digest"] = expected["linux/amd64"][0]
+
+    manifests[-1]["platform"]["os.version"] = "10.0.17763.1"
+    with pytest.raises(ValueError, match="Unexpected platforms"):
+        verify({"manifests": manifests}, expected)
 
 
 def test_docker_root_context_is_a_runtime_input_allowlist():

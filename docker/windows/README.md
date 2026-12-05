@@ -6,10 +6,10 @@ SPA 和 SSR 镜像均包含 Talebook Web、后端及官方 Windows Calibre 8.5.0
 
 在启用了 Windows Containers 的 x64 Windows Server 2022 上，使用处于 Windows 容器模式的 Docker Engine 和进程隔离。[Windows 容器版本兼容性](https://learn.microsoft.com/windows/virtualization/windowscontainers/deploy-containers/version-compatibility)
 
-版本发布使用 `ghcr.io/talebook/talebook:windows-spa-ltsc2022` 和 `ghcr.io/talebook/talebook:windows-ssr-ltsc2022`。可在标签后加 `-<版本标签>` 固定版本。主分支构建用 `-master` 后缀。同仓库 PR 的预览镜像标签和摘要见对应 Actions 运行的 `windows-ltsc2022-spa` 和 `windows-ltsc2022-ssr` 产物。
+从 `v26.12.04` 起，Docker Hub 的版本标签包含 Windows Server 2022 x64 SPA 镜像。Docker Engine 会根据宿主的容器模式选择对应平台。GHCR 也提供独立的 `ghcr.io/talebook/talebook:windows-spa-ltsc2022` 和 `ghcr.io/talebook/talebook:windows-ssr-ltsc2022` 标签，可加 `-<版本标签>` 固定版本。主分支构建用 `-master` 后缀。同仓库 PR 的预览镜像标签和摘要见对应 Actions 运行的 `windows-ltsc2022-spa` 和 `windows-ltsc2022-ssr` 产物。
 
 ```powershell
-$image = 'ghcr.io/talebook/talebook:windows-spa-ltsc2022'
+$image = 'talebook/talebook:v26.12.04'
 docker pull $image
 docker volume create talebook-windows-data
 docker run -d --name talebook-windows --isolation=process -p 8080:8080 --mount 'type=volume,source=talebook-windows-data,target=C:\talebook-data' $image
