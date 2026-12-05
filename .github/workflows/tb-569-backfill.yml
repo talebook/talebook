@@ -1,0 +1,20 @@
+name: TB-569 Docker Hub v26.12.04 backfill
+
+on:
+  push:
+    branches: [tb-569-docker-spa-index]
+    paths: ['.github/workflows/tb-569-backfill.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  backfill:
+    uses: ./.github/workflows/docker-spa-release.yml
+    with:
+      version: v26.12.04
+      original_index: sha256:68b4ca19ae24b2778cb6c1e66eee583b87caf2d6a3a6c16d12498e9b2195a539
+      windows_digest: sha256:14ab328b5f5087e6272982a4396d0ea36d01f952b676f59f150c3dfe27219a9c
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}

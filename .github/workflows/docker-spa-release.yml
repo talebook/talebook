@@ -1,0 +1,110 @@
+name: Publish Docker Hub SPA version tag
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      original_index:
+        type: string
+        default: ''
+      windows_digest:
+        type: string
+        default: ''
+    secrets:
+      DOCKER_USERNAME:
+        required: true
+      DOCKER_PASSWORD:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-hub-spa-version-${{ github.repository }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      image: ${{ steps.index.outputs.image }}
+      windows_config_digest: ${{ steps.index.outputs.windows_config_digest }}
+      windows_os_version: ${{ steps.index.outputs.windows_os_version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - name: Install Crane
+        run: go install github.com/google/go-containerregistry/cmd/crane@v0.20.3
+      - name: Download Linux digests
+        if: inputs.original_index == ''
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/docker-release-linux
+          pattern: digests-*
+          merge-multiple: true
+      - name: Download Windows SPA digest
+        if: inputs.windows_digest == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-spa-release-digest
+          path: ${{ runner.temp }}/docker-release-windows
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      - name: Publish and read back the public platform index
+        id: index
+        env:
+          VERSION: ${{ inputs.version }}
+          ORIGINAL_INDEX: ${{ inputs.original_index }}
+          WINDOWS_DIGEST: ${{ inputs.windows_digest }}
+        run: |
+          args=()
+          if [[ -n "$ORIGINAL_INDEX" ]]; then
+            args+=(--original-index "$ORIGINAL_INDEX")
+          else
+            args+=(--linux-digests "$RUNNER_TEMP/docker-release-linux/spa")
+          fi
+          if [[ -z "$WINDOWS_DIGEST" ]]; then
+            WINDOWS_DIGEST=$(cat "$RUNNER_TEMP/docker-release-windows/digest")
+          fi
+          python docker/publish-spa-release.py --repository "$GITHUB_REPOSITORY" \
+            --version "$VERSION" --windows-digest "$WINDOWS_DIGEST" "${args[@]}"
+
+  verify-windows-pull:
+    needs: publish
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      IMAGE: ${{ needs.publish.outputs.image }}
+      WINDOWS_CONFIG_DIGEST: ${{ needs.publish.outputs.windows_config_digest }}
+      WINDOWS_OS_VERSION: ${{ needs.publish.outputs.windows_os_version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull the public version tag on native Windows Docker
+        shell: powershell
+        run: |
+          ./tests/windows/docker-readiness.ps1
+          ./docker/windows/wait-runner-docker.ps1
+          docker pull $env:IMAGE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $raw = docker image inspect $env:IMAGE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $image = @(($raw -join [Environment]::NewLine) | ConvertFrom-Json)[0]
+          if ($image.Os -ne 'windows' -or $image.Architecture -ne 'amd64' -or
+              $image.OsVersion -ne $env:WINDOWS_OS_VERSION -or $image.Id -ne $env:WINDOWS_CONFIG_DIGEST) {
+            throw 'The pulled image does not match the Windows manifest and config verified on Docker Hub.'
+          }
+          "$($env:IMAGE) $($image.Id) $($image.Os)/$($image.Architecture) $($image.OsVersion)" |
+            Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          docker run --rm --isolation=process --entrypoint 'C:\calibre\calibre-debug.exe' $env:IMAGE --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
