@@ -1,4 +1,4 @@
-"""Publish and verify the four-platform Docker Hub SPA version tag."""
+"""Publish and verify the Docker Hub SPA version tag."""
 
 import argparse
 import hashlib
@@ -16,6 +16,7 @@ LINUX = {
     "linux/arm/v7": "linux-arm-v7",
 }
 WINDOWS = "windows/amd64"
+WINDOWS_VARIANTS = {20348: "ltsc2022", 17763: "ltsc2019"}
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 
 
@@ -33,13 +34,22 @@ def crane_json(operation, ref, env=None):
     return json.loads(output("crane", operation, ref, env=env))
 
 
+def windows_key(os_version):
+    version = re.fullmatch(r"10\.0\.(17763|20348)\.\d+", os_version or "")
+    if not version:
+        raise ValueError(f"Unexpected Windows os.version: {os_version!r}")
+    return f"{WINDOWS}/{version[1]}"
+
+
 def platforms(index):
     result = {}
     for descriptor in index["manifests"]:
         platform = descriptor["platform"]
         name = f"{platform['os']}/{platform['architecture']}"
         variant = platform.get("variant")
-        if variant and (name, variant) != ("linux/arm64", "v8"):
+        if name == WINDOWS:
+            name = windows_key(platform.get("os.version"))
+        elif variant and (name, variant) != ("linux/arm64", "v8"):
             name += f"/{variant}"
         if name in result:
             raise ValueError(f"Duplicate platform: {name}")
@@ -53,6 +63,31 @@ def verify(index, expected):
         raise ValueError(f"Unexpected platforms: {actual}; expected {expected}")
 
 
+def publish_windows(repo, version, build, digest):
+    digest = read_digest(digest)
+    source = f"ghcr.io/{repo}@{digest}"
+    raw = output("crane", "manifest", source).encode()
+    if f"sha256:{hashlib.sha256(raw).hexdigest()}" != digest:
+        raise ValueError("The Windows source manifest does not match the requested digest")
+    config_digest = read_digest(json.loads(raw)["config"]["digest"])
+    config = crane_json("config", source)
+    os_version = config.get("os.version")
+    if (config.get("os"), config.get("architecture")) != ("windows", "amd64") or windows_key(
+        os_version
+    ) != f"{WINDOWS}/{build}":
+        raise ValueError(f"The Windows source must be amd64 build {build}")
+    alias = f"docker.io/{repo}:windows-spa-{WINDOWS_VARIANTS[build]}-{version}"
+    subprocess.run(["crane", "copy", source, alias], check=True)
+    if output("crane", "digest", alias) != digest:
+        raise ValueError(f"Copied Windows manifest differs from the source for {build}")
+    descriptor = {
+        "digest": digest,
+        "size": len(raw),
+        "platform": {"os": "windows", "architecture": "amd64", "os.version": os_version},
+    }
+    return descriptor, config_digest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True)
@@ -60,6 +95,7 @@ def main():
     parser.add_argument("--linux-digests", type=Path)
     parser.add_argument("--original-index", default="")
     parser.add_argument("--windows-digest", required=True)
+    parser.add_argument("--windows-17763-digest", default="")
     args = parser.parse_args()
     if not re.fullmatch(r"v[0-9][a-zA-Z0-9_.-]{0,94}", args.version):
         parser.error("Expected a version tag beginning with v and a digit")
@@ -69,20 +105,6 @@ def main():
     repo = args.repository.lower()
     hub = f"docker.io/{repo}"
     tag = f"{hub}:{args.version}"
-    windows_digest = read_digest(args.windows_digest)
-    source = f"ghcr.io/{repo}@{windows_digest}"
-    raw_manifest = output("crane", "manifest", source).encode()
-    if f"sha256:{hashlib.sha256(raw_manifest).hexdigest()}" != windows_digest:
-        raise ValueError("The source manifest bytes do not match the requested Windows digest")
-    source_manifest = json.loads(raw_manifest)
-    config_digest = read_digest(source_manifest["config"]["digest"])
-    config = crane_json("config", source)
-    os_version = config.get("os.version", "")
-    if (config.get("os"), config.get("architecture")) != ("windows", "amd64") or not re.fullmatch(
-        r"10\.0\.20348\.\d+", os_version
-    ):
-        raise ValueError("The Windows source is not a Windows Server 2022 amd64 image")
-
     if args.original_index:
         original = read_digest(args.original_index)
         original_ref = f"{hub}@{original}"
@@ -95,30 +117,26 @@ def main():
             platform: (read_digest((args.linux_digests / name).read_text().strip()), None) for platform, name in LINUX.items()
         }
         linux_sources = [f"{hub}@{digest}" for digest, _ in expected.values()]
-    expected[WINDOWS] = (windows_digest, os_version)
-
-    # Copy all layers before creating the public index. The immutable GHCR manifest
-    # is preserved, including its image config and Windows build metadata.
-    windows_tag = f"{hub}:windows-spa-ltsc2022-{args.version}"
-    subprocess.run(["crane", "copy", source, windows_tag], check=True)
-    if output("crane", "digest", windows_tag) != windows_digest:
-        raise ValueError("Docker Hub Windows manifest differs from the GHCR source")
+    builds = {20348: args.windows_digest}
+    if args.windows_17763_digest:
+        builds[17763] = args.windows_17763_digest
+    result = {"image": tag}
     # Buildx infers OS and architecture from a single image, but its generated
     # descriptor may omit os.version. Supply the value from the verified config.
     # Omit mediaType so Buildx resolves the intended digest in the destination repository.
     with tempfile.TemporaryDirectory() as temp_dir:
-        descriptor = Path(temp_dir) / "windows.json"
-        descriptor.write_text(
-            json.dumps(
-                {
-                    "digest": windows_digest,
-                    "size": len(raw_manifest),
-                    "platform": {"os": "windows", "architecture": "amd64", "os.version": os_version},
-                }
-            ),
-            encoding="utf-8",
-        )
-        create = ["docker", "buildx", "imagetools", "create", "--tag", tag, "--file", str(descriptor)]
+        create = ["docker", "buildx", "imagetools", "create", "--tag", tag]
+        for build, digest in builds.items():
+            descriptor, config_digest = publish_windows(repo, args.version, build, digest)
+            os_version = descriptor["platform"]["os.version"]
+            expected[windows_key(os_version)] = (digest, os_version)
+            path = Path(temp_dir) / f"windows-{build}.json"
+            path.write_text(json.dumps(descriptor), encoding="utf-8")
+            create.extend(("--file", str(path)))
+            suffix = "_17763" if build == 17763 else ""
+            result[f"windows_digest{suffix}"] = digest
+            result[f"windows_config_digest{suffix}"] = config_digest
+            result[f"windows_os_version{suffix}"] = os_version
         verify(json.loads(output(*create, "--dry-run", *linux_sources)), expected)
         if args.original_index and output("crane", "digest", tag) != original:
             # A previous successful run may already have published this exact index.
@@ -133,13 +151,7 @@ def main():
         verify(crane_json("manifest", tag, env=anonymous), expected)
         index_digest = read_digest(output("crane", "digest", tag, env=anonymous))
 
-    result = {
-        "image": tag,
-        "index_digest": index_digest,
-        "windows_digest": windows_digest,
-        "windows_config_digest": config_digest,
-        "windows_os_version": os_version,
-    }
+    result["index_digest"] = index_digest
     print(json.dumps({**result, "platforms": expected}, indent=2))
     if "GITHUB_OUTPUT" in os.environ:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:

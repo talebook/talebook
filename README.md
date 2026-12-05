@@ -143,7 +143,7 @@ python3 -m pip install talebook-audio-cli
 
 部署比较简单，建议采用 Docker。镜像同时发布到 [Docker Hub](https://hub.docker.com/r/talebook/talebook) 和 [GitHub Container Registry](https://github.com/talebook/talebook/pkgs/container/talebook)，可分别使用 `talebook/talebook` 或 `ghcr.io/talebook/talebook` 拉取。
 
-Windows Server 2022 使用 Windows 容器模式，可用 Docker Hub 上与 Linux 共用的版本标签（例如 `talebook/talebook:v26.12.04`）拉取 SPA 镜像。Windows SSR 的标签和启动命令见 [Windows 原生部署教程](docker/windows/README.md)。
+在 Windows 容器模式下，可用 Docker Hub 上与 Linux 共用的版本标签（例如 `talebook/talebook:v26.12.04`）拉取 SPA 镜像。适用的 Windows 宿主版本、隔离模式及 Windows SSR 标签见 [Windows 原生部署教程](docker/windows/README.md)。
 
 推荐使用`docker-compose`，下载仓库中的配置文件[docker-compose.yml](docker-compose.yml)，然后执行命令启动即可。
 若希望修改挂载的目录或端口，请修改docker-compose.yml文件。

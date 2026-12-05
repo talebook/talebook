@@ -12,6 +12,9 @@ on:
       windows_digest:
         type: string
         default: ''
+      windows_17763:
+        type: boolean
+        default: false
     secrets:
       DOCKER_USERNAME:
         required: true
@@ -31,7 +34,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       windows_config_digest: ${{ steps.index.outputs.windows_config_digest }}
-      windows_os_version: ${{ steps.index.outputs.windows_os_version }}
+      windows_17763_config: ${{ steps.index.outputs.windows_config_digest_17763 }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -54,6 +57,12 @@ jobs:
         with:
           name: windows-spa-release-digest
           path: ${{ runner.temp }}/docker-release-windows
+      - name: Download the validated 17763 SPA digest
+        if: inputs.windows_17763
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-spa-17763-digest
+          path: ${{ runner.temp }}/docker-release-17763
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
@@ -66,6 +75,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           ORIGINAL_INDEX: ${{ inputs.original_index }}
           WINDOWS_DIGEST: ${{ inputs.windows_digest }}
+          INCLUDE_17763: ${{ inputs.windows_17763 }}
         run: |
           args=()
           if [[ -n "$ORIGINAL_INDEX" ]]; then
@@ -75,6 +85,9 @@ jobs:
           fi
           if [[ -z "$WINDOWS_DIGEST" ]]; then
             WINDOWS_DIGEST=$(cat "$RUNNER_TEMP/docker-release-windows/digest")
+          fi
+          if [[ "$INCLUDE_17763" == "true" ]]; then
+            args+=(--windows-17763-digest "$(cat "$RUNNER_TEMP/docker-release-17763/windows-spa-17763-digest")")
           fi
           python docker/publish-spa-release.py --repository "$GITHUB_REPOSITORY" \
             --version "$VERSION" --windows-digest "$WINDOWS_DIGEST" "${args[@]}"
@@ -86,25 +99,31 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       WINDOWS_CONFIG_DIGEST: ${{ needs.publish.outputs.windows_config_digest }}
-      WINDOWS_OS_VERSION: ${{ needs.publish.outputs.windows_os_version }}
     steps:
       - uses: actions/checkout@v4
       - name: Pull the public version tag on native Windows Docker
         shell: powershell
         run: |
+          if ($env:WINDOWS_CONFIG_DIGEST -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing Windows config digest.' }
           ./tests/windows/docker-readiness.ps1
           ./docker/windows/wait-runner-docker.ps1
           $ref = "docker.io/$($env:GITHUB_REPOSITORY.ToLowerInvariant()):$env:VERSION"
-          docker pull $ref
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $raw = docker image inspect $ref
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $image = @(($raw -join [Environment]::NewLine) | ConvertFrom-Json)[0]
-          if ($image.Os -ne 'windows' -or $image.Architecture -ne 'amd64' -or
-              $image.OsVersion -ne $env:WINDOWS_OS_VERSION -or $image.Id -ne $env:WINDOWS_CONFIG_DIGEST) {
-            throw 'The pulled image does not match the Windows manifest and config verified on Docker Hub.'
-          }
-          "$ref $($image.Id) $($image.Os)/$($image.Architecture) $($image.OsVersion)" |
-            Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          docker run --rm --isolation=process --entrypoint 'C:\calibre\calibre-debug.exe' $ref --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/windows/library-smoke.ps1 -Image $ref -HostBuild 20348 -ImageBuild 20348 -ExpectedId $env:WINDOWS_CONFIG_DIGEST -Pull
+
+  verify-windows-17763:
+    needs: publish
+    if: inputs.windows_17763
+    runs-on: [self-hosted, Windows, X64, talebook-windows-17763]
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ inputs.version }}
+      WINDOWS_CONFIG_DIGEST: ${{ needs.publish.outputs.windows_17763_config }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull the public version tag on Windows build 17763
+        shell: powershell
+        run: |
+          if ($env:WINDOWS_CONFIG_DIGEST -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing Windows config digest.' }
+          ./docker/windows/wait-runner-docker.ps1
+          $ref = "docker.io/$($env:GITHUB_REPOSITORY.ToLowerInvariant()):$env:VERSION"
+          ./tests/windows/library-smoke.ps1 -Image $ref -HostBuild 17763 -ImageBuild 17763 -ExpectedId $env:WINDOWS_CONFIG_DIGEST -Pull

@@ -501,12 +501,73 @@ jobs:
           IMAGE_NAME: ${{ env.IMAGE_NAME }}
           SAFE_REF_NAME: ${{ needs.prepare.outputs.safe_ref_name }}
 
+  build-windows-17763:
+    needs: prepare
+    if: github.ref_type == 'tag' && vars.TALEBOOK_WINDOWS_17763_ENABLED == 'true'
+    runs-on: [self-hosted, Windows, X64, talebook-windows-17763]
+    permissions:
+      contents: read
+      packages: write
+    env:
+      LOCAL_IMAGE: talebook:windows-spa-ltsc2019
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - name: Build and verify SPA on Windows build 17763
+        shell: powershell
+        run: |
+          ./docker/windows/wait-runner-docker.ps1
+          $version = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          if ($version.CurrentBuildNumber -ne '17763') { throw 'Expected Windows build 17763.' }
+          python -m pip install 'setuptools<81' wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $base = (Get-Content -LiteralPath ./docker/windows/base-image-ltsc2019.txt -Raw).Trim()
+          ./docker/windows/build.ps1 -WindowsBase $base -Frontend spa -Tag $env:LOCAL_IMAGE -Python (Get-Command python.exe).Source -Version $env:GITHUB_REF_NAME
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/windows/library-smoke.ps1 -Image $env:LOCAL_IMAGE -HostBuild 17763 -ImageBuild 17763
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Export the tested Windows SPA digest
+        shell: powershell
+        run: |
+          $ref = "ghcr.io/$($env:GITHUB_REPOSITORY.ToLowerInvariant()):windows-spa-ltsc2019-$env:GITHUB_REF_NAME"
+          docker tag $env:LOCAL_IMAGE $ref
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $push = @(docker push $ref)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $push | Write-Host
+          $digestLine = $push | Select-String 'digest: (sha256:[a-f0-9]{64})' | Select-Object -Last 1
+          if (!$digestLine) { throw 'The registry returned no Windows image digest.' }
+          $digestLine.Matches[0].Groups[1].Value | Set-Content -Encoding ASCII "$env:RUNNER_TEMP/windows-spa-17763-digest"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-spa-17763-digest
+          path: ${{ runner.temp }}/windows-spa-17763-digest
+          if-no-files-found: error
+          retention-days: 1
+
   release-spa-index:
-    needs: [build, build-windows]
-    if: github.ref_type == 'tag'
+    needs: [build, build-windows, build-windows-17763]
+    if: >-
+      !cancelled() && github.ref_type == 'tag' &&
+      needs.build.result == 'success' && needs.build-windows.result == 'success' &&
+      (needs.build-windows-17763.result == 'success' || needs.build-windows-17763.result == 'skipped')
     uses: ./.github/workflows/docker-spa-release.yml
     with:
       version: ${{ github.ref_name }}
+      windows_17763: ${{ needs.build-windows-17763.result == 'success' }}
     secrets:
       DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
       DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
