@@ -126,7 +126,7 @@ def test_adding_pdf_format_only_sets_missing_cover(has_cover, added):
 
     add_book_format(db, 1, mi, "book.pdf", "pdf")
 
-    db.add_format.assert_called_once_with(1, "PDF", "book.pdf", True)
+    db.add_format.assert_called_once_with(1, "PDF", "book.pdf", True, replace=True)
     if added and not has_cover:
         db.set_cover.assert_called_once_with(1, b"new cover")
         db.new_api.set_field.assert_called_once_with("timestamp", {1: mock.ANY})
