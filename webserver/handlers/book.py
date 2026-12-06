@@ -82,7 +82,7 @@ from webserver.services.media_analysis import (
     has_mixed_media_formats,
     merge_media_type,
 )
-from webserver.services.metadata_search import SUGGESTION_FIELDS, simplified_search_key, suggest_search_terms
+from webserver.services.metadata_search import SUGGESTION_FIELDS, search_suggestions, simplified_search_key
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
 
@@ -1310,7 +1310,7 @@ class SearchSuggestions(BaseHandler):
             return {"err": "ok", "items": []}
 
         private_book_ids = self._get_private_book_ids()
-        items = await asyncio.to_thread(suggest_search_terms, self.cache, keyword, scope, private_book_ids)
+        items = await search_suggestions(self.cache, keyword, scope, private_book_ids)
         if items and private_book_ids != self._get_private_book_ids():
             # A scope or ownership change while scanning may invalidate a candidate.
             items = []

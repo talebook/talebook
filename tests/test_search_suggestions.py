@@ -34,7 +34,7 @@ class TestSearchSuggestions(TestApp):
         self.create_book("台湾秘本", ["餘華共筆"])
         private = self.create_book("臺灣秘本", ["祕名作家", "餘華共筆"])
         unowned = self.create_book("臺灣無主私藏", ["祕名無主"])
-        roles = [(None, False), (3, False), (2, False), (1, True)]
+        roles = [(1, True), (None, False), (2, False), (3, False)]
 
         with (
             temporary_book_scope(private, "private", collector_id=2),
@@ -51,6 +51,27 @@ class TestSearchSuggestions(TestApp):
                     self.assertEqual(self.names("祕名作", "author"), ["祕名作家"] if user_id == 2 or admin else [])
                     self.assertEqual(self.names("無主私藏"), ["臺灣無主私藏"] if admin else [])
                     self.assertEqual(self.names("祕名無", "author"), ["祕名無主"] if admin else [])
+
+        with (
+            patch.object(BaseHandler, "user_id", return_value=None),
+            patch.object(BaseHandler, "is_admin", return_value=False),
+        ):
+            self.assertEqual(self.names("臺灣秘本"), ["臺灣秘本"])
+            self.assertEqual(self.names("祕名作", "author"), ["祕名作家"])
+
+    def test_metadata_updates_refresh_the_suggestion_index(self):
+        book_id = self.create_book("星橋舊錄", ["遠行舊名"])
+        self.assertEqual(self.names("星桥旧录", "title"), ["星橋舊錄"])
+        self.assertEqual(self.names("远行旧名", "author"), ["遠行舊名"])
+
+        cache = self._app.settings["legacy"].new_api
+        cache.set_field("title", {book_id: "星橋新錄"})
+        cache.set_field("authors", {book_id: ["遠行新名"]})
+
+        self.assertEqual(self.names("星桥旧录", "title"), [])
+        self.assertEqual(self.names("远行旧名", "author"), [])
+        self.assertEqual(self.names("星桥新录", "title"), ["星橋新錄"])
+        self.assertEqual(self.names("远行新名", "author"), ["遠行新名"])
 
     def test_selected_candidate_round_trips_through_existing_search(self):
         book_id = self.create_book('Atlas: "Quoted" and (North)', ["Example, Reader", "餘華別傳"])
