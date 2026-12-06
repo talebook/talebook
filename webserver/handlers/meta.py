@@ -17,6 +17,7 @@ from webserver.services.aliases import (
     normalize_alias,
 )
 from webserver.services.external_index import rename_items_preserving_external_paths
+from webserver.services.metadata_search import simplified_search_key
 
 
 def get_author_book_ids(handler, names):
@@ -70,7 +71,7 @@ class MetaList(ListHandler):
                 raise ValueError
         except (TypeError, ValueError):
             return {"err": "params.pagination.invalid", "msg": _("分页参数无效")}
-        query = self.get_argument("q", "").strip().casefold()
+        query = self.get_argument("q", "").strip()
         titles = {
             "tag": _("全部标签"),
             "author": _("全部作者"),
@@ -112,7 +113,12 @@ class MetaList(ListHandler):
                 items = list(grouped.values())
         unfiltered_total = len(items)
         if query:
-            items = [item for item in items if query in str(item["name"]).casefold()]
+            # Match on normalized text while keeping the stored names for display.
+            search_key = str.casefold
+            if meta in {"author", "publisher", "series", "tag"} and self.use_simplified_keywords(query):
+                search_key = simplified_search_key
+            query = search_key(query)
+            items = [item for item in items if query in search_key(str(item["name"]))]
         # Include a deterministic tie-breaker so equal counts cannot move between
         # pages when Calibre returns its categories in a different order.
         items.sort(
