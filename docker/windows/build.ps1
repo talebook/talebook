@@ -157,8 +157,8 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the Windows backend dependencies.' }
     $voicebook = @(Get-Content -LiteralPath (Join-Path $repo 'requirements.txt') | Where-Object { $_ -match '^voicebook-tool @ https://github\.com/talebook/voicebook/archive/[0-9a-f]{40}\.tar\.gz$' })
     if ($voicebook.Count -ne 1) { throw 'Expected one commit-pinned Voicebook requirement.' }
-    # Use the same build tools for Voicebook and the locked Windows dependencies.
-    & $Python @pythonArgs -m pip install --no-build-isolation --no-deps --target $dependencies $voicebook[0]
+    # Let pip install the build backend declared by the pinned Voicebook source.
+    & $Python @pythonArgs -m pip install --no-deps --target $dependencies $voicebook[0]
     if ($LASTEXITCODE -ne 0) { throw 'Could not install Voicebook for Windows.' }
 
     & robocopy.exe (Join-Path $repo 'webserver') (Join-Path $context 'webserver') /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD __pycache__ /XF *.pyc auto.py manual.py
