@@ -12,16 +12,23 @@ param(
     [string]$Version,
     [string]$Commit,
     [long]$Sequence,
-    [string]$UpgradeExport
+    [string]$UpgradeExport,
+    [switch]$ServerCore
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 if (!$CalibreCliZip -and !$CalibreMsi) { $CalibreCliZip = $env:TALEBOOK_CALIBRE_CLI_ZIP }
 if ($CalibreCliZip -and $CalibreMsi) { throw 'Choose either the Calibre CLI ZIP or the official MSI.' }
+if ($ServerCore -and (!$CalibreCliZip -or $WindowsBase)) {
+    throw 'ServerCore requires the Calibre CLI ZIP and selects its own Windows base image.'
+}
 if (!$WindowsBase) {
-    $WindowsBase = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'base-image.txt') -Raw).Trim()
-    if ($WindowsBase -notmatch '^mcr\.microsoft\.com/windows/server@sha256:[0-9a-f]{64}$') {
+    # Server Core is opt-in because it targets a different host build than the release image.
+    $baseFile = if ($ServerCore) { 'servercore-image.txt' } else { 'base-image.txt' }
+    $baseRepository = if ($ServerCore) { 'servercore' } else { 'server' }
+    $WindowsBase = (Get-Content -LiteralPath (Join-Path $PSScriptRoot $baseFile) -Raw).Trim()
+    if ($WindowsBase -notmatch "^mcr\.microsoft\.com/windows/$baseRepository@sha256:[0-9a-f]{64}$") {
         throw 'The repository Windows base image must be pinned by digest.'
     }
 }
@@ -150,7 +157,8 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the Windows backend dependencies.' }
     $voicebook = @(Get-Content -LiteralPath (Join-Path $repo 'requirements.txt') | Where-Object { $_ -match '^voicebook-tool @ https://github\.com/talebook/voicebook/archive/[0-9a-f]{40}\.tar\.gz$' })
     if ($voicebook.Count -ne 1) { throw 'Expected one commit-pinned Voicebook requirement.' }
-    & $Python @pythonArgs -m pip install --no-deps --target $dependencies $voicebook[0]
+    # Use the same build tools for Voicebook and the locked Windows dependencies.
+    & $Python @pythonArgs -m pip install --no-build-isolation --no-deps --target $dependencies $voicebook[0]
     if ($LASTEXITCODE -ne 0) { throw 'Could not install Voicebook for Windows.' }
 
     & robocopy.exe (Join-Path $repo 'webserver') (Join-Path $context 'webserver') /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD __pycache__ /XF *.pyc auto.py manual.py
