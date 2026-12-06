@@ -16,11 +16,13 @@ import time
 import urllib
 from collections.abc import Mapping
 from contextlib import contextmanager
+from pathlib import Path
 
 import tornado.escape
 from tornado import web
 
 from webserver import demo_mode, loader, utils
+from webserver.base_path import BASE_PATH, public_url
 from webserver.constants import (
     CALIBRE_ERROR_FLAG,
     MEDIA_TYPE_COMIC,
@@ -28,7 +30,7 @@ from webserver.constants import (
 )
 from webserver.handlers.base import BaseHandler, ListHandler, auth, js
 from webserver.handlers.captcha import book_captcha_enabled, require_book_captcha
-from webserver.i18n import _
+from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import (
     AudiobookEdition,
     Item,
@@ -100,6 +102,19 @@ def reader_resource_revision(path):
     # 启动描述和正文请求共用这个标识。两次请求之间文件发生变化时，正文接口会拒绝旧版本。
     stat = os.stat(path)
     return "%x-%x" % (stat.st_mtime_ns, stat.st_size)
+
+
+def readest_resource_url(book_id, revision):
+    return "/read/resource/%d.epub?revision=%s" % (book_id, revision)
+
+
+def readest_export_html():
+    app = Path(__file__).resolve().parents[2] / "app"
+    for public_root in (app / "public", app / "dist", app / ".output" / "public"):
+        path = public_root / "readest" / "reader.html"
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    raise web.HTTPError(503, reason=_("暂时无法使用 Readest"))
 
 
 def require_online_read_permission(handler, structured=False):
@@ -1830,6 +1845,43 @@ class BookRead(BaseHandler):
             },
         )
 
+    def render_readest(self, book):
+        book_id = book["id"]
+        revision = reader_resource_revision(book["fmt_epub"])
+        launch_params = {
+            "file": public_url(readest_resource_url(book_id, revision)),
+            "moke": "1",
+            "mokeBookId": str(book_id),
+            "mokeReturnTo": "/library",
+            "mokeKOSync": "1" if self.current_user else "0",
+        }
+        ui_language = self.get_cookie("i18n_redirected", "")
+        if ui_language in UI_LANGUAGES:
+            launch_params["mokeSystemLanguage"] = ui_language
+        launch = urllib.parse.urlencode(launch_params)
+        launch_tag = '<meta name="talebook-reader-launch" content="%s">' % html.escape(launch, quote=True)
+        page = readest_export_html().replace("<head>", "<head>" + launch_tag, 1)
+        # The host URL is outside Next.js's /readest base path. Its launch data
+        # is already complete, so Next's static-export query rewrite must not
+        # run on this document (e.g. when ?reader=readest is present).
+        page = page.replace('"nextExport":true,"autoExport":true', '"autoExport":true', 1)
+        if BASE_PATH:
+            page = page.replace('"/readest/', f'"{BASE_PATH}/readest/')
+            page = page.replace('"assetPrefix":"/readest"', f'"assetPrefix":"{BASE_PATH}/readest"', 1)
+        self.set_header("Content-Type", "text/html; charset=UTF-8")
+        self.set_header("Cache-Control", "private, no-store")
+        self.set_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.set_header("Cross-Origin-Embedder-Policy", "require-corp")
+        self.set_header("X-Content-Type-Options", "nosniff")
+        self.set_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' data:; "
+            "img-src 'self' blob: data:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' data:; "
+            "object-src 'none'; frame-src blob:; worker-src 'self' blob:; base-uri 'none'; "
+            "form-action 'none'; frame-ancestors 'self'",
+        )
+        self.finish(page)
+
     def get(self, id):
         guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
         if not require_online_read_permission(self):
@@ -1861,8 +1913,7 @@ class BookRead(BaseHandler):
 
         if book.get("fmt_epub"):
             if use_readest:
-                launch_query = urllib.parse.urlencode({"bookId": str(book_id)})
-                return self.redirect("/readest/talebook-launch.html?%s" % launch_query)
+                return self.render_readest(book)
             if requested_reader == "candle":
                 return self.render_epub(
                     book,
@@ -1951,7 +2002,7 @@ class BookReaderBootstrap(BaseHandler):
             },
             "resource": {
                 "kind": "authorized-epub-url",
-                "url": "/read/resource/%d.epub?revision=%s" % (book["id"], revision),
+                "url": readest_resource_url(book["id"], revision),
                 "mime": "application/epub+zip",
                 "range": True,
             },
