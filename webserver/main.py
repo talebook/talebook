@@ -215,6 +215,7 @@ def make_app():
 
     init_calibre()
 
+    from calibre import constants as calibre_constants
     from calibre.db.legacy import LibraryDatabase
     from calibre.utils.date import fromtimestamp
 
@@ -227,18 +228,19 @@ def make_app():
     else:
         bind_topdir_book_names(cache)
 
-    # hook 2: don't force GUI
-    from calibre import gui2
+    # The Windows CLI still ships gui2 source, but it cannot import that module without Qt.
+    if not getattr(calibre_constants, "cli_only", False):
+        from calibre import gui2
 
-    old_must_use_qt = gui2.must_use_qt
+        old_must_use_qt = gui2.must_use_qt
 
-    def new_must_use_qt(headless=True):
-        try:
-            old_must_use_qt(headless)
-        except:
-            pass
+        def new_must_use_qt(headless=True):
+            try:
+                old_must_use_qt(headless)
+            except:
+                pass
 
-    gui2.must_use_qt = new_must_use_qt
+        gui2.must_use_qt = new_must_use_qt
 
     path = CONF["resource_path"] + "/calibre/default_cover.jpg"
     with open(path, "rb") as cover_file:
