@@ -310,21 +310,22 @@ class TestBookConvert(TestWithUserLogin):
         mock_convert.assert_called_once_with(1, mock_book, "/tmp/test.epub", "pdf")
 
     def test_convert_comic_epub_and_read_cbz_from_same_book(self):
-        from calibre.ebooks.metadata.book.base import Metadata
-
         db = self._app.settings["legacy"]
+        # Reuse the TXT fixture so the shared library's next book ID is unchanged.
+        book_id = BID_TXT
+        formats = set(db.new_api.formats(book_id))
+        self.assertTrue({"EPUB", "CBZ"}.isdisjoint(formats))
+        session = get_db()
+        item = session.get(Item, book_id)
+        original_media_type = item.media_type
+        last_message_id = session.query(Message.id).order_by(Message.id.desc()).limit(1).scalar() or 0
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory, "ordered.epub")
             expected = write_comic_epub(source)
             original = source.read_bytes()
-            book_id = db.import_book(Metadata("Ordered comic", ["Talebook tests"]), [str(source)])
             try:
-                session = get_db()
-                item = Item()
-                item.book_id = book_id
-                item.collector_id = 1
+                self.assertTrue(db.add_format(book_id, "EPUB", str(source), index_is_id=True, replace=False))
                 item.media_type = "comic"
-                session.add(item)
                 session.commit()
                 base = f"/api/book/{book_id}"
                 before = self.json(base)
@@ -359,7 +360,12 @@ class TestBookConvert(TestWithUserLogin):
                     finally:
                         background.cancel_task(task_id)
 
-                stale_book = {"id": book_id, "title": "Ordered comic", "media_type": "comic", "fmt_epub": str(source)}
+                stale_book = {
+                    "id": book_id,
+                    "title": before["book"]["title"],
+                    "media_type": "comic",
+                    "fmt_epub": str(source),
+                }
                 with (
                     mock.patch.object(BaseHandler, "get_book", return_value=stale_book),
                     mock.patch.dict("webserver.services.convert.CONF", {"convert_path": directory}),
@@ -372,10 +378,12 @@ class TestBookConvert(TestWithUserLogin):
                 self.assertIn("第 2 页", failed_status["error_message"])
                 self.assertFalse(db.new_api.has_format(book_id, "CBZ"))
                 self.assertEqual(list(Path(directory).iterdir()), [source])
-                notifications = get_db().query(Message).filter_by(reader_id=1, status="danger")
+                notifications = (
+                    get_db().query(Message).filter_by(reader_id=1, status="danger").filter(Message.id > last_message_id)
+                )
                 self.assertTrue(
                     any(
-                        f"[{book_id}]Ordered comic" in msg.data.get("message", "") and "第 2 页" in msg.data["message"]
+                        f"[{book_id}]" in msg.data.get("message", "") and "第 2 页" in msg.data["message"]
                         for msg in notifications
                     )
                 )
@@ -387,7 +395,7 @@ class TestBookConvert(TestWithUserLogin):
                 self.assertEqual(completed["progress"], 100)
 
                 detail = self.json(base)
-                self.assertEqual({f["format"].lower() for f in detail["book"]["files"]}, {"epub", "cbz"})
+                self.assertEqual({f["format"].upper() for f in detail["book"]["files"]}, formats | {"EPUB", "CBZ"})
                 self.assertEqual(Path(db.format_abspath(book_id, "EPUB", index_is_id=True)).read_bytes(), original)
                 self.assertEqual(list(Path(directory).iterdir()), [source])
 
@@ -413,12 +421,14 @@ class TestBookConvert(TestWithUserLogin):
                 self.assertEqual(tuple(self.fetch(page["url"]).body for page in manifest["pages"]), expected)
             finally:
                 session = get_db()
-                for msg in session.query(Message).filter_by(reader_id=1):
-                    if f"[{book_id}]Ordered comic" in msg.data.get("message", ""):
+                for msg in session.query(Message).filter_by(reader_id=1).filter(Message.id > last_message_id):
+                    if f"[{book_id}]" in msg.data.get("message", ""):
                         session.delete(msg)
-                session.query(Item).filter_by(book_id=book_id).delete()
+                session.get(Item, book_id).media_type = original_media_type
                 session.commit()
-                db.delete_book(book_id, permanent=True)
+                for fmt in ("EPUB", "CBZ"):
+                    if db.new_api.has_format(book_id, fmt):
+                        db.remove_format(book_id, fmt, index_is_id=True)
 
 
 class TestBookToPDF(TestWithUserLogin):
