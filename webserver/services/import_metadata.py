@@ -38,8 +38,15 @@ def render_cli_cover(path, width, height, root=""):
         cover = subprocess.run(
             [
                 str(Path(sys.executables_location) / "pdftoppm.exe"),
-                "-f", "1", "-l", "1", "-singlefile",
-                "-scale-to", str(max(width, height)), "-jpeg", "-",
+                "-f",
+                "1",
+                "-l",
+                "1",
+                "-singlefile",
+                "-scale-to",
+                str(max(width, height)),
+                "-jpeg",
+                "-",
             ],
             input=pdf,
             stdout=subprocess.PIPE,

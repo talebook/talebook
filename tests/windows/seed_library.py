@@ -7,6 +7,7 @@ from calibre import constants
 from calibre.db.legacy import LibraryDatabase
 from calibre.ebooks.metadata.book.base import Metadata
 
+
 if getattr(constants, "cli_only", False):
     if find_spec("qt") is not None or find_spec("PyQt6") is not None:
         raise RuntimeError("The Calibre CLI contains Qt bindings")
