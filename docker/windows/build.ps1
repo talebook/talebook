@@ -4,6 +4,8 @@ param(
     [ValidateSet('spa','ssr')]
     [string]$Frontend = 'spa',
     [string]$CalibreMsi,
+    [string]$CalibreCliZip,
+    [string]$WeasyPrintZip,
     [string]$NginxZip,
     [string]$FfmpegZip,
     [string]$Python,
@@ -15,6 +17,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
+if (!$CalibreCliZip -and !$CalibreMsi) { $CalibreCliZip = $env:TALEBOOK_CALIBRE_CLI_ZIP }
+if ($CalibreCliZip -and $CalibreMsi) { throw 'Choose either the Calibre CLI ZIP or the official MSI.' }
 if (!$WindowsBase) {
     $WindowsBase = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'base-image.txt') -Raw).Trim()
     if ($WindowsBase -notmatch '^mcr\.microsoft\.com/windows/server@sha256:[0-9a-f]{64}$') {
@@ -27,12 +31,15 @@ if ($LASTEXITCODE -ne 0 -or $engineOs -ne 'windows') {
 }
 
 $pythonArgs = @()
+# Native wheels must match the Python embedded in the selected Calibre package.
+$pythonVersion = if ($CalibreCliZip) { '3.14' } else { '3.11' }
+$pythonMinor = [int]($pythonVersion.Split('.')[1])
 if (!$Python) {
     $Python = 'py.exe'
-    $pythonArgs = @('-3.11')
+    $pythonArgs = @("-$pythonVersion")
 }
-& $Python @pythonArgs -c "import sys, struct; sys.exit(sys.version_info[:2] != (3, 11) or struct.calcsize('P') != 8)"
-if ($LASTEXITCODE -ne 0) { throw 'Specify a Windows x64 CPython 3.11 interpreter with pip, setuptools and wheel.' }
+& $Python @pythonArgs -c "import sys, struct; sys.exit(sys.version_info[:2] != (3, $pythonMinor) or struct.calcsize('P') != 8)"
+if ($LASTEXITCODE -ne 0) { throw "Specify a Windows x64 CPython $pythonVersion interpreter with pip, setuptools and wheel." }
 
 $tempRoot = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
 $work = Join-Path $tempRoot ('talebook-' + [IO.Path]::GetRandomFileName())
@@ -110,28 +117,33 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
         Copy-Item -LiteralPath (Join-Path $ffmpegSource $file) -Destination $ffmpeg.FullName
     }
 
-    if ($CalibreMsi) {
-        $msi = (Resolve-Path -LiteralPath $CalibreMsi).Path
+    if ($CalibreCliZip) {
+        & (Join-Path $PSScriptRoot 'stage-calibre-cli.ps1') -Archive $CalibreCliZip -Destination (Join-Path $context 'calibre') -WeasyPrintZip $WeasyPrintZip
+        $expected = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'calibre-cli.json') -Raw | ConvertFrom-Json).sha256
     } else {
-        $msi = Join-Path $work 'calibre-64bit-8.5.0.msi'
-        $url = 'https://download.calibre-ebook.com/8.5.0/calibre-64bit-8.5.0.msi'
-        & curl.exe --fail --location --retry 3 --output $msi $url
-        if ($LASTEXITCODE -ne 0) { throw 'Could not download the official Calibre installer.' }
+        if ($CalibreMsi) {
+            $msi = (Resolve-Path -LiteralPath $CalibreMsi).Path
+        } else {
+            $msi = Join-Path $work 'calibre-64bit-8.5.0.msi'
+            $url = 'https://download.calibre-ebook.com/8.5.0/calibre-64bit-8.5.0.msi'
+            & curl.exe --fail --location --retry 3 --output $msi $url
+            if ($LASTEXITCODE -ne 0) { throw 'Could not download the official Calibre installer.' }
+        }
+        $expected = 'E9789C7B3A0F9A7E4D0712C802F14E3EC528AC12D49781690872A6B9C16F3A54'
+        if ((Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Calibre 8.5.0 MSI SHA256 mismatch.'
+        }
+        $extract = Join-Path $work 'extract'
+        $msiArgs = '/a "{0}" /qn TARGETDIR="{1}"' -f $msi,$extract
+        $installer = Start-Process -FilePath msiexec.exe -ArgumentList $msiArgs -Wait -PassThru -WindowStyle Hidden
+        if ($installer.ExitCode -ne 0) { throw "Calibre MSI extraction failed with exit code $($installer.ExitCode)." }
+        $calibre = Join-Path $extract 'PFiles64/Calibre2'
+        if (!(Test-Path -LiteralPath (Join-Path $calibre 'calibre-debug.exe'))) {
+            throw 'The Calibre MSI did not extract the expected Windows layout.'
+        }
+        & robocopy.exe $calibre (Join-Path $context 'calibre') /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
+        if ($LASTEXITCODE -ge 8) { throw 'Could not stage the Calibre runtime.' }
     }
-    $expected = 'E9789C7B3A0F9A7E4D0712C802F14E3EC528AC12D49781690872A6B9C16F3A54'
-    if ((Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ne $expected) {
-        throw 'Calibre 8.5.0 MSI SHA256 mismatch.'
-    }
-    $extract = Join-Path $work 'extract'
-    $msiArgs = '/a "{0}" /qn TARGETDIR="{1}"' -f $msi,$extract
-    $installer = Start-Process -FilePath msiexec.exe -ArgumentList $msiArgs -Wait -PassThru -WindowStyle Hidden
-    if ($installer.ExitCode -ne 0) { throw "Calibre MSI extraction failed with exit code $($installer.ExitCode)." }
-    $calibre = Join-Path $extract 'PFiles64/Calibre2'
-    if (!(Test-Path -LiteralPath (Join-Path $calibre 'calibre-debug.exe'))) {
-        throw 'The Calibre MSI did not extract the expected Windows layout.'
-    }
-    & robocopy.exe $calibre (Join-Path $context 'calibre') /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
-    if ($LASTEXITCODE -ge 8) { throw 'Could not stage the Calibre runtime.' }
 
     $dependencies = Join-Path $context 'dependencies'
     & $Python @pythonArgs -m pip install --no-build-isolation --no-deps --requirement (Join-Path $PSScriptRoot 'requirements.lock') --target $dependencies

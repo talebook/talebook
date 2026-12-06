@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Windows 镜像接入 Calibre 无 Qt CLI</title>
+  <style>
+    body { margin: 2rem auto; padding: 0 1rem; max-width: 52rem; font: 1rem/1.65 system-ui, sans-serif; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Windows 镜像接入 Calibre 无 Qt CLI</h1>
+  <p>2026-12-06 · docker · WIP · TB-585</p>
+  <h2>原始诉求</h2>
+  <p>使用 TB-587 在 Windows x64 验证的 Calibre CLI 构建，在兼容的 Talebook Windows 镜像中保留书库、封面、格式转换和 SPA 更新能力。</p>
+  <h2>目标</h2>
+  <p>锁定 CLI 发布输入与独立 PDF 渲染器。用官方 Calibre 8.5.0 镜像做对照，用一次性数据卷验证 CLI 迁移路径。记录各宿主与隔离方式的实际覆盖。</p>
+  <h2>方案</h2>
+  <p>Windows 构建使用显式的 CLI ZIP 或构建机预置的 ZIP。CLI 模式使用同 ABI 的 Windows CPython 3.14 依赖，并从固定的 WeasyPrint 70.0 Windows 包提供 PDF 渲染。正式 MSI 构建仍是无 CLI 输入时的默认入口。</p>
+  <p>Calibre 的 <code>cli_only</code> 标记决定是否启用 Qt 兼容钩子。Calibre 自身仍负责常规图片封面，HTML 封面回退可通过本地 WeasyPrint 与 Poppler 产生 JPEG。此回退只读取内联资源。SPA 更新指纹包括 CLI 与 WeasyPrint 的归档摘要。</p>
+  <h2>影响范围</h2>
+  <p>Windows 镜像构建、启动及 SPA 应用内更新。沿用既有前端和接口。封面与转换的产品行为见 <a href="../../spec/书籍.md">书籍</a>。</p>
+  <h2>测试结果</h2>
+  <p>待完成 Windows SPA 镜像构建、既有书库与转换对照、有效签名更新和回滚，以及其他目标宿主检查。</p>
+</main>
+</body>
+</html>

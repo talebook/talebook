@@ -67,6 +67,20 @@ py -3.11 -m pip install "setuptools<81" wheel
 ./tests/windows/server-tests.ps1 -Image talebook:windows-spa -OutputDirectory "$env:TEMP/windows-server"
 ```
 
+### Calibre 无 Qt CLI 预览
+
+Windows x64 CLI 使用 Calibre 9.20.0 的固定构建，归档 SHA-256 和 WeasyPrint 70.0 的固定来源见 `docker/windows/calibre-cli.json`。从 TB-587 附件合并三个 ZIP 分卷后，为 Windows 17763 进程隔离预览提供本地 ZIP。固定 Calibre 分支已提交上游评审。[Calibre PR #3545](https://github.com/kovidgoyal/calibre/pull/3545)
+
+```powershell
+$base = 'mcr.microsoft.com/windows@sha256:512cb12f6e6398e97744211416e3b956dd61de837db8ad8e61a8da34b0548d6b'
+py -3.14 -m pip install 'setuptools<81' wheel
+./docker/windows/build.ps1 -Frontend spa -WindowsBase $base -Tag talebook:windows-spa-cli -CalibreCliZip ./calibre-cli-9.20.0-x64.zip -UpgradeExport "$env:TEMP/talebook-spa-cli-export"
+```
+
+构建机也可以设置 `TALEBOOK_CALIBRE_CLI_ZIP` 指定同一归档。离线构建可使用 `-WeasyPrintZip` 提供预先下载的渲染器。无 CLI 归档时使用 Calibre 8.5.0 MSI 和 Python 3.11。
+
+CLI 与 MSI 的 SPA 更新包具有不同的运行时指纹。使用 CLI 镜像时，由该镜像的 `-UpgradeExport` 产物生成匹配的签名应用包。
+
 构建脚本校验官方 Calibre MSI 和 Nginx ZIP 的 SHA256。可用 `-CalibreMsi` 和 `-NginxZip` 传入已下载的对应文件。镜像构建和 Windows 签名包构建均从 `base-image.txt` 读取 Windows Server 2022 基础镜像摘要。更新 Windows 基础镜像时，一起验证镜像和签名包。可用 `-WindowsBase` 指定与本地宿主兼容的基础镜像。后端依赖有变化时同步更新 `requirements.lock`。
 
 烟雾测试需要 Windows 宿主上的 Microsoft Edge。它用独立容器及临时卷验证 Calibre Qt、宿主浏览器首次安装、样书阅读和 TXT 下载，并在重启后复测。

@@ -42,6 +42,13 @@ def main():
         "voicebook": voicebook,
         "files": {name: digest(repo / name) for name in inputs},
     }
+    cli_lock = context / "calibre/calibre-cli.json"
+    if cli_lock.is_file():
+        # Include the renderer and CLI provenance in compatibility checks for signed SPA updates.
+        runtime["calibre_cli"] = json.loads(cli_lock.read_bytes())
+        stage_script = "docker/windows/stage-calibre-cli.ps1"
+        runtime["files"][stage_script] = digest(repo / stage_script)
+        del runtime["calibre_msi"]
     image = {
         "arch": "windows-amd64",
         "mode": "spa",
