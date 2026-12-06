@@ -610,8 +610,10 @@ class TestFile(TestWithUserLogin):
 
 class TestBook(TestWithUserLogin):
     def test_nav(self):
-        rsp = self.fetch("/api/book/nav")
-        self.assertEqual(rsp.code, 200)
+        d = self.json("/api/book/nav")
+        self.assertEqual(d["err"], "ok")
+        self.assertGreater(d["visible_books_count"], 0)
+        self.assertEqual(d["visible_books_count"], self.json("/api/library?size=1")["total"])
 
     def test_download(self):
         rsp = self.fetch("/api/book/1.epub")
@@ -1705,6 +1707,21 @@ class TestInviteMode(TestApp):
 
 class TestBookDetailScope(TestApp):
     """私有书籍详情页访问权限测试"""
+
+    def test_category_guide_counts_only_visible_books_and_tags(self):
+        cache = self.get_app().settings["legacy"].new_api
+        original_tags = {book_id: cache.field_for("tags", book_id) for book_id in (BID_EPUB, BID_TXT)}
+        try:
+            cache.set_field("tags", {BID_EPUB: ("TB588-private", "TB588-shared"), BID_TXT: ("TB588-shared",)})
+            with temporary_book_scope(BID_EPUB, "private", collector_id=1):
+                d = self.json("/api/book/nav")
+                self.assertEqual(d["err"], "ok")
+                self.assertEqual(d["visible_books_count"], len(cache.all_book_ids()) - 1)
+                tags = {tag["name"]: tag["count"] for group in d["navs"] for tag in group["tags"]}
+                self.assertNotIn("TB588-private", tags)
+                self.assertEqual(tags["TB588-shared"], 1)
+        finally:
+            cache.set_field("tags", original_tags)
 
     def test_guest_cannot_access_private_book(self):
         with temporary_book_scope(BID_EPUB, "private", collector_id=1):

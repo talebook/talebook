@@ -19,6 +19,7 @@ let demoMode = false;
 let showNetworkLibrary = true;
 let networkSourceState = 'ready';
 let indexOverride = null;
+let bookNavOverride = null;
 let readingBooksOverride = null;
 let finishedBooksOverride = null;
 let historyOverride = null;
@@ -178,6 +179,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
   showNetworkLibrary = body?.showNetworkLibrary !== false;
   networkSourceState = body?.networkSourceState || 'ready';
   indexOverride = body?.indexData || null;
+  bookNavOverride = body?.bookNav ?? null;
   readingBooksOverride = body?.readingBooks ?? null;
   finishedBooksOverride = body?.finishedBooks ?? null;
   historyOverride = body?.history ?? null;
@@ -1312,6 +1314,11 @@ router.post('/api/admin/scan/delete', eventHandler(() => ({
 router.get('/api/recent', eventHandler(() => {
   return readJson('api_recent.json') || { err: 'error', msg: 'mock not found' };
 }));
+
+router.get('/api/book/nav', eventHandler(() => ({
+  err: 'ok',
+  ...(bookNavOverride ?? { visible_books_count: 0, navs: [] }),
+})));
 
 router.get('/api/library', eventHandler(() => {
   const data = readJson('api_recent.json') || { title: '本地书库', total: 0, books: [] };

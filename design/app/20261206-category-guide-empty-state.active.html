@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>分类导览空状态修复 · ACTIVE</title>
+  <style>
+    body { margin: 0 auto; padding: 1.5rem; max-width: 46rem; font: 1rem/1.65 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.3; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>分类导览空状态修复</h1>
+      <p>2026-12-06 · app · ACTIVE · TB-588</p>
+    </header>
+    <section>
+      <h2>原始诉求与目标</h2>
+      <p>书库仍有书但全部缺少标签时，分类导览误报「本书库暂无藏书」。仅在可见书籍总数为零时显示空库提示。有可见书籍且没有可见标签时，显示「暂无标签」并提供本地书库入口。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>分类导览接口返回当前读者的可见书籍总数，并对标签应用相同的私有书过滤。页面根据总数与标签列表显示空库、暂无标签或标签分组。等待接口响应期间暂不显示空状态。</p>
+      <p>影响范围包括分类导览接口、页面及 <code>spec/元数据.md</code>。书籍数量按 ID 计，避免一本书有多个标签时重复计入。服务端和前端随同一版本发布，回滚时一并还原。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <ul>
+        <li>Windows Calibre 容器运行两个后端 <code>unittest</code> 用例。<code>TestBook.test_nav</code> 验证可见书籍总数与本地书库一致。<code>TestBookDetailScope.test_category_guide_counts_only_visible_books_and_tags</code> 验证访客的总数及标签计数。两个用例通过。</li>
+        <li>Chromium 运行 <code>category-guide.spec.ts</code> 的三个 Playwright 用例。三个用例通过。本地用 Nuxt 开发构建和已安装的 Chromium 运行，CI 配置会用生产构建运行同一组用例。</li>
+        <li>用实际 Calibre 库手工构造零本书、三本无标签书、三本含部分标签的书库。浏览器自动化核对了两种空状态、本地书库的三本样书、标签计数和标签详情。窄屏以 320 像素宽重新加载并验证链接完整可见。</li>
+        <li><code>npm run lint</code>、<code>git diff --check</code>、规格检查与方案检查通过。Windows 沙箱的路径权限阻碍了本地 Nitro 生产构建。</li>
+      </ul>
+    </section>
+    <section>
+      <h2>界面审查</h2>
+      <p>以 <code>origin/master</code> 的 <code>d9ed7809</code> 为基准，用 <code>interface-review full</code> 审查分支差异，覆盖分类导览和它链接的本地书库、标签详情。核对三种语言的文案、链接的可访问名称和键盘操作。实际检查浅色与深色主题以及 320 像素视口。深色模式下入口按钮的文本对比度为 4.60∶1。未发现本次改动引入的高或中等级问题。</p>
+    </section>
+  </main>
+</body>
+</html>

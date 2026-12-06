@@ -233,6 +233,7 @@
   "library": {
     "title": "Library",
     "noBooks": "No books in library",
+    "noTags": "No tags yet",
     "addBooksFirst": "Please add books to library first",
     "selectFilter": "Select {label}",
     "filterPickerSummary": "{count} items · Page {page} of {pages}",

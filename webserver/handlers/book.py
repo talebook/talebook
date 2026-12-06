@@ -1174,7 +1174,13 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
 class BookNav(ListHandler):
     @js
     def get(self):
+        book_ids = self.cache.all_book_ids()
+        hidden_book_ids = book_ids & self._get_private_book_ids()
         tagmap = self.all_tags_with_count()
+        for book_id in hidden_book_ids:
+            for tag in self.cache.field_for("tags", book_id, default_value=()):
+                tagmap[tag] = tagmap.get(tag, 0) - 1
+
         navs = []
         done = set()
         for line in CONF["BOOK_NAV"].split("\n"):
@@ -1189,10 +1195,10 @@ class BookNav(ListHandler):
             if tag_items:
                 navs.append({"legend": h1, "tags": tag_items})
 
-        tag_items = [{"name": tag, "count": cnt} for tag, cnt in tagmap.items() if tag not in done]
+        tag_items = [{"name": tag, "count": cnt} for tag, cnt in tagmap.items() if tag not in done and cnt > 0]
         navs.append({"legend": _("其他"), "tags": tag_items})
 
-        return {"err": "ok", "navs": navs}
+        return {"err": "ok", "navs": navs, "visible_books_count": len(book_ids) - len(hidden_book_ids)}
 
 
 class RecentBook(ListHandler):

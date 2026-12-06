@@ -233,6 +233,7 @@
   "library": {
     "title": "Библиотека",
     "noBooks": "В библиотеке нет книг",
+    "noTags": "Пока нет тегов",
     "addBooksFirst": "Сначала добавьте книги в библиотеку",
     "selectFilter": "Выбор: {label}",
     "filterPickerSummary": "Элементов: {count} · Страница {page} из {pages}",
