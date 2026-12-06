@@ -82,7 +82,7 @@ from webserver.services.media_analysis import (
     has_mixed_media_formats,
     merge_media_type,
 )
-from webserver.services.metadata_search import simplified_search_key
+from webserver.services.metadata_search import SUGGESTION_FIELDS, simplified_search_key, suggest_search_terms
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
 
@@ -1298,6 +1298,23 @@ class LibraryBook(ListHandler):
             return await self.stream_book_list([], ids=ids, title=title, sort_by_id=True)
 
         return self.render_book_list([], ids=ids, title=title, sort_by_id=True)
+
+
+class SearchSuggestions(BaseHandler):
+    @js
+    async def get(self):
+        self.set_header("Cache-Control", "private, no-store")
+        keyword = self.get_argument("name", "").strip()
+        scope = self.get_argument("field", "all")
+        if not keyword or (scope != "all" and scope not in SUGGESTION_FIELDS):
+            return {"err": "ok", "items": []}
+
+        private_book_ids = self._get_private_book_ids()
+        items = await asyncio.to_thread(suggest_search_terms, self.cache, keyword, scope, private_book_ids)
+        if items and private_book_ids != self._get_private_book_ids():
+            # A scope or ownership change while scanning may invalidate a candidate.
+            items = []
+        return {"err": "ok", "items": items}
 
 
 class SearchBook(ListHandler):
@@ -3070,6 +3087,7 @@ def routes():
     return [
         (r"/api/index", Index),
         (r"/api/search", SearchBook),
+        (r"/api/search/suggestions", SearchSuggestions),
         (r"/api/recent", RecentBook),
         (r"/api/library", LibraryBook),
         (r"/api/hot", HotBook),

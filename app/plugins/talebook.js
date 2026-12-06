@@ -127,7 +127,9 @@ export default defineNuxtPlugin((nuxtApp) => {
     // 在发请求时记下页面路径，让响应处理能区分页面初始化失败与页面内操作失败。
     const pageLoadPath = pageLoading ? loadingPath : null;
     const quietMaintenance = args.quietMaintenance === true;
+    const silent = args.silent === true;
     delete args.quietMaintenance;
+    delete args.silent;
     try {
       const rsp = await fetch(full_url, args);
       if (quietMaintenance && (rsp.status === 502 || rsp.status === 503)) {
@@ -136,6 +138,10 @@ export default defineNuxtPlugin((nuxtApp) => {
       if (rsp.status === 409 && applicationVersion && rsp.headers.get('X-Talebook-Version') !== applicationVersion) {
         window.location.reload();
         throw new Error('Application changed; reloading');
+      }
+      if (silent) {
+        if (!rsp.ok) throw new Error('Backend request failed: ' + rsp.status);
+        return rsp.json();
       }
       var msg = '';
       if (rsp.status === 413) {

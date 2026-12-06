@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="data:,">
+    <title>书库搜索联想 · ACTIVE</title>
+    <style>
+        body { font: 1rem/1.65 system-ui, sans-serif; margin: 2rem auto; max-width: 48rem; padding: 0 1rem; }
+        h2 { margin-top: 2rem; }
+        code { overflow-wrap: anywhere; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>书库搜索联想</h1>
+    <p>创建日期 2026-12-06 · 模块 app / webserver · 状态 ACTIVE · 需求 TB-593</p>
+    <h2>原始诉求</h2>
+    <p>读者输入部分书名或作者名时，主搜索框给出可直接提交的候选词，覆盖默认主题和内置主题的桌面、移动入口。</p>
+    <h2>目标</h2>
+    <p>复用已在 master 合入的搜索规范化和可见性规则，保留书库原名及既有搜索结果页。延续主题现有的搜索模式和控件。</p>
+    <h2>方案</h2>
+    <ul>
+        <li>书名、独立作者名按完整匹配、前缀、包含排序，简繁与大小写归一后去重，最多八项。可见性过滤先于排序与去重。</li>
+        <li>候选请求防抖 250 毫秒。编辑、切换类别、失焦、Esc、提交和卸载都会使旧请求失效。组合输入结束后按最终值联想。</li>
+        <li>复用共享表单状态。初始无高亮，方向键移动高亮，按钮提交原查询，输入框 Enter 优先提交高亮候选。鼠标或触屏可直接提交候选。</li>
+        <li>浅灰主题的书名与作者模式只提示对应字段，ISBN、标签及手写搜索表达式跳过联想。</li>
+    </ul>
+    <h2>影响范围</h2>
+    <p>默认及内置主题主搜索框、书库候选接口和 <code>spec/书库.md</code>。</p>
+    <h2>测试结果</h2>
+    <ul>
+        <li><code>pytest -q tests/test_search_suggest_ranking.py</code> 两项通过。另以 SQLite 验证游客、其他读者、所有者和管理员过滤私藏的行为，覆盖无所有者的记录。</li>
+        <li><code>ruff check</code> 与 <code>ruff format --check</code> 通过。</li>
+        <li><code>npm run lint</code> 零错误，有仓库现有告警。<code>npm run build</code> 通过。</li>
+        <li><code>npx vitest run --maxWorkers=1 test/components/HeaderSearch.spec.ts test/components/AppHeader.spec.ts test/components/BuiltinThemeHeader.spec.ts</code> 通过 28 项，覆盖输入法事件、乱序响应、取消和普通搜索回退。</li>
+        <li><code>npx playwright test -c playwright.library.config.ts search-suggestions.spec.ts</code> 在生产构建和模拟接口下四项通过。本机使用已缓存的 Chromium。覆盖默认主题桌面与 390 像素触屏、Minimal 原生表单和浅灰字段菜单。</li>
+    </ul>
+    <p>以 <code>origin/master</code>（<code>998e0075</code>）为基准，对整组变更执行 <code>interface-review full</code>。核对默认与内置主题的输入、候选、字段菜单和窄屏布置，以及键盘焦点、标签、可读性、主题色与高亮。修复 Vuetify 重复组合框角色和浅灰字段名翻译问题，Chromium 复测通过。本次变更没有待修复的 HIGH 或 MEDIUM 问题。</p>
+    <p>真实 Calibre 集成命令 <code>pytest -q tests/test_search_suggestions.py tests/test_simplified_metadata_search.py</code> 在本机缺少完整依赖和 Calibre 运行时，停在收集阶段。QA 使用真实书库核验四种访问角色、带引号的书名和单独作者，并在真机确认中文输入法上屏、触屏选择和系统键盘提交。</p>
+</main>
+</body>
+</html>

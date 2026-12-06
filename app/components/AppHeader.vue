@@ -13,11 +13,17 @@
                 #extension
             >
                 <v-container fluid>
-                    <v-form @submit.prevent="do_search">
+                    <HeaderSearch
+                        ref="mobileSearch"
+                        v-slot="{ inputProps, submitOriginal }"
+                        v-model="search"
+                        :label="t('common.search')"
+                        mobile
+                    >
                         <v-row>
                             <v-col cols="9">
                                 <v-text-field
-                                    ref="mobile_search"
+                                    v-bind="inputProps"
                                     v-model="search"
                                     class="ma-0 pa-0"
                                     hide-details
@@ -31,13 +37,14 @@
                                     :theme="store.theme"
                                     rounded
                                     color="primary"
-                                    @click="do_mobile_search"
+                                    type="button"
+                                    @click="submitOriginal"
                                 >
                                     {{ t('common.search') }}
                                 </v-btn>
                             </v-col>
                         </v-row>
-                    </v-form>
+                    </HeaderSearch>
                 </v-container>
             </template>
 
@@ -53,9 +60,14 @@
             </v-toolbar-title>
 
             <template v-if="display.smAndUp.value">
-                <div class="search-wrapper">
+                <HeaderSearch
+                    v-slot="{ inputProps }"
+                    v-model="search"
+                    class="search-wrapper"
+                    :label="t('common.search')"
+                >
                     <v-text-field
-                        ref="search_input"
+                        v-bind="inputProps"
                         v-model="search"
                         flat
                         variant="solo-inverted"
@@ -66,16 +78,17 @@
                         class="d-none d-sm-flex search-field"
                         :theme="store.theme"
                         :bg-color="store.theme === 'light' ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.3)'"
-                        @keyup.enter="do_search"
                     />
-                </div>
+                </HeaderSearch>
             </template>
 
             <v-btn
                 v-else
                 icon
                 class="d-flex d-sm-none"
-                @click="btn_search = !btn_search"
+                :aria-label="t('common.search')"
+                :aria-expanded="btn_search"
+                @click="toggleMobileSearch"
             >
                 <v-icon>mdi-magnify</v-icon>
             </v-btn>
@@ -446,10 +459,12 @@
 </template>
 
 <script setup>
+import { nextTick } from 'vue';
 import { useDisplay } from 'vuetify';
 import { useMainStore } from '@/stores/main';
 import { isPrimaryNavigationItemActive, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
+import HeaderSearch from '@/components/HeaderSearch.vue';
 import { useI18n } from '#i18n';
 
 const store = useMainStore();
@@ -465,8 +480,7 @@ const btn_search = ref(false);
 const search = ref('');
 const messages = computed(() => store.messages);
 
-const mobile_search = ref(null);
-const search_input = ref(null);
+const mobileSearch = ref(null);
 
 // 多语言相关
 const availableLocales = computed(() => {
@@ -504,20 +518,10 @@ function chunk(arr, len) {
     return r;
 }
 
-function do_mobile_search() {
-    if (search.value.trim() != '') {
-        router.push('/search?name=' + search.value.trim());
-    } else {
-        mobile_search.value?.focus();
-    }
-}
-
-function do_search() {
-    if (search.value.trim() != '') {
-        router.push('/search?name=' + search.value.trim());
-    } else {
-        search_input.value?.focus();
-    }
+function toggleMobileSearch(event) {
+    btn_search.value = !btn_search.value;
+    if (btn_search.value) nextTick(() => mobileSearch.value?.focus());
+    else event.currentTarget?.focus();
 }
 
 function hidemsg(idx, msgid) {
@@ -532,6 +536,10 @@ function toggleTheme() {
 <style scoped>
 .v-app-bar :deep(.v-toolbar__content) {
     position: relative;
+}
+.v-app-bar :deep(.v-toolbar__content:has(.header-search__list--open)),
+.v-app-bar :deep(.v-toolbar__extension:has(.header-search__list--open)) {
+    overflow: visible;
 }
 .search-wrapper {
     position: absolute;

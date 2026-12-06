@@ -28,26 +28,33 @@
 
             <v-spacer />
 
-            <div
+            <HeaderSearch
                 v-if="display.smAndUp.value"
+                v-slot="{ inputProps, submitOriginal }"
+                v-model="search"
                 class="tb-theme-search"
+                :label="t('common.search')"
+                :field="activeSearchCategory"
             >
-                <form
+                <div
                     v-if="isMinimal"
                     class="tb-theme-hn-search"
-                    @submit.prevent="doSearch"
                 >
                     <input
+                        v-bind="inputProps"
                         v-model="search"
                         type="search"
-                        :aria-label="t('common.search')"
                     >
-                    <button type="submit">
+                    <button
+                        type="button"
+                        @click="submitOriginal"
+                    >
                         {{ t('common.search') }}
                     </button>
-                </form>
+                </div>
                 <v-text-field
                     v-else
+                    v-bind="inputProps"
                     v-model="search"
                     class="tb-theme-search-field"
                     density="compact"
@@ -55,19 +62,19 @@
                     :label="t('common.search')"
                     :prepend-inner-icon="isLightGray ? undefined : 'mdi-magnify'"
                     :variant="isLightGray ? 'solo-inverted' : 'solo'"
-                    @keyup.enter="doSearch"
                 >
                     <template
                         v-if="isLightGray"
                         #prepend-inner
                     >
-                        <v-menu>
+                        <v-menu content-class="tb-theme-search-menu">
                             <template #activator="{ props: menuProps }">
                                 <v-btn
                                     v-bind="menuProps"
                                     class="tb-theme-search-category"
                                     size="x-small"
                                     variant="text"
+                                    :aria-label="activeSearchCategoryLabel"
                                 >
                                     {{ activeSearchCategoryLabel }}
                                 </v-btn>
@@ -85,13 +92,15 @@
                         </v-menu>
                     </template>
                 </v-text-field>
-            </div>
+            </HeaderSearch>
 
             <v-btn
                 v-if="!display.smAndUp.value"
                 icon
                 class="tb-theme-icon"
-                @click="mobileSearch = !mobileSearch"
+                :aria-label="t('common.search')"
+                :aria-expanded="mobileSearch"
+                @click="toggleMobileSearch"
             >
                 <v-icon>mdi-magnify</v-icon>
             </v-btn>
@@ -182,14 +191,20 @@
             </v-btn>
 
             <template
-                v-if="mobileSearch"
+                v-if="mobileSearch && display.xs.value"
                 #extension
             >
-                <v-form
+                <HeaderSearch
+                    ref="mobileSearchForm"
+                    v-slot="{ inputProps }"
+                    v-model="search"
                     class="tb-theme-mobile-search"
-                    @submit.prevent="doSearch"
+                    :field="activeSearchCategory"
+                    :label="t('common.search')"
+                    mobile
                 >
                     <v-text-field
+                        v-bind="inputProps"
                         v-model="search"
                         density="compact"
                         hide-details
@@ -197,7 +212,7 @@
                         :label="t('common.search')"
                         variant="solo"
                     />
-                </v-form>
+                </HeaderSearch>
             </template>
         </v-app-bar>
 
@@ -283,11 +298,12 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { useDisplay } from 'vuetify';
 import { useMainStore } from '@/stores/main';
 import { isPrimaryNavigationItemActive, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
+import HeaderSearch from '@/components/HeaderSearch.vue';
 import { useI18n } from '#i18n';
 
 const props = defineProps({
@@ -307,11 +323,13 @@ const { locale, locales, setLocale, t } = useI18n();
 const sidebar = ref(true);
 const openedGroups = ref([]);
 const mobileSearch = ref(false);
+const mobileSearchForm = ref(null);
 const search = ref('');
 const searchCategory = ref('all');
 
 const isLightGray = computed(() => props.variant === 'light-gray');
 const isMinimal = computed(() => props.variant === 'minimal');
+const activeSearchCategory = computed(() => isLightGray.value ? searchCategory.value : 'all');
 const modeClass = computed(() => `tb-theme-mode-${store.theme}`);
 const drawerWidth = computed(() => {
     if (props.variant === 'light-gray') return 240;
@@ -324,8 +342,8 @@ const drawerWidth = computed(() => {
 
 const searchCategories = computed(() => [
     { value: 'all', label: t('common.search') },
-    { value: 'title', label: t('book.title') },
-    { value: 'author', label: t('book.author') },
+    { value: 'title', label: t('pluginManagement.queryTitle') },
+    { value: 'author', label: t('messages.author') },
     { value: 'isbn', label: 'ISBN' },
     { value: 'tag', label: t('navigation.tags') },
 ]);
@@ -344,13 +362,10 @@ function toggleDrawer() {
     sidebar.value = !sidebar.value;
 }
 
-function doSearch() {
-    let keyword = search.value.trim();
-    if (!keyword) return;
-    if (isLightGray.value && searchCategory.value !== 'all') {
-        keyword = `${searchCategory.value}:${keyword.replace(/^(title:|author:|isbn:|tag:)/i, '').trim()}`;
-    }
-    router.push({ path: '/search', query: { name: keyword } });
+function toggleMobileSearch(event) {
+    mobileSearch.value = !mobileSearch.value;
+    if (mobileSearch.value) nextTick(() => mobileSearchForm.value?.focus());
+    else event.currentTarget?.focus();
 }
 
 onMounted(() => {
@@ -411,6 +426,10 @@ watch(() => route.path, (path) => {
 
 .v-app-bar :deep(.v-toolbar__content) {
     position: relative;
+}
+.v-app-bar :deep(.v-toolbar__content:has(.header-search__list--open)),
+.v-app-bar :deep(.v-toolbar__extension:has(.header-search__list--open)) {
+    overflow: visible;
 }
 .tb-theme-search {
     position: absolute;

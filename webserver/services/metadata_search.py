@@ -4,10 +4,12 @@ from array import array
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
+from heapq import nsmallest
 from pathlib import Path
 
 
 SEARCH_FIELDS = ("title", "authors", "tags", "publisher", "series")
+SUGGESTION_FIELDS = {"title": "title", "author": "authors"}
 DICTIONARY = Path(__file__).resolve().parents[1] / "plugins" / "tool" / "zh_converter" / "dictionary" / "TSCharacters.txt"
 CHINESE_SEARCH_TEXT = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af·‧]")
 CALIBRE_SYNTAX = re.compile(r'[:()"\\]|(?:^|\s)(?:[=~^]|(?:and|or|not)(?=\s|$))', re.IGNORECASE)
@@ -37,6 +39,47 @@ def simplified_search_key(value):
 def supports_simplified_keywords(query):
     # 字段筛选和布尔表达式保留 Calibre 原生语义，简繁索引只补充普通关键词。
     return bool(CHINESE_SEARCH_TEXT.search(query) and not CALIBRE_SYNTAX.search(query))
+
+
+def _suggestion_query(name, field, scope):
+    if scope == "all" and not CALIBRE_SYNTAX.search(name):
+        return name
+    escaped = name.replace("\\", "\\\\").replace('"', '\\"')
+    return f'{field}:"={escaped}"'
+
+
+def suggest_search_terms(cache, keyword, scope, private_book_ids):
+    if not 0 < len(keyword) <= 200 or CALIBRE_SYNTAX.search(keyword):
+        return []
+    fields = SUGGESTION_FIELDS if scope == "all" else {scope: SUGGESTION_FIELDS[scope]}
+    keyword_key = simplified_search_key(keyword)
+    original_key = keyword.casefold()
+    matches = {}
+
+    with cache.read_lock:
+        for field, cache_field in fields.items():
+            for item_id, name in cache.get_id_map(cache_field).items():
+                if not name:
+                    continue
+                key = simplified_search_key(name)
+                position = key.find(keyword_key)
+                if position < 0:
+                    continue
+                if field == "title":
+                    visible = item_id not in private_book_ids
+                else:
+                    visible = not cache.books_for_field(cache_field, item_id).issubset(private_book_ids)
+                if not visible:
+                    continue
+                relevance = 0 if key == keyword_key else 1 if position == 0 else 2
+                rank = (relevance, original_key not in name.casefold(), key, name)
+                if key not in matches or rank < matches[key][0]:
+                    matches[key] = (rank, field)
+
+    return [
+        {"name": name, "query": _suggestion_query(name, field, scope)}
+        for (_, _, _, name), field in nsmallest(8, matches.values())
+    ]
 
 
 def _revision(cache):
