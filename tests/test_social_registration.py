@@ -1,6 +1,7 @@
 """Exercise the real callback and pipeline with a local, deterministic provider."""
 
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 from social_core.backends.base import BaseAuth
 from social_core.pipeline import DEFAULT_AUTH_PIPELINE
@@ -16,8 +17,8 @@ from webserver import models, social_routes
 
 class FixtureReader:
     id = Column(Integer, primary_key=True)
-    username = Column(String(200))
-    email = Column(String(200))
+    username = Column(String(200), unique=True)
+    email = Column(String(200), unique=True)
 
 
 class FixtureStorage(social_models.TornadoStorage):
@@ -31,7 +32,11 @@ class FixtureProvider(BaseAuth):
         return self.strategy.authenticate(
             self,
             *args,
-            response={"id": "fixture-reader", "username": "test_reader"},
+            response={
+                "id": self.data.get("fixture_uid", "fixture-reader"),
+                "username": self.data.get("fixture_username", "test_reader"),
+                "email": self.data.get("fixture_email", ""),
+            },
             **kwargs,
         )
 
@@ -39,7 +44,7 @@ class FixtureProvider(BaseAuth):
         return response["id"]
 
     def get_user_details(self, response):
-        return {"username": response["username"]}
+        return {"username": response["username"], "email": response["email"]}
 
 
 class TestSocialRegistration(AsyncHTTPTestCase):
@@ -79,12 +84,12 @@ class TestSocialRegistration(AsyncHTTPTestCase):
             SOCIAL_AUTH_AUTHENTICATION_BACKENDS=(f"{__name__}.FixtureProvider",),
         )
 
-    def complete(self, cookie=None):
+    def complete(self, cookie=None, **query):
         headers = {"Accept-Language": "en-US"}
         if cookie:
             headers["Cookie"] = cookie
         return self.fetch(
-            "/auth/complete/fixture.do",
+            "/auth/complete/fixture.do?" + urlencode(query),
             follow_redirects=False,
             headers=headers,
         )
@@ -121,6 +126,24 @@ class TestSocialRegistration(AsyncHTTPTestCase):
         self.assert_login_cookie(response)
         assert self.session.query(self.reader).one().username == "test_reader"
         assert self.session.query(FixtureStorage.user).one().uid == "fixture-reader"
+
+    def test_existing_email_rejects_new_oauth_account(self):
+        social_routes.CONF["ALLOW_REGISTER"] = True
+        self.session.add(self.reader(username="existing_reader", email="reader@example.com"))
+        self.session.commit()
+
+        response = self.complete(fixture_email="reader@example.com")
+        assert response.code == 409
+        assert b"already in use" in response.body
+        assert not response.headers.get_list("Set-Cookie")
+        assert self.session.query(self.reader).count() == 1
+        assert self.session.query(FixtureStorage.user).count() == 0
+
+    def test_two_oauth_accounts_can_leave_email_empty(self):
+        social_routes.CONF["ALLOW_REGISTER"] = True
+        assert self.complete().code == 302
+        assert self.complete(fixture_uid="second-reader", fixture_username="second_reader").code == 302
+        assert self.session.query(self.reader.email).all() == [(None,), (None,)]
 
     def test_signed_in_reader_can_still_bind_without_creating_an_account(self):
         reader = self.reader(username="existing_reader")

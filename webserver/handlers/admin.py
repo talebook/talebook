@@ -17,9 +17,9 @@ from webserver import demo_mode, loader, utils
 from webserver.base.trash_manager import TrashManager
 from webserver.constants import DOWNLOAD_FILENAME_FORMATS
 from webserver.handlers.admin_opds_sources import AdminOpdsSources
-from webserver.handlers.base import BaseHandler, auth, is_admin, js
+from webserver.handlers.base import BaseHandler, auth, is_admin, js, reader_identity_error
 from webserver.i18n import _
-from webserver.models import Item, Reader, ScanFile
+from webserver.models import Item, Reader, ScanFile, is_duplicate_key_error
 from webserver.services.aliases import AliasService
 from webserver.services.autofill import AutoFillService
 from webserver.services.batch_convert import BatchConvertService
@@ -160,10 +160,10 @@ class AdminUsers(BaseHandler):
             name = data["name"]
             email = data["email"]
 
-            # 检查用户名是否已存在
-            existing_user = self.session.query(Reader).filter(Reader.username == username).first()
-            if existing_user:
-                return {"err": "params.user.exist", "msg": _("用户名已存在")}
+            identity = {"username": username, "email": email}
+            field = Reader.identity_conflict(self.session, **identity)
+            if field:
+                return reader_identity_error(field, admin=True)
 
             # 创建新用户
             user = Reader()
@@ -188,11 +188,17 @@ class AdminUsers(BaseHandler):
                 user.set_permission(p)
 
             try:
+                self.session.add(user)
                 user.save()
                 return {"err": "ok", "msg": _("用户创建成功")}
-            except Exception as e:
-                logging.error(traceback.format_exc())
-                return {"err": "db.error", "msg": _("用户创建失败：{}".format(str(e)))}
+            except Exception as error:
+                self.session.rollback()
+                if is_duplicate_key_error(error):
+                    field = Reader.identity_conflict(self.session, **identity)
+                    if field:
+                        return reader_identity_error(field, admin=True)
+                logging.exception("Unable to save administrator-created reader")
+                return {"err": "db.error", "msg": _("系统异常，请重试或更换注册信息")}
 
         # 现有用户编辑逻辑
         del data["id"]
@@ -782,6 +788,7 @@ class AdminInstall(BaseHandler):
         # Optional database configuration. Persist only the existing user_database setting;
         # the UI may collect separate fields but submits the composed SQLAlchemy URL.
         target_session = self.session
+        target_engine = None
         try:
             target_db_url = _get_database_url(self)
         except ValueError as e:
@@ -793,42 +800,55 @@ class AdminInstall(BaseHandler):
                 from sqlalchemy.orm import sessionmaker
 
                 from webserver import models
+                from webserver.migrate_db import ensure_reader_identity_indexes
 
-                new_engine = create_engine(target_db_url, pool_pre_ping=True, pool_size=1, max_overflow=0)
-                models.user_syncdb(new_engine)
-                NewSession = sessionmaker(bind=new_engine, autoflush=True, autocommit=False)
+                target_engine = create_engine(target_db_url, pool_pre_ping=True, pool_size=1, max_overflow=0)
+                models.user_syncdb(target_engine)
+                if not ensure_reader_identity_indexes(target_engine):
+                    target_engine.dispose()
+                    return {"err": "db.error", "msg": _("账号数据库升级失败，请查看服务日志")}
+                NewSession = sessionmaker(bind=target_engine, autoflush=True, autocommit=False)
                 target_session = NewSession()
             except Exception as e:
+                if target_engine is not None:
+                    target_engine.dispose()
                 logging.error(traceback.format_exc())
                 return {"err": "db.connect_failed", "msg": _("数据库连接失败: %s") % str(e)}
 
-        # 避免重复创建
-        user = target_session.query(Reader).filter(Reader.username == username).first()
-        if not user:
-            user = Reader()
-            user.username = username
-            user.name = username
-            user.create_time = datetime.datetime.now()
-
-        # 设置admin user的信息
-        user.email = email
-        user.avatar = CONF["avatar_service"] + "/avatar/" + hashlib.md5(email.encode("UTF-8")).hexdigest()
-        user.update_time = datetime.datetime.now()
-        user.access_time = datetime.datetime.now()
-        user.active = True
-        user.admin = True
-        user.extra = {"kindle_email": ""}
-        user.set_secure_password(password)
+        existing_id = None
         try:
-            if target_session is self.session:
-                user.save()
-            else:
-                target_session.add(user)
-                target_session.commit()
-                target_session.close()
-        except Exception:
-            logging.error(traceback.format_exc())
+            # Reuse the account selected by username during installation.
+            user = target_session.query(Reader).filter(Reader.username == username).first()
+            if user:
+                existing_id = user.id
+            field = Reader.identity_conflict(target_session, email=email, exclude_id=existing_id)
+            if field:
+                return reader_identity_error(field, admin=True)
+            if not user:
+                user = Reader(username=username, name=username, create_time=datetime.datetime.now())
+
+            user.email = email
+            user.avatar = CONF["avatar_service"] + "/avatar/" + hashlib.md5(email.encode("UTF-8")).hexdigest()
+            user.update_time = datetime.datetime.now()
+            user.access_time = datetime.datetime.now()
+            user.active = True
+            user.admin = True
+            user.extra = {"kindle_email": ""}
+            user.set_secure_password(password)
+            target_session.add(user)
+            user.save()
+        except Exception as error:
+            target_session.rollback()
+            if is_duplicate_key_error(error):
+                field = Reader.identity_conflict(target_session, username=username, email=email, exclude_id=existing_id)
+                if field:
+                    return reader_identity_error(field, admin=True)
+            logging.exception("Unable to save initial administrator")
             return {"err": "db.error", "msg": _("系统异常，请重试或更换注册信息")}
+        finally:
+            if target_engine is not None:
+                target_session.close()
+                target_engine.dispose()
 
         args = loader.SettingsLoader()
         args.clear()

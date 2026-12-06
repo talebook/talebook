@@ -118,8 +118,8 @@ gosu talebook:talebook /var/www/talebook/server.py --syncdb
 
 echo
 echo "====== Migrate Database Schema ===="
-echo "Checking for missing columns and adding them..."
-gosu talebook:talebook python3 /var/www/talebook/webserver/migrate_db.py
+echo "Checking for missing columns and required constraints..."
+gosu talebook:talebook python3 /var/www/talebook/webserver/migrate_db.py || exit 1
 
 echo
 echo "====== Update Server Config ===="

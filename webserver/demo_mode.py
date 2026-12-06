@@ -4,6 +4,8 @@
 import datetime
 import logging
 
+from sqlalchemy.exc import IntegrityError
+
 
 DEMO_SESSION_PATHS = {
     "/api/captcha/verify",
@@ -93,7 +95,7 @@ def ensure_demo_account(conf, session):
     if not username:
         return None
 
-    from webserver.models import Reader
+    from webserver.models import Reader, is_duplicate_key_error
 
     user = session.query(Reader).filter(Reader.username == username).first()
     if user:
@@ -112,6 +114,14 @@ def ensure_demo_account(conf, session):
     user.extra = {"kindle_email": ""}
     user.set_secure_password(DEMO_DEFAULT_PASSWORD)
     session.add(user)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        if is_duplicate_key_error(error):
+            existing = session.query(Reader).filter(Reader.username == username).first()
+            if existing:
+                return existing
+        raise
     logging.info("demo mode: auto-created demo account %r", username)
     return user

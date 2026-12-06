@@ -24,7 +24,8 @@ import sys
 # Add project path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, func, inspect, select, text
+from sqlalchemy.exc import IntegrityError
 
 from webserver import loader, models
 
@@ -188,6 +189,97 @@ def ensure_scanfile_indexes(engine):
             logger.warning("Cannot create %s; retry on next startup", index.name, exc_info=True)
 
 
+def _reader_identity_duplicates(connection, columns):
+    readers = models.Reader.__table__
+    found = False
+    for column in columns:
+        count = func.count()
+        groups = connection.execute(
+            select(func.min(readers.c.id), func.max(readers.c.id), count)
+            .where(column.is_not(None))
+            .group_by(column)
+            .having(count > 1)
+            .order_by(func.min(readers.c.id))
+            .limit(5)
+        ).all()
+        if groups:
+            found = True
+            logger.error(
+                "Duplicate values in readers.%s (up to 5 groups as first ID, last ID, account count): %s",
+                column.name,
+                [tuple(group) for group in groups],
+            )
+    if found:
+        logger.error(
+            "Back up the account database, then assign distinct values to the affected accounts using their reader "
+            "IDs and rerun the migration. Use NULL for missing values. Keep the reader IDs so related data stays linked."
+        )
+    return found
+
+
+def ensure_reader_identity_indexes(engine):
+    """Add the unique indexes to old readers tables using each column's collation."""
+    readers = models.Reader.__table__
+    indexes = {index.name: index for index in readers.indexes}
+    with engine.begin() as connection:
+        dialect = connection.dialect
+        if dialect.name == "sqlite":
+            # sqlite3 legacy transaction mode does not start a transaction for DDL.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        existing = {item["name"]: item for item in inspect(connection).get_indexes(readers.name)}
+        missing = []
+        columns = []
+        for field in models.READER_IDENTITY_FIELDS:
+            name = f"uq_readers_{field}"
+            item = existing.get(name)
+            if item is not None:
+                options = item.get("dialect_options", {})
+                if (
+                    not item["unique"]
+                    or item["column_names"] != [field]
+                    or options.get("sqlite_where") is not None
+                    or options.get("mysql_length")
+                    or options.get("mariadb_length")
+                ):
+                    logger.error("Index %s has an unexpected definition. Review its definition and rerun migration.", name)
+                    return False
+                continue
+            missing.append(indexes[name])
+            columns.append(readers.c[field])
+
+        if not missing:
+            return True
+        # Group the actual columns without converting or normalizing them. Full-column
+        # indexes use the same comparison (including MySQL case, accents and padding).
+        if _reader_identity_duplicates(connection, columns):
+            return False
+
+        if dialect.name not in ("mysql", "mariadb"):
+            for index in missing:
+                index.create(connection)
+            return True
+
+        # MySQL auto-commits DDL. Add all missing indexes in one ALTER TABLE so
+        # a concurrent conflicting write cannot leave half of this change applied.
+        quote = dialect.identifier_preparer.quote
+        clauses = [
+            f"ADD UNIQUE INDEX {quote(index.name)} ({quote(column.name)})"
+            for index, column in zip(missing, columns, strict=True)
+        ]
+        try:
+            connection.exec_driver_sql(f"ALTER TABLE {quote(readers.name)} " + ", ".join(clauses))
+        except IntegrityError as error:
+            if not models.is_duplicate_key_error(error):
+                raise
+        else:
+            return True
+
+    with engine.connect() as connection:
+        if not _reader_identity_duplicates(connection, columns):
+            logger.error("A duplicate reader identity was written during migration. Stop account writes and retry.")
+    return False
+
+
 def compare_and_migrate(engine):
     """Compare model definitions with database schema and perform migration"""
     logger.info("=" * 60)
@@ -230,6 +322,8 @@ def compare_and_migrate(engine):
     # Perform migration
     if not migrations_needed:
         logger.info("Database columns are up to date; checking data and constraints")
+        if not ensure_reader_identity_indexes(engine):
+            return False
         backfill_plugin_connection_roles(engine)
         migrate_plugin_connection_unique_constraint(engine)
         ensure_scanfile_indexes(engine)
@@ -258,6 +352,9 @@ def compare_and_migrate(engine):
     logger.info("-" * 60)
     logger.info(f"Migration completed: {success_count} succeeded, {error_count} failed")
     logger.info("=" * 60)
+
+    if error_count == 0 and not ensure_reader_identity_indexes(engine):
+        return False
 
     if error_count == 0:
         role_added = any(
