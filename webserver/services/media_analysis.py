@@ -8,6 +8,7 @@ import posixpath
 import stat
 import struct
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urlsplit
@@ -349,10 +350,10 @@ def _parse_xml(data, label):
 
 
 def _normalize_href(base, href):
-    parsed = urlsplit(unquote(href or ""))
+    parsed = urlsplit(href or "")
     if parsed.scheme or parsed.netloc or not parsed.path:
         return None
-    raw_path = parsed.path.replace("\\", "/")
+    raw_path = unquote(parsed.path).replace("\\", "/")
     normalized = posixpath.normpath(posixpath.join(base, raw_path))
     if not _safe_archive_name(normalized):
         return None
@@ -366,7 +367,7 @@ def _local_name(element):
         return ""
 
 
-def _epub_xhtml_image(archive, info, page_path, manifest_by_path):
+def _epub_page_image(archive, info, page_path, manifest_by_path):
     # 超过检查预算时返回 limit，调用方保留未知分类。None 表示当前页无法确认为单图。
     if info.file_size > MAX_EPUB_XHTML_BYTES:
         return "limit"
@@ -393,103 +394,116 @@ def _epub_xhtml_image(archive, info, page_path, manifest_by_path):
         if not href:
             continue
         image_path = _normalize_href(posixpath.dirname(page_path), href)
-        manifest_item = manifest_by_path.get(image_path)
-        if manifest_item and manifest_item[1].lower().startswith("image/"):
+        media_type = manifest_by_path.get(image_path, "")
+        if media_type.startswith("image/"):
             image_paths.add(image_path)
 
     return next(iter(image_paths)) if len(image_paths) == 1 else None
 
 
-def _analyze_epub(path, declared_format):
+@contextmanager
+def open_epub_archive(path):
     if not _read_signature(path, 4).startswith(b"PK"):
         _invalid("format.mismatch", "文件内容不是 ZIP 容器")
     _preflight_zip_directory(path)
 
     try:
-        with zipfile.ZipFile(path) as archive:
-            infos, _file_infos = _zip_file_entries(archive)
-            info_by_name = {info.filename: info for info in infos if not info.is_dir()}
-            mimetype_info = info_by_name.get("mimetype")
-            if not mimetype_info:
-                _invalid("epub.mimetype_missing", "EPUB 缺少 mimetype 标识")
-            if mimetype_info.compress_type != zipfile.ZIP_STORED:
-                _invalid("epub.mimetype_invalid", "EPUB mimetype 必须是未压缩条目")
-            mimetype = _read_zip_entry(archive, mimetype_info, 64, "EPUB mimetype")
-            if mimetype.strip() != b"application/epub+zip":
-                _invalid("format.mismatch", "EPUB mimetype 标识不匹配")
-
-            container_info = info_by_name.get("META-INF/container.xml")
-            if not container_info:
-                _invalid("epub.container_missing", "EPUB 缺少 META-INF/container.xml")
-            container = _parse_xml(
-                _read_zip_entry(archive, container_info, MAX_EPUB_XML_BYTES, "EPUB container.xml"),
-                "EPUB container.xml",
-            )
-            rootfiles = [node.get("full-path") for node in container.iter() if _local_name(node) == "rootfile"]
-            opf_path = next((path for path in rootfiles if path and _safe_archive_name(path)), None)
-            opf_info = info_by_name.get(opf_path) if opf_path else None
-            if not opf_info:
-                _invalid("epub.package_missing", "EPUB package 文档不存在")
-            package = _parse_xml(
-                _read_zip_entry(archive, opf_info, MAX_EPUB_XML_BYTES, "EPUB package"),
-                "EPUB package",
-            )
-
-            opf_dir = posixpath.dirname(opf_path)
-            manifest_by_id = {}
-            manifest_by_path = {}
-            for node in package.iter():
-                if _local_name(node) != "item":
-                    continue
-                item_id = node.get("id")
-                item_path = _normalize_href(opf_dir, node.get("href"))
-                media_type = node.get("media-type") or ""
-                if not item_id or not item_path:
-                    continue
-                manifest_by_id[item_id] = (item_path, media_type)
-                manifest_by_path[item_path] = (item_id, media_type)
-
-            spine_ids = [node.get("idref") for node in package.iter() if _local_name(node) == "itemref"]
-            if not spine_ids:
-                _invalid("epub.spine_missing", "EPUB spine 为空")
-            if len(spine_ids) > MAX_EPUB_SPINE_ITEMS:
-                return MediaAnalysis(declared_format, "epub", "application/epub+zip", MEDIA_TYPE_UNKNOWN, "spine_limit")
-
-            page_images = []
-            for item_id in spine_ids:
-                manifest_item = manifest_by_id.get(item_id)
-                if not manifest_item:
-                    _invalid("epub.spine_invalid", "EPUB spine 引用了不存在的 manifest 条目")
-                page_path, media_type = manifest_item
-                page_info = info_by_name.get(page_path)
-                if not page_info:
-                    _invalid("epub.spine_invalid", "EPUB spine 页面文件不存在")
-                if media_type.lower().startswith("image/"):
-                    page_image = page_path
-                elif media_type.lower() in ("application/xhtml+xml", "text/html"):
-                    page_image = _epub_xhtml_image(archive, page_info, page_path, manifest_by_path)
-                    if page_image == "limit":
-                        return MediaAnalysis(
-                            declared_format,
-                            "epub",
-                            "application/epub+zip",
-                            MEDIA_TYPE_UNKNOWN,
-                            "page_limit",
-                        )
-                else:
-                    page_image = None
-                if not page_image:
-                    return MediaAnalysis(declared_format, "epub", "application/epub+zip", MEDIA_TYPE_EBOOK, "text_spine")
-                page_images.append(page_image)
-
-            if len(page_images) == len(spine_ids):
-                return MediaAnalysis(declared_format, "epub", "application/epub+zip", MEDIA_TYPE_COMIC, "image_spine")
-    except InvalidMediaError:
-        raise
+        archive = zipfile.ZipFile(path)
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as err:
         _invalid("epub.corrupt", "EPUB 容器已损坏：%s" % err)
+    with archive:
+        yield archive
 
-    return MediaAnalysis(declared_format, "epub", "application/epub+zip", MEDIA_TYPE_EBOOK, "text_spine")
+
+def read_epub_image_spine(archive):
+    """Return image entries in primary reading order and the analysis reason."""
+    _, files = _zip_file_entries(archive)
+    info_by_name = {info.filename: info for info in files}
+    mimetype_info = info_by_name.get("mimetype")
+    if not mimetype_info:
+        _invalid("epub.mimetype_missing", "EPUB 缺少 mimetype 标识")
+    if mimetype_info.compress_type != zipfile.ZIP_STORED:
+        _invalid("epub.mimetype_invalid", "EPUB mimetype 必须是未压缩条目")
+    mimetype = _read_zip_entry(archive, mimetype_info, 64, "EPUB mimetype")
+    if mimetype.strip() != b"application/epub+zip":
+        _invalid("format.mismatch", "EPUB mimetype 标识不匹配")
+
+    container_info = info_by_name.get("META-INF/container.xml")
+    if not container_info:
+        _invalid("epub.container_missing", "EPUB 缺少 META-INF/container.xml")
+    container = _parse_xml(
+        _read_zip_entry(archive, container_info, MAX_EPUB_XML_BYTES, "EPUB container.xml"),
+        "EPUB container.xml",
+    )
+    rootfiles = [node.get("full-path") for node in container.iter() if _local_name(node) == "rootfile"]
+    opf_path = next((path for path in rootfiles if path and _safe_archive_name(path)), None)
+    opf_info = info_by_name.get(opf_path) if opf_path else None
+    if not opf_info:
+        _invalid("epub.package_missing", "EPUB package 文档不存在")
+    package = _parse_xml(
+        _read_zip_entry(archive, opf_info, MAX_EPUB_XML_BYTES, "EPUB package"),
+        "EPUB package",
+    )
+
+    opf_dir = posixpath.dirname(opf_path)
+    manifest_by_id = {}
+    manifest_by_path = {}
+    manifest = next((element for element in package if _local_name(element) == "manifest"), ())
+    for node in manifest:
+        if _local_name(node) != "item":
+            continue
+        item_id = node.get("id")
+        item_path = _normalize_href(opf_dir, node.get("href"))
+        media_type = node.get("media-type") or ""
+        if not item_id or not item_path:
+            continue
+        manifest_by_id[item_id] = (item_path, media_type)
+        manifest_by_path[item_path] = media_type.lower()
+
+    spine = next((element for element in package if _local_name(element) == "spine"), ())
+    spine_ids = [node.get("idref") for node in spine if _local_name(node) == "itemref" and node.get("linear") != "no"]
+    if not spine_ids:
+        _invalid("epub.spine_missing", "EPUB spine 为空")
+    if len(spine_ids) > MAX_EPUB_SPINE_ITEMS:
+        return [], "spine_limit"
+
+    page_images = []
+    for item_id in spine_ids:
+        manifest_item = manifest_by_id.get(item_id)
+        if not manifest_item:
+            _invalid("epub.spine_invalid", "EPUB spine 引用了不存在的 manifest 条目")
+        page_path, media_type = manifest_item
+        page_info = info_by_name.get(page_path)
+        if not page_info:
+            _invalid("epub.spine_invalid", "EPUB spine 页面文件不存在")
+        media_type = media_type.lower()
+        if media_type in ("application/xhtml+xml", "text/html", "image/svg+xml"):
+            page_image = _epub_page_image(archive, page_info, page_path, manifest_by_path)
+            if page_image == "limit":
+                return [], "page_limit"
+        elif media_type.startswith("image/"):
+            page_image = page_path
+        else:
+            page_image = None
+        if not page_image:
+            return [], "text_spine"
+        if page_image not in info_by_name:
+            _invalid("epub.spine_invalid", "EPUB spine 引用的图片文件不存在")
+        page_images.append(info_by_name[page_image])
+
+    return page_images, "image_spine"
+
+
+def _analyze_epub(path, declared_format):
+    with open_epub_archive(path) as archive:
+        page_images, reason = read_epub_image_spine(archive)
+    if page_images:
+        media_type = MEDIA_TYPE_COMIC
+    elif reason in ("spine_limit", "page_limit"):
+        media_type = MEDIA_TYPE_UNKNOWN
+    else:
+        media_type = MEDIA_TYPE_EBOOK
+    return MediaAnalysis(declared_format, "epub", "application/epub+zip", media_type, reason)
 
 
 def _analyze_managed_document(path, declared_format):

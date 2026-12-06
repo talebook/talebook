@@ -264,12 +264,20 @@ class BookConverter(BaseHandler):
                 "msg": _("本书没有 %s 格式") % source_format.upper(),
             }
 
+        if target_format == "cbz":
+            if not self.current_user.can_edit():
+                return {"err": "user.no_permission", "msg": _("无权限")}
+            if book.get("media_type") != MEDIA_TYPE_COMIC:
+                return {"err": "params.convert.media_type", "msg": _("只有漫画型 EPUB 可以转换为 CBZ")}
+
         fpath = book[f"fmt_{source_format}"]
 
         service = ConvertService()
         if service.is_book_converting(book):
             return {"err": "params.book.converting", "msg": _("本书正在转换中，请稍后再试")}
         service.convert_and_save(self.user_id(), book, fpath, target_format)
+        if target_format == "cbz":
+            return {"err": "ok", "content": _("已提交 EPUB 转 CBZ，请在站内通知查看结果")}
         return {"err": "ok", "content": "%s" % _("转换成功，请稍后刷新页面查看")}
 
 

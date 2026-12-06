@@ -98,6 +98,8 @@
     "convert": "Convert Format",
     "convert_to_pdf": "Convert to PDF",
     "convertSuccessful": "Conversion started, please refresh the page later",
+    "comicConversionQueued": "EPUB to CBZ conversion requested. Check your notifications for the result.",
+    "conversionRequestFailed": "Could not submit the conversion. Please try again.",
     "conversionDialogTitle": "Convert Format",
     "currentFormats": "Current formats",
     "availableConversions": "Available conversions",

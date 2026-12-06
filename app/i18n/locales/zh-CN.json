@@ -102,6 +102,8 @@
     "convert": "转换格式",
     "convert_to_pdf": "转为PDF格式",
     "convertSuccessful": "开始转换，请稍后刷新页面查看",
+    "comicConversionQueued": "已提交 EPUB 转 CBZ，请在站内通知查看结果",
+    "conversionRequestFailed": "提交转换失败，请稍后重试",
     "conversionDialogTitle": "转换格式",
     "currentFormats": "当前文件格式",
     "availableConversions": "可用转换",

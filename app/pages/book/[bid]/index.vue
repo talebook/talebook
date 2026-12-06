@@ -1369,11 +1369,14 @@ const confirm_conversion = async (option) => {
             }),
         });
         if (rsp.err === 'ok') {
-            $alert('success', t('book.convertSuccessful'));
+            const message = option.target_format === 'cbz' ? 'book.comicConversionQueued' : 'book.convertSuccessful';
+            $alert('success', t(message));
             dialog_convert.value = false;
         } else {
             $alert('error', rsp.msg);
         }
+    } catch {
+        $alert('error', t('book.conversionRequestFailed'));
     } finally {
         converting_book.value = false;
     }

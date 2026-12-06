@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>漫画 EPUB 转 CBZ</title>
+  <style>
+    body { margin: 2rem auto; max-width: 48rem; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.25; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>漫画 EPUB 转 CBZ</h1>
+    <p>创建日期 2026-12-06 · 所属模块 webserver · 状态 ACTIVE · 需求 TB-589</p>
+    <h2>原始诉求</h2>
+    <p>Moke 的漫画阅读器需要图片归档。开发者希望从 Talebook 的书籍详情为现有漫画 EPUB 生成 CBZ。</p>
+    <h2>目标</h2>
+    <p>书目管理者在「文件处理 → 转换格式」中选择 EPUB → CBZ。转换完成后，两个文件共享原书目 ID，Moke 漫画阅读器按 EPUB 的主阅读顺序显示页面。</p>
+    <h2>方案</h2>
+    <ul>
+      <li>复用格式转换对话框、权限检查、后台任务和通知。漫画书目同时满足有 EPUB 和缺少 CBZ 时提供此选项。</li>
+      <li>复用 EPUB 容器校验和 spine 解析。支持直接引用的位图以及只引用一张位图的页面；跳过标记为非线性阅读的补充资源。按 spine 顺序编号，原样写入图片字节。</li>
+      <li>复用漫画阅读器对单页类型、尺寸和体积的约束，并限制 CBZ 总体积。转换完成后将临时文件作为新格式写入同一条书目，入库操作禁止覆盖已有 CBZ。</li>
+      <li>文件读取、页面校验或入库失败时通过站内通知给出原因，临时文件随任务清理。</li>
+    </ul>
+    <p>影响范围包括书籍详情的转换选项、后台转换服务、EPUB 媒体分析和书籍规格（spec/书籍.md）。</p>
+    <h2>测试结果</h2>
+    <ul>
+      <li>EPUB 转换与媒体识别测试通过，共 19 项，覆盖 spine 顺序、重复引用、正文 EPUB 和损坏图片。</li>
+      <li>Windows Calibre 临时库验证通过，共 11 项，覆盖转换路由、失败通知及临时文件清理、原 EPUB、已有 CBZ 和 PDF 格式添加回归。验证使用短路径映射并替换图形界面初始化。旧权限用例依赖的种子书目 ID 在这套本地库中缺失，已单独记录。</li>
+      <li>Playwright 在 Edge 打开 Moke 书籍详情并进入漫画阅读器，按顺序显示四页，含重复页。测试的 Tauri 通信层使用 Talebook 漫画服务从生成的 CBZ 读出的清单与图片。</li>
+      <li>对默认分支与本地全部修改执行 full 界面审查，检查书籍详情、格式转换对话框、三种语言和通知状态，未发现 HIGH 或 MEDIUM 问题。</li>
+    </ul>
+  </main>
+</body>
+</html>

@@ -86,16 +86,17 @@ def read_pdf_upload_metadata(path):
     return mi
 
 
-def add_book_format(db, book_id, mi, path, fmt):
-    added = db.add_format(book_id, fmt.upper(), path, True)
+def add_book_format(db, book_id, mi, path, fmt, *, replace=True):
+    added = db.add_format(book_id, fmt.upper(), path, True, replace=replace)
     if not added or fmt != "pdf" or not (mi.cover_data and mi.cover_data[1]):
-        return
+        return added
     cache = db.new_api
     # 仅为没有封面的现有书籍补图。在写锁内检查再写入，保留其他请求刚保存的封面。
     with cache.write_lock:
         if not cache.field_for("cover", book_id):
             db.set_cover(book_id, mi.cover_data[1])
             cache.set_field("timestamp", {book_id: datetime.datetime.now(datetime.timezone.utc)})
+    return added
 
 
 def matching_import_books(mi, fmt, books):
