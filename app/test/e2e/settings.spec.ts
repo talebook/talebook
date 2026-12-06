@@ -35,8 +35,9 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
             await expect(page.locator('.settings-nav-group', { hasText: g })).toBeVisible();
         }
 
-        // 元数据来源和全局设备已迁入插件中心，系统设置保留 14 个分类。
-        await expect(page.locator('.settings-section')).toHaveCount(14);
+        // 系统设置包含重连所用的 Calibre 书库分类。
+        await expect(page.locator('.settings-section')).toHaveCount(15);
+        await expect(page.getByRole('button', { name: 'Calibre 书库', exact: true })).toBeVisible();
         await expect(page.locator('.settings-nav-item', { hasText: '互联网书籍信息源' })).toHaveCount(0);
         await expect(page.locator('.settings-nav-item', { hasText: '全局设备管理' })).toHaveCount(0);
 
@@ -79,6 +80,7 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         expect(response.ok()).toBe(true);
         expect(await response.json()).toMatchObject({ err: 'ok' });
         expect(response.request().postDataJSON()).toMatchObject({ DOWNLOAD_FILENAME_FORMAT: 'title-author' });
+        expect(response.request().postDataJSON()).not.toHaveProperty('SIMPLIFIED_METADATA_SEARCH');
     });
 
     test('下载验证开关旁说明 OPDS 客户端的下载限制', async ({ page }) => {
@@ -113,6 +115,20 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await page.goto('/');
         await expect(page.locator('nav').getByRole('link', { name: '书库浏览' })).toBeVisible();
         await expect(page.locator('nav').getByRole('link', { name: '网络书库' })).toHaveCount(0);
+    });
+
+    test('系统设置已移除简繁通搜开关和说明', async ({ page }) => {
+        // Keep the upgrade panel idle while checking the unrelated settings controls.
+        await page.route('**/api/admin/upgrade', route =>
+            route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
+        );
+        await page.goto('/admin/settings/general');
+        await expect(page.locator('.loading-page')).toBeHidden();
+        await page.locator('.settings-nav-item', { hasText: '高级配置项' }).click();
+
+        await expect(page.locator('#sec-advancedSettings').getByRole('combobox', { name: '下载文件名' })).toBeVisible();
+        await expect(page.getByText('简繁通搜', { exact: true })).toHaveCount(0);
+        await expect(page.getByText('搜索时将元数据统一为简体字形，保留原有元数据和书籍正文。')).toHaveCount(0);
     });
 
     test('点击导航项跳转到对应分类并高亮', async ({ page }) => {

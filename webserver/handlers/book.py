@@ -16,11 +16,13 @@ import time
 import urllib
 from collections.abc import Mapping
 from contextlib import contextmanager
+from pathlib import Path
 
 import tornado.escape
 from tornado import web
 
 from webserver import demo_mode, loader, utils
+from webserver.base_path import BASE_PATH, public_url
 from webserver.constants import (
     CALIBRE_ERROR_FLAG,
     MEDIA_TYPE_COMIC,
@@ -28,7 +30,7 @@ from webserver.constants import (
 )
 from webserver.handlers.base import BaseHandler, ListHandler, auth, js
 from webserver.handlers.captcha import book_captcha_enabled, require_book_captcha
-from webserver.i18n import _
+from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import (
     AudiobookEdition,
     Item,
@@ -44,7 +46,7 @@ from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.plugins.runtime.domains import MetadataQuery
 from webserver.plugins.runtime.protocol import UpstreamError
 from webserver.plugins.runtime.triggers import TRIGGER_AUTO, trigger_of
-from webserver.services.aliases import AliasService, clean_aliases
+from webserver.services.aliases import AliasService, clean_aliases, find_simplified_alias_matches
 from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
@@ -80,6 +82,7 @@ from webserver.services.media_analysis import (
     has_mixed_media_formats,
     merge_media_type,
 )
+from webserver.services.metadata_search import simplified_search_key
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
 
@@ -100,6 +103,19 @@ def reader_resource_revision(path):
     # 启动描述和正文请求共用这个标识。两次请求之间文件发生变化时，正文接口会拒绝旧版本。
     stat = os.stat(path)
     return "%x-%x" % (stat.st_mtime_ns, stat.st_size)
+
+
+def readest_resource_url(book_id, revision):
+    return "/read/resource/%d.epub?revision=%s" % (book_id, revision)
+
+
+def readest_export_html():
+    app = Path(__file__).resolve().parents[2] / "app"
+    for public_root in (app / "public", app / "dist", app / ".output" / "public"):
+        path = public_root / "readest" / "reader.html"
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    raise web.HTTPError(503, reason=_("暂时无法使用 Readest"))
 
 
 def require_online_read_permission(handler, structured=False):
@@ -935,6 +951,8 @@ class BookEdit(BaseHandler):
             except ValueError:
                 return {"err": "params.aliases.invalid", "msg": _("别名参数无效")}
         mi = self.db.get_metadata(bid, index_is_id=True)
+        original_title = mi.title
+        original_authors = tuple(mi.authors or ())
         KEYS = [
             "authors",
             "title",
@@ -968,6 +986,13 @@ class BookEdit(BaseHandler):
                         mi.set(key, " ")
                 else:
                     mi.set(key, val)
+
+        # Let Calibre regenerate sort values for changed names. A sort value
+        # copied from the old metadata can otherwise still match searches.
+        if mi.title != original_title:
+            mi.title_sort = None
+        if tuple(mi.authors or ()) != original_authors:
+            mi.author_sort = None
 
         if data.get("pubdate", None):
             # 处理DELETE魔术字符串
@@ -1277,32 +1302,40 @@ class LibraryBook(ListHandler):
 
 class SearchBook(ListHandler):
     @js
-    def get(self):
+    async def get(self):
         name = self.get_argument("name", "")
         if not name.strip():
             return {"err": "params.invalid", "msg": _("请输入搜索关键字")}
 
         title = _("搜索：%(name)s") % {"name": name}
-        alias_service = AliasService(self.session)
-        ids = set(self.cache.search(name))
-        title_alias_ids = alias_service.find_book_ids(name)
+        simplified = self.use_simplified_keywords(name)
+        ids = set(await self.search_library(name))
+        if simplified:
+            title_alias_ids, author_names = await asyncio.to_thread(
+                find_simplified_alias_matches, self.settings["SessionMaker"], name
+            )
+        else:
+            alias_service = AliasService(self.session)
+            title_alias_ids = alias_service.find_book_ids(name)
+            author_names = alias_service.matching_author_names(name)
         ids.update(title_alias_ids)
-        for author_name in alias_service.matching_author_names(name):
+        for author_name in author_names:
             author_id = self.cache.get_item_id("authors", author_name)
             if author_id:
                 ids.update(self.db.get_books_for_category("authors", author_id))
-        ids = self.sort_ids_by_title_relevance(ids, name, title_alias_ids=title_alias_ids)
+        ids = self.sort_ids_by_title_relevance(ids, name, title_alias_ids=title_alias_ids, simplified=simplified)
         return self.render_book_list([], ids=ids, title=title)
 
-    def sort_ids_by_title_relevance(self, ids, keyword, title_alias_ids=None):
+    def sort_ids_by_title_relevance(self, ids, keyword, title_alias_ids=None, *, simplified=False):
         """calibre 的 cache.search() 返回的是未排序的匹配集合，书名命中和简介、标签等其他字段
         命中的结果混杂在一起。这里把书名命中的结果排到前面，同一优先级内按 id 从大到小排列。
         """
-        keyword = (keyword or "").strip().lower()
+        search_key = simplified_search_key if simplified else str.lower
+        keyword = search_key((keyword or "").strip())
         title_alias_ids = title_alias_ids or set()
 
         def sort_key(book_id):
-            book_title = (self.cache.field_for("title", book_id) or "").lower()
+            book_title = search_key(self.cache.field_for("title", book_id) or "")
             title_matched = (bool(keyword) and keyword in book_title) or book_id in title_alias_ids
             return (0 if title_matched else 1, -book_id)
 
@@ -1849,6 +1882,43 @@ class BookRead(BaseHandler):
             },
         )
 
+    def render_readest(self, book):
+        book_id = book["id"]
+        revision = reader_resource_revision(book["fmt_epub"])
+        launch_params = {
+            "file": public_url(readest_resource_url(book_id, revision)),
+            "moke": "1",
+            "mokeBookId": str(book_id),
+            "mokeReturnTo": "/library",
+            "mokeKOSync": "1" if self.current_user else "0",
+        }
+        ui_language = self.get_cookie("i18n_redirected", "")
+        if ui_language in UI_LANGUAGES:
+            launch_params["mokeSystemLanguage"] = ui_language
+        launch = urllib.parse.urlencode(launch_params)
+        launch_tag = '<meta name="talebook-reader-launch" content="%s">' % html.escape(launch, quote=True)
+        page = readest_export_html().replace("<head>", "<head>" + launch_tag, 1)
+        # The host URL is outside Next.js's /readest base path. Its launch data
+        # is already complete, so Next's static-export query rewrite must not
+        # run on this document (e.g. when ?reader=readest is present).
+        page = page.replace('"nextExport":true,"autoExport":true', '"autoExport":true', 1)
+        if BASE_PATH:
+            page = page.replace('"/readest/', f'"{BASE_PATH}/readest/')
+            page = page.replace('"assetPrefix":"/readest"', f'"assetPrefix":"{BASE_PATH}/readest"', 1)
+        self.set_header("Content-Type", "text/html; charset=UTF-8")
+        self.set_header("Cache-Control", "private, no-store")
+        self.set_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.set_header("Cross-Origin-Embedder-Policy", "require-corp")
+        self.set_header("X-Content-Type-Options", "nosniff")
+        self.set_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' data:; "
+            "img-src 'self' blob: data:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' data:; "
+            "object-src 'none'; frame-src blob:; worker-src 'self' blob:; base-uri 'none'; "
+            "form-action 'none'; frame-ancestors 'self'",
+        )
+        self.finish(page)
+
     def get(self, id):
         guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
         if not require_online_read_permission(self):
@@ -1880,8 +1950,7 @@ class BookRead(BaseHandler):
 
         if book.get("fmt_epub"):
             if use_readest:
-                launch_query = urllib.parse.urlencode({"bookId": str(book_id)})
-                return self.redirect("/readest/talebook-launch.html?%s" % launch_query)
+                return self.render_readest(book)
             if requested_reader == "candle":
                 return self.render_epub(
                     book,
@@ -1970,7 +2039,7 @@ class BookReaderBootstrap(BaseHandler):
             },
             "resource": {
                 "kind": "authorized-epub-url",
-                "url": "/read/resource/%d.epub?revision=%s" % (book["id"], revision),
+                "url": readest_resource_url(book["id"], revision),
                 "mime": "application/epub+zip",
                 "range": True,
             },

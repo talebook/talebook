@@ -1,0 +1,1 @@
+mcr.microsoft.com/windows@sha256:512cb12f6e6398e97744211416e3b956dd61de837db8ad8e61a8da34b0548d6b

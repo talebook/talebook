@@ -5,11 +5,59 @@ import io
 import logging
 import os
 import subprocess
+import sys
+from pathlib import Path
 
 from PIL import Image
 
 from webserver.i18n import _
 from webserver.services.media_analysis import MANAGED_DOCUMENT_FORMATS
+
+
+def render_cli_cover(path, width, height, root=""):
+    """Render Calibre's HTML cover fallback without QtWebEngine."""
+    source = Path(path).resolve()
+    if root and not source.is_relative_to(Path(root).resolve()):
+        return None
+    try:
+        with source.open("rb") as stream:
+            html = stream.read(2 * 1024 * 1024 + 1)
+        if len(html) > 2 * 1024 * 1024:
+            return None
+        style = f"<style>@page {{ size: {int(width)}px {int(height)}px; margin: 0 }}</style>"
+        # Calibre handles ordinary local raster covers first. Embedded cover markup may
+        # contain remote or absolute URLs, so the fallback only accepts embedded assets.
+        pdf = subprocess.run(
+            ["weasyprint", "--allowed-protocols", "data", "-", "-"],
+            input=style.encode("ascii") + html,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+            timeout=15,
+        ).stdout
+        cover = subprocess.run(
+            [
+                str(Path(sys.executables_location) / "pdftoppm.exe"),
+                "-f",
+                "1",
+                "-l",
+                "1",
+                "-singlefile",
+                "-scale-to",
+                str(max(width, height)),
+                "-jpeg",
+                "-",
+            ],
+            input=pdf,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=15,
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as err:
+        logging.warning("Could not render an HTML cover with the Calibre CLI: %s", err)
+        return None
+    return cover if cover.startswith(b"\xff\xd8") else None
 
 
 def filename_metadata(path):

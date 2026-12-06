@@ -517,7 +517,7 @@ class OpdsHandler(BaseHandler):
             )
         )
 
-    def opds_search(self, query=None, offset=0):
+    async def opds_search(self, query=None, offset=0):
         try:
             offset = int(offset)
         except:
@@ -525,13 +525,17 @@ class OpdsHandler(BaseHandler):
         if query is None:
             raise web.HTTPError(404, reason="Not found")
         try:
-            ids = self.search_for_books(query)
+            if self.use_simplified_keywords(query):
+                ids = await self.search_library(query.strip())
+            else:
+                ids = self.search_for_books(query)
         except:
             raise web.HTTPError(404, reason="Search: %r not understood" % query)
         private_ids = self._get_private_book_ids()
         ids = [i for i in ids if i not in private_ids]
         if not ids and not self.allow_empty_acquisition:
             raise web.HTTPError(404, reason="No results found")
+        # 翻页和订阅链接保留读者的原始查询，让下一页沿用相同的搜索语义。
         page_url = url_for("opdssearch", query=query)
         return self.get_opds_acquisition_feed(ids, offset, page_url, url_for("opds"), "calibre-search:" + query)
 
@@ -800,9 +804,9 @@ class OpdsCategoryGroup(OpdsHandler):
 
 
 class OpdsSearch(OpdsHandler):
-    def get(self, which):
+    async def get(self, which):
         offset = self.get_argument("offset", 0)
-        self.write(self.opds_search(which, offset=offset))
+        self.write(await self.opds_search(which, offset=offset))
 
 
 class Opds2Handler(OpdsHandler):
@@ -929,9 +933,9 @@ class Opds2CategoryGroup(Opds2Handler, OpdsCategoryGroup):
 
 
 class Opds2Search(Opds2Handler):
-    def get(self):
+    async def get(self):
         query = self.get_argument("query")
-        self.write(self.opds_search(query, offset=self.get_argument("offset", 0)))
+        self.write(await self.opds_search(query, offset=self.get_argument("offset", 0)))
 
 
 def routes():

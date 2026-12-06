@@ -22,10 +22,19 @@ from webserver.i18n import _, set_language
 # import social_tornado.handlers
 from webserver.models import Item, Message, Reader, ReadingState
 from webserver.services.external_index import is_external_index_format
+from webserver.services.metadata_search import search_books, supports_simplified_keywords
 
 
 messages = defaultdict(list)
 CONF = loader.get_settings()
+
+
+def reader_identity_error(field, *, admin=False):
+    if field == "username":
+        if admin:
+            return {"err": "params.user.exist", "msg": _("用户名已存在")}
+        return {"err": "params.username.exist", "msg": _("用户名已被使用")}
+    return {"err": "params.email.exist", "msg": _("邮箱已被使用")}
 
 
 def day_format(value, format="%Y-%m-%d"):
@@ -355,11 +364,10 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         return messages
 
     def user_history(self, action, book):
-        if demo_mode.is_demo_restricted(CONF, self.current_user):
+        user = self.current_user
+        if user is None or demo_mode.is_demo_restricted(CONF, user):
             return
-        if not self.user_id():
-            return
-        extra = self.current_user.extra
+        extra = user.extra
         history = extra.get(action, [])
         for val in history[:12]:
             if val["id"] == book["id"]:
@@ -374,7 +382,6 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         # we have five type of history, so make a average limit of max history
         ITEM_COUNT_LIMIT = 60  # = 32KB/100B/5
         extra[action] = history[:ITEM_COUNT_LIMIT]
-        user = self.current_user
         user.extra.update(extra)
         user.save()
 
@@ -666,6 +673,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         item.count_visit += kwargs.get("count_visit", 0)
         item.count_download += kwargs.get("count_download", 0)
         item.save()
+
+    def use_simplified_keywords(self, query):
+        return supports_simplified_keywords(query)
+
+    async def search_library(self, query):
+        return await search_books(self.cache, query)
 
     def search_for_books(self, query):
         self.search_restriction = ""

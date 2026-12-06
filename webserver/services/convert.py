@@ -149,7 +149,8 @@ class ConvertService(AsyncService):
         elif new_path.lower().endswith(".azw3"):
             args += ["--enable-heuristics", "--output-profile", "kindle"]
         elif new_path.lower().endswith(".pdf"):
-            cn_font_name = '"WenQuanYi Micro Hei,文泉驛微米黑,文泉驿微米黑"'
+            from calibre import constants as calibre_constants
+
             args += ["--paper-size=a5"]
             args += ["--pdf-page-margin-left=15"]
             args += ["--pdf-page-margin-top=15"]
@@ -158,8 +159,13 @@ class ConvertService(AsyncService):
             args += ["--no-chapters-in-toc"]
             args += ["--base-font-size=12"]
             args += ["--filter-css=font-family"]
-            args += [f'--pdf-sans-family="{cn_font_name}"']
-            args += [f'--pdf-serif-family="{cn_font_name}"']
+            if getattr(calibre_constants, "cli_only", False):
+                # The WeasyPrint converter accepts the default size but no Qt font-family switches.
+                args += ["--pdf-default-font-size=12"]
+            else:
+                cn_font_name = '"WenQuanYi Micro Hei,文泉驛微米黑,文泉驿微米黑"'
+                args += [f'--pdf-sans-family="{cn_font_name}"']
+                args += [f'--pdf-serif-family="{cn_font_name}"']
 
         timeout = DEFAULT_CONVERT_TIMEOUT
         try:
@@ -180,7 +186,7 @@ class ConvertService(AsyncService):
                 logging.info("ebook-convert timeout: %s" % new_path)
                 log.write("\n服务器转换书本格式时超时了。请在配置管理页面调大超时时间。\n[FINISH]")
                 return False
-            return True
+            return p.returncode == 0
 
     def convert_to_mobi_format(self, book, new_fmt):
         new_path = self.get_path_of_fmt(book, new_fmt)

@@ -1,4 +1,4 @@
-"""Start Talebook from the official Calibre Windows interpreter."""
+"""Start Talebook from the packaged Calibre Windows interpreter."""
 
 import os
 import runpy
@@ -17,6 +17,16 @@ def main():
     (data / "logo").mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(root))
     sys.path.append(str(builtin / "dependencies"))
+
+    renderer = Path(sys.executable).parent / "weasyprint"
+    if (renderer / "weasyprint.exe").is_file():
+        from calibre import ebooks
+
+        from webserver.services.import_metadata import render_cli_cover
+
+        # The CLI's PDF converter starts WeasyPrint as a separate process.
+        os.environ["PATH"] = str(renderer) + os.pathsep + os.environ["PATH"]
+        ebooks.render_html_data = render_cli_cover
 
     from webserver.settings import settings
 

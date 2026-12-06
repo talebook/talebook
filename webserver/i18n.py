@@ -11,6 +11,8 @@ import os
 from typing import Dict
 
 SUPPORTED_LANGUAGES = ("zh-CN", "en-US")
+# Nuxt's interface has a Russian catalog in addition to the server's catalogs.
+UI_LANGUAGES = ("zh-CN", "en-US", "ru-RU")
 DEFAULT_LANGUAGE = "zh-CN"
 TEXT_DOMAIN = "messages"
 
