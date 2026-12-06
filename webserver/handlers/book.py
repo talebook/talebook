@@ -296,7 +296,7 @@ class BookConverter(BaseHandler):
                 return {"err": "user.no_permission", "msg": _("无权限")}
             if book.get("media_type") != MEDIA_TYPE_COMIC:
                 return {"err": "params.convert.media_type", "msg": _("只有漫画型 EPUB 可以转换为 CBZ")}
-            task = ConvertService().submit_comic_conversion(self.user_id(), book)
+            task = ConvertService().submit_comic_conversion(self.user_id(), book_id, book["fmt_epub"], book.get("title"))
             if task is None:
                 return {"err": "params.convert.target_exists", "msg": _("本书已有 CBZ 格式，无需重复转换")}
             return {**self.comic_task_result(task), "content": _("已提交 EPUB 转 CBZ，请在站内通知查看结果")}

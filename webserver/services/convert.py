@@ -212,8 +212,7 @@ class ConvertService(AsyncService):
         return f"epub-to-cbz:{book_id}"
 
     @AsyncService.register_function
-    def submit_comic_conversion(self, user_id, book):
-        book_id = int(book["id"])
+    def submit_comic_conversion(self, user_id, book_id, epub_path, title):
         tag = self.comic_task_tag(book_id)
         background = BackgroundService()
         with _COMIC_SUBMIT_LOCK:
@@ -222,11 +221,11 @@ class ConvertService(AsyncService):
                 return current
             if self.db.new_api.has_format(book_id, "CBZ"):
                 return None
-            title = book.get("title") or "Unknown Title"
+            title = title or "Unknown Title"
             service_item = f"[{book_id}]{title[:19]}..." if len(title) > 20 else f"[{book_id}]{title}"
             task = background.update_task(BackgroundTask.SERVICE_TYPE_CONVERT, service_item, book_id=book_id, tag=tag)
             try:
-                self.convert_comic_and_save(user_id, book_id, book["fmt_epub"], service_item, task.id)
+                self.convert_comic_and_save(user_id, book_id, epub_path, service_item, task.id)
             except Exception:
                 logging.exception("Could not submit EPUB conversion for book %d", book_id)
                 background.complete_task(task.id, error_message=_("无法提交 EPUB 转 CBZ，请稍后重试"))
