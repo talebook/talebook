@@ -31,6 +31,7 @@
             <v-col cols="12">
                 <v-card class="ma-1 pa-6 text-center">
                     <v-icon
+                        v-if="visibleBookCount === 0"
                         size="large"
                         color="grey lighten-2"
                         aria-hidden="true"
@@ -46,15 +47,6 @@
                     >
                         {{ t('messages.addBooksFirst') }}
                     </p>
-                    <v-btn
-                        v-else
-                        class="mt-2"
-                        color="primary"
-                        variant="flat"
-                        to="/library/local"
-                    >
-                        {{ t('navigation.localLibrary') }}
-                    </v-btn>
                 </v-card>
             </v-col>
         </v-row>

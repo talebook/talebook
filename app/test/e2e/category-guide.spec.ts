@@ -15,20 +15,20 @@ test('shows the empty-library message when no books are visible', async ({ page,
     await expect(page.getByRole('heading', { name: '暂无标签' })).toHaveCount(0);
 });
 
-test('links to local books when books are visible but have no tags', async ({ page, request }) => {
+test('shows only the no-tags message when books are visible but have no tags', async ({ page, request }) => {
     const response = await request.post(`${mockApi}/_test/reset`, {
         data: { bookNav: { visible_books_count: 3, navs: [emptyGroup] } },
     });
     expect(response.ok()).toBeTruthy();
 
     await page.goto('/nav');
-    await expect(page.getByRole('heading', { name: '暂无标签' })).toBeVisible();
+    const emptyState = page.locator('.empty-state');
+    await expect(emptyState.getByRole('heading', { name: '暂无标签', exact: true })).toBeVisible();
+    await expect(emptyState).toHaveText('暂无标签');
+    await expect(emptyState.getByRole('link')).toHaveCount(0);
+    await expect(emptyState.getByRole('button')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: '本书库暂无藏书' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: '其他', exact: true })).toHaveCount(0);
-    const localLibrary = page.getByRole('link', { name: '本地书库', exact: true });
-    await localLibrary.focus();
-    await localLibrary.press('Enter');
-    await expect(page).toHaveURL('/library/local');
 });
 
 test('shows tag groups and counts for a mixed library', async ({ page, request }) => {
