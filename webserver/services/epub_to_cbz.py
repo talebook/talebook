@@ -14,7 +14,7 @@ from webserver.services.media_analysis import (
 )
 
 
-def write_epub_as_cbz(source_path, target_path):
+def write_epub_as_cbz(source_path, target_path, report_progress=None):
     with open_epub_archive(source_path) as source:
         pages, reason = read_epub_image_spine(source)
         if not pages:
@@ -37,3 +37,5 @@ def write_epub_as_cbz(source_path, target_path):
                 except (RuntimeError, OSError, zipfile.BadZipFile) as err:
                     raise ComicArchiveError("epub.corrupt_image", "第 %d 页图片无法读取或已损坏" % number) from err
                 target.writestr(f"{number:04d}{extension}", data)
+                if report_progress:
+                    report_progress(number, len(pages))

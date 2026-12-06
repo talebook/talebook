@@ -61,8 +61,10 @@ def test_numbered_cbz_preserves_spine_order_and_repeated_images(tmp_path):
     original = source.read_bytes()
     assert analyze_media_file(source, "epub").media_type == "comic"
 
-    write_epub_as_cbz(source, target)
+    progress = []
+    write_epub_as_cbz(source, target, lambda done, total: progress.append((done, total)))
 
+    assert progress == [(1, 4), (2, 4), (3, 4), (4, 4)]
     assert source.read_bytes() == original
     reader = ComicArchiveService()
     manifest = reader.get_manifest(target, "cbz")

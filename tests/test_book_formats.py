@@ -23,6 +23,8 @@ from tests.test_main import (
 
 from webserver.handlers.base import BaseHandler
 from webserver.models import Item, Message, Reader
+from webserver.services.background_service import BackgroundService
+from webserver.services.convert import ConvertService
 
 
 def setUpModule():
@@ -329,13 +331,41 @@ class TestBookConvert(TestWithUserLogin):
                 self.assertTrue(next(x["available"] for x in before["conversion_options"] if x["target_format"] == "cbz"))
 
                 body = "source_format=epub&target_format=cbz"
+                with mock.patch.object(ConvertService, "convert_comic_and_save") as queue:
+                    first = self.json(f"{base}/convert", method="POST", body=body)
+                    repeated = self.json(f"{base}/convert", method="POST", body=body)
+                    self.assertEqual(first, repeated)
+                    self.assertEqual(first["status"], "running")
+                    queue.assert_called_once()
+                    task_id = first["task_id"]
+                    background = BackgroundService()
+                    try:
+                        background.update_progress(task_id, 35)
+                        self.assertEqual(self.json(f"{base}/convert?task_id={task_id}")["progress"], 35)
+                        with mock.patch.object(BaseHandler, "get_book", return_value={"id": book_id + 1}):
+                            other = self.json(f"/api/book/{book_id + 1}/convert?task_id={task_id}")
+                            self.assertEqual(other["err"], "params.convert.task_missing")
+                        with (
+                            mock.patch.object(BaseHandler, "is_admin", return_value=False),
+                            mock.patch.object(BaseHandler, "is_book_owner", return_value=False),
+                        ):
+                            self.assertEqual(self.json(f"{base}/convert?task_id={task_id}")["err"], "user.no_permission")
+                            denied = self.json(f"{base}/convert", method="POST", body=body)
+                            self.assertEqual(denied["err"], "user.no_permission")
+                    finally:
+                        background.cancel_task(task_id)
+
                 stale_book = {"id": book_id, "title": "Ordered comic", "media_type": "comic", "fmt_epub": str(source)}
                 with (
                     mock.patch.object(BaseHandler, "get_book", return_value=stale_book),
                     mock.patch.dict("webserver.services.convert.CONF", {"convert_path": directory}),
                 ):
                     write_comic_epub(source, second_image=b"broken")
-                    self.assertEqual(self.json(f"{base}/convert", method="POST", body=body)["err"], "ok")
+                    failed = self.json(f"{base}/convert", method="POST", body=body)
+                self.assertEqual(failed["err"], "ok")
+                failed_status = self.json(f"{base}/convert?task_id={failed['task_id']}")
+                self.assertEqual(failed_status["status"], "failed")
+                self.assertIn("第 2 页", failed_status["error_message"])
                 self.assertFalse(db.new_api.has_format(book_id, "CBZ"))
                 self.assertEqual(list(Path(directory).iterdir()), [source])
                 notifications = get_db().query(Message).filter_by(reader_id=1, status="danger")
@@ -347,7 +377,10 @@ class TestBookConvert(TestWithUserLogin):
                 )
 
                 with mock.patch.dict("webserver.services.convert.CONF", {"convert_path": directory}):
-                    self.assertEqual(self.json(f"{base}/convert", method="POST", body=body)["err"], "ok")
+                    completed = self.json(f"{base}/convert", method="POST", body=body)
+                self.assertEqual(completed["err"], "ok")
+                self.assertEqual(completed["status"], "completed")
+                self.assertEqual(completed["progress"], 100)
 
                 detail = self.json(base)
                 self.assertEqual({f["format"].lower() for f in detail["book"]["files"]}, {"epub", "cbz"})
@@ -366,7 +399,8 @@ class TestBookConvert(TestWithUserLogin):
                     mock.patch.dict("webserver.services.convert.CONF", {"convert_path": directory}),
                 ):
                     write_comic_epub(source, page_content="<html><body><img src='../images/a'/></body></html>")
-                    self.assertEqual(self.json(f"{base}/convert", method="POST", body=body)["err"], "ok")
+                    stale = self.json(f"{base}/convert", method="POST", body=body)
+                    self.assertEqual(stale["err"], "params.convert.target_exists")
                 self.assertEqual(cbz.read_bytes(), converted)
 
                 manifest = self.json(f"{base}/comic/pages")

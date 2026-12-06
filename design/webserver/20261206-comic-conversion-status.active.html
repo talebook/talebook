@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>漫画阅读入口自动转换与任务状态</title>
+  <style>
+    body { margin: 2rem auto; max-width: 48rem; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.25; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>漫画阅读入口自动转换与任务状态</h1>
+    <p>创建日期 2026-12-06 · 所属模块 webserver · 状态 ACTIVE · 需求 TB-589</p>
+    <h2>原始诉求</h2>
+    <p>开发者在 Moke 点「阅读漫画」时，希望只有 EPUB 的漫画自动转换为 CBZ 并直接打开，等候时能查看进度。</p>
+    <h2>目标</h2>
+    <p>手动转换和 Moke 自动转换复用同一个书目任务。在进程内原子复用正在排队或执行的任务。客户端使用任务 ID 查询进度和失败原因。</p>
+    <h2>方案</h2>
+    <ul>
+      <li>书籍格式转换接口在接受 EPUB 转 CBZ 时返回任务 ID。查询同一个接口时携带任务 ID，校验任务属于指定书目，并使用现有的管理员或书目所有者及编辑权限。</li>
+      <li>在书目任务开始排队前登记进度；随页面写入更新百分比，入库完成后标记成功。失败返回可直接展示的消息，既有任务通知继续保留。</li>
+      <li>Moke 在线打开含 EPUB 且缺少可读归档的漫画时提交转换。已存在 CBZ 时保护该格式。关闭阅读器会停止客户端轮询。成功时继续请求现有漫画接口，失败时展示原因。</li>
+    </ul>
+    <p>影响范围包括 Talebook 的转换服务、书籍接口、书籍与外部访问规格，以及 Moke 的漫画阅读界面。</p>
+    <h2>测试结果</h2>
+    <ul>
+      <li>Talebook 转换和媒体识别测试 19 项通过，覆盖逐页进度、页序、重复引用和坏页。</li>
+      <li>真实 Windows Calibre 临时书库测试 11 项通过。两次提交仅安排一次转换，状态查询校验权限和书目归属，失败回传页码。旧权限用例因本地种子书目缺失而跳过。</li>
+      <li>Edge Playwright 6 项通过，覆盖双击、进度、完成后加载、不可读 ZIP、失败原因、权限和已有归档阅读。Tauri 通信使用测试替身。</li>
+      <li>全量界面审查覆盖书籍详情和漫画弹窗在窄屏及桌面宽度的状态，检查键盘操作、进度播报和错误信息。无 HIGH 或 MEDIUM 问题。TypeScript、漫画 API 单元测试和 ESLint 通过。Moke 全量 Node 测试仍遇到已有的 Windows 更新清单脚本路径错误。</li>
+    </ul>
+  </main>
+</body>
+</html>
