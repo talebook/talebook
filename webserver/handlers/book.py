@@ -47,6 +47,7 @@ from webserver.plugins.runtime.triggers import TRIGGER_AUTO, trigger_of
 from webserver.services.aliases import AliasService, clean_aliases
 from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
+from webserver.services.background_service import BackgroundService
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
@@ -209,6 +210,32 @@ class BookDetail(BaseHandler):
 
 
 class BookConverter(BaseHandler):
+    @staticmethod
+    def comic_task_result(task):
+        return {
+            "err": "ok",
+            "task_id": task["id"],
+            "status": task["status"],
+            "progress": task["progress"],
+            "error_message": task["error_message"],
+        }
+
+    @js
+    @auth
+    def get(self, id):
+        self.set_header("Cache-Control", "no-store")
+        book_id = int(id)
+        if not self.get_book(book_id, raise_exception=False):
+            return {"err": "params.book.invalid", "msg": _("书籍不存在")}
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
+            return {"err": "user.no_permission", "msg": _("无权限查看转换任务")}
+
+        task_id = self.get_argument("task_id", "")
+        task = BackgroundService().get_task(int(task_id)) if re.fullmatch(r"[1-9][0-9]{0,15}", task_id) else None
+        if not task or task["tag"] != ConvertService.comic_task_tag(book_id):
+            return {"err": "params.convert.task_missing", "msg": _("转换任务已失效，请返回书籍详情重新打开")}
+        return self.comic_task_result(task)
+
     @js
     @auth
     def post(self, id):
@@ -254,6 +281,10 @@ class BookConverter(BaseHandler):
                 return {"err": "user.no_permission", "msg": _("无权限")}
             if book.get("media_type") != MEDIA_TYPE_COMIC:
                 return {"err": "params.convert.media_type", "msg": _("只有漫画型 EPUB 可以转换为 CBZ")}
+            task = ConvertService().submit_comic_conversion(self.user_id(), book)
+            if task is None:
+                return {"err": "params.convert.target_exists", "msg": _("本书已有 CBZ 格式，无需重复转换")}
+            return {**self.comic_task_result(task), "content": _("已提交 EPUB 转 CBZ，请在站内通知查看结果")}
 
         fpath = book[f"fmt_{source_format}"]
 
@@ -261,8 +292,6 @@ class BookConverter(BaseHandler):
         if service.is_book_converting(book):
             return {"err": "params.book.converting", "msg": _("本书正在转换中，请稍后再试")}
         service.convert_and_save(self.user_id(), book, fpath, target_format)
-        if target_format == "cbz":
-            return {"err": "ok", "content": _("已提交 EPUB 转 CBZ，请在站内通知查看结果")}
         return {"err": "ok", "content": "%s" % _("转换成功，请稍后刷新页面查看")}
 
 
