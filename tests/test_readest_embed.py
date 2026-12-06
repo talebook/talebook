@@ -10,14 +10,17 @@ from tests.test_main import (
     BID_EPUB,
     BID_TXT,
     TestWithUserLogin,
+    get_db,
     mock_permission,
     temporary_book_scope,
 )
 from tests.test_main import (
     setUpModule as init,
 )
+from tests.test_user_history_cards import history_records
 from webserver.handlers.base import BaseHandler
 from webserver.handlers.book import CONF
+from webserver.models import Reader
 
 
 def setUpModule():
@@ -184,13 +187,25 @@ class TestReadestEmbed(TestWithUserLogin):
 
     def test_guest_can_open_readest_without_kosync_capability(self):
         with mock.patch.dict(CONF, {"ALLOW_GUEST_READ": True}):
-            with mock.patch.object(BaseHandler, "get_current_user", return_value=None):
-                bootstrap = self.fetch("/api/book/%d/reader-bootstrap?engine=readest" % BID_EPUB)
-                reader = self.fetch("/read/%d?reader=readest" % BID_EPUB, follow_redirects=False)
-        self.assertEqual(bootstrap.code, 200)
-        self.assertEqual(bootstrap.headers["Cache-Control"], "private, no-store")
-        self.assertIs(json.loads(bootstrap.body)["capabilities"]["kosync"], False)
-        self.assertEqual(self.readest_launch_params(reader)["mokeKOSync"], "0")
+            # A session can still supply an ID after the account is deleted.
+            for user_id in (None, 999999):
+                with self.subTest(user_id=user_id), mock.patch.object(BaseHandler, "user_id", return_value=user_id):
+                    bootstrap = self.fetch("/api/book/%d/reader-bootstrap?engine=readest" % BID_EPUB)
+                    reader = self.fetch("/read/%d?reader=readest" % BID_EPUB, follow_redirects=False)
+                    self.assertEqual(bootstrap.code, 200)
+                    self.assertEqual(bootstrap.headers["Cache-Control"], "private, no-store")
+                    self.assertIs(json.loads(bootstrap.body)["capabilities"]["kosync"], False)
+                    self.assertEqual(self.readest_launch_params(reader)["mokeKOSync"], "0")
+
+    def test_signed_in_readest_records_reading_history(self):
+        with history_records(1, {"read_history": []}):
+            response = self.fetch("/read/%d?reader=readest" % BID_EPUB, follow_redirects=False)
+            self.assertEqual(self.readest_launch_params(response)["mokeKOSync"], "1")
+
+            session = get_db()
+            session.expire_all()
+            records = session.get(Reader, 1).extra["read_history"]
+            self.assertEqual([record["id"] for record in records], [BID_EPUB])
 
     def test_private_book_owner_admin_and_other_user(self):
         with temporary_book_scope(BID_EPUB, "private", collector_id=1):

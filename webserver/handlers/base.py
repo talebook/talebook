@@ -355,11 +355,10 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         return messages
 
     def user_history(self, action, book):
-        if demo_mode.is_demo_restricted(CONF, self.current_user):
+        user = self.current_user
+        if user is None or demo_mode.is_demo_restricted(CONF, user):
             return
-        if not self.user_id():
-            return
-        extra = self.current_user.extra
+        extra = user.extra
         history = extra.get(action, [])
         for val in history[:12]:
             if val["id"] == book["id"]:
@@ -374,7 +373,6 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         # we have five type of history, so make a average limit of max history
         ITEM_COUNT_LIMIT = 60  # = 32KB/100B/5
         extra[action] = history[:ITEM_COUNT_LIMIT]
-        user = self.current_user
         user.extra.update(extra)
         user.save()
 
