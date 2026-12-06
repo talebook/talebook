@@ -1,6 +1,9 @@
 import subprocess
+import sys
+from types import ModuleType, SimpleNamespace
 
 from webserver.services import import_metadata
+from webserver.services.convert import ConvertService
 
 
 def test_calibre_cli_cover_converts_embedded_markup_to_jpeg(tmp_path, monkeypatch):
@@ -31,3 +34,20 @@ def test_calibre_cli_cover_rejects_paths_outside_the_extraction_root(tmp_path):
     source.write_text("outside", encoding="utf-8")
 
     assert import_metadata.render_cli_cover(source, 120, 160, root=root) is None
+
+
+def test_calibre_cli_pdf_uses_supported_font_options_and_reports_failure(tmp_path, monkeypatch):
+    calibre = ModuleType("calibre")
+    calibre.constants = SimpleNamespace(cli_only=True)
+    monkeypatch.setitem(sys.modules, "calibre", calibre)
+    commands = []
+
+    def popen(args, **kwargs):
+        commands.append(args)
+        return SimpleNamespace(returncode=2, communicate=lambda **kwargs: (None, b"conversion failed"))
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+
+    assert not ConvertService().do_ebook_convert("book.epub", "book.pdf", tmp_path / "convert.log")
+    assert "--pdf-default-font-size=12" in commands[0]
+    assert not any(arg.startswith(("--pdf-sans-family", "--pdf-serif-family")) for arg in commands[0])
