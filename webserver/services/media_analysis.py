@@ -367,6 +367,18 @@ def _local_name(element):
         return ""
 
 
+def _epub_page_text(element):
+    if _local_name(element).lower() in {"defs", "desc", "head", "metadata", "script", "style", "title"}:
+        return
+    if element.text:
+        yield element.text
+    for child in element:
+        if isinstance(child.tag, str):
+            yield from _epub_page_text(child)
+        if child.tail:
+            yield child.tail
+
+
 def _epub_page_image(archive, info, page_path, manifest_by_path):
     # 超过检查预算时返回 limit，调用方保留未知分类。None 表示当前页无法确认为单图。
     if info.file_size > MAX_EPUB_XHTML_BYTES:
@@ -379,7 +391,7 @@ def _epub_page_image(archive, info, page_path, manifest_by_path):
         return None
 
     body = next((node for node in root.iter() if _local_name(node).lower() == "body"), root)
-    text_length = len("".join("".join(body.itertext()).split()))
+    text_length = len("".join("".join(_epub_page_text(body)).split()))
     if text_length > EPUB_COMIC_TEXT_THRESHOLD:
         return None
 

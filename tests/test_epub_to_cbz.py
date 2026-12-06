@@ -15,7 +15,7 @@ def _png(size, color):
     return out.getvalue()
 
 
-def write_comic_epub(path, *, page_content=None, second_image=None):
+def write_comic_epub(path, *, page_content=None, svg_text="", second_image=None):
     first = _png((97, 141), "red")
     second = _png((62, 112), "green") if second_image is None else second_image
     third = _png((148, 109), "blue")
@@ -48,7 +48,10 @@ def write_comic_epub(path, *, page_content=None, second_image=None):
         )
         archive.writestr(
             "OPS/pages/b.svg",
-            '<svg xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="../images/b%23.png"/></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+            "<title>Second illustrated page</title><desc>Opening panel of the second page</desc>"
+            "<style>image { image-rendering: auto; }</style>"
+            f'<image xlink:href="../images/b%23.png"/>{svg_text}</svg>',
         )
         archive.writestr("OPS/aside.xhtml", "<html><body>Supplemental navigation and notes</body></html>")
     return first, second, third, first
@@ -77,6 +80,18 @@ def test_rejects_text_in_primary_reading_order(tmp_path):
     source = tmp_path / "novel.epub"
     target = tmp_path / "novel.cbz"
     write_comic_epub(source, page_content="<html><body>This is a chapter of prose.</body></html>")
+
+    with pytest.raises(ComicArchiveError) as error:
+        write_epub_as_cbz(source, target)
+
+    assert error.value.code == "epub.not_image_spine"
+    assert not target.exists()
+
+
+def test_rejects_rendered_svg_text(tmp_path):
+    source = tmp_path / "text-overlay.epub"
+    target = tmp_path / "text-overlay.cbz"
+    write_comic_epub(source, svg_text="<text>Visible commentary on the illustration</text>")
 
     with pytest.raises(ComicArchiveError) as error:
         write_epub_as_cbz(source, target)

@@ -418,7 +418,7 @@ class TestBookConvert(TestWithUserLogin):
                         session.delete(msg)
                 session.query(Item).filter_by(book_id=book_id).delete()
                 session.commit()
-                db.new_api.remove_books([book_id])
+                db.delete_book(book_id, permanent=True)
 
 
 class TestBookToPDF(TestWithUserLogin):
