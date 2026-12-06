@@ -4,16 +4,43 @@ SPA 和 SSR 镜像均包含 Talebook Web、后端及官方 Windows Calibre 8.5.0
 
 ## 运行
 
-在启用了 Windows Containers 的 x64 Windows Server 2022 上，使用处于 Windows 容器模式的 Docker Engine 和进程隔离。[Windows 容器版本兼容性](https://learn.microsoft.com/windows/virtualization/windowscontainers/deploy-containers/version-compatibility)
+使用 x64 Windows 和处于 Windows 容器模式的 Docker Engine。按宿主版本选择隔离模式。
 
-版本发布使用 `ghcr.io/talebook/talebook:windows-spa-ltsc2022` 和 `ghcr.io/talebook/talebook:windows-ssr-ltsc2022`。可在标签后加 `-<版本标签>` 固定版本。主分支构建用 `-master` 后缀。同仓库 PR 的预览镜像标签和摘要见对应 Actions 运行的 `windows-ltsc2022-spa` 和 `windows-ltsc2022-ssr` 产物。
+| 宿主 | Windows SPA 镜像构建号 | 隔离模式 | 验证状态 |
+| --- | --- | --- | --- |
+| Windows 10 Enterprise LTSC 2019（17763） | 17763 | `process`（本机验收组合） | 17763.8276 宿主从 `v26.12.04` 拉取后通过首次安装、样书读写和同卷重建。该虚拟机尝试 `hyperv` 时，Windows 在创建虚拟机阶段报缺少所需功能 |
+| Windows Server 2019 LTSC（17763） | 17763 | `process` | 微软支持的组合，待在 Server 2019 宿主复测 |
+| Windows 10 Enterprise LTSC 2021（19044） | 17763 | `hyperv` | 待在对应宿主验证正式标签选择、启动及书库读写 |
+| Windows 10 22H2 Pro / Enterprise（19045） | 17763 | `hyperv` | 待在对应宿主验证正式标签选择、启动及书库读写 |
+| Windows Server 2022（20348） | 20348 | `process` | Actions runner 从同一个 `v26.12.04` 选中 20348.5873，首次安装、样书读写和同卷重建通过。[验收日志](https://github.com/talebook/talebook/actions/runs/47526015243/job/145694250215) |
+
+微软为 Windows 10 Pro / Enterprise 列出的受支持组合使用 Hyper-V 隔离。虚拟机内使用该模式还需要嵌套虚拟化。Windows 10 家庭版缺少原生 Windows 容器功能。Qt 6.8 的 x64 支持从 Windows 10 1809 开始。[Windows 容器要求](https://learn.microsoft.com/windows/virtualization/windowscontainers/deploy-containers/system-requirements) · [容器版本兼容性](https://learn.microsoft.com/windows/virtualization/windowscontainers/deploy-containers/version-compatibility) · [Qt 6.8 支持范围](https://doc.qt.io/qt-6.8/windows.html)
+
+Docker Hub 的 `v26.12.04` 同时包含原有的三个 Linux 平台和 Windows x64 SPA 的 17763、20348 镜像。Docker Engine 根据宿主选择平台和 Windows 镜像版本。需要显式选择 17763 镜像时，可使用 `talebook/talebook:windows-spa-ltsc2019-v26.12.04`。GHCR 也提供独立的 `ghcr.io/talebook/talebook:windows-spa-ltsc2022` 和 `ghcr.io/talebook/talebook:windows-ssr-ltsc2022` 标签，可加 `-<版本标签>` 固定版本。主分支构建用 `-master` 后缀。同仓库 PR 的预览镜像标签和摘要见对应 Actions 运行的 `windows-ltsc2022-spa` 和 `windows-ltsc2022-ssr` 产物。
 
 ```powershell
-$image = 'ghcr.io/talebook/talebook:windows-spa-ltsc2022'
+$image = 'talebook/talebook:v26.12.04'
+$isolation = 'process'
 docker pull $image
+if ($LASTEXITCODE -ne 0) { throw 'Talebook 镜像拉取失败。' }
 docker volume create talebook-windows-data
-docker run -d --name talebook-windows --isolation=process -p 8080:8080 --mount 'type=volume,source=talebook-windows-data,target=C:\talebook-data' $image
+docker run -d --name talebook-windows "--isolation=$isolation" -p 8080:8080 --mount 'type=volume,source=talebook-windows-data,target=C:\talebook-data' $image
 ```
+
+对应宿主使用 Hyper-V 隔离时，将 `$isolation` 设为 `'hyperv'`。19044 和 19045 的实际标签选择结果以 Actions 矩阵为准。
+
+宿主若无法经 `localhost:8080` 访问端口映射，可在宿主浏览器访问容器的 NAT 地址。
+
+```powershell
+$ip = docker inspect --format '{{.NetworkSettings.Networks.nat.IPAddress}}' talebook-windows
+"http://${ip}:8080"
+```
+
+## Actions 兼容性验收
+
+手动运行 `Verify Windows SPA host compatibility`，选定正式版本标签和宿主构建号。作业用相同标签实拉，校验自动选择的镜像构建号，然后安装、上传 TXT、下载比对并在同一测试卷重建后再次读取。Hyper-V 行的共享标签验收失败时，会用显式的 `windows-spa-ltsc2019-<版本标签>` 复测并保留原失败结果，以区分镜像选择和隔离启动问题。
+
+17763、19044 和 19045 分别需要带有 `talebook-windows-17763`、`talebook-windows-19044` 和 `talebook-windows-19045` 标签的隔离自托管 runner。20348 使用 GitHub 的 `windows-2022` runner。为 17763 配置好受信任的发布 runner 后，设置仓库变量 `TALEBOOK_WINDOWS_17763_ENABLED=true`，正式标签构建才会纳入经过书库验收的 17763 SPA 镜像。
 
 在宿主浏览器访问 `http://localhost:8080` 并按页面提示完成首次安装。书库、数据库和配置保存在命名卷内。已有 Calibre 书库位于卷内的 `C:\talebook-data\library`。此部署入口使用 HTTP。Windows 容器不提供站内证书安装。
 
