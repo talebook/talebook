@@ -1,5 +1,7 @@
 """Create the single-book Windows container smoke fixture."""
 
+import json
+import sys
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -11,7 +13,11 @@ from calibre.ebooks.metadata.book.base import Metadata
 if getattr(constants, "cli_only", False):
     if find_spec("qt") is not None or find_spec("PyQt6") is not None:
         raise RuntimeError("The Calibre CLI contains Qt bindings")
-    runtime = "Qt-free Windows CLI"
+    manifest = Path(sys.executable).with_name("calibre-cli.json")
+    pinned_version = json.loads(manifest.read_bytes())["version"]
+    if constants.__version__ != pinned_version:
+        raise RuntimeError(f"Expected Calibre CLI {pinned_version}, got {constants.__version__}")
+    runtime = f"{pinned_version} Qt-free Windows CLI"
 else:
     from qt.core import QT_VERSION_STR, QApplication
 
