@@ -21,6 +21,7 @@
   <p>Windows 构建使用显式的 CLI ZIP 或构建机预置的 ZIP。CLI 模式使用同 ABI 的 Windows CPython 3.14 依赖，并从固定的 WeasyPrint 70.0 Windows 包提供 PDF 渲染。正式 MSI 构建仍是无 CLI 输入时的默认入口。</p>
   <p>Calibre 的 <code>cli_only</code> 标记决定是否启用 Qt 兼容钩子。Calibre 自身仍负责常规图片封面，HTML 封面回退可通过本地 WeasyPrint 与 Poppler 产生 JPEG。此回退只读取内联资源。SPA 更新指纹包括 CLI 与 WeasyPrint 的归档摘要。</p>
   <p>将 Windows Server Core 17763.8276 作为显式选择的无 Qt 构建底座，固定基础镜像摘要，沿用此前的 Calibre 9.20.0 CLI 归档。先在同版本宿主上验证进程隔离、现有书库迁移、封面、PDF 转换和签名更新，再记录镜像体积。其他 Windows 版本沿用各自的验收范围。</p>
+  <p>pip 为固定提交的 Voicebook 源码包创建独立构建环境，并按其声明安装 Hatchling。Windows 运行时依赖继续使用锁文件。</p>
   <h2>影响范围</h2>
   <p>Windows 镜像构建、启动及 SPA 应用内更新。沿用既有前端和接口。封面与转换的产品行为见 <a href="../../spec/书籍.md">书籍</a>。</p>
   <h2>测试结果</h2>
@@ -29,6 +30,8 @@
   <p>同一宿主上使用 <code>build.ps1 -Frontend spa -ServerCore</code> 构建成功。镜像继承固定摘要的 Server Core 前两层，实际运行 Calibre 9.20.0 CLI 与 WeasyPrint 70.0。HTTP 验收通过首次安装、入库、EPUB 元数据、SVG 封面和 JPEG 缩略图、AZW3/PDF 下载、PDF 正文抽取及同卷重建。Docker 未压缩体积为 5,903,767,808 字节，从此前完整 Windows CLI 的 9.72 GiB 降至 5.50 GiB，减少 43.42%。</p>
   <p>用经过摘要校验的官方 Calibre 8.5.0 MSI 生成旧测试书库。Server Core 镜像用 Calibre API 打开书库、校验原始 TXT 字节、写入元数据并关闭书库。重新打开后，元数据和原始字节均匹配。</p>
   <p>Server Core 的配套签名升级包通过实际设置页安装，重启后保留版本、管理员、书目和下载数据。后端启动和 Nginx 绑定故障均回滚，持久数据仍可读。使用完整 Windows CLI 镜像运行时指纹的有效签名包被拒绝。</p>
+  <p>Windows CI 的 SPA 和 SSR 同时在禁用 Voicebook 构建隔离时缺少 Hatchling。用未预装 Hatchling 的 Windows x64 CPython 3.11.9 复现报错，恢复隔离后执行相同 Windows 构建脚本中的安装命令，成功生成并安装 Voicebook 0.8.0。Hatchling 只进入临时构建环境。</p>
+  <p>用干净的 Windows x64 CPython 3.14.10 执行 <code>build.ps1 -Frontend spa -ServerCore</code> 重建镜像。成品确认 Calibre 9.20.0 无 Qt CLI 和 Voicebook 0.8.0，运行时依赖不含 Hatchling。17763.8276 进程隔离复验通过 SPA 启动、书库、封面、AZW3/PDF 下载、PDF 正文抽取和同卷重建。</p>
 </main>
 </body>
 </html>
