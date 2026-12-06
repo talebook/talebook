@@ -98,6 +98,8 @@
     "convert": "Преобразовать формат",
     "convert_to_pdf": "Преобразовать в PDF",
     "convertSuccessful": "Преобразование началось. Обновите страницу позже.",
+    "comicConversionQueued": "Преобразование EPUB в CBZ поставлено в очередь. Результат появится в уведомлениях.",
+    "conversionRequestFailed": "Не удалось отправить запрос на преобразование. Повторите попытку позже.",
     "conversionDialogTitle": "Преобразовать формат",
     "currentFormats": "Текущие форматы",
     "availableConversions": "Доступные преобразования",

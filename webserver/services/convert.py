@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
 import time
 import traceback
 from pathlib import Path
@@ -13,10 +14,15 @@ import psutil
 from txt2epub_next import Txt2Epub
 
 from webserver import loader, utils
+from webserver.constants import MEDIA_TYPE_COMIC
 from webserver.i18n import _
 from webserver.services import AsyncService
 from webserver.services.background_service import BackgroundService, BackgroundTask
+from webserver.services.comic_archive import ComicArchiveError
+from webserver.services.epub_to_cbz import write_epub_as_cbz
+from webserver.services.import_metadata import add_book_format
 from webserver.services.mail import MailService
+from webserver.services.media_analysis import InvalidMediaError
 
 
 EBOOK_CONVERT_CMD = "ebook-convert"
@@ -27,9 +33,10 @@ CONVERSION_TARGETS = (
     ("epub", ("azw3", "mobi", "pdf", "txt", "azw")),
     ("azw3", ("epub",)),
     ("pdf", ("epub", "azw3", "mobi", "azw")),
+    ("cbz", ("epub",)),
 )
 BOOK_ID_RE = re.compile(r"[0-9]+")
-CONVERSION_FORMAT_RE = re.compile(r"(?:epub|azw3|pdf)")
+CONVERSION_FORMAT_RE = re.compile(r"(?:epub|azw3|pdf|cbz)")
 
 CONF = loader.get_settings()
 
@@ -45,12 +52,19 @@ class ConvertService(AsyncService):
         """Describe supported conversion routes for the current book formats."""
         options = []
         for target_format, source_formats in CONVERSION_TARGETS:
+            if target_format == "cbz" and book.get("media_type") != MEDIA_TYPE_COMIC:
+                continue
             reason = None
             source_format = next(
                 (fmt for fmt in source_formats if book.get(f"fmt_{fmt}")),
                 source_formats[0],
             )
-            converter = "txt2epub" if source_format == "txt" and target_format == "epub" else "ebook-convert"
+            if target_format == "cbz":
+                converter = "epub-to-cbz"
+            elif source_format == "txt" and target_format == "epub":
+                converter = "txt2epub"
+            else:
+                converter = "ebook-convert"
             if book.get(f"fmt_{target_format}"):
                 reason = "target_exists"
             elif not book.get(f"fmt_{source_format}"):
@@ -191,6 +205,31 @@ class ConvertService(AsyncService):
         else:
             self.add_msg(user_id, "danger", _("文件格式转换失败，请在QQ群里联系管理员."))
 
+    def _convert_comic_and_save(self, user_id, book_id, fpath, convert_root, service_item):
+        try:
+            with tempfile.TemporaryDirectory(prefix=f"book-{book_id}-", dir=convert_root) as directory:
+                output = os.path.join(directory, "comic.cbz")
+                write_epub_as_cbz(fpath, output)
+                added = add_book_format(self.db, book_id, None, output, "cbz", replace=False)
+        except ComicArchiveError as err:
+            reason = err.message
+        except InvalidMediaError as err:
+            logging.warning("Invalid EPUB for book %d: %s", book_id, err.message)
+            reason = _("EPUB 文件无效或超出安全限制")
+        except Exception:
+            logging.exception("Failed to convert or save CBZ for book %d", book_id)
+            reason = _("无法读取 EPUB 或保存 CBZ，请查看服务日志")
+        else:
+            if added:
+                self.add_msg(user_id, "success", _("[%s]已为本书添加 CBZ 格式") % service_item)
+            else:
+                self.add_msg(user_id, "info", _("[%s]本书已有 CBZ 格式，无需重复转换") % service_item)
+            return None
+
+        message = _("EPUB 转 CBZ 失败：%s") % reason
+        self.add_msg(user_id, "danger", f"[{service_item}] {message}")
+        return message
+
     @AsyncService.register_service
     def convert_and_save(self, user_id, book, fpath, new_fmt):
         if new_fmt == "":
@@ -228,6 +267,11 @@ class ConvertService(AsyncService):
             title = title[0:19] + "..."
         service_item = f"[{book_id}]{title}"
         task = BackgroundService().add_task(BackgroundTask.SERVICE_TYPE_CONVERT, service_item, book_id=book_id)
+        if new_fmt == "cbz":
+            error_message = self._convert_comic_and_save(user_id, book_id, fpath, convert_root, service_item)
+            if task:
+                BackgroundService().complete_task(task.id, error_message=error_message)
+            return
         ok = ConvertService().do_ebook_convert(fpath, new_path, progress_file, book=book)
         if task:
             BackgroundService().complete_task(task.id)
