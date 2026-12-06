@@ -28,6 +28,14 @@ messages = defaultdict(list)
 CONF = loader.get_settings()
 
 
+def reader_identity_error(field, *, admin=False):
+    if field == "username":
+        if admin:
+            return {"err": "params.user.exist", "msg": _("用户名已存在")}
+        return {"err": "params.username.exist", "msg": _("用户名已被使用")}
+    return {"err": "params.email.exist", "msg": _("邮箱已被使用")}
+
+
 def day_format(value, format="%Y-%m-%d"):
     try:
         return value.strftime(format)

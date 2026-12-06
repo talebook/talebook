@@ -7,14 +7,15 @@ import logging
 import re
 
 import tornado.escape
+from sqlalchemy.exc import IntegrityError
 from tornado import web
 
 from webserver import demo_mode, loader, utils
 from webserver.base_path import public_url
-from webserver.handlers.base import BaseHandler, auth, js
+from webserver.handlers.base import BaseHandler, auth, js, reader_identity_error
 from webserver.handlers.captcha import check_captcha
 from webserver.i18n import _
-from webserver.models import Device, Message, Reader
+from webserver.models import Device, Message, Reader, is_duplicate_key_error
 from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.services.mail import MailService
 from webserver.services.plugin_runtime import PluginRuntime, ensure_runtime_installations
@@ -40,11 +41,10 @@ class Done(BaseHandler):
             return
 
         si = socials[0]
-        if not user.extra:
-            logging.info("init new user %s, info=%s" % (user.username, si))
-            user.init(si)
-
         user.check_and_update(si)
+        if not user.extra:
+            logging.info("init new user %s", user.id)
+            user.init(si, set_username=False)
         return user
 
     def get(self):
@@ -149,9 +149,10 @@ class SignUp(BaseHandler):
         if len(password) < 8 or len(password) > 20 or not re.match(Reader.RE_PASSWORD, password):
             return {"err": "params.password.invalid", "msg": _("密码无效")}
 
-        user = self.session.query(Reader).filter(Reader.username == username).first()
-        if user:
-            return {"err": "params.username.exist", "msg": _("用户名已被使用")}
+        identity = {"username": username, "email": email}
+        field = Reader.identity_conflict(self.session, **identity)
+        if field:
+            return reader_identity_error(field)
         user = Reader()
         user.username = username
         user.name = nickname
@@ -167,11 +168,15 @@ class SignUp(BaseHandler):
         if default_perm:
             user.set_permission(default_perm)
         try:
+            self.session.add(user)
             user.save()
-        except:
-            import traceback
-
-            logging.error(traceback.format_exc())
+        except Exception as error:
+            self.session.rollback()
+            if is_duplicate_key_error(error):
+                field = Reader.identity_conflict(self.session, **identity)
+                if field:
+                    return reader_identity_error(field)
+            logging.exception("Unable to save registered reader")
             return {"err": "db.error", "msg": _("系统异常，请重试或更换注册信息")}
         self.send_active_email(user)
         return {"err": "ok"}
@@ -210,7 +215,12 @@ class SignIn(BaseHandler):
             return {"err": "params.invalid", "msg": _("用户名或密码错误")}
         user = self.session.query(Reader).filter(Reader.username == username).first()
         if not user and demo_mode.is_demo_mode(CONF) and username == demo_mode.demo_username(CONF):
-            user = demo_mode.ensure_demo_account(CONF, self.session)
+            try:
+                user = demo_mode.ensure_demo_account(CONF, self.session)
+            except IntegrityError as error:
+                if not is_duplicate_key_error(error):
+                    raise
+                return reader_identity_error("email")
         if not user:
             return {"err": "params.no_user", "msg": _("无此用户")}
         if not demo_mode.can_login(CONF, user):
