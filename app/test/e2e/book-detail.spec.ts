@@ -643,6 +643,46 @@ test.describe('Book Detail Page', () => {
         await expect(page.getByText('PDF')).toBeVisible();
     });
 
+    for (const outcome of ['queued', 'rejected'] as const) {
+        test(`shows feedback for a ${outcome} comic conversion request`, async ({ page }) => {
+            await page.goto('/');
+            const detailLink = page.locator(`a[href="/book/${bookId}"]`).first();
+            await expect(detailLink).toBeVisible();
+            await page.route(`**/api/book/${bookId}`, route => route.fulfill({ json: {
+                ...apiBook,
+                book: { ...apiBook.book, media_type: 'comic' },
+                conversion_options: [{
+                    source_format: 'epub',
+                    target_format: 'cbz',
+                    converter: 'epub-to-cbz',
+                    available: true,
+                    reason: null,
+                }],
+            } }));
+            await page.route(`**/api/book/${bookId}/convert`, route => outcome === 'queued'
+                ? route.fulfill({ json: { err: 'ok', status: 'running', task_id: 1, progress: 0 } })
+                : route.abort());
+            await detailLink.click();
+            await page.getByText('文件处理').click();
+            await page.getByText('转换格式').click();
+            await expect(page.getByRole('radio', { name: /EPUB.*CBZ/ })).toBeChecked();
+
+            const submitted = page.waitForRequest(request => request.method() === 'POST'
+                && new URL(request.url()).pathname === `/api/book/${bookId}/convert`);
+            const confirm = page.getByTestId('conversion-confirm');
+            await confirm.click();
+            expect(new URLSearchParams((await submitted).postData() || '').get('target_format')).toBe('cbz');
+
+            if (outcome === 'queued') {
+                await expect(page.getByText('已提交 EPUB 转 CBZ，请在站内通知查看结果')).toBeVisible();
+                await expect(confirm).toBeHidden();
+            } else {
+                await expect(page.getByText('提交转换失败，请稍后重试')).toBeVisible();
+                await expect(confirm).toBeEnabled();
+            }
+        });
+    }
+
     test('shows the empty state when every target format already exists', async ({ page }) => {
         await page.goto('/book/3');
         await page.getByText('文件处理').click();
