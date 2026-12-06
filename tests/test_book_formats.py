@@ -331,12 +331,16 @@ class TestBookConvert(TestWithUserLogin):
                 self.assertTrue(next(x["available"] for x in before["conversion_options"] if x["target_format"] == "cbz"))
 
                 body = "source_format=epub&target_format=cbz"
-                with mock.patch.object(ConvertService, "convert_comic_and_save") as queue:
+                with (
+                    mock.patch.object(ConvertService, "convert_comic_and_save") as queue,
+                    self.assertLogs(level="ERROR") as submit_log,
+                ):
                     first = self.json(f"{base}/convert", method="POST", body=body)
                     repeated = self.json(f"{base}/convert", method="POST", body=body)
                     self.assertEqual(first, repeated)
                     self.assertEqual(first["status"], "running")
                     queue.assert_called_once()
+                    self.assertFalse(any("'password':" in line for line in submit_log.output))
                     task_id = first["task_id"]
                     background = BackgroundService()
                     try:
