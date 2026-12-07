@@ -128,16 +128,10 @@ class AutoFillService(AsyncService):
 
     def guess_tags(self, refer_mi, max_count=8):
         ts = []
-        # 信息源可能缺少简介或作者（例如豆瓣详情页抓取失败），不能直接参与成员判断。
-        # 只在这里归一化，不要改写 refer_mi：comments 为 None 时后续 smart_update
-        # 会保留书库原有简介，改成空字符串反而会清空原简介。
-        refer_title = refer_mi.title or ""
-        refer_comments = refer_mi.comments or ""
-        refer_authors = refer_mi.authors or []
         for tag in CONF["BOOK_NAV"].replace("=", "/").replace("\n", "/").split("/"):
-            if tag in refer_title or tag in refer_comments:
+            if tag in refer_mi.title or tag in refer_mi.comments:
                 ts.append(tag)
-            elif tag in refer_authors:
+            elif tag in refer_mi.authors:
                 ts.append(tag)
             if len(ts) > max_count:
                 break

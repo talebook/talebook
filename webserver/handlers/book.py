@@ -887,6 +887,10 @@ class BookRefer(BaseHandler):
         except RuntimeError as e:
             return e.args[0] if e.args else {"err": "unknown.error", "msg": str(e)}
 
+        # 旧版豆瓣入口在重搜失败时会回退返回本地书库记录，不能把它当作候选写入。
+        if provider_key == douban_v2.KEY and refer_mi is mi and only_cover != "yes":
+            return {"err": "metadata.not_found", "msg": _("未获取到所选记录，请重新搜索")}
+
         cover_fallback = False
         if only_cover == "yes":
             # 仅设置封面，检查封面数据是否有效
