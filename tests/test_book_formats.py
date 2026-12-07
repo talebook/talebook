@@ -245,6 +245,15 @@ class TestBookSaveMeta(TestWithUserLogin):
         db = self.isolated_library()
         source_url = "https://example.org/original-publication"
         unique_id = "urn:uuid:86a6285b-fba9-4ddf-82ad-fcd3db3a7df8"
+
+        def assert_source_url(path):
+            # Older Calibre EPUB 3 readers do not map a bare HTTPS identifier to
+            # "url". Check the actual package entry on both versions.
+            with zipfile.ZipFile(path) as archive:
+                package = ElementTree.fromstring(archive.read("book.opf"))
+            self.assertIn(source_url, [node.text for node in package.findall("./{*}metadata/{*}identifier")])
+            return package
+
         for version in ("2.0", "3.0"):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as directory:
                 source = Path(directory) / "identifiers.epub"
@@ -286,7 +295,7 @@ class TestBookSaveMeta(TestWithUserLogin):
                 path = Path(db.format_abspath(book_id, "EPUB", index_is_id=True))
                 with path.open("rb") as stream:
                     before = get_file_type_metadata(stream, "epub")
-                self.assertEqual(before.get_identifiers().get("url"), source_url)
+                assert_source_url(path)
                 self.assertEqual(before.tags, ["Old Tag"])
                 self.assertEqual(before.series, "Clearable series")
 
@@ -297,9 +306,7 @@ class TestBookSaveMeta(TestWithUserLogin):
                     after = get_file_type_metadata(stream, "epub")
                 self.assertEqual(after.tags, [])
                 self.assertIsNone(after.series)
-                self.assertEqual(after.get_identifiers().get("url"), source_url)
-                with zipfile.ZipFile(path) as archive:
-                    package = ElementTree.fromstring(archive.read("book.opf"))
+                package = assert_source_url(path)
                 publication_id = package.attrib["unique-identifier"]
                 self.assertEqual(package.find(f".//{{*}}identifier[@id='{publication_id}']").text, unique_id)
                 if version == "3.0":

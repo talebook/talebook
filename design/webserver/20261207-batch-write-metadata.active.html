@@ -29,7 +29,7 @@
 <h2>影响范围</h2>
 <p>单本文件写入、管理页批量操作、前后端消息及 <code>spec/元数据.md</code>。</p>
 <h2>测试结果</h2>
-<p>Ubuntu 同镜像摘要的基线 <code>0b349230</code> 作业通过了文档上传用例，旧 PR 提交 <code>573d6156</code> 作业报告 <code>items.book_id</code> 唯一约束失败和 5 项工作进程启动失败。同一旧 PR 作业的 POSIX 所有者、组和权限验证通过。修复版本使用原 PR 的 Ubuntu 作业复跑，包含缺少启动器时的 Python 进程启动验证。</p>
+<p>Ubuntu 同镜像摘要的基线 <code>0b349230</code> 作业通过了文档上传用例，旧 PR 提交 <code>573d6156</code> 作业报告 <code>items.book_id</code> 唯一约束失败和 5 项工作进程启动失败。同一旧 PR 作业的 POSIX 所有者、组和权限验证通过。首次修复后的 Ubuntu 作业通过工作进程启动、四项写回、POSIX 权限与文档上传验证。EPUB 3 剩余用例的写回前断言依赖 Calibre 8.5 未提供的裸 HTTPS 标识符映射，因此改为前后直接核对包文档中的标识符。</p>
 <p>第二轮复验使用 Windows Calibre 容器运行 <code>tests/windows/server-tests.ps1</code>，筛选 <code>SaveMeta</code>，13 项通过，1 项 POSIX 用例按平台跳过。Windows 回归比对写回前后的高完整性标签、显式 DACL、继承保护、所有者与组。真实 Calibre 书库分别写回 EPUB 2 和 EPUB 3 后，验证了清空字段与只存在于文件中的标识符，并确认 EPUB 3 的非丛书集合仍存在。</p>
 <p>QA 修复在 Windows Calibre 容器中复跑 <code>tests/windows/server-tests.ps1</code>，以 <code>(SaveMeta or TestDemoMode or TestBookDeleteFormat or TestBookSeparate) and not test_separate_success</code> 筛选，44 项通过，1 项 POSIX 权限用例因平台跳过。验证覆盖 Windows 显式 ACL、继承保护、所有者与组保持，无法保留权限时原文件保留，慢写入期间并行 API 正常响应，以及真实书库清空 EPUB 标签、出版社、简介和丛书后重新打开文件核验。Windows 的书籍分离 503 已由 QA 对照基线确认。此次补丁只调整后端实现和测试，沿用原界面交互。</p>
 <ul>
