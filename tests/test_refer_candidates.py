@@ -11,12 +11,14 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from calibre.ebooks.metadata.book.base import Metadata
+from requests.exceptions import HTTPError
 
 from tests.test_main import BID_EPUB, TestWithUserLogin, enabled_builtin_plugin, temporary_book_scope
 from tests.test_main import setUpModule as init
-from webserver.handlers.book import BookRefer
+from webserver.handlers.book import CONF, BookRefer
 from webserver.plugins.meta.baike.api import BaiduBaikeProvider
 from webserver.plugins.meta.base import to_book_metadata
+from webserver.plugins.meta.douban_v2.plugin import DoubanV2Provider
 from webserver.plugins.runtime.domains import BookMetadata, MetadataQuery
 
 
@@ -121,6 +123,92 @@ class TestReferCandidates(TestWithUserLogin):
                 self.assertEqual(saved.title, original.title if "only_cover" in options else "冰火魔厨")
                 self.assertEqual(saved.authors, original.authors if "only_cover" in options else ["唐家三少"])
                 self.assertEqual(saved.cover_data, original.cover_data if "only_meta" in options else mi.cover_data)
+
+
+class TestDoubanReferWrite(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        from calibre.db.legacy import LibraryDatabase
+        from PIL import Image
+
+        self.plugin_key = DoubanV2Provider.manifest["id"]
+        self.enterContext(enabled_builtin_plugin(self.plugin_key))
+        self.enterContext(mock.patch.dict(CONF, {"BOOK_NAV": "未命中/小说/豆瓣作者"}))
+        library = self.enterContext(tempfile.TemporaryDirectory())
+        self.db = LibraryDatabase(library)
+        self.addCleanup(self.db.close)
+        self.original = Metadata("本地书名", ["本地作者"])
+        self.original.isbn = "9787000000000"
+        self.original.comments = "本地简介"
+        source = Path(library) / "input.txt"
+        source.write_text("豆瓣元数据测试正文", encoding="utf-8")
+        self.bid = self.db.import_book(self.original, [str(source)])
+        cover = BytesIO()
+        Image.new("RGB", (60, 90), "red").save(cover, format="JPEG")
+        self.db.set_cover(self.bid, cover.getvalue())
+        self.original_cover = self.db.cover(self.bid, index_is_id=True)
+        self.enterContext(mock.patch.dict(self._app.settings, {"legacy": self.db}))
+        self.enterContext(temporary_book_scope(self.bid, "public", collector_id=1))
+        self.request = self.enterContext(mock.patch("webserver.plugins.meta.douban_v2.api.requests.get"))
+        item = {
+            "tpl_name": "search_subject",
+            "id": "222",
+            "title": "豆瓣小说",
+            "abstract": "豆瓣作者 / 豆瓣出版社 / 2025",
+            "url": "https://book.douban.com/subject/222/",
+        }
+        self.search_response = mock.Mock(status_code=200, text=f"window.__DATA__ = {json.dumps({'items': [item]})};")
+
+    def apply_metadata(self, provider_key=None):
+        provider_value = "222"
+        if provider_key is None:
+            provider_key = self.plugin_key
+            reference = {"id": provider_value, "isbn": self.original.isbn, "title": self.original.title}
+            provider_value = DoubanV2Provider.REFERENCE_PREFIX + json.dumps(reference)
+        return self.json(
+            f"/api/book/{self.bid}/refer",
+            method="POST",
+            body=urlencode({"provider_key": provider_key, "provider_value": provider_value, "only_meta": "yes"}),
+        )
+
+    def assert_partial_metadata_saved(self):
+        self.db.new_api.reload_from_db()
+        saved = self.db.get_metadata(self.bid, index_is_id=True)
+        self.assertEqual(saved.title, "豆瓣小说")
+        self.assertEqual(saved.authors, ["豆瓣作者"])
+        self.assertEqual(saved.publisher, "豆瓣出版社")
+        self.assertEqual(saved.comments, "本地简介")
+        self.assertEqual(self.db.cover(self.bid, index_is_id=True), self.original_cover)
+        self.assertCountEqual(saved.tags, ["小说", "豆瓣作者"])
+
+    def test_missing_douban_intro_still_applies_metadata(self):
+        detail = mock.Mock(status_code=200, text='<meta property="book:author" content="豆瓣作者">')
+        self.request.side_effect = [self.search_response, detail]
+        result = self.apply_metadata()
+        self.assertEqual(result["err"], "ok", result)
+        self.assert_partial_metadata_saved()
+
+    def test_failed_douban_detail_uses_search_metadata(self):
+        failed_detail = mock.Mock(status_code=403)
+        failed_detail.raise_for_status.side_effect = HTTPError("403 Forbidden")
+        self.request.side_effect = [self.search_response, failed_detail]
+        result = self.apply_metadata()
+        self.assertEqual(result["err"], "ok", result)
+        self.assert_partial_metadata_saved()
+
+    def test_failed_douban_search_requires_new_search_without_writing(self):
+        failed_search = mock.Mock(status_code=403)
+        failed_search.raise_for_status.side_effect = HTTPError("403 Forbidden")
+        self.request.return_value = failed_search
+        save = self.enterContext(mock.patch.object(self.db, "set_metadata"))
+        set_tags = self.enterContext(mock.patch.object(self.db, "set_tags"))
+        for provider_key in (None, "douban_v2"):
+            with self.subTest(provider_key=provider_key):
+                result = self.apply_metadata(provider_key)
+                self.assertEqual(result["err"], "metadata.not_found", result)
+                self.assertIn("重新搜索", result["msg"])
+        save.assert_not_called()
+        set_tags.assert_not_called()
 
 
 class TestBaikeReferWrite(TestWithUserLogin):

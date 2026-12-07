@@ -887,6 +887,10 @@ class BookRefer(BaseHandler):
         except RuntimeError as e:
             return e.args[0] if e.args else {"err": "unknown.error", "msg": str(e)}
 
+        # The legacy Douban lookup returns the local record as its cover-only fallback.
+        if provider_key == douban_v2.KEY and refer_mi is mi and only_cover != "yes":
+            return {"err": "metadata.not_found", "msg": _("未获取到所选记录，请重新搜索")}
+
         cover_fallback = False
         if only_cover == "yes":
             # 仅设置封面，检查封面数据是否有效
@@ -909,8 +913,9 @@ class BookRefer(BaseHandler):
                     refer_mi.cover_data = None
             if len(refer_mi.tags) == 0 and len(mi.tags) == 0:
                 ts = []
+                comments = refer_mi.comments or ""
                 for tag in CONF["BOOK_NAV"].replace("=", "/").replace("\n", "/").split("/"):
-                    if tag in refer_mi.title or tag in refer_mi.comments:
+                    if tag in refer_mi.title or tag in comments:
                         ts.append(tag)
                     elif tag in refer_mi.authors:
                         ts.append(tag)
