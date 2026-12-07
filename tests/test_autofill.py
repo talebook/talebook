@@ -12,6 +12,24 @@ def setUpModule():
     init()
 
 
+class TestAutoFillGuessTags(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        self.service = AutoFillService()
+
+    def test_guess_tags_handles_missing_comments(self):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        refer_mi = Metadata("红楼梦", ["曹雪芹"])
+        refer_mi.comments = None
+        refer_mi.tags = []
+
+        with mock.patch.dict("webserver.services.autofill.CONF", {"BOOK_NAV": "历史/曹雪芹"}):
+            tags = self.service.guess_tags(refer_mi)
+
+        self.assertEqual(tags, ["曹雪芹"])
+
+
 class TestAutoFillKeepCover(TestWithUserLogin):
     def setUp(self):
         super().setUp()

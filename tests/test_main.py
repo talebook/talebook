@@ -1098,6 +1098,43 @@ class TestReferCoverUpdate(TestWithUserLogin):
         self.assertEqual(result["err"], "cover.empty")
 
 
+class TestReferMetadataWithoutComments(TestWithUserLogin):
+    def test_only_meta_without_comments_keeps_existing_comments(self):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        db = self._app.settings["legacy"]
+        original_mi = db.get_metadata(BID_EPUB, index_is_id=True)
+        original_tags = list(original_mi.tags)
+        db.set_tags(BID_EPUB, [])
+
+        refer_mi = Metadata("红楼梦", ["曹雪芹"])
+        refer_mi.comments = None
+        refer_mi.tags = []
+
+        try:
+            with mock.patch.dict(webserver.handlers.book.CONF, {"BOOK_NAV": "历史/曹雪芹"}):
+                with mock.patch("webserver.handlers.book.set_metadata_preserving_external_paths") as save_metadata:
+                    with mock.patch.object(
+                        webserver.handlers.book.BookRefer, "plugin_get_book_meta", return_value=refer_mi
+                    ):
+                        result = self.json(
+                            f"/api/book/{BID_EPUB}/refer",
+                            method="POST",
+                            body="provider_key=Test&provider_value=meta&only_meta=yes",
+                        )
+            saved_mi = save_metadata.call_args.args[3]
+            tags_after_update = list(db.get_metadata(BID_EPUB, index_is_id=True).tags)
+        finally:
+            db.set_tags(BID_EPUB, original_tags)
+
+        # 信息源缺少简介时不应抛 TypeError，且不能清空书库原有简介
+        self.assertEqual(result["err"], "ok")
+        save_metadata.assert_called_once()
+        self.assertEqual(saved_mi.comments, original_mi.comments)
+        # 仍可用作者名补标签
+        self.assertIn("曹雪芹", tags_after_update)
+
+
 class TestReferFailureSummary(TestWithUserLogin):
     malicious_failure = {
         "source": '<img src=x onerror="alert(1)">',
