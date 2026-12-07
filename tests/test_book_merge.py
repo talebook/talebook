@@ -90,6 +90,47 @@ class TestBookMerge(TestWithAdminUser):
         trash, _ = self.cache.list_trash_entries()
         self.assertTrue({pdf, mobi}.issubset({entry.book_id for entry in trash}))
 
+    def test_committed_merge_reports_pending_cleanup_and_retries_the_same_request(self):
+        retained = self.book("TXT", b"retained")
+        first = self.book("PDF", b"first")
+        second = self.book("MOBI", b"second")
+        rename = Path.rename
+
+        def blocked_trash_move(path, destination):
+            if path.name == str(second) and destination.parent.parent.name == ".caltrash":
+                raise OSError("simulated temporary trash filesystem failure")
+            return rename(path, destination)
+
+        with mock.patch.object(Path, "rename", blocked_trash_move):
+            for _ in range(2):
+                pending = self.merge(retained, first, second)
+                self.assertEqual(pending["err"], "ok", pending)
+                self.assertEqual(pending["book_id"], retained)
+                self.assertTrue(pending["cleanup_pending"])
+        self.assert_download(retained, "TXT", b"retained")
+        self.assert_download(retained, "PDF", b"first")
+        self.assert_download(retained, "MOBI", b"second")
+        trash, _ = self.cache.list_trash_entries()
+        trash_ids = {entry.book_id for entry in trash}
+        self.assertIn(first, trash_ids)
+        self.assertNotIn(second, trash_ids)
+
+        self.assertEqual(self.merge(retained, second)["err"], "book.not_found")
+        with temporary_book_scope(retained, "public", collector_id=2):
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                self.assertEqual(self.merge(retained, first, second)["err"], "book.not_found")
+
+        restored = self.json("/api/admin/trash", method="PATCH", body=json.dumps({"idlist": [first]}))
+        self.assertEqual(restored["restored"], [first])
+        finished = self.merge(retained, second, first)
+        self.assertEqual(finished["err"], "ok", finished)
+        self.assertEqual(finished["book_id"], retained)
+        self.assertFalse(finished["cleanup_pending"])
+        self.assert_download(first, "PDF", b"first")
+        self.assert_download(retained, "MOBI", b"second")
+        trash, _ = self.cache.list_trash_entries()
+        self.assertIn(second, {entry.book_id for entry in trash})
+
     def test_merges_a_previously_backed_up_public_source_and_restores_it_from_trash(self):
         cover = self.cache.cover(BID_EPUB)
         self.assertTrue(cover)

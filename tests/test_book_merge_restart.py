@@ -16,11 +16,14 @@ from unittest import mock
 
 TARGET_ID = 40001
 SOURCE_ID = 40002
+SECOND_SOURCE_ID = 40003
 SCAN_HASH = "merge-restart-pdf"
+SECOND_SCAN_HASH = "merge-restart-epub"
 EXIT_AFTER_MERGE_COMMIT = 71
 EXIT_AFTER_UNDO_COMMIT = 72
 EXIT_BEFORE_FINALIZATION = 73
 REQUEST = json.dumps({"idlist": [TARGET_ID, SOURCE_ID], "target_id": TARGET_ID})
+MULTI_SOURCE_REQUEST = json.dumps({"idlist": [TARGET_ID, SOURCE_ID, SECOND_SOURCE_ID], "target_id": TARGET_ID})
 
 
 def _scan_and_scope(root):
@@ -80,6 +83,16 @@ class TestBookMergeRestart(unittest.TestCase):
             self.assertEqual(list((root / "library").glob(".talebook-merge-*/journal.json")), [])
             self.assertEqual(_scan_and_scope(root), (TARGET_ID, None if private else "public"))
 
+    def test_partial_recovery_is_complete_on_the_first_request(self):
+        for private in (False, True):
+            with self.subTest(private=private), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "library").mkdir()
+                shutil.copyfile(Path(__file__).with_name("cases") / "users.db", root / "users.db")
+                self.run_process(root, "prepare-partial-recovery", private, 0)
+                self.run_process(root, "verify-partial-recovery", private, 0)
+                self.assertEqual(list((root / "library").glob(".talebook-merge-*/journal.json")), [])
+
     def test_restart_finalizes_a_committed_merge(self):
         for private in (False, True):
             with self.subTest(private=private), tempfile.TemporaryDirectory() as temporary:
@@ -124,7 +137,7 @@ def _run_child(root, phase, scope):
         AUDIOBOOK_PATH=str(root / "audiobooks"),
         themes_path=str(root / "themes"),
     )
-    if phase in {"interrupt-merge", "interrupt-finalization"}:
+    if phase in {"interrupt-merge", "interrupt-finalization", "prepare-partial-recovery"}:
         engine = create_engine(main.CONF["user_database"])
         models.Base.metadata.create_all(engine)
         engine.dispose()
@@ -159,35 +172,124 @@ def _run_child(root, phase, scope):
                     self.assertEqual(detail["book"]["title"], "Merge restart source")
                     self.assert_download(SOURCE_ID, "pdf", b"source PDF")
 
-        def prepare_books(self):
+        def prepare_books(self, *, multiple_sources=False):
             from calibre.ebooks.metadata.book.base import Metadata
 
             database = self._app.settings["legacy"]
             cache = database.new_api
+            books = [
+                (TARGET_ID, "target", "TXT", b"target TXT"),
+                (SOURCE_ID, "source", "PDF", b"source PDF"),
+            ]
+            sources = [(SOURCE_ID, SCAN_HASH, "Original alias")]
+            if multiple_sources:
+                books.append((SECOND_SOURCE_ID, "second source", "EPUB", b"second EPUB"))
+                sources.append((SECOND_SOURCE_ID, SECOND_SCAN_HASH, "Second original alias"))
             with mock.patch.object(cache, "_queue_pages_scan", create=True):
-                for book_id, label, fmt, payload in (
-                    (TARGET_ID, "target", "TXT", b"target TXT"),
-                    (SOURCE_ID, "source", "PDF", b"source PDF"),
-                ):
+                for book_id, label, fmt, payload in books:
                     metadata = Metadata(f"Merge restart {label}", ["Merge Author"])
                     metadata.comments = f"Original {label} metadata"
                     cache.create_book_entry(metadata, force_id=book_id)
                     cache.add_format(book_id, fmt, io.BytesIO(payload), run_hooks=False)
-            database.data.books_added((TARGET_ID, SOURCE_ID))
+            database.data.books_added([book_id for book_id, *_ in books])
             with self._app.settings["SessionMaker"]() as session:
-                for book_id in (TARGET_ID, SOURCE_ID):
+                for book_id, *_ in books:
                     item = models.Item()
                     item.book_id = book_id
                     item.scope = scope
                     item.collector_id = 1
                     session.add(item)
-                scan = models.ScanFile("restart.pdf", SCAN_HASH, 0)
-                scan.book_id = SOURCE_ID
-                scan.status = models.ScanFile.IMPORTED
-                session.add(scan)
-                AliasService(session).replace_book_aliases(SOURCE_ID, ["Original alias"])
+                for book_id, scan_hash, alias in sources:
+                    scan = models.ScanFile(f"{scan_hash}.ebook", scan_hash, 0)
+                    scan.book_id = book_id
+                    scan.status = models.ScanFile.IMPORTED
+                    session.add(scan)
+                    AliasService(session).replace_book_aliases(book_id, [alias])
+
+        def prepare_partial_recovery(self):
+            from webserver.services import book_merge
+
+            self.prepare_books(multiple_sources=True)
+            cache = self._app.settings["cache"]
+            library = Path(cache.backend.library_path)
+            stage = library / ".talebook-merge-partial-fixture"
+            staged_books = stage / "sources"
+            staged_books.mkdir(parents=True)
+            target_dir = cache.field_for("path", TARGET_ID)
+            source_dirs = {str(book_id): cache.field_for("path", book_id) for book_id in (SOURCE_ID, SECOND_SOURCE_ID)}
+            copies = {
+                fmt: cache.backend.construct_file_name(TARGET_ID, "Merge restart target", "Merge Author", len(fmt) + 1)
+                + "."
+                + fmt.lower()
+                for fmt in ("PDF", "EPUB")
+            }
+            # The PDF source and its association were already restored. The EPUB still
+            # needs its directory and association restored and its target copy removed.
+            shutil.copyfile(cache.format_abspath(SECOND_SOURCE_ID, "EPUB"), library / target_dir / copies["EPUB"])
+            (library / source_dirs[str(SECOND_SOURCE_ID)]).rename(staged_books / str(SECOND_SOURCE_ID))
+            with self._app.settings["SessionMaker"]() as session:
+                scans = session.query(models.ScanFile).filter(models.ScanFile.hash.in_([SCAN_HASH, SECOND_SCAN_HASH]))
+                aliases = session.query(models.BookAlias).filter(models.BookAlias.book_id.in_([SOURCE_ID, SECOND_SOURCE_ID]))
+                book_merge._write_journal(
+                    stage,
+                    {
+                        "version": book_merge.JOURNAL_VERSION,
+                        "target_id": TARGET_ID,
+                        "user_id": 1,
+                        "target_dir": target_dir,
+                        "target_dir_existed": True,
+                        "copies": copies,
+                        "source_dirs": source_dirs,
+                        "private": scope == "private",
+                        "related_before": {
+                            "scans": [list(row) for row in scans.with_entities(models.ScanFile.id, models.ScanFile.book_id)],
+                            "aliases": [row.to_dict() for row in aliases],
+                        },
+                    },
+                )
+                scans.filter(models.ScanFile.book_id == SECOND_SOURCE_ID).update({models.ScanFile.book_id: TARGET_ID})
+                AliasService(session).delete_book_aliases(SECOND_SOURCE_ID)
+                session.commit()
+
+        def verify_partial_recovery(self):
+            # Fetch the formerly staged file as the very first request after make_app().
+            with mock.patch.object(BaseHandler, "user_id", return_value=1):
+                self.assert_download(SECOND_SOURCE_ID, "epub", b"second EPUB")
+                self.assert_download(SOURCE_ID, "pdf", b"source PDF")
+                self.assert_download(TARGET_ID, "txt", b"target TXT")
+            self.assert_guest_access_matches_scope()
+            with mock.patch.object(BaseHandler, "user_id", return_value=None):
+                if scope == "private":
+                    self.assertEqual(self.json(f"/api/book/{SECOND_SOURCE_ID}")["err"], "book.not_found")
+                    self.assertEqual(self.fetch(f"/api/book/{SECOND_SOURCE_ID}.epub").code, 404)
+                else:
+                    self.assert_download(SECOND_SOURCE_ID, "epub", b"second EPUB")
+            with self._app.settings["SessionMaker"]() as session:
+                scans = session.query(models.ScanFile.hash, models.ScanFile.book_id).filter(
+                    models.ScanFile.hash.in_([SCAN_HASH, SECOND_SCAN_HASH])
+                )
+                self.assertEqual(dict(scans.all()), {SCAN_HASH: SOURCE_ID, SECOND_SCAN_HASH: SECOND_SOURCE_ID})
+                aliases = AliasService(session)
+                self.assertEqual(aliases.get_book_aliases(SOURCE_ID), ["Original alias"])
+                self.assertEqual(aliases.get_book_aliases(SECOND_SOURCE_ID), ["Second original alias"])
+            cache = self._app.settings["cache"]
+            with (
+                mock.patch.object(BaseHandler, "user_id", return_value=1),
+                mock.patch.object(cache, "_queue_pages_scan", create=True),
+            ):
+                result = self.json("/api/book/merge", method="POST", body=MULTI_SOURCE_REQUEST)
+                self.assertEqual(result["err"], "ok", result)
+                self.assertFalse(result["cleanup_pending"])
+                self.assert_download(TARGET_ID, "pdf", b"source PDF")
+                self.assert_download(TARGET_ID, "epub", b"second EPUB")
 
         def runTest(self):
+            if phase == "prepare-partial-recovery":
+                self.prepare_partial_recovery()
+                return
+            if phase == "verify-partial-recovery":
+                self.verify_partial_recovery()
+                return
             if phase == "interrupt-merge":
                 self.prepare_books()
                 self.assert_guest_access_matches_scope()
@@ -216,7 +318,6 @@ def _run_child(root, phase, scope):
 
             cache = self._app.settings["cache"]
             with self._app.settings["SessionMaker"]() as session:
-                book_merge.recover_book_merges(cache, session)
                 aliases = AliasService(session).get_book_aliases(SOURCE_ID)
             if phase == "verify-finalization":
                 self.assertEqual(aliases, [])

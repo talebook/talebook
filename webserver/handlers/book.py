@@ -50,7 +50,7 @@ from webserver.services.aliases import AliasService, clean_aliases, find_simplif
 from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
-from webserver.services.book_merge import BookMergeError, merge_books
+from webserver.services.book_merge import BookMergeError, merge_books, retry_merge_cleanup
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
@@ -2741,35 +2741,41 @@ class BookMerge(BaseHandler):
         if not (user.can_edit() and user.can_delete()):
             return {"err": "permission", "msg": _("无权操作")}
 
-        items = {}
-        for book_id in ids:
-            if not self.can_view_book(book_id) or not self.cache.has_id(book_id):
-                return {"err": "book.not_found", "msg": _("书籍已不存在")}
-            if not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
-                return {"err": "permission", "msg": _("无权操作")}
-            items[book_id] = self.session.get(Item, book_id)
+        is_admin = self.is_admin()
+        source_ids = [book_id for book_id in ids if book_id != target_id]
+        if not self.can_view_book(target_id) or not self.cache.has_id(target_id):
+            return {"err": "book.not_found", "msg": _("书籍已不存在")}
+        if not (is_admin or self.is_book_owner(target_id, user.id)):
+            return {"err": "permission", "msg": _("无权操作")}
 
         def visibility(item):
             return ("private", item.collector_id) if item and item.scope == "private" else ("public", None)
 
-        target_visibility = visibility(items[target_id])
-        if any(visibility(item) != target_visibility for item in items.values()):
-            return {"err": "scope.conflict", "msg": _("只能合并可见范围和私藏收藏者相同的书籍")}
-        if any(is_external_index_book(self.session, book_id) for book_id in ids):
-            return {"err": "book.unsupported", "msg": _("只能合并书库托管的书籍")}
-
-        source_ids = [book_id for book_id in ids if book_id != target_id]
-        private = target_visibility[0] == "private"
         try:
-            formats = merge_books(self.cache, self.session, target_id, source_ids, private=private)
-            self.db.data.books_deleted(source_ids)
+            result = retry_merge_cleanup(self.cache, self.session, target_id, source_ids, user.id, is_admin=is_admin)
+            if result is None:
+                target_visibility = visibility(self.session.get(Item, target_id))
+                for book_id in source_ids:
+                    if not self.can_view_book(book_id) or not self.cache.has_id(book_id):
+                        return {"err": "book.not_found", "msg": _("书籍已不存在")}
+                    if not (is_admin or self.is_book_owner(book_id, user.id)):
+                        return {"err": "permission", "msg": _("无权操作")}
+                    if visibility(self.session.get(Item, book_id)) != target_visibility:
+                        return {"err": "scope.conflict", "msg": _("只能合并可见范围和私藏收藏者相同的书籍")}
+                if any(is_external_index_book(self.session, book_id) for book_id in ids):
+                    return {"err": "book.unsupported", "msg": _("只能合并书库托管的书籍")}
+
+                private = target_visibility[0] == "private"
+                result = merge_books(self.cache, self.session, target_id, source_ids, user.id, private=private)
+            deleted_ids = [book_id for book_id in source_ids if not self.cache.has_id(book_id)]
+            self.db.data.books_deleted(deleted_ids)
         except BookMergeError as error:
             return error.response
         except Exception:
             logging.exception("Could not merge books %s into %s", source_ids, target_id)
             return {"err": "merge.failed", "msg": _("合并书籍失败，请查看日志")}
 
-        return {"err": "ok", "book_id": target_id, "formats": formats}
+        return result
 
 
 class BookSaveMeta(BaseHandler):

@@ -94,29 +94,58 @@ def _publish_public_sources(cache, staged_books, sources):
                 raise OSError(f"Trash already contains book {book_id}")
             os.utime(staged, None)
             staged.rename(destination)
-        elif not destination.is_dir():
+        elif not destination.is_dir() and not cache.has_id(int(book_id)):
             raise OSError(f"Missing merge backup for book {book_id}")
 
 
-def _recover_merge(cache, session, library, stage):
+def _read_journal(stage):
     with (stage / JOURNAL_NAME).open(encoding="utf-8") as stream:
         plan = json.load(stream)
-
     if plan.get("version") != JOURNAL_VERSION or not plan.get("source_dirs") or not plan.get("copies"):
         raise RuntimeError(f"Invalid book merge journal in {stage.name}")
+    return plan
 
+
+def _is_committed(cache, plan):
+    return plan.get("committed") or (
+        plan["related_before"] is not None
+        and cache.has_id(plan["target_id"])
+        and all(not cache.has_id(int(book_id)) for book_id in plan["source_dirs"])
+        and set(plan["copies"]).issubset(cache.field_for("formats", plan["target_id"]) or ())
+    )
+
+
+def _recover_merge(cache, session, library, stage):
+    plan = _read_journal(stage)
     target_id = plan["target_id"]
     source_dirs = plan["source_dirs"]
     staged_books = stage / "sources"
-    incoming = set(plan["copies"])
-    target_formats = set(cache.field_for("formats", target_id) or ())
-    sources_present = [cache.has_id(int(book_id)) for book_id in source_dirs]
-    target_dir = _managed_path(library, plan["target_dir"])
 
-    if not cache.has_id(target_id):
-        raise RuntimeError(f"Merge target {target_id} is missing")
+    if _is_committed(cache, plan):
+        if not plan.get("committed"):
+            for fmt in plan["copies"]:
+                filename = cache.format_abspath(target_id, fmt)
+                if not filename or not Path(filename).is_file():
+                    raise OSError(f"Missing committed {fmt} format for book {target_id}")
+            # After publication starts, restoring a source from trash or editing the target
+            # must not change the outcome of the original database transaction.
+            plan["committed"] = True
+            _write_journal(stage, plan)
 
-    if all(sources_present) and incoming.isdisjoint(target_formats):
+        if plan["private"]:
+            if any(cache.has_id(int(book_id)) for book_id in source_dirs):
+                raise RuntimeError("A committed private merge source is active again")
+            if staged_books.exists():
+                shutil.rmtree(staged_books)
+            session.query(Item).filter(Item.book_id.in_([int(book_id) for book_id in source_dirs])).delete()
+            session.commit()
+        else:
+            _publish_public_sources(cache, staged_books, source_dirs)
+    elif (
+        cache.has_id(target_id)
+        and all(cache.has_id(int(book_id)) for book_id in source_dirs)
+        and set(plan["copies"]).isdisjoint(cache.field_for("formats", target_id) or ())
+    ):
         for book_id, relative_path in source_dirs.items():
             original = _managed_path(library, relative_path)
             staged = staged_books / book_id
@@ -127,24 +156,13 @@ def _recover_merge(cache, session, library, stage):
                 staged.rename(original)
             elif not original.is_dir():
                 raise OSError(f"Missing original directory for book {book_id}")
+        target_dir = _managed_path(library, plan["target_dir"])
         for name in plan["copies"].values():
             _managed_path(library, target_dir / name).unlink(missing_ok=True)
         if not plan["target_dir_existed"] and target_dir.is_dir():
             target_dir.rmdir()
         if plan["related_before"] is not None:
             _restore_related_records(session, plan["related_before"], target_id)
-    elif not any(sources_present) and incoming.issubset(target_formats):
-        for fmt in incoming:
-            filename = cache.format_abspath(target_id, fmt)
-            if not filename or not Path(filename).is_file():
-                raise OSError(f"Missing committed {fmt} format for book {target_id}")
-        if plan["private"]:
-            session.query(Item).filter(Item.book_id.in_([int(book_id) for book_id in source_dirs])).delete()
-            session.commit()
-            if staged_books.exists():
-                shutil.rmtree(staged_books)
-        else:
-            _publish_public_sources(cache, staged_books, source_dirs)
     else:
         raise RuntimeError(f"Inconsistent Calibre state while recovering merge into book {target_id}")
 
@@ -152,7 +170,45 @@ def _recover_merge(cache, session, library, stage):
         staged_books.rmdir()
     (stage / JOURNAL_TEMP_NAME).unlink(missing_ok=True)
     (stage / JOURNAL_NAME).unlink()
-    stage.rmdir()
+    try:
+        stage.rmdir()
+    except OSError:
+        logging.warning("Could not remove completed merge staging directory %s", stage.name, exc_info=True)
+
+
+def _complete_committed_merge(cache, session, library, stage, target_id):
+    cleanup_pending = False
+    try:
+        _recover_merge(cache, session, library, stage)
+    except Exception:
+        cleanup_pending = True
+        logging.exception("Cleanup pending for committed book merge into %s", target_id)
+        session.rollback()
+    return {
+        "err": "ok",
+        "book_id": target_id,
+        "formats": sorted(cache.field_for("formats", target_id) or ()),
+        "cleanup_pending": cleanup_pending,
+    }
+
+
+def retry_merge_cleanup(cache, session, target_id, source_ids, user_id, *, is_admin):
+    """Retry only an existing committed operation after authorization for its target."""
+    library = _library_directory(cache)
+    sources = {str(book_id) for book_id in source_ids}
+    with cache.write_lock:
+        for stage in sorted(library.glob(f"{STAGING_PREFIX}*")):
+            if not os.path.lexists(stage / JOURNAL_NAME):
+                continue
+            plan = _read_journal(stage)
+            if (
+                plan["target_id"] == target_id
+                and set(plan["source_dirs"]) == sources
+                and (is_admin or plan.get("user_id") == user_id)
+                and _is_committed(cache, plan)
+            ):
+                return _complete_committed_merge(cache, session, library, stage, target_id)
+    return None
 
 
 def recover_book_merges(cache, session):
@@ -165,7 +221,7 @@ def recover_book_merges(cache, session):
                 _recover_merge(cache, session, library, stage)
 
 
-def merge_books(cache, session, target_id, source_ids, private=False):
+def merge_books(cache, session, target_id, source_ids, user_id, *, private=False):
     from calibre.ebooks.metadata.opf2 import metadata_to_opf
 
     backend = cache.backend
@@ -233,6 +289,7 @@ def merge_books(cache, session, target_id, source_ids, private=False):
         plan = {
             "version": JOURNAL_VERSION,
             "target_id": target_id,
+            "user_id": user_id,
             "target_dir": str(target_dir.relative_to(library)),
             "target_dir_existed": target_dir_existed,
             "copies": {fmt: path.name for fmt, path in destination_files.items()},
@@ -264,5 +321,4 @@ def merge_books(cache, session, target_id, source_ids, private=False):
             _recover_merge(cache, session, library, stage)
             raise
 
-        _recover_merge(cache, session, library, stage)
-        return sorted(seen)
+        return _complete_committed_merge(cache, session, library, stage, target_id)
