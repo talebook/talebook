@@ -1,13 +1,11 @@
 """Merge Calibre entries while keeping the selected entry as the destination."""
 
+import json
 import logging
 import os
 import shutil
 import tempfile
-from contextlib import contextmanager
 from pathlib import Path
-
-from sqlalchemy import insert
 
 from webserver.i18n import _
 from webserver.models import BookAlias, Item, ScanFile
@@ -20,55 +18,158 @@ class BookMergeError(Exception):
         self.response = {"err": code, "msg": message, **details}
 
 
-@contextmanager
-def _merge_transaction(backend, session, target_id, source_ids, private):
-    related_committed = False
-    try:
-        with backend:
-            yield
+STAGING_PREFIX = ".talebook-merge-"
+JOURNAL_NAME = "journal.json"
+JOURNAL_TEMP_NAME = "journal.tmp"
+JOURNAL_VERSION = 1
 
-            # Keep an undo record for the short interval between the two database commits.
-            scans = session.query(ScanFile).filter(ScanFile.book_id.in_(source_ids))
-            previous_links = scans.with_entities(ScanFile.id, ScanFile.book_id).all()
-            source_aliases = [alias.to_dict() for alias in session.query(BookAlias).filter(BookAlias.book_id.in_(source_ids))]
-            source_items = []
-            if private:
-                items = session.query(Item).filter(Item.book_id.in_(source_ids))
-                source_items = [item.to_dict() for item in items]
-                items.delete()
 
-            scans.update({ScanFile.book_id: target_id})
-            aliases = AliasService(session)
-            for book_id in source_ids:
-                aliases.delete_book_aliases(book_id)
+def _library_directory(cache):
+    from calibre.utils.filenames import make_long_path_useable
+
+    return Path(make_long_path_useable(cache.backend.library_path))
+
+
+def _managed_path(library, relative_path):
+    path = library / relative_path
+    resolved = path.resolve()
+    root = library.resolve()
+    if resolved == root or not resolved.is_relative_to(root):
+        raise ValueError("Merge path is outside the library")
+    return path
+
+
+def _write_journal(stage, plan):
+    with (stage / JOURNAL_TEMP_NAME).open("w", encoding="utf-8") as stream:
+        json.dump(plan, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(stage / JOURNAL_TEMP_NAME, stage / JOURNAL_NAME)
+
+
+def _update_related_records(session, stage, plan, source_ids):
+    scans = session.query(ScanFile).filter(ScanFile.book_id.in_(source_ids))
+    aliases = session.query(BookAlias).filter(BookAlias.book_id.in_(source_ids))
+    plan["related_before"] = {
+        "scans": [list(row) for row in scans.with_entities(ScanFile.id, ScanFile.book_id)],
+        "aliases": [alias.to_dict() for alias in aliases],
+    }
+    _write_journal(stage, plan)
+    scans.update({ScanFile.book_id: plan["target_id"]})
+    alias_service = AliasService(session)
+    for book_id in source_ids:
+        alias_service.delete_book_aliases(book_id)
+    # Private Items protect the source books until Calibre commits their deletion.
+    session.commit()
+
+
+def _restore_related_records(session, before, target_id):
+    for scan_id, source_id in before["scans"]:
+        session.query(ScanFile).filter(ScanFile.id == scan_id, ScanFile.book_id == target_id).update(
+            {ScanFile.book_id: source_id}
+        )
+    for record in before["aliases"]:
+        existing = session.get(BookAlias, record["id"])
+        if existing is None:
+            session.add(BookAlias(**record))
+        elif existing.to_dict() != record:
+            raise RuntimeError(f"Cannot restore book alias {record['id']} during merge recovery")
+    session.commit()
+
+
+def _trash_directory(cache):
+    from calibre.utils.filenames import make_long_path_useable
+
+    cache.backend.ensure_trash_dir()
+    return Path(make_long_path_useable(cache.backend.trash_dir)) / "b"
+
+
+def _publish_public_sources(cache, staged_books, sources):
+    trash = _trash_directory(cache)
+    for book_id in sources:
+        staged = staged_books / book_id
+        destination = trash / book_id
+        if staged.is_dir():
+            if os.path.lexists(destination):
+                raise OSError(f"Trash already contains book {book_id}")
+            os.utime(staged, None)
+            staged.rename(destination)
+        elif not destination.is_dir():
+            raise OSError(f"Missing merge backup for book {book_id}")
+
+
+def _recover_merge(cache, session, library, stage):
+    with (stage / JOURNAL_NAME).open(encoding="utf-8") as stream:
+        plan = json.load(stream)
+
+    if plan.get("version") != JOURNAL_VERSION or not plan.get("source_dirs") or not plan.get("copies"):
+        raise RuntimeError(f"Invalid book merge journal in {stage.name}")
+
+    target_id = plan["target_id"]
+    source_dirs = plan["source_dirs"]
+    staged_books = stage / "sources"
+    incoming = set(plan["copies"])
+    target_formats = set(cache.field_for("formats", target_id) or ())
+    sources_present = [cache.has_id(int(book_id)) for book_id in source_dirs]
+    target_dir = _managed_path(library, plan["target_dir"])
+
+    if not cache.has_id(target_id):
+        raise RuntimeError(f"Merge target {target_id} is missing")
+
+    if all(sources_present) and incoming.isdisjoint(target_formats):
+        for book_id, relative_path in source_dirs.items():
+            original = _managed_path(library, relative_path)
+            staged = staged_books / book_id
+            if staged.is_dir():
+                if os.path.lexists(original):
+                    raise OSError(f"Original directory already exists for book {book_id}")
+                original.parent.mkdir(parents=True, exist_ok=True)
+                staged.rename(original)
+            elif not original.is_dir():
+                raise OSError(f"Missing original directory for book {book_id}")
+        for name in plan["copies"].values():
+            _managed_path(library, target_dir / name).unlink(missing_ok=True)
+        if not plan["target_dir_existed"] and target_dir.is_dir():
+            target_dir.rmdir()
+        if plan["related_before"] is not None:
+            _restore_related_records(session, plan["related_before"], target_id)
+    elif not any(sources_present) and incoming.issubset(target_formats):
+        for fmt in incoming:
+            filename = cache.format_abspath(target_id, fmt)
+            if not filename or not Path(filename).is_file():
+                raise OSError(f"Missing committed {fmt} format for book {target_id}")
+        if plan["private"]:
+            session.query(Item).filter(Item.book_id.in_([int(book_id) for book_id in source_dirs])).delete()
             session.commit()
-            related_committed = True
-    except (Exception, KeyboardInterrupt):
-        try:
-            session.rollback()
-            if related_committed:
-                for scan_id, source_id in previous_links:
-                    session.query(ScanFile).filter(ScanFile.id == scan_id, ScanFile.book_id == target_id).update(
-                        {ScanFile.book_id: source_id}
-                    )
-                if source_items:
-                    session.execute(insert(Item), source_items)
-                if source_aliases:
-                    session.execute(insert(BookAlias), source_aliases)
-                session.commit()
-        except Exception:
-            session.rollback()
-            logging.exception("Could not roll back Talebook records for merge into book %s", target_id)
-        raise
+            if staged_books.exists():
+                shutil.rmtree(staged_books)
+        else:
+            _publish_public_sources(cache, staged_books, source_dirs)
+    else:
+        raise RuntimeError(f"Inconsistent Calibre state while recovering merge into book {target_id}")
+
+    if staged_books.exists():
+        staged_books.rmdir()
+    (stage / JOURNAL_TEMP_NAME).unlink(missing_ok=True)
+    (stage / JOURNAL_NAME).unlink()
+    stage.rmdir()
+
+
+def recover_book_merges(cache, session):
+    """Recover interrupted merges before starting services that use the library."""
+    library = _library_directory(cache)
+    with cache.write_lock:
+        for stage in sorted(library.glob(f"{STAGING_PREFIX}*")):
+            if os.path.lexists(stage / JOURNAL_NAME):
+                logging.info("Recovering book merge in %s", stage.name)
+                _recover_merge(cache, session, library, stage)
 
 
 def merge_books(cache, session, target_id, source_ids, private=False):
     from calibre.ebooks.metadata.opf2 import metadata_to_opf
-    from calibre.utils.filenames import make_long_path_useable
 
     backend = cache.backend
-    library = Path(make_long_path_useable(backend.library_path))
-    resolved_library = library.resolve()
+    library = _library_directory(cache)
 
     with cache.write_lock:
         formats_by_book = {}
@@ -91,10 +192,10 @@ def merge_books(cache, session, target_id, source_ids, private=False):
             relative_path = cache.field_for("path", book_id)
             if not relative_path:
                 raise BookMergeError("file.missing", _("找不到书籍目录"))
-            book_dir = library / relative_path
-            resolved_dir = book_dir.resolve()
-            if resolved_dir == resolved_library or not resolved_dir.is_relative_to(resolved_library):
-                raise BookMergeError("book.unsupported", _("只能合并书库托管的书籍"))
+            try:
+                book_dir = _managed_path(library, relative_path)
+            except ValueError as error:
+                raise BookMergeError("book.unsupported", _("只能合并书库托管的书籍")) from error
             directories[book_id] = book_dir
             if book_id != target_id and (not formats or not book_dir.is_dir()):
                 raise BookMergeError("file.missing", _("来源条目没有可合并的文件"))
@@ -120,69 +221,48 @@ def merge_books(cache, session, target_id, source_ids, private=False):
         if occupied:
             raise BookMergeError("format.conflict", _("以下格式重复，未合并书籍：%s") % ", ".join(occupied), formats=occupied)
 
-        moved = {}
-        attempted = []
-        private_staging = None
-        try:
-            if private:
-                private_staging = Path(tempfile.mkdtemp(prefix=".talebook-merge-", dir=library))
-                staging = private_staging
-            else:
-                backend.ensure_trash_dir()
-                staging = Path(make_long_path_useable(backend.trash_dir)) / "b"
+        if not private:
+            trash = _trash_directory(cache)
+            for book_id in source_ids:
+                if os.path.lexists(trash / str(book_id)):
+                    raise OSError(f"Trash already contains book {book_id}")
 
-            # Calibre updates its in-memory tables eagerly. On SQL rollback we reload them after
-            # restoring the directories. Move complete source directories before removing their rows
-            # so Calibre never deletes one of the original files during the transaction.
-            with _merge_transaction(backend, session, target_id, source_ids, private):
+        stage = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=library))
+        staged_books = stage / "sources"
+        staged_books.mkdir()
+        plan = {
+            "version": JOURNAL_VERSION,
+            "target_id": target_id,
+            "target_dir": str(target_dir.relative_to(library)),
+            "target_dir_existed": target_dir_existed,
+            "copies": {fmt: path.name for fmt, path in destination_files.items()},
+            "source_dirs": {str(book_id): str(directories[book_id].relative_to(library)) for book_id in source_ids},
+            "private": private,
+            "related_before": None,
+        }
+        _write_journal(stage, plan)
+
+        try:
+            with backend:
                 for fmt, path in source_files.items():
-                    attempted.append(destination_files[fmt])
                     if not cache.add_format(target_id, fmt, path, replace=False, run_hooks=False):
-                        attempted.pop()
                         raise BookMergeError("format.conflict", _("以下格式重复，未合并书籍：%s") % fmt, formats=[fmt])
 
                 for book_id in source_ids:
                     book_dir = directories[book_id]
-                    backup = staging / str(book_id)
-                    if os.path.lexists(backup):
-                        raise OSError(f"Merge staging path already exists for book {book_id}")
                     if not private:
                         # Match Calibre's trash snapshot. The backup queue only returns dirty books.
                         metadata = cache._metadata_as_object_for_dump(book_id)
                         cache.write_backup(book_id, metadata_to_opf(metadata))
-                    os.rename(book_dir, backup)
-                    moved[book_dir] = backup
-                    if not private:
-                        os.utime(backup, None)
+                    book_dir.rename(staged_books / str(book_id))
                 cache.remove_books(source_ids, permanent=True)
+                _update_related_records(session, stage, plan, source_ids)
         except (Exception, KeyboardInterrupt):
-            for book_dir, backup in reversed(moved.items()):
-                try:
-                    os.rename(backup, book_dir)
-                except OSError:
-                    logging.exception("Could not restore merge source from %s to %s", backup, book_dir)
-            for path in attempted:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    logging.exception("Could not remove failed merge copy %s", path)
-            if not target_dir_existed and target_dir.is_dir():
-                try:
-                    target_dir.rmdir()
-                except OSError:
-                    logging.exception("Could not remove failed merge destination %s", target_dir)
-            if private_staging:
-                try:
-                    private_staging.rmdir()
-                except OSError:
-                    logging.exception("Could not remove private merge staging directory %s", private_staging)
-            if attempted or moved:
-                cache.reload_from_db()
+            session.rollback()
+            # The Calibre cache updates before its database transaction commits.
+            cache.reload_from_db()
+            _recover_merge(cache, session, library, stage)
             raise
 
-        if private_staging:
-            try:
-                shutil.rmtree(private_staging)
-            except OSError:
-                logging.exception("Could not remove private merge staging directory %s", private_staging)
+        _recover_merge(cache, session, library, stage)
         return sorted(seen)
