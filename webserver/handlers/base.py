@@ -527,7 +527,9 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if user_id:
             return set(
                 item.book_id
-                for item in self.session.query(Item).filter(Item.scope == "private", Item.collector_id != user_id).all()
+                for item in self.session.query(Item)
+                .filter(Item.scope == "private", Item.collector_id.is_distinct_from(user_id))
+                .all()
             )
         return set(item.book_id for item in self.session.query(Item).filter(Item.scope == "private").all())
 
