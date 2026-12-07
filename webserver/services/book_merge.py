@@ -4,9 +4,14 @@ import logging
 import os
 import shutil
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
+from sqlalchemy import insert
+
 from webserver.i18n import _
+from webserver.models import BookAlias, Item, ScanFile
+from webserver.services.aliases import AliasService
 
 
 class BookMergeError(Exception):
@@ -15,7 +20,49 @@ class BookMergeError(Exception):
         self.response = {"err": code, "msg": message, **details}
 
 
-def merge_books(cache, target_id, source_ids, private=False):
+@contextmanager
+def _merge_transaction(backend, session, target_id, source_ids, private):
+    related_committed = False
+    try:
+        with backend:
+            yield
+
+            # Keep an undo record for the short interval between the two database commits.
+            scans = session.query(ScanFile).filter(ScanFile.book_id.in_(source_ids))
+            previous_links = scans.with_entities(ScanFile.id, ScanFile.book_id).all()
+            source_aliases = [alias.to_dict() for alias in session.query(BookAlias).filter(BookAlias.book_id.in_(source_ids))]
+            source_items = []
+            if private:
+                items = session.query(Item).filter(Item.book_id.in_(source_ids))
+                source_items = [item.to_dict() for item in items]
+                items.delete()
+
+            scans.update({ScanFile.book_id: target_id})
+            aliases = AliasService(session)
+            for book_id in source_ids:
+                aliases.delete_book_aliases(book_id)
+            session.commit()
+            related_committed = True
+    except (Exception, KeyboardInterrupt):
+        try:
+            session.rollback()
+            if related_committed:
+                for scan_id, source_id in previous_links:
+                    session.query(ScanFile).filter(ScanFile.id == scan_id, ScanFile.book_id == target_id).update(
+                        {ScanFile.book_id: source_id}
+                    )
+                if source_items:
+                    session.execute(insert(Item), source_items)
+                if source_aliases:
+                    session.execute(insert(BookAlias), source_aliases)
+                session.commit()
+        except Exception:
+            session.rollback()
+            logging.exception("Could not roll back Talebook records for merge into book %s", target_id)
+        raise
+
+
+def merge_books(cache, session, target_id, source_ids, private=False):
     from calibre.ebooks.metadata.opf2 import metadata_to_opf
     from calibre.utils.filenames import make_long_path_useable
 
@@ -87,7 +134,7 @@ def merge_books(cache, target_id, source_ids, private=False):
             # Calibre updates its in-memory tables eagerly. On SQL rollback we reload them after
             # restoring the directories. Move complete source directories before removing their rows
             # so Calibre never deletes one of the original files during the transaction.
-            with backend:
+            with _merge_transaction(backend, session, target_id, source_ids, private):
                 for fmt, path in source_files.items():
                     attempted.append(destination_files[fmt])
                     if not cache.add_format(target_id, fmt, path, replace=False, run_hooks=False):
@@ -100,7 +147,8 @@ def merge_books(cache, target_id, source_ids, private=False):
                     if os.path.lexists(backup):
                         raise OSError(f"Merge staging path already exists for book {book_id}")
                     if not private:
-                        metadata = cache.get_metadata_for_dump(book_id)[0]
+                        # Match Calibre's trash snapshot. The backup queue only returns dirty books.
+                        metadata = cache._metadata_as_object_for_dump(book_id)
                         cache.write_backup(book_id, metadata_to_opf(metadata))
                     os.rename(book_dir, backup)
                     moved[book_dir] = backup

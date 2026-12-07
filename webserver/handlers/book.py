@@ -35,7 +35,6 @@ from webserver.models import (
     AudiobookEdition,
     Item,
     ReadingState,
-    ScanFile,
 )
 from webserver.plugins.meta import baike, biquge, calibre, douban_v2, neodb, qimao, tomato, xhsd, youshu
 from webserver.plugins.meta import common as meta_common
@@ -2762,25 +2761,13 @@ class BookMerge(BaseHandler):
         source_ids = [book_id for book_id in ids if book_id != target_id]
         private = target_visibility[0] == "private"
         try:
-            formats = merge_books(self.cache, target_id, source_ids, private=private)
+            formats = merge_books(self.cache, self.session, target_id, source_ids, private=private)
+            self.db.data.books_deleted(source_ids)
         except BookMergeError as error:
             return error.response
         except Exception:
             logging.exception("Could not merge books %s into %s", source_ids, target_id)
             return {"err": "merge.failed", "msg": _("合并书籍失败，请查看日志")}
-
-        try:
-            self.db.data.books_deleted(source_ids)
-            self.session.query(ScanFile).filter(ScanFile.book_id.in_(source_ids)).update({ScanFile.book_id: target_id})
-            if private:
-                self.session.query(Item).filter(Item.book_id.in_(source_ids)).delete()
-            aliases = AliasService(self.session)
-            for book_id in source_ids:
-                aliases.delete_book_aliases(book_id)
-            self.session.commit()
-        except Exception:
-            self.session.rollback()
-            logging.exception("Could not update Talebook records after merging into book %s", target_id)
 
         return {"err": "ok", "book_id": target_id, "formats": formats}
 

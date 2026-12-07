@@ -8,7 +8,8 @@ from unittest import mock
 from tests.test_main import BID_EPUB, TestWithAdminUser, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init
 from webserver.handlers.base import BaseHandler
-from webserver.models import Item
+from webserver.models import Item, ScanFile
+from webserver.services.aliases import AliasService
 
 
 def setUpModule():
@@ -32,6 +33,10 @@ class TestBookMerge(TestWithAdminUser):
     def cleanup_books(self):
         if self.ids:
             session = get_db()
+            session.query(ScanFile).filter(ScanFile.book_id.in_(self.ids)).delete()
+            aliases = AliasService(session)
+            for book_id in self.ids:
+                aliases.delete_book_aliases(book_id)
             session.query(Item).filter(Item.book_id.in_(self.ids)).delete()
             session.commit()
         for book_id in self.ids:
@@ -84,6 +89,38 @@ class TestBookMerge(TestWithAdminUser):
         self.assert_download(retained, "MOBI", b"mobi edition")
         trash, _ = self.cache.list_trash_entries()
         self.assertTrue({pdf, mobi}.issubset({entry.book_id for entry in trash}))
+
+    def test_merges_a_previously_backed_up_public_source_and_restores_it_from_trash(self):
+        cover = self.cache.cover(BID_EPUB)
+        self.assertTrue(cover)
+        retained = self.book("TXT", b"target", title="Retained title")
+        source = self.book("PDF", b"pdf source", title="Public source", comments="Public introduction", cover=cover)
+        self.assertTrue(self.cache.add_format(source, "MOBI", io.BytesIO(b"mobi source"), run_hooks=False))
+        self.cache.dump_metadata(book_ids=(source,))
+        self.assertTrue(self.cache.read_backup(source))
+        self.assertIsNone(self.cache.get_metadata_for_dump(source)[0])
+
+        result = self.merge(retained, source)
+        self.assertEqual(result["err"], "ok", result)
+        self.assertFalse(self.cache.has_id(source))
+        self.assert_download(retained, "TXT", b"target")
+        self.assert_download(retained, "PDF", b"pdf source")
+        self.assert_download(retained, "MOBI", b"mobi source")
+
+        self.assertIn(source, {entry["id"] for entry in self.json("/api/admin/trash")["items"]})
+        restored = self.json("/api/admin/trash", method="PATCH", body=json.dumps({"idlist": [source]}))
+        self.assertEqual(restored["restored"], [source], restored)
+        self.assertEqual(restored["failures"], [])
+        metadata = self.json(f"/api/book/{source}")["book"]
+        self.assertEqual(metadata["title"], "Public source")
+        self.assertEqual(metadata["authors"], ["Merge Author"])
+        self.assertEqual(metadata["comments"], "Public introduction")
+        self.assertEqual(self.cache.cover(source), cover)
+        self.assertEqual(set(self.cache.formats(source)), {"MOBI", "PDF"})
+        self.assert_download(source, "PDF", b"pdf source")
+        self.assert_download(source, "MOBI", b"mobi source")
+        self.assert_download(retained, "PDF", b"pdf source")
+        self.assert_download(retained, "MOBI", b"mobi source")
 
     def test_rejects_duplicate_format_between_sources_without_modifying_any_entry(self):
         retained = self.book("TXT", b"retained")
@@ -162,6 +199,72 @@ class TestBookMerge(TestWithAdminUser):
         self.assert_download(first, "PDF", b"first")
         self.assert_download(second, "MOBI", b"second")
         self.assertEqual(self.merge(retained, first, second)["err"], "ok")
+
+    def add_related_records(self, source):
+        session = get_db()
+        item = Item()
+        item.book_id = source
+        item.scope = "private"
+        item.collector_id = 1
+        item.count_download = 7
+        scan = ScanFile("merge-source.pdf", f"test-merge-{source}", 0)
+        scan.book_id = source
+        scan.status = ScanFile.IMPORTED
+        session.add_all([item, scan])
+        AliasService(session).replace_book_aliases(source, ["Source alias"])
+        return scan.id
+
+    def assert_originals_after_record_failure(self, retained, source, scan_id):
+        self.assertEqual(self.cache.formats(retained), ("TXT",))
+        self.assert_download(retained, "TXT", b"target")
+        self.assert_download(source, "PDF", b"source")
+        session = get_db()
+        self.assertEqual(session.get(ScanFile, scan_id).book_id, source)
+        self.assertEqual(AliasService(session).get_book_aliases(source), ["Source alias"])
+        item = session.get(Item, source)
+        self.assertEqual((item.scope, item.collector_id, item.count_download), ("private", 1, 7))
+
+    def test_rolls_back_calibre_and_talebook_when_alias_cleanup_fails(self):
+        retained = self.book("TXT", b"target")
+        source = self.book("PDF", b"source")
+        scan_id = self.add_related_records(source)
+        delete_aliases = AliasService.delete_book_aliases
+
+        def fail_after_cleanup(service, book_id):
+            delete_aliases(service, book_id)
+            raise OSError("injected alias cleanup failure")
+
+        with temporary_book_scope(retained, "private", collector_id=1):
+            with mock.patch.object(AliasService, "delete_book_aliases", fail_after_cleanup):
+                self.assertEqual(self.merge(retained, source)["err"], "merge.failed")
+            self.assert_originals_after_record_failure(retained, source, scan_id)
+
+            self.assertEqual(self.merge(retained, source)["err"], "ok")
+            self.assert_download(retained, "PDF", b"source")
+
+        session = get_db()
+        self.assertEqual(session.get(ScanFile, scan_id).book_id, retained)
+        self.assertEqual(AliasService(session).get_book_aliases(source), [])
+        self.assertIsNone(session.get(Item, source))
+
+    def test_restores_committed_talebook_records_if_calibre_commit_fails(self):
+        retained = self.book("TXT", b"target")
+        source = self.book("PDF", b"source")
+        scan_id = self.add_related_records(source)
+        exit_transaction = type(self.cache.backend).__exit__
+
+        def fail_commit(backend, exc_type, exc_value, traceback):
+            if backend is self.cache.backend and exc_type is None:
+                error = OSError("injected Calibre commit failure")
+                exit_transaction(backend, type(error), error, None)
+                raise error
+            return exit_transaction(backend, exc_type, exc_value, traceback)
+
+        with temporary_book_scope(retained, "private", collector_id=1):
+            with mock.patch.object(type(self.cache.backend), "__exit__", fail_commit):
+                self.assertEqual(self.merge(retained, source)["err"], "merge.failed")
+            self.assert_originals_after_record_failure(retained, source, scan_id)
+            self.assertEqual(self.merge(retained, source)["err"], "ok")
 
     def test_rejects_different_visibility_and_an_unowned_book(self):
         retained = self.book("TXT", b"retained")
