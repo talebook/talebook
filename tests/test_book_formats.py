@@ -3,10 +3,13 @@
 """Tests for book format management endpoints."""
 
 import json
-import os
+import shutil
 import tempfile
 from pathlib import Path
 from unittest import mock
+
+from calibre.customize.ui import get_file_type_metadata
+from calibre.ebooks.metadata.book.base import Metadata
 
 from tests.test_epub_to_cbz import write_comic_epub
 from tests.test_main import (
@@ -15,16 +18,19 @@ from tests.test_main import (
     BID_MOBI,
     BID_PDF,
     BID_TXT,
+    TestWithAdminUser,
     TestWithUserLogin,
     get_db,
-    setUpModule as init,
     testdir,
 )
-
+from tests.test_main import (
+    setUpModule as init,
+)
 from webserver.handlers.base import BaseHandler
 from webserver.models import Item, Message, Reader
 from webserver.services.background_service import BackgroundService
 from webserver.services.convert import ConvertService
+from webserver.services.file_metadata import write_file_metadata
 
 
 def setUpModule():
@@ -159,37 +165,134 @@ class TestBookSaveMeta(TestWithUserLogin):
                 )
                 self.assertEqual(d["err"], "user.no_permission")
 
-    def test_save_meta_success(self):
-        mock_mi = mock.MagicMock()
-        mock_mi.title = "Test Title"
-        mock_mi.authors = ["Test Author"]
-        mock_mi.comments = "Test comments"
-
-        mock_book = {
-            "id": BID_EPUB,
-            "title": "Test Book",
-            "fmt_epub": os.path.join(testdir, "cases", "old.epub"),
-        }
-        with mock.patch.object(BaseHandler, "get_book", return_value=mock_book):
-            with mock.patch.object(
-                self._app.settings["legacy"], "get_metadata", return_value=mock_mi
+    def test_save_meta_updates_epub_contents(self):
+        db = self._app.settings["legacy"]
+        metadata = Metadata("新书名", ["新作者"])
+        metadata.publisher = "测试出版社"
+        metadata.tags = ["新标签"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "epub.epub"
+            shutil.copyfile(Path(testdir) / "cases" / "old.epub", path)
+            book = {"id": BID_EPUB, "title": metadata.title, "fmt_epub": str(path)}
+            with (
+                mock.patch.object(BaseHandler, "get_book", return_value=book),
+                mock.patch.object(db, "get_metadata", return_value=metadata),
+                mock.patch.object(db, "cover", return_value=None),
             ):
-                with mock.patch.object(
-                    self._app.settings["legacy"], "cover", return_value=b"fake-cover"
-                ):
-                    with mock.patch(
-                        "calibre.ebooks.metadata.meta.set_metadata"
-                    ) as mock_set_meta:
-                        with mock.patch(
-                            "webserver.handlers.base.os.path.exists", return_value=True
-                        ):
-                            d = self.json(
-                                f"/api/book/{BID_EPUB}/savemeta",
-                                method="POST",
-                                body="fmt=epub",
-                            )
-                            self.assertEqual(d["err"], "ok")
-                            mock_set_meta.assert_called_once()
+                data = self.json(f"/api/book/{BID_EPUB}/savemeta", method="POST", body="fmt=epub")
+
+            self.assertEqual(data["err"], "ok")
+            self.assertEqual(data["formats"], [{"format": "EPUB", "err": "ok"}])
+            with path.open("rb") as stream:
+                actual = get_file_type_metadata(stream, "epub")
+            self.assertEqual(actual.title, metadata.title)
+            self.assertEqual(actual.authors, metadata.authors)
+            self.assertEqual(actual.publisher, metadata.publisher)
+            self.assertEqual(actual.tags, metadata.tags)
+
+    def test_save_meta_round_trips_azw3_and_pdf(self):
+        for fmt in ("azw3", "pdf"):
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as directory:
+                source = next((Path(testdir) / "library").rglob(f"*.{fmt}"))
+                path = Path(directory) / source.name
+                shutil.copyfile(source, path)
+                metadata = Metadata("书名 Title", ["第一作者", "Second Author"])
+                write_file_metadata(path, fmt, metadata)
+                with path.open("rb") as stream:
+                    actual = get_file_type_metadata(stream, fmt)
+                self.assertEqual(actual.title, metadata.title)
+                self.assertEqual(actual.authors, metadata.authors)
+
+
+class TestAdminBookSaveMeta(TestWithAdminUser):
+    url = "/api/admin/book/savemeta"
+
+    def test_rejects_non_admin(self):
+        with mock.patch.object(Reader, "is_admin", return_value=False):
+            data = self.json(self.url, method="POST", body=json.dumps({"idlist": [BID_EPUB]}))
+        self.assertEqual(data["err"], "permission.not_admin")
+
+    def test_validates_all_ids_before_writing(self):
+        for ids in ("all", [], [BID_EPUB, True], [0], [2**63], list(range(1, 7))):
+            with self.subTest(ids=ids), mock.patch.object(BaseHandler, "save_book_meta") as save:
+                data = self.json(self.url, method="POST", body=json.dumps({"idlist": ids}))
+                self.assertEqual(data["err"], "params.error.idlist")
+                save.assert_not_called()
+
+    def test_reports_each_book_and_verifies_written_files(self):
+        db = self._app.settings["legacy"]
+        metadata = {BID_EPUB: Metadata("第一本", ["甲作者"]), BID_PDF: Metadata("另一本", ["乙作者"])}
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            first, last, external = [directory / name for name in ("first.epub", "last.epub", "external.epub")]
+            for path in (first, last, external):
+                shutil.copyfile(Path(testdir) / "cases" / "old.epub", path)
+            before_external = external.read_bytes()
+            books = {
+                BID_EPUB: {
+                    "title": metadata[BID_EPUB].title,
+                    "fmt_epub": str(first),
+                    "fmt_azw3": None,
+                    "fmt_pdf": str(directory / "missing.pdf"),
+                },
+                BID_TXT: {"title": "纯文本", "fmt_txt": str(directory / "book.txt")},
+                BID_AZW3: {"title": "外部索引", "fmt_epub": str(external)},
+                BID_PDF: {"title": metadata[BID_PDF].title, "fmt_epub": str(last)},
+            }
+            selected = [BID_EPUB, BID_TXT, 99999, BID_AZW3, BID_PDF]
+            with (
+                mock.patch.object(BaseHandler, "get_book", side_effect=lambda bid, **kwargs: books.get(bid)),
+                mock.patch.object(db, "get_metadata", side_effect=lambda bid, **kwargs: metadata[bid]),
+                mock.patch.object(db, "cover", return_value=None),
+                mock.patch(
+                    "webserver.handlers.base.external_index_format_paths",
+                    side_effect=lambda session, bid: {"EPUB": str(external)} if bid == BID_AZW3 else {},
+                ),
+            ):
+                data = self.json(self.url, method="POST", body=json.dumps({"idlist": selected}))
+
+            self.assertEqual(data["err"], "ok")
+            results = data["results"]
+            self.assertEqual([result["id"] for result in results], selected)
+            self.assertEqual(
+                [result["err"] for result in results],
+                ["ok", "format.not_supported", "book.not_found", "external.index.readonly", "ok"],
+            )
+            self.assertEqual(
+                [(result["format"], result["err"]) for result in results[0]["formats"]],
+                [("EPUB", "ok"), ("AZW3", "format.not_found"), ("PDF", "format.not_found")],
+            )
+            self.assertTrue(results[0]["formats"][1]["msg"])
+            self.assertTrue(all(result["msg"] for result in results[1:4]))
+            self.assertEqual(external.read_bytes(), before_external)
+            for bid, path in ((BID_EPUB, first), (BID_PDF, last)):
+                with path.open("rb") as stream:
+                    actual = get_file_type_metadata(stream, "epub")
+                self.assertEqual(actual.title, metadata[bid].title)
+                self.assertEqual(actual.authors, metadata[bid].authors)
+
+    def test_reports_mismatch_and_preserves_original_file(self):
+        db = self._app.settings["legacy"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "book.epub"
+            shutil.copyfile(Path(testdir) / "cases" / "old.epub", path)
+            original = path.read_bytes()
+            book = {"title": "新书名", "fmt_epub": str(path)}
+            with (
+                mock.patch.object(BaseHandler, "get_book", return_value=book),
+                mock.patch.object(db, "get_metadata", return_value=Metadata("新书名", ["新作者"])),
+                mock.patch.object(db, "cover", return_value=None),
+                mock.patch("calibre.ebooks.metadata.meta.set_metadata"),
+            ):
+                data = self.json(self.url, method="POST", body=json.dumps({"idlist": [BID_EPUB, BID_EPUB]}))
+
+            self.assertEqual(len(data["results"]), 1)
+            result = data["results"][0]
+            self.assertEqual(result["err"], "save.failed")
+            self.assertEqual(result["formats"][0]["err"], "format.metadata_failed")
+            self.assertTrue(result["formats"][0]["msg"])
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(Path(directory).iterdir()), [path])
 
 
 class TestBookConvert(TestWithUserLogin):

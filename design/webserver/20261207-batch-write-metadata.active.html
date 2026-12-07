@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>批量将元数据写入文件</title>
+<style>
+  body { font: 1rem/1.65 system-ui, sans-serif; max-width: 70ch; margin: 2rem auto; padding: 0 1rem; }
+  h1, h2 { line-height: 1.25; }
+  code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+<h1>批量将元数据写入文件</h1>
+<p>2026-12-07 · webserver / app · <strong>ACTIVE</strong> · <a href="https://github.com/talebook/talebook/issues/1082">TB-596 / GitHub #1082</a></p>
+<h2>原始诉求与目标</h2>
+<p>开发者在书库更新资料后，希望直接将最新资料写入多本电子书，省去逐本点击。单本详情页已有独立写入操作。管理员在图书管理页勾选书籍后，可通过一次操作写入并看到每本的结果。</p>
+<h2>方案</h2>
+<ul>
+  <li>保留显式写入。使用现有书库元数据和单本写入路径，同步现有支持的 EPUB、AZW3、PDF。仅索引的外部文件保留只读保护。</li>
+  <li>写入同目录的临时副本，重新打开并解析内嵌书名与作者，校验通过后替换原文件。每个格式独立处理，批量结果提供逐本、逐格式的失败原因。</li>
+  <li>图书管理页显示选中数量和确认说明。请求分批串行发送，弹窗展示进度和失败明细。新接口沿用管理页权限和已选书籍 ID。</li>
+</ul>
+<h2>影响范围</h2>
+<p>单本文件写入、管理页批量操作、前后端消息及 <code>spec/元数据.md</code>。</p>
+<h2>测试结果</h2>
+<ul>
+  <li>Windows Calibre 容器运行 <code>tests/windows/server-tests.ps1</code>，筛选 <code>SaveMeta or TestDemoMode</code>，通过 30 项。用 EPUB、AZW3 和 PDF 实际文件验证书名与作者，另验证 EPUB 的出版社与标签、缺失文件、仅索引文件、权限及校验失败时保留原件。</li>
+  <li>Playwright Chromium 运行 <code>admin.spec.ts -g 'Bulk metadata write'</code>，通过 1 项。隔离测试覆盖未选书、取消、分两次提交、写入中状态、逐本失败原因，以及 320 px 宽时使用 Escape 关闭并恢复焦点。</li>
+  <li>对本分支相对 <code>master</code> 的完整变更进行 <code>interface-review full</code>。检查图书管理页工具栏、确认弹窗与结果，修正了结果与返回操作的焦点。对照截图核对了中文文案、文字层级和 Vuetify 主题，相关界面无待处理的高或中严重度问题。</li>
+  <li>Ruff、前端 ESLint 和规格检查通过，ESLint 报告仓库已有布局格式警告。扩展运行时，现有 <code>TestBookSeparate.test_separate_success</code> 的全局文件存在模拟使请求触发维护检查并返回 503。</li>
+</ul>
+</main>
+</body>
+</html>
