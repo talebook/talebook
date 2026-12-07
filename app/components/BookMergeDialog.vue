@@ -17,15 +17,49 @@
             </v-card-title>
             <v-card-text v-if="resultId">
                 {{ t('bookMerge.success') }}
+                <v-alert
+                    v-if="cleanupPending"
+                    type="warning"
+                    variant="tonal"
+                    role="status"
+                    class="mt-3"
+                >
+                    <span class="merge-cleanup-note">{{ t('bookMerge.cleanupPending') }}</span>
+                </v-alert>
+                <v-alert
+                    v-if="errorMessage"
+                    type="error"
+                    variant="tonal"
+                    role="alert"
+                    class="mt-3"
+                >
+                    {{ errorMessage }}
+                </v-alert>
             </v-card-text>
-            <v-card-actions v-if="resultId">
+            <v-card-actions
+                v-if="resultId"
+                class="flex-wrap ga-2"
+            >
                 <v-spacer />
-                <v-btn @click="open = false">
+                <v-btn
+                    v-if="cleanupPending"
+                    ref="retryCleanupButton"
+                    :loading="submitting"
+                    :disabled="submitting"
+                    @click="submitRequest"
+                >
+                    {{ t('bookMerge.retryCleanup') }}
+                </v-btn>
+                <v-btn
+                    :disabled="submitting"
+                    @click="open = false"
+                >
                     {{ t('common.close') }}
                 </v-btn>
                 <v-btn
                     ref="viewBookButton"
                     :to="'/book/' + resultId"
+                    :disabled="submitting"
                     color="primary"
                     variant="flat"
                     @click="open = false"
@@ -133,12 +167,17 @@ const { t } = useI18n();
 const targetId = ref(null);
 const submitting = ref(false);
 const resultId = ref(null);
+const cleanupPending = ref(false);
+const requestBody = ref('');
+const retryCleanupButton = ref(null);
 const viewBookButton = ref(null);
 const errorMessage = ref('');
 
 watch(open, (value) => {
     if (value) {
         resultId.value = null;
+        cleanupPending.value = false;
+        requestBody.value = '';
         targetId.value = null;
         errorMessage.value = '';
     } else if (resultId.value) {
@@ -146,33 +185,45 @@ watch(open, (value) => {
     }
 });
 
-async function merge() {
+function merge() {
     if (submitting.value || !targetId.value || props.books.length < 2) return;
+    requestBody.value = JSON.stringify({ idlist: props.books.map(book => book.id), target_id: targetId.value });
+    return submitRequest();
+}
+
+async function submitRequest() {
+    if (submitting.value || !requestBody.value) return;
     submitting.value = true;
     errorMessage.value = '';
+    const failureKey = resultId.value ? 'bookMerge.cleanupRetryFailed' : 'bookMerge.failed';
     try {
-        const response = await $backend('/book/merge', {
-            method: 'POST',
-            body: JSON.stringify({ idlist: props.books.map(book => book.id), target_id: targetId.value }),
-        });
+        const response = await $backend('/book/merge', { method: 'POST', body: requestBody.value });
         if (response.err === 'ok') {
             resultId.value = response.book_id;
-            await nextTick();
-            viewBookButton.value?.$el.focus();
-        } else if (response.err === 'format.conflict' && response.formats?.length) {
+            cleanupPending.value = response.cleanup_pending === true;
+        } else if (!resultId.value && response.err === 'format.conflict' && response.formats?.length) {
             errorMessage.value = t('bookMerge.formatConflict', { formats: response.formats.join(', ') });
         } else {
-            errorMessage.value = response.msg || t('bookMerge.failed');
+            errorMessage.value = response.msg || t(failureKey);
         }
     } catch {
-        errorMessage.value = t('bookMerge.failed');
+        errorMessage.value = t(failureKey);
     } finally {
         submitting.value = false;
+        if (resultId.value) {
+            await nextTick();
+            const action = cleanupPending.value ? retryCleanupButton.value : viewBookButton.value;
+            action?.$el.focus();
+        }
     }
 }
 </script>
 
 <style scoped>
+.merge-cleanup-note {
+    color: rgb(var(--v-theme-on-surface));
+}
+
 .merge-option :deep(.v-label) {
     flex: 1;
     min-width: 0;

@@ -1,5 +1,8 @@
 {
   "bookMerge": {
+    "cleanupPending": "回收站或暂存文件待整理，可在此重试。",
+    "retryCleanup": "重试收尾",
+    "cleanupRetryFailed": "暂时无法完成收尾，请重试。",
     "selectBooks": "选择图书",
     "selectBook": "选择《{title}》（编号 {id}）",
     "selected": "已选 {count} 项",

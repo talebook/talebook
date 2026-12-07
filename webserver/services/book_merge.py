@@ -84,18 +84,32 @@ def _trash_directory(cache):
     return Path(make_long_path_useable(cache.backend.trash_dir)) / "b"
 
 
-def _publish_public_sources(cache, staged_books, sources):
+def _publish_public_sources(cache, stage, staged_books, plan):
     trash = _trash_directory(cache)
-    for book_id in sources:
+    published_sources = plan.setdefault("published_sources", [])
+    for book_id in plan["source_dirs"]:
+        if book_id in published_sources:
+            continue
         staged = staged_books / book_id
         destination = trash / book_id
-        if staged.is_dir():
+        moved = staged.is_dir()
+        if moved:
             if os.path.lexists(destination):
                 raise OSError(f"Trash already contains book {book_id}")
             os.utime(staged, None)
             staged.rename(destination)
         elif not destination.is_dir() and not cache.has_id(int(book_id)):
             raise OSError(f"Missing merge backup for book {book_id}")
+
+        # Remember each move before a later source can fail. Restore or permanent deletion
+        # may remove a published book from the trash while this merge still needs cleanup.
+        published_sources.append(book_id)
+        try:
+            _write_journal(stage, plan)
+        except OSError:
+            if moved:
+                destination.rename(staged)
+            raise
 
 
 def _read_journal(stage):
@@ -140,7 +154,7 @@ def _recover_merge(cache, session, library, stage):
             session.query(Item).filter(Item.book_id.in_([int(book_id) for book_id in source_dirs])).delete()
             session.commit()
         else:
-            _publish_public_sources(cache, staged_books, source_dirs)
+            _publish_public_sources(cache, stage, staged_books, plan)
     elif (
         cache.has_id(target_id)
         and all(cache.has_id(int(book_id)) for book_id in source_dirs)

@@ -131,6 +131,32 @@ class TestBookMerge(TestWithAdminUser):
         trash, _ = self.cache.list_trash_entries()
         self.assertIn(second, {entry.book_id for entry in trash})
 
+    def test_source_stays_staged_if_its_publication_cannot_be_recorded(self):
+        from webserver.services import book_merge
+
+        retained = self.book("TXT", b"retained")
+        source = self.book("PDF", b"source")
+        write_journal = book_merge._write_journal
+
+        def fail_publication_write(stage, plan):
+            if plan.get("published_sources"):
+                raise OSError("simulated error saving publication progress")
+            write_journal(stage, plan)
+
+        with mock.patch.object(book_merge, "_write_journal", fail_publication_write):
+            result = self.merge(retained, source)
+        self.assertEqual(result["err"], "ok", result)
+        self.assertTrue(result["cleanup_pending"])
+        trash, _ = self.cache.list_trash_entries()
+        self.assertNotIn(source, {entry.book_id for entry in trash})
+        self.assert_download(retained, "PDF", b"source")
+
+        result = self.merge(retained, source)
+        self.assertEqual(result["err"], "ok", result)
+        self.assertFalse(result["cleanup_pending"])
+        trash, _ = self.cache.list_trash_entries()
+        self.assertIn(source, {entry.book_id for entry in trash})
+
     def test_merges_a_previously_backed_up_public_source_and_restores_it_from_trash(self):
         cover = self.cache.cover(BID_EPUB)
         self.assertTrue(cover)

@@ -52,14 +52,66 @@ test('the local library keeps both books selected when the server reports a form
     await expect(page.getByRole('checkbox', { name: /编号 102/ })).toBeChecked();
 });
 
-test('the admin table submits the selected metadata source and reloads after a merge', async ({ page }, info) => {
+test('the local library retries cleanup with the same request after a failed retry', async ({ page }, info) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route(/\/api\/library\?/, route => route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: [{ err: 'ok', total: books.length }, ...books].map(book => JSON.stringify(book)).join('\n') + '\n',
+    }));
+    let attempts = 0;
+    await page.route('**/api/book/merge', route => {
+        attempts += 1;
+        if (attempts === 2) return route.fulfill({ json: { err: 'internal' } });
+        return route.fulfill({ json: { err: 'ok', book_id: 102, cleanup_pending: attempts === 1 } });
+    });
+
+    await page.goto('/library/local');
+    await page.getByRole('button', { name: '选择图书' }).click();
+    await page.getByRole('checkbox', { name: /编号 102/ }).check();
+    await page.getByRole('checkbox', { name: /编号 101/ }).check();
+    await page.getByRole('button', { name: '合并图书', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '合并图书' });
+    await dialog.getByTestId('merge-target-102').getByRole('radio').check();
+    const initialRequest = page.waitForRequest('**/api/book/merge');
+    await dialog.getByRole('button', { name: '合并所选图书' }).click();
+    const original = await initialRequest;
+    expect(original.postDataJSON()).toEqual({ idlist: [102, 101], target_id: 102 });
+
+    const result = page.getByRole('dialog', { name: '图书已合并' });
+    const retry = result.getByRole('button', { name: '重试收尾' });
+    await expect(retry).toBeFocused();
+    await expect(result.getByRole('status')).toContainText('回收站或暂存文件待整理');
+    await expect(result.getByRole('link', { name: '查看保留的图书' })).toHaveAttribute('href', '/book/102');
+    if (process.env.TALEBOOK_MERGE_SCREENSHOTS) {
+        await page.screenshot({
+            path: info.outputPath('book-merge-cleanup-mobile.png'),
+            animations: 'disabled',
+            style: '#nuxt-devtools-container { display: none }',
+        });
+    }
+    await page.setViewportSize({ width: 320, height: 720 });
+    const failedRequest = page.waitForRequest('**/api/book/merge');
+    await retry.click();
+    expect((await failedRequest).postData()).toBe(original.postData());
+    await expect(result.getByRole('alert')).toContainText('暂时无法完成收尾，请重试');
+    await expect(retry).toBeEnabled();
+
+    const successfulRequest = page.waitForRequest('**/api/book/merge');
+    await retry.click();
+    expect((await successfulRequest).postData()).toBe(original.postData());
+    await expect(retry).toHaveCount(0);
+    await expect(result.getByRole('link', { name: '查看保留的图书' })).toBeFocused();
+});
+
+test('the admin table retries cleanup with the same request and reloads after a merge', async ({ page }, info) => {
     let merged = false;
     await page.route(/\/api\/admin\/book\/list\?/, route => route.fulfill({
         json: { err: 'ok', items: merged ? [books[0]] : books, total: merged ? 1 : books.length },
     }));
     await page.route('**/api/book/merge', route => {
+        const cleanupPending = !merged;
         merged = true;
-        return route.fulfill({ json: { err: 'ok', book_id: 101, formats: ['EPUB', 'PDF'] } });
+        return route.fulfill({ json: { err: 'ok', book_id: 101, formats: ['EPUB', 'PDF'], cleanup_pending: cleanupPending } });
     });
 
     await page.goto('/admin/books');
@@ -79,9 +131,16 @@ test('the admin table submits the selected metadata source and reloads after a m
     }
     const request = page.waitForRequest('**/api/book/merge');
     await dialog.getByRole('button', { name: '合并所选图书' }).click();
-    expect((await request).postDataJSON()).toEqual({ idlist: [101, 102], target_id: 101 });
+    const original = await request;
+    expect(original.postDataJSON()).toEqual({ idlist: [101, 102], target_id: 101 });
     const result = page.getByRole('dialog', { name: '图书已合并' });
     await expect(result.getByRole('link', { name: '查看保留的图书' })).toHaveAttribute('href', '/book/101');
+    await expect(result.getByRole('status')).toContainText('回收站或暂存文件待整理');
+    const retryRequest = page.waitForRequest('**/api/book/merge');
+    const retry = result.getByRole('button', { name: '重试收尾' });
+    await retry.click();
+    expect((await retryRequest).postData()).toBe(original.postData());
+    await expect(retry).toHaveCount(0);
     await result.getByRole('button', { name: '关闭' }).click();
     await expect(result).toBeHidden();
     await expect(rows.filter({ hasText: '102' })).toHaveCount(0);

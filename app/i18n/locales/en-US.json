@@ -1,5 +1,8 @@
 {
   "bookMerge": {
+    "cleanupPending": "The trash or temporary files still need cleanup. You can retry here.",
+    "retryCleanup": "Retry cleanup",
+    "cleanupRetryFailed": "Cleanup could not finish. Please try again.",
     "selectBooks": "Select books",
     "selectBook": "Select {title} (#{id})",
     "selected": "{count} selected",

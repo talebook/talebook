@@ -1,5 +1,8 @@
 {
   "bookMerge": {
+    "cleanupPending": "Корзина или временные файлы ещё требуют очистки. Повторите попытку здесь.",
+    "retryCleanup": "Повторить очистку",
+    "cleanupRetryFailed": "Не удалось завершить очистку. Повторите попытку.",
     "selectBooks": "Выбрать книги",
     "selectBook": "Выбрать «{title}» (№{id})",
     "selected": "Выбрано: {count}",

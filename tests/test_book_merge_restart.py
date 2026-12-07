@@ -93,6 +93,24 @@ class TestBookMergeRestart(unittest.TestCase):
                 self.run_process(root, "verify-partial-recovery", private, 0)
                 self.assertEqual(list((root / "library").glob(".talebook-merge-*/journal.json")), [])
 
+    def assert_trash_publication_recovery(self, *, missing_backup):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "library").mkdir()
+            shutil.copyfile(Path(__file__).with_name("cases") / "users.db", root / "users.db")
+            phase = "prepare-missing-publication" if missing_backup else "prepare-deleted-publication"
+            self.run_process(root, phase, False, 0)
+            phase = "verify-missing-publication" if missing_backup else "verify-deleted-publication"
+            self.run_process(root, phase, False, 0)
+            journals = list((root / "library").glob(".talebook-merge-*/journal.json"))
+            self.assertEqual(len(journals), int(missing_backup))
+
+    def test_startup_finishes_publication_after_a_published_source_was_permanently_deleted(self):
+        self.assert_trash_publication_recovery(missing_backup=False)
+
+    def test_startup_preserves_the_journal_when_an_unpublished_source_backup_is_missing(self):
+        self.assert_trash_publication_recovery(missing_backup=True)
+
     def test_restart_finalizes_a_committed_merge(self):
         for private in (False, True):
             with self.subTest(private=private), tempfile.TemporaryDirectory() as temporary:
@@ -137,7 +155,7 @@ def _run_child(root, phase, scope):
         AUDIOBOOK_PATH=str(root / "audiobooks"),
         themes_path=str(root / "themes"),
     )
-    if phase in {"interrupt-merge", "interrupt-finalization", "prepare-partial-recovery"}:
+    if phase in {"interrupt-merge", "interrupt-finalization"} or phase.startswith("prepare-"):
         engine = create_engine(main.CONF["user_database"])
         models.Base.metadata.create_all(engine)
         engine.dispose()
@@ -152,6 +170,15 @@ def _run_child(root, phase, scope):
 
     if phase == "interrupt-recovery":
         exit_after_commit(SOURCE_ID, EXIT_AFTER_UNDO_COMMIT)
+
+    if phase == "verify-missing-publication":
+        try:
+            main.make_app()
+        except OSError as error:
+            if str(error) == f"Missing merge backup for book {SECOND_SOURCE_ID}":
+                return 0
+            raise
+        raise AssertionError("Startup accepted a missing, unpublished book backup")
 
     class RestartRequest(TestApp):
         def get_app(self):
@@ -283,7 +310,49 @@ def _run_child(root, phase, scope):
                 self.assert_download(TARGET_ID, "pdf", b"source PDF")
                 self.assert_download(TARGET_ID, "epub", b"second EPUB")
 
+        def prepare_publication_recovery(self):
+            self.prepare_books(multiple_sources=True)
+            rename = Path.rename
+
+            def block_second_publication(path, destination):
+                if path.name == str(SECOND_SOURCE_ID) and destination.parent.parent.name == ".caltrash":
+                    raise OSError("simulated temporary trash filesystem failure")
+                return rename(path, destination)
+
+            with mock.patch.object(BaseHandler, "user_id", return_value=1):
+                cache = self._app.settings["cache"]
+                with (
+                    mock.patch.object(Path, "rename", block_second_publication),
+                    mock.patch.object(cache, "_queue_pages_scan", create=True),
+                ):
+                    result = self.json("/api/book/merge", method="POST", body=MULTI_SOURCE_REQUEST)
+                self.assertEqual(result["err"], "ok", result)
+                self.assertTrue(result["cleanup_pending"])
+                deleted = self.json(
+                    "/api/admin/trash",
+                    method="DELETE",
+                    body=json.dumps({"idlist": [SOURCE_ID], "confirm": True}),
+                    allow_nonstandard_methods=True,
+                )
+                self.assertEqual(deleted["deleted"], [SOURCE_ID], deleted)
+            if phase == "prepare-missing-publication":
+                (journal,) = (root / "library").glob(".talebook-merge-*/journal.json")
+                staged = journal.parent / "sources" / str(SECOND_SOURCE_ID)
+                staged.rename(root / "withheld-source-backup")
+
         def runTest(self):
+            if phase in {"prepare-deleted-publication", "prepare-missing-publication"}:
+                self.prepare_publication_recovery()
+                return
+            if phase == "verify-deleted-publication":
+                with mock.patch.object(BaseHandler, "user_id", return_value=1):
+                    self.assert_download(TARGET_ID, "epub", b"second EPUB")
+                    self.assert_download(TARGET_ID, "pdf", b"source PDF")
+                    trash = self.json("/api/admin/trash")
+                    ids = {book["id"] for book in trash["items"]}
+                    self.assertIn(SECOND_SOURCE_ID, ids)
+                    self.assertNotIn(SOURCE_ID, ids)
+                return
             if phase == "prepare-partial-recovery":
                 self.prepare_partial_recovery()
                 return
