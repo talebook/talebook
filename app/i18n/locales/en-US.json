@@ -295,7 +295,7 @@
     "libraryLocalDescription": "Browse, filter, and manage books saved in your local Talebook library.",
     "libraryNetworkDescription": "Search and browse online books from enabled source plugins.",
     "libraryAppsDescription": "View connection addresses and setup guides for Moke, OPDS, and WebDAV.",
-    "meShelfDescription": "View books saved to your personal shelf.",
+    "meShelfDescription": "Browse your personal shelf and folders from scanned imports.",
     "meHistoryDescription": "Review books in progress, finished books, and reading history.",
     "meAccountDescription": "Manage your profile and password.",
     "meDevicesDescription": "Manage reading devices used by your account to receive and send books.",
@@ -484,7 +484,12 @@
   },
   "shelf": {
     "pageTitle": "My Shelf",
-    "empty": "Your shelf is empty. Go add some books!"
+    "empty": "Your shelf is empty. Go add some books!",
+    "importedFolders": "Imported folders",
+    "folderPath": "Folder path",
+    "emptyFolders": "No imported folders to browse.",
+    "loading": "Loading the shelf",
+    "loadFailed": "Could not load this shelf view."
   },
   "user": {
     "history": {

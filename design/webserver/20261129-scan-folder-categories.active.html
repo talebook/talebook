@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>扫描目录分类</title>
+  <style>
+    body { max-width: 48rem; margin: auto; padding: 1.5rem; font: 1rem/1.65 system-ui, sans-serif; }
+    p, ul { margin-block: 0.75rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>扫描目录分类</h1>
+    <p>2026-11-29 · webserver · ACTIVE · <a href="https://github.com/talebook/talebook/issues/974">GitHub #974</a> · TB-565</p>
+    <h2>原始诉求</h2>
+    <p>电子书按文件夹整理，扫描导入后应能沿目录层级从书架找到对应的书。</p>
+    <h2>目标</h2>
+    <ul>
+      <li>扫描根目录不进入分类名，根目录直属文件正常导入。</li>
+      <li>同一父级下复用已有分类，不同父级的同名分类各自可浏览。</li>
+      <li>读者可逐级浏览导入分类和该层直属书籍，现有个人书架与标签仍可照常使用。</li>
+    </ul>
+    <h2>方案</h2>
+    <p>扫描时记录相对目录，复制、移动或仅索引成功时写入分类和书籍关系。目录以父级和名称定位，书籍关系用复合主键去重。空目录、跳过的重复文件和历史扫描记录不自动生成分类。分类按完整相对路径跨扫描批次复用。</p>
+    <p>书架页提供导入分类入口，逐级展示子分类和本层图书。分类名称与书籍列表沿用书库的可见性规则，仅展示存在可见书籍的分支。首版范围为导入和浏览。</p>
+    <h2>影响范围</h2>
+    <p>扫描服务、书架接口与页面，以及 <code>spec/书库.md</code>、<code>spec/阅读状态.md</code>。</p>
+    <h2>测试结果</h2>
+    <ul>
+      <li><code>pytest tests/test_scan_shelf_folders.py -q</code> 共 6 项通过，覆盖已有单级分类复用、跨父级同名、重复扫描、根目录直属文件、自动监控、三种导入模式及接口可见性。</li>
+      <li><code>npm run build</code> 通过。Windows 工作副本省略了与书架无关的大型阅读器资源和测试样本，以满足磁盘限制。</li>
+      <li>通过 Playwright 的本地 Edge 配置运行 <code>shelf.spec.ts</code>，桌面 4 项和 320 像素窄屏 1 项通过。测试启动生产构建和模拟 API，覆盖原有书架、目录导航、同名分类、键盘进入、页面刷新和图标。</li>
+      <li>Ruff 检查、Ruff 格式校验和规格校验通过。ESLint 完整检查 0 错误，改动页面以零告警模式单独通过。</li>
+      <li>原有 Calibre 集成用例因本机缺少 Calibre，初始化失败。扫描回归使用 SQLite 和模拟书库，HTTP 测试执行真实书架接口。</li>
+    </ul>
+    <h3>界面审查</h3>
+    <p>按 interface-review 的 full 模式核对分支相对 master 的完整改动。检查了「我的书架」默认列表和导入分类入口、加载与失败提示、分类路径及书目列表，覆盖桌面与窄屏。修复了初次渲染中本地图标解析失败和页面说明只描述个人书架的问题。重跑浏览器检查后，没有新增的高或中等级问题。</p>
+  </main>
+</body>
+</html>
