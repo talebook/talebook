@@ -12,6 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkstemp
 
 from webserver.i18n import _, get_language, set_language
+from webserver.services.calibre_worker import enable_python_worker
 from webserver.services.file_access import preserve_file_access
 
 
@@ -42,6 +43,7 @@ def _write_book_metadata(db, book_id, formats, metadata, cover, language):
     from calibre.ebooks.metadata.book.json_codec import SERIALIZABLE_FIELDS
     from calibre.utils.ipc.simple_worker import fork_job
 
+    enable_python_worker()
     set_language(language)
     cover = cover or db.cover(book_id, index_is_id=True)
     # Use Calibre's transport field list. Library-only fields such as formats

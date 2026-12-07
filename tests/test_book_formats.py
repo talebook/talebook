@@ -8,6 +8,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -39,6 +40,7 @@ from tests.test_main import (
 from webserver.handlers.base import BaseHandler
 from webserver.models import Item, Message, Reader
 from webserver.services.background_service import BackgroundService
+from webserver.services.calibre_worker import enable_python_worker
 from webserver.services.convert import ConvertService
 from webserver.services.file_metadata import FileMetadataError, write_file_metadata
 
@@ -200,8 +202,17 @@ class TestBookSaveMeta(TestWithUserLogin):
             self.assertEqual(actual.publisher, metadata.publisher)
             self.assertEqual(actual.tags, metadata.tags)
 
+    def isolated_library(self):
+        from calibre.db.legacy import LibraryDatabase
+
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        db = LibraryDatabase(directory)
+        self.addCleanup(db.close)
+        self.enterContext(mock.patch.dict(self.get_app().settings, {"legacy": db}))
+        return db
+
     def test_save_meta_clears_empty_epub_fields_from_library(self):
-        db = self._app.settings["legacy"]
+        db = self.isolated_library()
         metadata = Metadata("Metadata clear regression", ["Author"])
         metadata.tags = ["New Tag"]
         metadata.publisher = "Old publisher"
@@ -209,7 +220,6 @@ class TestBookSaveMeta(TestWithUserLogin):
         metadata.series = "Old series"
         metadata.pubdate = parse_date("2024-02-03")
         book_id = db.import_book(metadata, [str(Path(testdir) / "cases" / "old.epub")])
-        self.addCleanup(db.delete_book, book_id, permanent=True)
         path = Path(db.format_abspath(book_id, "EPUB", index_is_id=True))
         url = f"/api/book/{book_id}/savemeta"
 
@@ -232,7 +242,7 @@ class TestBookSaveMeta(TestWithUserLogin):
         self.assertEqual(after.tags, [])
 
     def test_save_meta_preserves_file_identifiers_when_clearing_epub2_and_epub3(self):
-        db = self._app.settings["legacy"]
+        db = self.isolated_library()
         source_url = "https://example.org/original-publication"
         unique_id = "urn:uuid:86a6285b-fba9-4ddf-82ad-fcd3db3a7df8"
         for version in ("2.0", "3.0"):
@@ -272,7 +282,6 @@ class TestBookSaveMeta(TestWithUserLogin):
                     archive.writestr("text.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body>Text</body></html>')
                 metadata = Metadata(f"Updated title {version}", ["Author"])
                 book_id = db.import_book(metadata, [str(source)])
-                self.addCleanup(db.delete_book, book_id, permanent=True)
                 self.assertEqual(db.get_metadata(book_id, index_is_id=True).get_identifiers(), {})
                 path = Path(db.format_abspath(book_id, "EPUB", index_is_id=True))
                 with path.open("rb") as stream:
@@ -440,6 +449,22 @@ class TestFileSaveMeta(unittest.TestCase):
         self.metadata.publisher = "New publisher"
         self.metadata.series = "New series"
         self.metadata.pubdate = parse_date("2024-02-03")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux Calibre startup")
+    def test_python_worker_starts_when_calibre_parallel_is_missing(self):
+        from calibre.utils.ipc import simple_worker
+        from calibre.utils.ipc.launch import Worker
+
+        with (
+            mock.patch.object(simple_worker, "Worker", Worker),
+            mock.patch.object(
+                Worker, "executable", new_callable=mock.PropertyMock, return_value=str(self.path.parent / "calibre-parallel")
+            ),
+        ):
+            enable_python_worker()
+            result = simple_worker.fork_job("os", "getpid", no_output=True)
+        self.assertIsInstance(result["result"], int)
+        self.assertNotEqual(result["result"], os.getpid())
 
     @unittest.skipUnless(os.name == "nt", "Windows ACLs")
     def test_preserves_windows_owner_and_explicit_acl(self):
