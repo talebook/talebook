@@ -1,4 +1,18 @@
 {
+  "bookMerge": {
+    "selectBooks": "Select books",
+    "selectBook": "Select {title} (#{id})",
+    "selected": "{count} selected",
+    "action": "Merge books",
+    "chooseMetadata": "Choose the entry whose metadata and cover to keep.",
+    "resultNote": "The other entries will leave the list. Their formats will be available on the entry you keep.",
+    "confirm": "Merge selected books",
+    "formatConflict": "These formats occur more than once: {formats}. Close this dialog and adjust your selection to try again.",
+    "failed": "Couldn't merge books. Try again.",
+    "success": "You can download each format from the entry you kept.",
+    "complete": "Books merged",
+    "viewBook": "Open the book"
+  },
   "common": {
     "welcome": "Welcome",
     "home": "Home",

@@ -35,6 +35,7 @@ from webserver.models import (
     AudiobookEdition,
     Item,
     ReadingState,
+    ScanFile,
 )
 from webserver.plugins.meta import baike, biquge, calibre, douban_v2, neodb, qimao, tomato, xhsd, youshu
 from webserver.plugins.meta import common as meta_common
@@ -50,6 +51,7 @@ from webserver.services.aliases import AliasService, clean_aliases, find_simplif
 from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
+from webserver.services.book_merge import BookMergeError, merge_books
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
@@ -2717,6 +2719,72 @@ class BookSeparate(BaseHandler):
             return {"err": "internal", "msg": _("分离格式时发生错误: %s") % str(e)}
 
 
+class BookMerge(BaseHandler):
+    @js
+    @auth
+    def post(self):
+        try:
+            data = tornado.escape.json_decode(self.request.body)
+            ids, target_id = data["idlist"], data["target_id"]
+        except (TypeError, ValueError, KeyError):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        if (
+            not isinstance(ids, list)
+            or len(ids) < 2
+            or any(type(book_id) is not int or book_id <= 0 for book_id in ids)
+            or len(set(ids)) != len(ids)
+            or type(target_id) is not int
+            or target_id not in ids
+        ):
+            return {"err": "params.invalid", "msg": _("请选择至少两本书籍及要保留的条目")}
+
+        user = self.current_user
+        if not (user.can_edit() and user.can_delete()):
+            return {"err": "permission", "msg": _("无权操作")}
+
+        items = {}
+        for book_id in ids:
+            if not self.can_view_book(book_id) or not self.cache.has_id(book_id):
+                return {"err": "book.not_found", "msg": _("书籍已不存在")}
+            if not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
+                return {"err": "permission", "msg": _("无权操作")}
+            items[book_id] = self.session.get(Item, book_id)
+
+        def visibility(item):
+            return ("private", item.collector_id) if item and item.scope == "private" else ("public", None)
+
+        target_visibility = visibility(items[target_id])
+        if any(visibility(item) != target_visibility for item in items.values()):
+            return {"err": "scope.conflict", "msg": _("只能合并可见范围和私藏收藏者相同的书籍")}
+        if any(is_external_index_book(self.session, book_id) for book_id in ids):
+            return {"err": "book.unsupported", "msg": _("只能合并书库托管的书籍")}
+
+        source_ids = [book_id for book_id in ids if book_id != target_id]
+        private = target_visibility[0] == "private"
+        try:
+            formats = merge_books(self.cache, target_id, source_ids, private=private)
+        except BookMergeError as error:
+            return error.response
+        except Exception:
+            logging.exception("Could not merge books %s into %s", source_ids, target_id)
+            return {"err": "merge.failed", "msg": _("合并书籍失败，请查看日志")}
+
+        try:
+            self.db.data.books_deleted(source_ids)
+            self.session.query(ScanFile).filter(ScanFile.book_id.in_(source_ids)).update({ScanFile.book_id: target_id})
+            if private:
+                self.session.query(Item).filter(Item.book_id.in_(source_ids)).delete()
+            aliases = AliasService(self.session)
+            for book_id in source_ids:
+                aliases.delete_book_aliases(book_id)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            logging.exception("Could not update Talebook records after merging into book %s", target_id)
+
+        return {"err": "ok", "book_id": target_id, "formats": formats}
+
+
 class BookSaveMeta(BaseHandler):
     @js
     @auth
@@ -3075,6 +3143,7 @@ def routes():
         (r"/api/hot", HotBook),
         (r"/api/scopedbooks", BookScoped),
         (r"/api/book/nav", BookNav),
+        (r"/api/book/merge", BookMerge),
         (r"/api/book/upload", BookUpload),
         (r"/api/book/upload/chunk", BookUploadChunk),
         (r"/api/book/upload/complete", BookUploadComplete),

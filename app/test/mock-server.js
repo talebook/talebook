@@ -896,6 +896,7 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
   user: {
     is_login: isLoggedIn,
     is_admin: isLoggedIn,
+    can_merge_books: isLoggedIn && !demoMode,
     nickname: isLoggedIn ? 'Admin' : '',
     avatar: '',
     extra: historyOverride || {},

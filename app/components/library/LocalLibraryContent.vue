@@ -67,6 +67,46 @@
                 </div>
             </v-col>
             <v-col>
+                <div
+                    v-if="store.user?.can_merge_books && statusFilter === 'all'"
+                    class="d-flex flex-wrap align-center ga-2 mb-3"
+                >
+                    <v-btn
+                        v-if="!selectingBooks"
+                        variant="outlined"
+                        :disabled="!books.length"
+                        @click="selectingBooks = true"
+                    >
+                        {{ t('bookMerge.selectBooks') }}
+                    </v-btn>
+                    <template v-else>
+                        <span
+                            role="status"
+                            class="text-body-2"
+                        >{{ t('bookMerge.selected', { count: selectedBooks.size }) }}</span>
+                        <BookMergeDialog
+                            :books="[...selectedBooks.values()]"
+                            @merged="onBooksMerged"
+                        >
+                            <template #activator="{ props: activatorProps }">
+                                <v-btn
+                                    v-bind="activatorProps"
+                                    color="primary"
+                                    variant="flat"
+                                    :disabled="selectedBooks.size < 2"
+                                >
+                                    {{ t('bookMerge.action') }}
+                                </v-btn>
+                            </template>
+                        </BookMergeDialog>
+                        <v-btn
+                            variant="text"
+                            @click="clearSelection"
+                        >
+                            {{ t('common.cancel') }}
+                        </v-btn>
+                    </template>
+                </div>
                 <v-progress-linear
                     v-if="loading"
                     indeterminate
@@ -77,6 +117,17 @@
                     :books="books"
                     :show-empty-state="inited && !loading && books.length === 0"
                 >
+                    <template
+                        v-if="selectingBooks && store.user?.can_merge_books && statusFilter === 'all'"
+                        #selection="{ book }"
+                    >
+                        <v-checkbox-btn
+                            :model-value="selectedBooks.has(book.id)"
+                            :aria-label="t('bookMerge.selectBook', { title: book.title, id: book.id })"
+                            density="compact"
+                            @update:model-value="toggleBook(book, $event)"
+                        />
+                    </template>
                     <template #introduce="{ book }">
                         <SerializeStatusBadge
                             v-if="book.serialize_status"
@@ -104,6 +155,7 @@
 
 <script setup>
 import BookCards from '~/components/BookCards.vue';
+import BookMergeDialog from '~/components/BookMergeDialog.vue';
 import LibraryChipFilter from '~/components/LibraryChipFilter.vue';
 import SerializeStatusBadge from '~/components/SerializeStatusBadge.vue';
 import { useMainStore } from '@/stores/main';
@@ -125,6 +177,23 @@ const page_size = 60;
 const page_cnt = ref(1);
 const inited = ref(false);
 const loading = ref(false);
+const selectingBooks = ref(false);
+const selectedBooks = ref(new Map());
+
+function toggleBook(book, selected) {
+    if (selected) selectedBooks.value.set(book.id, book);
+    else selectedBooks.value.delete(book.id);
+}
+
+function clearSelection() {
+    selectingBooks.value = false;
+    selectedBooks.value.clear();
+}
+
+function onBooksMerged() {
+    clearSelection();
+    fetchBooks(1);
+}
 
 const filters = ref({
     publisher: null,
@@ -159,6 +228,7 @@ const statusOptions = computed(() => [
 ]);
 
 const updateStatus = (value) => {
+    if (value !== 'all') clearSelection();
     statusFilter.value = value;
     fetchBooks(1);
 };

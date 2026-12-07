@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>多格式书籍合并 · ACTIVE</title>
+  <style>
+    body { margin: 0; background: #f6f7fb; color: #1f2937; font: 1rem/1.65 system-ui, sans-serif; }
+    main { max-width: 48rem; margin: auto; padding: 1.5rem; }
+    header, section { background: white; padding: 1rem 1.5rem; margin-block: 1rem; border-radius: .75rem; }
+    h1, h2 { margin-block-start: 0; }
+    a { color: #245383; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>多格式书籍合并</h1>
+    <p>2026-12-07 · webserver / app · ACTIVE</p>
+    <p><a href="https://github.com/talebook/talebook/issues/1032">需求来源 GitHub #1032</a></p>
+  </header>
+  <section>
+    <h2>原始诉求</h2>
+    <p>本地书库的同一本书被分成多条记录。开发者希望从本地书库和管理页选中条目，确认使用哪一条的元数据，并在合并后分别下载各个格式。</p>
+  </section>
+  <section>
+    <h2>目标与边界</h2>
+    <p>保留元数据来源条目的 ID、封面、简介及其他元数据。Calibre 每种格式只能存一份，发现重复格式就显示格式并拒绝整次合并。沿用编辑及删除权限和书籍所有权。合并要求参与条目的可见范围一致，私藏书还要求收藏者相同。只处理 Calibre 书库托管的文件。由操作者确认条目属于同一本书，允许选中标题或简介不同的版本。</p>
+  </section>
+  <section>
+    <h2>实现方案</h2>
+    <p>两个列表共用元数据选择弹窗。后端在 Calibre 写锁内校验书目、格式和文件，添加文件时关闭覆盖与导入转换。在移除来源书目之前转移其目录，以便失败时原地恢复。用同一个 Calibre 数据库事务提交格式和书目变更。公开来源使用回收站，私藏来源在提交后清理暂存。扫描记录随后重定向至保留条目，来源条目的别名随其移除。</p>
+    <p>影响范围包括本地书库、图书管理、电子书文件下载以及 <code>spec/书籍.md</code> 和 <code>spec/书库.md</code>。</p>
+  </section>
+  <section>
+    <h2>测试结果</h2>
+    <ul>
+      <li>Windows 容器内用 Calibre 9.20 和 Tornado 运行 <code>tests.test_book_merge</code>、<code>tests.test_book_write_permissions</code> 和原有下载用例，共 15 项通过。复制完成后和移除来源后分别注入异常，核对原条目的元数据、逐格式下载的内容及重试成功。另核对未登记在库中的同名文件、隐私和回收站行为。</li>
+      <li>Playwright Chromium 运行 <code>test/e2e/book-merge.spec.ts</code>，共 2 项通过。模拟 API 覆盖手机本地书库的冲突提示、取消焦点和 320px 布局，以及桌面图书管理的元数据选择、结果链接和列表刷新。运行环境未提供 Chrome DevTools MCP，浏览器验证通过 Playwright 执行。</li>
+      <li>现有 BookCards 与本地书库组件测试共 6 项通过。Ruff、ESLint 和领域规格校验通过。</li>
+      <li>按 interface-review full 检查相对默认分支的完整变更，覆盖本地书库、管理页及共用弹窗。已修正冲突后的操作提示、取消后的焦点和成功后的详情入口，复核未发现尚待处理的高或中级问题。</li>
+    </ul>
+    <p>测试覆盖请求执行期间可捕获的失败。进程强制中止或文件系统同时阻止回滚时，来源文件可能留在回收站或暂存目录中，需要人工恢复。</p>
+  </section>
+</main>
+</body>
+</html>

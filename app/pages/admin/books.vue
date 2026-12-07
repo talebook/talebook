@@ -12,7 +12,7 @@
             </v-chip>
         </v-card-title>
         <v-card-text class="pb-0"> {{ t('admin.books.message.bookTableInfo') }}</v-card-text>
-        <v-card-actions class="pt-0">
+        <v-card-actions class="pt-0 flex-wrap ga-2">
             <v-btn
                 :disabled="loading"
                 variant="outlined"
@@ -55,6 +55,22 @@
                 </v-icon>{{ t('admin.books.button.bulkDelete') }} ({{ books_selected.length
                 }})
             </v-btn>
+            <BookMergeDialog
+                v-if="store.user.can_merge_books && mergeSelection.length >= 2"
+                :books="mergeSelection"
+                @merged="onBooksMerged"
+            >
+                <template #activator="{ props: activatorProps }">
+                    <v-btn
+                        v-bind="activatorProps"
+                        :disabled="loading"
+                        variant="outlined"
+                        color="primary"
+                    >
+                        {{ t('bookMerge.action') }} ({{ mergeSelection.length }})
+                    </v-btn>
+                </template>
+            </BookMergeDialog>
             <v-spacer />
             <v-text-field
                 v-model="search"
@@ -502,6 +518,7 @@ import { withBasePath } from '@/utils/base-path';
 import { ref, computed, watch, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
+import BookMergeDialog from '@/components/BookMergeDialog.vue';
 
 const store = useMainStore();
 const { $backend, $alert } = useNuxtApp();
@@ -555,6 +572,23 @@ const editingValue = ref(null);
 const editFieldLabel = ref('');
 
 const coverDialog = ref(false);
+const selectedBookDetails = ref(new Map());
+const mergeSelection = computed(() => [...selectedBookDetails.value.values()]);
+
+// The table keeps selected IDs across pages, while the dialog needs their display metadata.
+watch([books_selected, items], ([ids, currentItems]) => {
+    const selectedIds = new Set(ids);
+    const details = new Map([...selectedBookDetails.value].filter(([id]) => selectedIds.has(id)));
+    for (const book of currentItems) {
+        if (selectedIds.has(book.id)) details.set(book.id, book);
+    }
+    selectedBookDetails.value = details;
+});
+
+function onBooksMerged() {
+    books_selected.value = [];
+    getDataFromApi();
+}
 
 const updateOptions = (newOptions) => {
     options.value = newOptions;
