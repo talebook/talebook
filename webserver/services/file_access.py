@@ -83,14 +83,16 @@ def _preserve_windows_access(original, staged):
     owner_information = 0x1
     group_information = 0x2
     dacl_information = 0x4
-    access_fields = (owner_information, group_information, dacl_information)
-    access_information = owner_information | group_information | dacl_information
+    label_information = 0x10
+    sacl_information = 0x8
+    access_fields = (owner_information, group_information, dacl_information, label_information)
+    access_information = owner_information | group_information | dacl_information | label_information
 
     file_object = 1  # SE_FILE_OBJECT
 
     @contextmanager
     def read_security(path):
-        owner, group, acl, descriptor = (wintypes.LPVOID() for _ in range(4))
+        owner, group, acl, label, descriptor = (wintypes.LPVOID() for _ in range(5))
         error = get_security(
             str(path),
             file_object,
@@ -98,40 +100,42 @@ def _preserve_windows_access(original, staged):
             ctypes.byref(owner),
             ctypes.byref(group),
             ctypes.byref(acl),
-            None,
+            ctypes.byref(label),
             ctypes.byref(descriptor),
         )
         if error:
             raise ctypes.WinError(error)
         try:
-            yield descriptor, owner, group, acl
+            yield descriptor, owner, group, acl, label
         finally:
             local_free(descriptor)
 
     def describe(descriptor, field):
         text = wintypes.LPWSTR()
-        if not to_sddl(descriptor, 1, field, ctypes.byref(text), None):
+        # LABEL_SECURITY_INFORMATION queries only the mandatory label ACE.
+        # Serialize that returned portion with the SDDL SACL flag.
+        sddl_field = sacl_information if field == label_information else field
+        if not to_sddl(descriptor, 1, sddl_field, ctypes.byref(text), None):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
             return text.value
         finally:
             local_free(text)
 
-    with read_security(original) as (source, owner, group, acl), read_security(staged) as (target, *_):
-        expected = [describe(source, field) for field in access_fields]
+    with read_security(original) as (source, owner, group, acl, label), read_security(staged) as (target, *_):
+        expected = {field: describe(source, field) for field in access_fields}
         changes = 0
-        for field, value in zip(access_fields, expected, strict=True):
+        for field, value in expected.items():
             if describe(target, field) != value:
                 changes |= field
         if changes & dacl_information:
             protected_dacl = 0x80000000
             unprotected_dacl = 0x20000000
-            changes |= protected_dacl if expected[-1].startswith("D:P") else unprotected_dacl
+            changes |= protected_dacl if expected[dacl_information].startswith("D:P") else unprotected_dacl
         if changes:
-            error = set_security(str(staged), file_object, changes, owner, group, acl, None)
+            error = set_security(str(staged), file_object, changes, owner, group, acl, label)
             if error:
                 raise ctypes.WinError(error)
     with read_security(staged) as (target, *_):
-        actual = [describe(target, field) for field in access_fields]
-        if actual != expected:
-            raise OSError("replacement file owner, group or DACL differs")
+        if any(describe(target, field) != value for field, value in expected.items()):
+            raise OSError("replacement file owner, group, DACL or integrity label differs")

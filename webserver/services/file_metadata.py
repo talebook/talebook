@@ -6,7 +6,8 @@ import os
 import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkstemp
 
@@ -17,8 +18,8 @@ from webserver.services.file_access import preserve_file_access
 # Keep a single queue for all library writes. Each format runs in a separate
 # Calibre process so a format failure cannot hide earlier successful writes.
 _WRITE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="file-metadata")
-# Fields whose empty values can be written and read back by both EPUB OPF versions.
-_EPUB_CLEARABLE_FIELDS = ("tags", "publisher", "comments", "series")
+_EPUB_DC_FIELDS = {"tags": "subject", "publisher": "publisher", "comments": "description"}
+_EPUB_CLEARABLE_FIELDS = (*_EPUB_DC_FIELDS, "series")
 _WORKER_BOOTSTRAP = """
 def run(import_paths, *args):
     import sys
@@ -126,8 +127,45 @@ def _stage_copy(path, fmt):
         staged.unlink(missing_ok=True)
 
 
+def _clear_epub_fields(stream, fields):
+    from calibre.ebooks.metadata.epub import get_zip_reader
+    from calibre.ebooks.metadata.opf3 import properties_for_id, read_refines, remove_element
+    from calibre.ebooks.metadata.utils import parse_opf
+    from calibre.ebooks.oeb.base import DC, OPF
+    from calibre.utils.localunzip import LocalZipFile
+    from calibre.utils.zipfile import safe_replace
+    from lxml import etree
+
+    stream.seek(0)
+    reader = get_zip_reader(stream)
+    root = parse_opf(BytesIO(reader.read_bytes(reader.opf_path)))
+    metadata = root.find(OPF("metadata"))
+    if metadata is None:
+        return
+
+    dc_tags = {DC(tag) for field, tag in _EPUB_DC_FIELDS.items() if field in fields}
+    refines = read_refines(root)
+    removed = [node for node in metadata if node.tag in dc_tags]
+    if "series" in fields:
+        for node in metadata.iterchildren(OPF("meta")):
+            if node.get("name") in ("calibre:series", "calibre:series_index") or (
+                node.get("property") == "belongs-to-collection"
+                and properties_for_id(node.get("id"), refines).get("collection-type") == "series"
+            ):
+                removed.append(node)
+
+    if removed:
+        for node in removed:
+            remove_element(node, refines)
+        package = etree.tostring(root, encoding="utf-8", xml_declaration=True)
+        if isinstance(reader.archive, LocalZipFile):
+            reader.archive.safe_replace(reader.opf_path, package)
+        else:
+            safe_replace(stream, reader.opf_path, package)
+
+
 def write_file_metadata(path, fmt, metadata):
-    from calibre.customize.ui import apply_null_metadata, can_set_metadata, get_file_type_metadata
+    from calibre.customize.ui import can_set_metadata, get_file_type_metadata
     from calibre.ebooks.metadata.meta import set_metadata
 
     def report_error(_metadata, _fmt, details):
@@ -149,9 +187,10 @@ def write_file_metadata(path, fmt, metadata):
     expected_authors = tuple(metadata.authors or ())
     cleared_fields = [field for field in _EPUB_CLEARABLE_FIELDS if fmt == "epub" and metadata.is_null(field)]
     with _stage_copy(path, fmt) as staged:
-        apply_null = apply_null_metadata if fmt == "epub" else nullcontext()
-        with staged.open("rb+") as stream, apply_null:
+        with staged.open("rb+") as stream:
             set_metadata(stream, metadata, stream_type=fmt, report_error=report_error)
+            if cleared_fields:
+                _clear_epub_fields(stream, cleared_fields)
 
         # Read embedded metadata directly. Calibre's generic importer may fall
         # back to the filename or an OPF sidecar, which can hide a failed write.

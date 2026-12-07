@@ -11,8 +11,10 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
+from xml.etree import ElementTree
 
 from calibre.customize.ui import get_file_type_metadata
 from calibre.ebooks.metadata.book.base import Metadata
@@ -229,6 +231,72 @@ class TestBookSaveMeta(TestWithUserLogin):
             self.assertTrue(after.is_null(field), field)
         self.assertEqual(after.tags, [])
 
+    def test_save_meta_preserves_file_identifiers_when_clearing_epub2_and_epub3(self):
+        db = self._app.settings["legacy"]
+        source_url = "https://example.org/original-publication"
+        unique_id = "urn:uuid:86a6285b-fba9-4ddf-82ad-fcd3db3a7df8"
+        for version in ("2.0", "3.0"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "identifiers.epub"
+                if version == "2.0":
+                    series = '<meta name="calibre:series" content="Clearable series"/>'
+                    other_collection = ""
+                    url_scheme = 'opf:scheme="URL"'
+                else:
+                    series = '<meta property="belongs-to-collection" id="series">Clearable series</meta>'
+                    series += '<meta refines="#series" property="collection-type">series</meta>'
+                    other_collection = '<meta property="dcterms:modified">2024-02-03T00:00:00Z</meta>'
+                    other_collection += '<meta property="belongs-to-collection" id="set">Keep this set</meta>'
+                    other_collection += '<meta refines="#set" property="collection-type">set</meta>'
+                    url_scheme = ""
+                with zipfile.ZipFile(source, "w") as archive:
+                    archive.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+                    archive.writestr(
+                        "META-INF/container.xml",
+                        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
+                        '<rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles>'
+                        "</rootfiles></container>",
+                    )
+                    archive.writestr(
+                        "book.opf",
+                        f'<package xmlns="http://www.idpf.org/2007/opf" xmlns:opf="http://www.idpf.org/2007/opf"'
+                        f' xmlns:dc="http://purl.org/dc/elements/1.1/" version="{version}" unique-identifier="pub-id">'
+                        f'<metadata><dc:identifier id="pub-id">{unique_id}</dc:identifier>'
+                        f"<dc:identifier {url_scheme}>{source_url}</dc:identifier>"
+                        "<dc:title>Previous title</dc:title><dc:creator>Author</dc:creator><dc:language>fr</dc:language>"
+                        "<dc:subject>Old Tag</dc:subject>"
+                        f"{series}{other_collection}</metadata>"
+                        '<manifest><item id="text" href="text.xhtml" media-type="application/xhtml+xml"/></manifest>'
+                        '<spine><itemref idref="text"/></spine></package>',
+                    )
+                    archive.writestr("text.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body>Text</body></html>')
+                metadata = Metadata(f"Updated title {version}", ["Author"])
+                book_id = db.import_book(metadata, [str(source)])
+                self.addCleanup(db.delete_book, book_id, permanent=True)
+                self.assertEqual(db.get_metadata(book_id, index_is_id=True).get_identifiers(), {})
+                path = Path(db.format_abspath(book_id, "EPUB", index_is_id=True))
+                with path.open("rb") as stream:
+                    before = get_file_type_metadata(stream, "epub")
+                self.assertEqual(before.get_identifiers().get("url"), source_url)
+                self.assertEqual(before.tags, ["Old Tag"])
+                self.assertEqual(before.series, "Clearable series")
+
+                data = self.json(f"/api/book/{book_id}/savemeta", method="POST", body="fmt=epub")
+
+                self.assertEqual(data["err"], "ok", data)
+                with path.open("rb") as stream:
+                    after = get_file_type_metadata(stream, "epub")
+                self.assertEqual(after.tags, [])
+                self.assertIsNone(after.series)
+                self.assertEqual(after.get_identifiers().get("url"), source_url)
+                with zipfile.ZipFile(path) as archive:
+                    package = ElementTree.fromstring(archive.read("book.opf"))
+                publication_id = package.attrib["unique-identifier"]
+                self.assertEqual(package.find(f".//{{*}}identifier[@id='{publication_id}']").text, unique_id)
+                if version == "3.0":
+                    self.assertEqual(package.find(".//{*}meta[@id='set']").text, "Keep this set")
+                    self.assertIsNone(package.find(".//{*}meta[@refines='#series']"))
+
     def test_save_meta_round_trips_azw3_and_pdf(self):
         db = self._app.settings["legacy"]
         for fmt in ("azw3", "pdf"):
@@ -384,6 +452,15 @@ class TestFileSaveMeta(unittest.TestCase):
             "(Get-Acl -LiteralPath $env:TALEBOOK_TEST_ACL_PATH).GetSecurityDescriptorSddlForm('Access,Owner,Group')",
         ]
         subprocess.run(["icacls.exe", path, "/grant", "*S-1-5-32-545:(R)"], check=True, capture_output=True)
+        subprocess.run(["icacls.exe", path, "/setintegritylevel", "H"], check=True, capture_output=True)
+
+        def integrity_entry():
+            acl = subprocess.check_output(["icacls.exe", path])
+            entries = [line.strip() for line in acl.splitlines() if b":(NW)" in line]
+            self.assertEqual(len(entries), 1, acl)
+            return entries[0]
+
+        integrity_before = integrity_entry()
         for inherit in (True, False):
             with self.subTest(inherit=inherit):
                 if not inherit:
@@ -394,6 +471,7 @@ class TestFileSaveMeta(unittest.TestCase):
                 write_file_metadata(self.path, "epub", self.metadata)
                 self.assertNotEqual(self.path.read_bytes(), original)
                 self.assertEqual(subprocess.check_output(read_sddl, env=env), before)
+                self.assertEqual(integrity_entry(), integrity_before)
 
     @unittest.skipUnless(os.name == "posix", "POSIX permissions")
     def test_preserves_posix_file_owner_group_and_mode(self):
@@ -429,7 +507,7 @@ class TestFileSaveMeta(unittest.TestCase):
         write_file_metadata(self.path, "epub", self.metadata)
         self.metadata.tags = []
         before = self.path.read_bytes()
-        with mock.patch("calibre.ebooks.metadata.meta.set_metadata"), self.assertRaises(FileMetadataError):
+        with mock.patch("webserver.services.file_metadata._clear_epub_fields"), self.assertRaises(FileMetadataError):
             write_file_metadata(self.path, "epub", self.metadata)
         self.assertEqual(self.path.read_bytes(), before)
 

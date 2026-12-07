@@ -24,9 +24,11 @@
 </ul>
 <h2>QA 复验修订</h2>
 <p>在同盘暂存副本完成写入和回读后复制并校验原文件的访问权限和所有者，无法保留时停止替换。单本及批量请求共用受限的 Calibre 后台工作进程，保留每个格式的独立结果。EPUB 将书库中留空且支持清除的字段写入文件并回读校验。</p>
+<p>第二轮复验补齐 Windows 强制完整性标签的复制与比较。EPUB 使用 Calibre 的常规元数据写入，并仅清除包文档中对应的四类空字段，保留书库中没有的文件标识符。</p>
 <h2>影响范围</h2>
 <p>单本文件写入、管理页批量操作、前后端消息及 <code>spec/元数据.md</code>。</p>
 <h2>测试结果</h2>
+<p>第二轮复验使用 Windows Calibre 容器运行 <code>tests/windows/server-tests.ps1</code>，筛选 <code>SaveMeta</code>，13 项通过，1 项 POSIX 用例按平台跳过。Windows 回归比对写回前后的高完整性标签、显式 DACL、继承保护、所有者与组。真实 Calibre 书库分别写回 EPUB 2 和 EPUB 3 后，验证了清空字段与只存在于文件中的标识符，并确认 EPUB 3 的非丛书集合仍存在。</p>
 <p>QA 修复在 Windows Calibre 容器中复跑 <code>tests/windows/server-tests.ps1</code>，以 <code>(SaveMeta or TestDemoMode or TestBookDeleteFormat or TestBookSeparate) and not test_separate_success</code> 筛选，44 项通过，1 项 POSIX 权限用例因平台跳过。验证覆盖 Windows 显式 ACL、继承保护、所有者与组保持，无法保留权限时原文件保留，慢写入期间并行 API 正常响应，以及真实书库清空 EPUB 标签、出版社、简介和丛书后重新打开文件核验。Windows 的书籍分离 503 已由 QA 对照基线确认。此次补丁只调整后端实现和测试，沿用原界面交互。</p>
 <ul>
   <li>Windows Calibre 容器运行 <code>tests/windows/server-tests.ps1</code>，筛选 <code>SaveMeta or TestDemoMode</code>，通过 30 项。用 EPUB、AZW3 和 PDF 实际文件验证书名与作者，另验证 EPUB 的出版社与标签、缺失文件、仅索引文件、权限及校验失败时保留原件。</li>
