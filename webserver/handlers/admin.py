@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
-import asyncio
 import collections
 import datetime
 import hashlib
@@ -1027,10 +1026,7 @@ class AdminBookSaveMeta(BaseHandler):
         ):
             return {"err": "params.error.idlist", "msg": _("每次请求需要提供 1 到 5 个有效的书籍 ID")}
 
-        results = []
-        for bid in dict.fromkeys(ids):
-            results.append(self.save_book_meta(bid))
-            await asyncio.sleep(0)
+        results = [await self.save_book_meta(bid) for bid in dict.fromkeys(ids)]
         return {"err": "ok", "results": results}
 
 

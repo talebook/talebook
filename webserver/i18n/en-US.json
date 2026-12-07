@@ -136,6 +136,8 @@
     "只允许上传 JPEG、PNG、GIF 格式的图片": "Only JPEG, PNG, GIF format images are allowed",
     "只允许上传JPG、JPEG、PNG、GIF、PJP、PJPEG、JFIF、JPE格式的图片": "Only JPG, JPEG, PNG, GIF, PJP, PJPEG, JFIF, JPE format images are allowed",
     "同名同作者书籍《%s》已存在这一图书格式 %s": "A book with the same name and author 《%s》 already exists with format %s",
+    "无法保留原文件的访问权限或所有者": "Could not preserve the original file's access controls or ownership",
+    "回读校验失败：文件中仍有应清空的元数据": "Verification failed because the file still contains metadata that should be cleared",
     "无法在文件中写入元数据": "Could not write metadata to the file",
     "当前环境不支持写入此格式的元数据": "Metadata writing for this format is unavailable",
     "回读校验失败：文件中的书名或作者不一致": "Verification failed because the embedded title or authors did not match",

@@ -21,7 +21,7 @@ from webserver.i18n import _, set_language
 # import social_tornado.handlers
 from webserver.models import Item, Message, Reader, ReadingState
 from webserver.services.external_index import external_index_format_paths
-from webserver.services.file_metadata import FileMetadataError, write_file_metadata
+from webserver.services.file_metadata import write_book_metadata
 from webserver.services.metadata_search import search_books, supports_simplified_keywords
 
 
@@ -543,7 +543,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         query = query.filter(Item.collector_id == user_id)
         return query.count() > 0
 
-    def save_book_meta(self, book_id, fmt=None, cover=None):
+    async def save_book_meta(self, book_id, fmt=None, cover=None):
         result = {"id": book_id, "formats": []}
         try:
             book = self.get_book(book_id, raise_exception=False)
@@ -583,26 +583,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
                 mi.title_sort = utils.super_strip(mi.title)
             if mi.authors:
                 mi.author_sort = utils.super_strip(mi.authors[0])
-            if not mi.comments:
-                mi.comments = "<>"
-            cover_data = cover or self.db.cover(book_id, index_is_id=True)
-            if cover_data:
-                mi.cover_data = ("jpeg", cover_data)
-
-            for f, path in writable_formats:
-                outcome = {"format": f.upper(), "err": "ok"}
-                try:
-                    write_file_metadata(path, f, mi)
-                except FileNotFoundError:
-                    outcome.update(err="format.not_found", msg=_("文件不存在"))
-                except PermissionError:
-                    outcome.update(err="format.permission", msg=_("没有权限写入文件，或文件正被占用"))
-                except FileMetadataError as exc:
-                    outcome.update(err="format.metadata_failed", msg=str(exc))
-                except Exception:
-                    logging.exception("[SAVE_META] Failed to write %s for book %d", f.upper(), book_id)
-                    outcome.update(err="format.write_failed", msg=_("无法写入文件，请查看服务器日志"))
-                result["formats"].append(outcome)
+            result["formats"].extend(await write_book_metadata(self.db, book_id, writable_formats, mi, cover))
 
             succeeded = [x["format"] for x in result["formats"] if x["err"] == "ok"]
             failed = ["%s (%s)" % (x["format"], x["msg"]) for x in result["formats"] if x["err"] != "ok"]

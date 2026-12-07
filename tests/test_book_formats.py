@@ -2,14 +2,22 @@
 # -*- coding: UTF-8 -*-
 """Tests for book format management endpoints."""
 
+import asyncio
 import json
+import os
 import shutil
+import stat
+import subprocess
 import tempfile
+import threading
+import unittest
 from pathlib import Path
 from unittest import mock
 
 from calibre.customize.ui import get_file_type_metadata
 from calibre.ebooks.metadata.book.base import Metadata
+from calibre.utils.date import parse_date
+from tornado.testing import gen_test
 
 from tests.test_epub_to_cbz import write_comic_epub
 from tests.test_main import (
@@ -30,7 +38,7 @@ from webserver.handlers.base import BaseHandler
 from webserver.models import Item, Message, Reader
 from webserver.services.background_service import BackgroundService
 from webserver.services.convert import ConvertService
-from webserver.services.file_metadata import write_file_metadata
+from webserver.services.file_metadata import FileMetadataError, write_file_metadata
 
 
 def setUpModule():
@@ -181,7 +189,7 @@ class TestBookSaveMeta(TestWithUserLogin):
             ):
                 data = self.json(f"/api/book/{BID_EPUB}/savemeta", method="POST", body="fmt=epub")
 
-            self.assertEqual(data["err"], "ok")
+            self.assertEqual(data["err"], "ok", data)
             self.assertEqual(data["formats"], [{"format": "EPUB", "err": "ok"}])
             with path.open("rb") as stream:
                 actual = get_file_type_metadata(stream, "epub")
@@ -190,14 +198,53 @@ class TestBookSaveMeta(TestWithUserLogin):
             self.assertEqual(actual.publisher, metadata.publisher)
             self.assertEqual(actual.tags, metadata.tags)
 
+    def test_save_meta_clears_empty_epub_fields_from_library(self):
+        db = self._app.settings["legacy"]
+        metadata = Metadata("Metadata clear regression", ["Author"])
+        metadata.tags = ["New Tag"]
+        metadata.publisher = "Old publisher"
+        metadata.comments = "Old description"
+        metadata.series = "Old series"
+        metadata.pubdate = parse_date("2024-02-03")
+        book_id = db.import_book(metadata, [str(Path(testdir) / "cases" / "old.epub")])
+        self.addCleanup(db.delete_book, book_id, permanent=True)
+        path = Path(db.format_abspath(book_id, "EPUB", index_is_id=True))
+        url = f"/api/book/{book_id}/savemeta"
+
+        first = self.json(url, method="POST", body="fmt=epub")
+        self.assertEqual(first["err"], "ok", first)
+        with path.open("rb") as stream:
+            before = get_file_type_metadata(stream, "epub")
+        cleared = {"tags": [], "publisher": None, "comments": None, "series": None}
+        for field, value in cleared.items():
+            self.assertFalse(before.is_null(field), field)
+            db.new_api.set_field(field, {book_id: value})
+            self.assertTrue(db.get_metadata(book_id, index_is_id=True).is_null(field), field)
+
+        second = self.json(url, method="POST", body="fmt=epub")
+        self.assertEqual(second["err"], "ok", second)
+        with path.open("rb") as stream:
+            after = get_file_type_metadata(stream, "epub")
+        for field in cleared:
+            self.assertTrue(after.is_null(field), field)
+        self.assertEqual(after.tags, [])
+
     def test_save_meta_round_trips_azw3_and_pdf(self):
+        db = self._app.settings["legacy"]
         for fmt in ("azw3", "pdf"):
             with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as directory:
                 source = next((Path(testdir) / "library").rglob(f"*.{fmt}"))
                 path = Path(directory) / source.name
                 shutil.copyfile(source, path)
                 metadata = Metadata("书名 Title", ["第一作者", "Second Author"])
-                write_file_metadata(path, fmt, metadata)
+                book = {"title": metadata.title, f"fmt_{fmt}": str(path)}
+                with (
+                    mock.patch.object(BaseHandler, "get_book", return_value=book),
+                    mock.patch.object(db, "get_metadata", return_value=metadata),
+                    mock.patch.object(db, "cover", return_value=None),
+                ):
+                    data = self.json(f"/api/book/{BID_EPUB}/savemeta", method="POST", body=f"fmt={fmt}")
+                self.assertEqual(data["err"], "ok", data)
                 with path.open("rb") as stream:
                     actual = get_file_type_metadata(stream, fmt)
                 self.assertEqual(actual.title, metadata.title)
@@ -271,28 +318,120 @@ class TestAdminBookSaveMeta(TestWithAdminUser):
                 self.assertEqual(actual.title, metadata[bid].title)
                 self.assertEqual(actual.authors, metadata[bid].authors)
 
-    def test_reports_mismatch_and_preserves_original_file(self):
+    @gen_test(timeout=15)
+    async def test_slow_save_meta_does_not_block_other_requests(self):
         db = self._app.settings["legacy"]
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "book.epub"
-            shutil.copyfile(Path(testdir) / "cases" / "old.epub", path)
-            original = path.read_bytes()
-            book = {"title": "新书名", "fmt_epub": str(path)}
-            with (
-                mock.patch.object(BaseHandler, "get_book", return_value=book),
-                mock.patch.object(db, "get_metadata", return_value=Metadata("新书名", ["新作者"])),
-                mock.patch.object(db, "cover", return_value=None),
-                mock.patch("calibre.ebooks.metadata.meta.set_metadata"),
-            ):
-                data = self.json(self.url, method="POST", body=json.dumps({"idlist": [BID_EPUB, BID_EPUB]}))
+        started = threading.Event()
+        release = threading.Event()
 
-            self.assertEqual(len(data["results"]), 1)
-            result = data["results"][0]
-            self.assertEqual(result["err"], "save.failed")
-            self.assertEqual(result["formats"][0]["err"], "format.metadata_failed")
-            self.assertTrue(result["formats"][0]["msg"])
-            self.assertEqual(path.read_bytes(), original)
-            self.assertEqual(list(Path(directory).iterdir()), [path])
+        def slow_worker(*args, **kwargs):
+            started.set()
+            if not release.wait(10):
+                raise TimeoutError("test did not release metadata worker")
+            return {"result": {"err": "ok"}}
+
+        with (
+            mock.patch.object(BaseHandler, "get_book", return_value={"title": "Slow", "fmt_epub": "slow.epub"}),
+            mock.patch.object(db, "get_metadata", return_value=Metadata("Slow", ["Author"])),
+            mock.patch.object(db, "cover", return_value=None),
+            mock.patch("calibre.utils.ipc.simple_worker.fork_job", side_effect=slow_worker) as worker,
+        ):
+
+            def post():
+                return self.http_client.fetch(
+                    self.get_url(self.url),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                    body=json.dumps({"idlist": [BID_EPUB, BID_EPUB]}),
+                    request_timeout=12,
+                )
+
+            first, second = post(), post()
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 5))
+                response = await self.http_client.fetch(self.get_url("/api/welcome"), request_timeout=3)
+                self.assertEqual(response.code, 200)
+                self.assertFalse(first.done())
+                self.assertFalse(second.done())
+                worker.assert_called_once()
+            finally:
+                release.set()
+                responses = await asyncio.gather(first, second)
+            self.assertEqual([[item["err"] for item in json.loads(r.body)["results"]] for r in responses], [["ok"], ["ok"]])
+            self.assertEqual(worker.call_count, 2)
+
+
+class TestFileSaveMeta(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = Path(directory) / "book.epub"
+        shutil.copyfile(Path(testdir) / "cases" / "old.epub", self.path)
+        self.metadata = Metadata("Updated title", ["Updated author"])
+        self.metadata.comments = "New description"
+        self.metadata.tags = ["Updated tag"]
+        self.metadata.publisher = "New publisher"
+        self.metadata.series = "New series"
+        self.metadata.pubdate = parse_date("2024-02-03")
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_preserves_windows_owner_and_explicit_acl(self):
+        path = str(self.path)
+        env = dict(os.environ, TALEBOOK_TEST_ACL_PATH=path)
+        read_sddl = [
+            "powershell.exe",
+            "-NoProfile",
+            "-Command",
+            "(Get-Acl -LiteralPath $env:TALEBOOK_TEST_ACL_PATH).GetSecurityDescriptorSddlForm('Access,Owner,Group')",
+        ]
+        subprocess.run(["icacls.exe", path, "/grant", "*S-1-5-32-545:(R)"], check=True, capture_output=True)
+        for inherit in (True, False):
+            with self.subTest(inherit=inherit):
+                if not inherit:
+                    subprocess.run(["icacls.exe", path, "/inheritance:d"], check=True, capture_output=True)
+                before = subprocess.check_output(read_sddl, env=env)
+                original = self.path.read_bytes()
+                self.metadata.title = f"Updated {inherit}"
+                write_file_metadata(self.path, "epub", self.metadata)
+                self.assertNotEqual(self.path.read_bytes(), original)
+                self.assertEqual(subprocess.check_output(read_sddl, env=env), before)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_preserves_posix_file_owner_group_and_mode(self):
+        if os.geteuid() == 0:
+            os.chown(self.path, 65534, 65534)
+        self.path.chmod(0o640)
+        before = self.path.stat()
+        write_file_metadata(self.path, "epub", self.metadata)
+        after = self.path.stat()
+        self.assertEqual(
+            (after.st_uid, after.st_gid, stat.S_IMODE(after.st_mode)),
+            (before.st_uid, before.st_gid, 0o640),
+        )
+
+    def test_keeps_original_when_access_cannot_be_preserved(self):
+        before = self.path.read_bytes()
+        with (
+            mock.patch("webserver.services.file_metadata.preserve_file_access", side_effect=PermissionError),
+            self.assertRaises(FileMetadataError),
+        ):
+            write_file_metadata(self.path, "epub", self.metadata)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_keeps_original_when_written_file_does_not_validate(self):
+        before = self.path.read_bytes()
+        with mock.patch("calibre.ebooks.metadata.meta.set_metadata"), self.assertRaises(FileMetadataError):
+            write_file_metadata(self.path, "epub", self.metadata)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_flags_uncleared_tags_when_other_metadata_matches(self):
+        write_file_metadata(self.path, "epub", self.metadata)
+        self.metadata.tags = []
+        before = self.path.read_bytes()
+        with mock.patch("calibre.ebooks.metadata.meta.set_metadata"), self.assertRaises(FileMetadataError):
+            write_file_metadata(self.path, "epub", self.metadata)
+        self.assertEqual(self.path.read_bytes(), before)
 
 
 class TestBookConvert(TestWithUserLogin):

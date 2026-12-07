@@ -2737,13 +2737,13 @@ class BookSeparate(BaseHandler):
 class BookSaveMeta(BaseHandler):
     @js
     @auth
-    def post(self, bid):
+    async def post(self, bid):
         book_id = int(bid)
         if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
             return {"err": "user.no_permission", "msg": _("无权限，非管理员或书籍所有者无法操作")}
 
         fmt = self.get_argument("fmt", None)
-        return self.save_book_meta(book_id, fmt=fmt)
+        return await self.save_book_meta(book_id, fmt=fmt)
 
 
 class BookScoped(BaseHandler):
