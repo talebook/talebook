@@ -73,6 +73,9 @@ class TestBookMerge(TestWithAdminUser):
         retained = self.book("TXT", b"text edition", title="Chosen title", comments="Chosen introduction", cover=cover)
         pdf = self.book("PDF", b"pdf edition", title="Other metadata")
         mobi = self.book("MOBI", b"mobi edition")
+        # Calibre may re-encode JPEG data when it stores the cover.
+        retained_cover = self.cache.cover(retained)
+        self.assertTrue(retained_cover)
 
         result = self.merge(retained, pdf, mobi)
         self.assertEqual(result["err"], "ok", result)
@@ -82,7 +85,7 @@ class TestBookMerge(TestWithAdminUser):
         self.assertFalse(self.cache.has_id(mobi))
         self.assertEqual(self.cache.field_for("title", retained), "Chosen title")
         self.assertEqual(self.cache.field_for("comments", retained), "Chosen introduction")
-        self.assertEqual(self.cache.cover(retained), cover)
+        self.assertEqual(self.cache.cover(retained), retained_cover)
         self.assertEqual(self.json(f"/api/book/{retained}")["err"], "ok")
         self.assert_download(retained, "TXT", b"text edition")
         self.assert_download(retained, "PDF", b"pdf edition")
@@ -166,6 +169,8 @@ class TestBookMerge(TestWithAdminUser):
         self.cache.dump_metadata(book_ids=(source,))
         self.assertTrue(self.cache.read_backup(source))
         self.assertIsNone(self.cache.get_metadata_for_dump(source)[0])
+        source_cover = self.cache.cover(source)
+        self.assertTrue(source_cover)
 
         result = self.merge(retained, source)
         self.assertEqual(result["err"], "ok", result)
@@ -182,7 +187,7 @@ class TestBookMerge(TestWithAdminUser):
         self.assertEqual(metadata["title"], "Public source")
         self.assertEqual(metadata["authors"], ["Merge Author"])
         self.assertEqual(metadata["comments"], "Public introduction")
-        self.assertEqual(self.cache.cover(source), cover)
+        self.assertEqual(self.cache.cover(source), source_cover)
         self.assertEqual(set(self.cache.formats(source)), {"MOBI", "PDF"})
         self.assert_download(source, "PDF", b"pdf source")
         self.assert_download(source, "MOBI", b"mobi source")
