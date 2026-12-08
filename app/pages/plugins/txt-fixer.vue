@@ -29,6 +29,11 @@
             <div class="d-flex ga-3 mt-4">
                 <v-btn color="primary" variant="tonal" :loading="busy === 'analyze'" :disabled="!bookId" @click="doAnalyze">{{ t('bookTools.common.analyze') }}</v-btn>
             </div>
+            <BookToolCaptchaPrompt
+                v-if="verificationUrl"
+                :href="verificationUrl"
+                class="mt-3"
+            />
 
             <div v-if="report" class="mt-4">
                 <v-card variant="outlined" density="compact">
@@ -79,6 +84,7 @@ import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
 import { bookToolUrl, confirmDestructiveBookWrite } from '@/utils/book-tools';
 import { useBookToolSelection } from '@/composables/useBookToolSelection';
+import { useBookToolPreview } from '@/composables/useBookToolPreview';
 
 const { t } = useI18n();
 const { $backend } = useNuxtApp();
@@ -87,22 +93,28 @@ useMainStore().setNavbar(true);
 
 const { bookId, bookOptions, bookQuery, booksLoading, selectedBook, onBookSearch } = useBookToolSelection({ formats: ['TXT'] });
 const PLUGIN_KEY = 'talebook.tool.txt-fixer';
+const { requestPreview, resetVerification, verificationUrl } = useBookToolPreview(PLUGIN_KEY, bookId);
 const outputMode = ref('new');
 const busy = ref('');
 const error = ref('');
 const success = ref('');
 const report = ref(null);
 
-watch(bookId, () => { report.value = null; error.value = ''; success.value = ''; });
+watch(bookId, () => {
+    resetVerification();
+    report.value = null;
+    error.value = '';
+    success.value = '';
+});
 
 async function doAnalyze() {
     error.value = '';
     report.value = null;
     busy.value = 'analyze';
     try {
-        const rsp = await $backend(bookToolUrl(PLUGIN_KEY, 'preview'), { method: 'POST', body: JSON.stringify({ book_id: bookId.value }) });
+        const rsp = await requestPreview();
         if (rsp.err === 'ok') report.value = rsp;
-        else error.value = rsp.msg || rsp.err;
+        else if (rsp.err !== 'captcha.required') error.value = rsp.msg || rsp.err;
     } catch (e) { error.value = String(e); }
     finally { busy.value = ''; }
 }
@@ -111,6 +123,7 @@ async function doRun() {
         outputMode.value === 'overwrite',
         t('bookTools.common.overwriteConfirm', { title: selectedBook.value?.title || '' }),
     )) return;
+    resetVerification();
     error.value = '';
     success.value = '';
     busy.value = 'run';

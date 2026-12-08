@@ -13,6 +13,7 @@ const MOCK_DIR = path.join(__dirname, 'e2e/mocks');
 // State
 let isInstalled = true;
 let isLoggedIn = true;
+let isAdmin = true;
 let inviteMode = false;
 let isInvited = true;
 let demoMode = false;
@@ -172,6 +173,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
     isInstalled = true;
   }
   isLoggedIn = body?.loggedIn !== false;
+  isAdmin = body?.admin !== false;
   inviteMode = !!body?.inviteMode;
   isInvited = body?.invited !== false;
   demoMode = !!(body && body.demoMode);
@@ -895,7 +897,7 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
   },
   user: {
     is_login: isLoggedIn,
-    is_admin: isLoggedIn,
+    is_admin: isLoggedIn && isAdmin,
     nickname: isLoggedIn ? 'Admin' : '',
     avatar: '',
     extra: historyOverride || {},
@@ -1710,17 +1712,6 @@ router.get('/api/plugins/tools/books', eventHandler(() => ({
   books: [{ id: 1, title: '测试书', authors: ['测试作者'], formats: ['EPUB', 'TXT'] }],
 })));
 
-async function mockTextReplacePreview(body) {
-  // 统一能力调用：工具参数放在 params 里，平台字段（book_id）在顶层。
-  if (!body?.book_id || !body?.params?.pattern) return { err: 'booktools.failed', msg: 'params.pattern is required' };
-  return {
-    err: 'ok',
-    matches: 1,
-    truncated: false,
-    samples: [{ pre: '开始', match: body.params.pattern, post: '结束' }],
-  };
-}
-
 router.get('/api/plugins/tools/book-actions', eventHandler((event) => {
   const bookId = Number(getQuery(event).book_id || 0);
   const installation = pluginInstallations.find(item => item.plugin_key === 'talebook.tool.txt-fixer');
@@ -2229,15 +2220,70 @@ function mockReviewLookup(body) {
   };
 }
 
+const bookToolFixtures = {
+  'talebook.tool.text-replace': {
+    formats: ['TXT', 'EPUB'],
+    preview: params => ({ matches: 1, truncated: false, samples: [{ pre: '开始', match: params.pattern, post: '结束' }] }),
+    result: () => ({ matches: 1 }),
+  },
+  'talebook.tool.txt-fixer': {
+    formats: ['TXT'],
+    preview: () => ({ encoding: 'UTF-8', confidence: 1, preview: '测试书正文' }),
+    result: () => ({ encoding: 'UTF-8' }),
+  },
+  'talebook.tool.zh-converter': {
+    formats: ['EPUB', 'TXT'],
+    options: { directions: [{ value: 't2s', label: '繁体 → 简体' }] },
+    preview: params => ({ direction: params.direction, direction_label: '繁体 → 简体' }),
+    result: params => ({ direction: params.direction, direction_label: '繁体 → 简体' }),
+  },
+  'talebook.tool.epub-beautify': {
+    formats: ['EPUB'],
+    outputModes: ['new'],
+    options: {
+      presets: [{ id: 'classic', name: '经典排版', description: '经典 EPUB 排版' }],
+      toc_styles: [{ id: 'elegant', name: '雅致目录' }],
+      textures: [],
+    },
+    preview: () => ({ analysis: { title: '测试书', text_entries: 1, ncx_entries: 0, nav_entries: 0 } }),
+    result: params => ({ preset: params.preset, stats: {} }),
+  },
+};
+
+function mockBookTool(pluginKey, action, body) {
+  const tool = bookToolFixtures[pluginKey];
+  if (!tool) return { err: 'booktools.failed', msg: '书籍工具不可用' };
+  const outputModes = tool.outputModes || ['new', 'overwrite'];
+  if (action === 'tool.describe') {
+    return { err: 'ok', plugin_key: pluginKey, formats: tool.formats, output_modes: outputModes, options: tool.options || {} };
+  }
+  const params = body?.params || {};
+  if (body?.book_id !== 1) return { err: 'booktools.failed', msg: '书籍不存在' };
+  if (action === 'tool.preview') return { err: 'ok', book_id: body.book_id, ...tool.preview(params) };
+  const outputMode = body.output_mode || 'new';
+  if (!outputModes.includes(outputMode)) return { err: 'plugin.request_invalid', msg: '写回方式无效' };
+  return {
+    err: 'ok',
+    book_id: outputMode === 'new' ? 2 : body.book_id,
+    format: tool.formats[0],
+    output_mode: outputMode,
+    ...tool.result(params),
+  };
+}
+
 // 插件能力统一调用：POST /api/plugins/<key>/exec/<action>。
 router.post('/api/plugins/:pluginKey/exec/:action', eventHandler(async (event) => {
   const pluginKey = getRouterParam(event, 'pluginKey');
   const action = getRouterParam(event, 'action');
+  if (!isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
+  if (['metadata.search', 'source.search', 'review.lookup', 'tool.run'].includes(action) && !isAdmin) {
+    return { err: 'permission.not_admin', msg: '当前用户非管理员' };
+  }
   const body = await readBody(event);
   if (action === 'metadata.search') return mockMetadataSearch(body);
   if (action === 'source.search') return mockSourceSearch(body);
   if (action === 'review.lookup') return mockReviewLookup(body);
-  if (action === 'tool.preview' && pluginKey === 'talebook.tool.text-replace') return mockTextReplacePreview(body);
+  if (['tool.describe', 'tool.preview', 'tool.run'].includes(action)) return mockBookTool(pluginKey, action, body);
   if (action.includes('.')) return { err: 'plugin.action_not_supported', msg: `Plugin action is not supported: ${action}` };
   return mockWereadFeature(pluginKey, action, body);
 }));

@@ -200,7 +200,7 @@
       <!-- REQUIRED：标题、摘要和顶部元信息。tags 可增删，不固定字段数量。 -->
       <header class="hero">
         <h1>插件能力调用统一为 /api/plugins/&lt;key&gt;/exec/&lt;action&gt;</h1>
-        <p class="sub">书籍工具、管理端能力测试和额外功能原先各有一套按插件或按能力命名的路由，每加一个工具或能力就要新增 handler 与接口。本方案把所有“对某个插件做一件事”的调用收敛到唯一入口 <code>POST /api/plugins/&lt;plugin_key&gt;/exec/&lt;action&gt;</code>，其余插件接口按平台资源组织，路由表里不出现任何插件名。</p>
+        <p class="sub">书籍工具、管理端能力测试和额外功能原先各有一套按插件或按能力命名的路由，每加一个工具或能力就要新增 handler 与接口。本方案将单插件能力调用收敛到 <code>POST /api/plugins/&lt;plugin_key&gt;/exec/&lt;action&gt;</code>，平台资源使用独立接口。已发布的旧路径由薄适配层转发。</p>
         <div class="chips" aria-label="方案元信息">
           <span class="chip active">状态：ACTIVE</span>
           <span class="chip">创建日期：2026-10-08</span>
@@ -221,9 +221,10 @@
 
           <section id="goals" class="card">
             <h2>2. 目标与边界</h2>
+            <p>2026-12-08 合并验收：保留 <code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code> 和既有资源路径。基于最新主干验收，短期适配旧接口；集中校验 JSON 和动作参数，为管理能力测试允许明确选定实例连接。书籍工具沿用现有写回模式，明确失败补偿的边界，并补充书籍权限保护。覆盖后端 HTTP、Provider 合约和 Playwright 集成。</p>
             <div class="grid">
-              <article class="choice recommended"><h3>目标</h3><ul><li>插件接口只有两类：平台资源接口（目录、启停、连接、运行、偏好）和能力调用入口 <code>exec</code>。</li><li>对单个插件发起的所有调用走 <code>POST /api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code>，路由表中不出现任何插件名。</li><li>handler 不认识具体工具：格式优先级、参数白名单、写回方式、新书后缀、元数据同步、超时、审计摘要都由 provider 自述。</li><li>新增插件只需实现能力协议并在 <code>register.py</code> 注册；新增一种标准能力调用只在动作表登记，不加路由。</li><li>权限不变：工具预览要求登录并逐书校验可见性，工具执行与三类能力测试仅管理员，额外功能受 manifest 声明约束。</li></ul></article>
-              <article class="choice"><h3>非目标</h3><ul><li>不改连接、五种动作、运行记录等资源接口：它们操作平台对象，按 REST 资源组织更合适。</li><li>不改网络书库 <code>/api/book-sources/*</code>、Legado 书源管理与验证码接口：按领域聚合多个书源，不是“对单个插件调用”。</li><li>不保留旧路由别名：前后端同仓同版本发布。</li><li>不改变工具页、插件中心测试面板和微信读书页的界面与交互。</li></ul></article>
+              <article class="choice recommended"><h3>目标</h3><ul><li>插件接口只有两类：平台资源接口（目录、启停、连接、运行、偏好）和能力调用入口 <code>exec</code>。</li><li>对单个插件发起的所有调用走 <code>POST /api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code>，新增插件复用同一套路由。</li><li>handler 不认识具体工具：格式优先级、参数白名单、写回方式、新书后缀、元数据同步、超时、审计摘要都由 provider 自述。</li><li>新增插件只需实现能力协议并在 <code>register.py</code> 注册；新增一种标准能力调用只在动作表登记，不加路由。</li><li>工具预览校验登录与书籍可见范围，含正文时施加在线阅读权限和验证码策略。工具执行与三类能力测试仅对管理员开放，额外功能受 manifest 声明约束。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不改连接、五种动作、运行记录等资源接口：它们操作平台对象，按 REST 资源组织更合适。</li><li>不改网络书库 <code>/api/book-sources/*</code>、Legado 书源管理与验证码接口：按领域聚合多个书源，不是“对单个插件调用”。</li><li>旧路径适配只覆盖已发布的接口，兼容窗口为一个发布周期。</li><li>保留工作台布局。正文预览提供阅读验证码的恢复入口，EPUB 美化展示预设加载错误。</li></ul></article>
             </div>
           </section>
 
@@ -236,7 +237,7 @@
                   <tr><td>每个工具都有专属路由</td><td>原 <code>plugin_booktools.py routes()</code>：text-replace/preview、run；txt-fixer/analyze、run；zh-converter/run；epub-beautify/presets、preview、run</td><td>新增工具必须新增 handler 与路由</td></tr>
                   <tr><td>handler 硬编码工具差异</td><td>原 <code>UserZhConverterRun</code> 的方向、语言后缀与元数据同步；<code>_epub_beautify_input</code> 的 17 个字段</td><td>工具语义泄漏到 HTTP 层</td></tr>
                   <tr><td>按能力各开一条测试路由</td><td>原 <code>/api/admin/plugins/&lt;key&gt;/metadata/search</code>、<code>/source/search</code>、<code>/reviews/lookup</code>，请求体用 <code>query</code></td><td>每多一种可测试能力就多一条路由，参数字段名与其他调用不一致</td></tr>
-                  <tr><td>调用形态不统一</td><td>额外功能走 <code>/features/&lt;action&gt;</code>，工具走 <code>/tool/&lt;action&gt;</code>，能力测试挂在 <code>/api/admin/plugins/</code> 下</td><td>同一件事（对插件 X 执行 Y）有三种 URL</td></tr>
+                  <tr><td>调用形态不统一</td><td>额外功能走 <code>/features/&lt;action&gt;</code>，工具走 <code>/api/plugins/tools/&lt;tool&gt;/*</code>，能力测试挂在 <code>/api/admin/plugins/</code> 下</td><td>同一件事（对插件 X 执行 Y）有三种 URL</td></tr>
                 </tbody>
               </table>
             </div>
@@ -244,30 +245,39 @@
 
           <section id="design" class="card">
             <h2>5. 方案</h2>
-            <div class="callout good"><strong>方案结论：</strong><code>webserver/handlers/plugin_exec.py</code> 的 <code>PluginExec</code> 是唯一调用入口。带能力前缀的动作查动作表 <code>EXEC_ACTIONS</code>，由平台施加权限后交给对应实现；不带点号的动作交给 manifest <code>extra_features</code> 声明的额外功能；带点号但不在表中的动作返回 <code>plugin.action_not_supported</code>，不会误落到额外功能。</div>
+            <p>新工具执行响应返回 <code>run_id</code>，临时文件和备份的服务器路径由服务端管理。旧接口的兼容响应沿用原字段。</p>
+            <div class="callout good"><strong>方案结论：</strong><code>webserver/handlers/plugin_exec.py</code> 中的 <code>PluginExec</code> 提供统一能力入口。带能力前缀的动作查动作表 <code>EXEC_ACTIONS</code>，由平台施加权限后交给对应实现；小写动作名交给 manifest <code>extra_features</code> 声明的额外功能。未知的带点号动作返回 <code>plugin.action_not_supported</code>。</div>
 
             <div class="flow" aria-label="exec 分发流程">
-              <article class="step"><span class="label">Input</span><b>POST …/exec/&lt;action&gt;</b><p>请求体 <code>{params, book_id?, output_mode?, suffix?, credentials?}</code></p></article>
+              <article class="step"><span class="label">Input</span><b>POST …/exec/&lt;action&gt;</b><p>请求体为对象。每个动作声明可接收的顶层字段，业务参数放在 <code>params</code> 对象中。</p></article>
               <article class="step"><span class="label">Guard</span><b>登录 + 动作权限</b><p>动作表声明 admin_only 的动作要求管理员</p></article>
-              <article class="step"><span class="label">Dispatch</span><b>按动作名分发</b><p>平台动作查 EXEC_ACTIONS；无点号走 extra_features；其余拒绝</p></article>
+              <article class="step"><span class="label">Dispatch</span><b>按动作名分发</b><p>平台动作查 <code>EXEC_ACTIONS</code>。以小写字母开头、只含小写字母、数字或下划线的额外动作查 <code>extra_features</code>。</p></article>
               <article class="step"><span class="label">Core</span><b>能力实现</b><p>实现内部按 plugin_key 定位已启用插件并校验其能力协议</p></article>
             </div>
 
             <h3>动作表</h3>
             <div class="table-wrap" role="region" aria-label="exec 动作" tabindex="0">
               <table>
-                <thead><tr><th>action</th><th>能力 / 协议</th><th>权限</th><th>请求体</th><th>替代的旧路由</th></tr></thead>
+                <thead><tr><th>action</th><th>能力 / 协议</th><th>权限</th><th>请求体</th><th>兼容的旧路由</th></tr></thead>
                 <tbody>
-                  <tr><td><code>tool.describe</code></td><td><code>integrations.tool</code> / TransformProvider</td><td>登录</td><td><code>{}</code></td><td><code>GET /api/plugins/&lt;key&gt;/tool</code>、epub-beautify/presets</td></tr>
-                  <tr><td><code>tool.preview</code></td><td>同上</td><td>登录 + 书籍可见</td><td><code>{book_id, params}</code></td><td><code>/tool/preview</code>、text-replace/preview、txt-fixer/analyze、epub-beautify/preview</td></tr>
-                  <tr><td><code>tool.run</code></td><td>同上</td><td>管理员，PluginRun 审计</td><td><code>{book_id, output_mode, suffix, params}</code></td><td><code>/tool/run</code> 与四个工具各自的 run</td></tr>
-                  <tr><td><code>metadata.search</code></td><td><code>metadata.lookup</code></td><td>管理员</td><td><code>{params: {title, authors, isbn, publisher}}</code></td><td><code>/api/admin/plugins/&lt;key&gt;/metadata/search</code></td></tr>
-                  <tr><td><code>source.search</code></td><td><code>sources.search</code></td><td>管理员</td><td><code>{params: {query}}</code></td><td><code>/api/admin/plugins/&lt;key&gt;/source/search</code></td></tr>
-                  <tr><td><code>review.lookup</code></td><td><code>reviews.lookup</code></td><td>管理员</td><td><code>{params: {isbn, title, …}}</code></td><td><code>/api/admin/plugins/&lt;key&gt;/reviews/lookup</code></td></tr>
-                  <tr><td>不带点号的名字，如 <code>search</code></td><td><code>extra_features</code> / ExtraFeatureProvider</td><td>登录 + 声明的 scope</td><td><code>{params, credentials?}</code></td><td><code>/api/plugins/&lt;key&gt;/features/&lt;action&gt;</code></td></tr>
+                  <tr><td><code>tool.describe</code></td><td><code>integrations.tool</code> / TransformProvider</td><td>登录</td><td><code>{}</code></td><td><code>GET /api/plugins/tools/epub-beautify/presets</code></td></tr>
+                  <tr><td><code>tool.preview</code></td><td>同上</td><td>登录 + 书籍可见。含正文的预览需要在线阅读权限</td><td><code>{book_id, params}</code></td><td><code>/api/plugins/tools/</code> 下的 <code>text-replace/preview</code>、<code>txt-fixer/analyze</code>、<code>epub-beautify/preview</code></td></tr>
+                  <tr><td><code>tool.run</code></td><td>同上</td><td>管理员，PluginRun 审计</td><td><code>{book_id, output_mode, suffix, params}</code></td><td><code>/api/plugins/tools/&lt;tool&gt;/run</code>，覆盖四个内置工具</td></tr>
+                  <tr><td><code>metadata.search</code></td><td><code>metadata.lookup</code></td><td>管理员</td><td><code>{connection_id?, params: {title, authors, isbn, publisher}}</code></td><td><code>/api/admin/plugins/&lt;key&gt;/metadata/search</code></td></tr>
+                  <tr><td><code>source.search</code></td><td><code>sources.search</code></td><td>管理员</td><td><code>{connection_id?, params: {query}}</code></td><td><code>/api/admin/plugins/&lt;key&gt;/source/search</code></td></tr>
+                  <tr><td><code>review.lookup</code></td><td><code>reviews.lookup</code></td><td>管理员</td><td><code>{connection_id?, params: {isbn, title, …}}</code></td><td><code>/api/admin/plugins/&lt;key&gt;/reviews/lookup</code></td></tr>
+                  <tr><td>小写动作名，例如 <code>search</code></td><td><code>extra_features</code> / ExtraFeatureProvider</td><td>登录 + 声明的 scope</td><td><code>{params, credentials?}</code></td><td><code>/api/plugins/&lt;key&gt;/features/&lt;action&gt;</code></td></tr>
                 </tbody>
               </table>
             </div>
+
+            <h3>请求、连接与写回</h3>
+            <ul>
+              <li>标准入口统一校验 JSON、顶层字段和 <code>params</code> 的对象类型。结构不符返回 <code>plugin.request_invalid</code>。</li>
+              <li>管理端能力测试可通过正整数 <code>connection_id</code> 选定目标插件的一条已启用实例连接。省略时使用该插件第一条已启用的实例连接。</li>
+              <li>微信读书可随只读调用提交候选凭据。运行时使用候选凭据完成上游请求，请求成功后才持久化。已有连接沿用原配置、scope 和计划，停用状态继续有效。</li>
+              <li>书籍工具默认采用连接超时，工具可声明专项上限。另存私有原书时沿用可见范围及所有者。覆盖前保存原格式文件，写入失败时尝试恢复。连接级回滚用于支持回滚的连接运行。</li>
+            </ul>
 
             <h3>梳理后的全部插件接口</h3>
             <div class="table-wrap" role="region" aria-label="全部插件接口" tabindex="0">
@@ -279,13 +289,13 @@
                   <tr><td>POST</td><td><code>/api/admin/plugins/installations/&lt;id&gt;/state</code></td><td>启停</td></tr>
                   <tr><td>GET / POST</td><td><code>/api/admin/plugins/connections</code></td><td>实例连接</td></tr>
                   <tr><td>POST</td><td><code>/api/admin/plugins/connections/&lt;id&gt;/state</code>、<code>/(test|preview|run|retry|rollback)</code></td><td>实例连接启停与五种动作</td></tr>
-                  <tr><td>GET</td><td><code>/api/admin/plugins/runs</code>、<code>/runs/&lt;id&gt;</code></td><td>全站运行记录</td></tr>
+                  <tr><td>GET</td><td><code>/api/admin/plugins/runs</code>、<code>/runs/&lt;id&gt;</code></td><td>实例连接运行记录</td></tr>
                   <tr><td>GET / POST</td><td><code>/api/admin/plugins/preferences</code></td><td>全局元数据行为与共享设备</td></tr>
                   <tr><td>POST</td><td><code>/api/admin/plugins/opds-service</code></td><td>Talebook 对外 OPDS 开关</td></tr>
                   <tr><td rowspan="4">读者资源</td><td>GET</td><td><code>/api/plugins</code>、<code>/api/plugins/&lt;key&gt;</code></td><td>可配置插件、单个插件详情</td></tr>
                   <tr><td>GET / POST</td><td><code>/api/plugins/connections</code></td><td>个人连接</td></tr>
                   <tr><td>POST</td><td><code>/api/plugins/connections/&lt;id&gt;/(test|preview|run|retry|rollback)</code></td><td>个人连接五种动作</td></tr>
-                  <tr><td>GET</td><td><code>/api/plugins/runs</code>、<code>/runs/&lt;id&gt;</code></td><td>个人运行记录</td></tr>
+                  <tr><td>GET</td><td><code>/api/plugins/runs</code>、<code>/runs/&lt;id&gt;</code></td><td>当前读者的运行记录</td></tr>
                   <tr><td>能力调用</td><td>POST</td><td><code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code></td><td>见动作表</td></tr>
                   <tr><td>工具辅助查询</td><td>GET</td><td><code>/api/plugins/tools/books</code>、<code>/api/plugins/tools/book-actions</code></td><td>跨插件聚合，不针对单个插件，保留为资源查询</td></tr>
                 </tbody>
@@ -297,13 +307,13 @@
               <table>
                 <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
                 <tbody>
-                  <tr><td>调用形态</td><td><code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code></td><td>用户指定；一个入口覆盖工具、能力测试与额外功能</td><td>第一轮的 <code>/tool[/action]</code>：只覆盖书籍工具，其余调用仍是另两种 URL</td></tr>
+                  <tr><td>调用形态</td><td><code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code></td><td>先定位插件，再选择工具、能力测试或额外动作</td><td><code>/tool[/action]</code> 只覆盖工具。<code>/api/plugins/exec/&lt;key&gt;/&lt;action&gt;</code> 按网关操作组织。</td></tr>
                   <tr><td>动作命名</td><td>平台动作带能力前缀（<code>tool.run</code>），额外功能不带点号</td><td>两类动作命名空间不重叠，平台动作不可能被插件自定义名劫持</td><td>平铺命名：<code>run</code> 既可能是工具执行也可能是插件自有动作</td></tr>
                   <tr><td>权限位置</td><td>动作表声明 <code>admin_only</code>，由 <code>PluginExec</code> 统一施加</td><td>同一路由下的不同动作需要不同权限，集中在一处便于审查</td><td>在每个实现里各自判断：容易遗漏</td></tr>
                   <tr><td>describe 的方法</td><td>POST</td><td>exec 入口只接受 POST，语义是“对插件执行一个动作”</td><td>exec 同时接受 GET：同一路由两种语义，调用方要记住哪些动作能 GET</td></tr>
                   <tr><td>参数位置</td><td>插件参数一律放 <code>params</code>，平台字段在顶层</td><td>能力测试原来用 <code>query</code>，现与工具、额外功能一致</td><td>保留 <code>query</code>：同一入口两种参数约定</td></tr>
                   <tr><td>资源接口</td><td>保持 REST 资源形态，不并入 exec</td><td>连接、运行记录是平台对象，有列表、详情、状态，适合资源路由</td><td>全部塞进 exec：失去资源语义，列表与详情也要变成动作</td></tr>
-                  <tr><td>兼容策略</td><td>删除旧路由，前端同步迁移</td><td>前后端同版本发布；保留别名与诉求相悖</td><td>旧路由转发</td></tr>
+                  <tr><td>兼容策略</td><td>前端使用 <code>exec</code>，旧路由转发一个发布周期</td><td>保留旧客户端的请求和响应结构</td><td>直接删除旧路由</td></tr>
                 </tbody>
               </table>
             </div>
@@ -313,7 +323,7 @@
  "params": {"direction": "t2s", "use_a5": true, "convert_title": true}}
 
 POST /api/plugins/talebook.meta.douban/exec/metadata.search
-{"params": {"title": "活着", "authors": ["余华"]}}
+{"connection_id": 3, "params": {"title": "活着", "authors": ["余华"]}}
 
 POST /api/plugins/talebook.combo.weread/exec/search
 {"params": {"keyword": "活着"}, "credentials": {"api_key": "…"}}</code></pre>
@@ -322,15 +332,25 @@ POST /api/plugins/talebook.combo.weread/exec/search
           <section id="impact" class="card">
             <h2>6. 影响范围、风险与回滚</h2>
             <div class="grid">
-              <article class="choice recommended"><h3>影响范围</h3><p>后端：新增 <code>webserver/handlers/plugin_exec.py</code>；<code>plugin_booktools.py</code> 与 <code>plugins.py</code> 中的工具、能力测试、额外功能 handler 改为动作函数并删除对应路由；<code>webserver/plugins/runtime/interfaces.py</code> 扩展 <code>TransformProvider</code>；<code>webserver/plugins/tool/</code> 四个 provider 与基类。前端：<code>app/utils/book-tools.ts</code>（<code>pluginExecUrl</code>）、四个工具页、<code>PluginCapabilityTester.vue</code>、<code>pages/plugins/weread.vue</code>、mock server。spec：<code>spec/插件/插件平台.md</code>（5.8 统一接口与 7.2）、<code>元数据源.md</code>、<code>评价源.md</code>、<code>外部书库源.md</code>、<code>微信读书.md</code>、四篇书籍工具的 7.2。开发文档：<code>document/PluginGuide.md</code>。</p></article>
-              <article class="choice"><h3>保持不变</h3><p>页面界面与交互、权限模型、PluginRun 审计、覆盖写回的备份与回滚、数据库结构、manifest 字段集合、资源接口、网络书库接口。</p></article>
+              <article class="choice recommended"><h3>影响范围</h3><p>后端：新增 <code>webserver/handlers/plugin_exec.py</code>；<code>plugin_booktools.py</code> 与 <code>plugins.py</code> 中的工具、能力测试、额外功能 handler 改为动作函数，旧路由通过兼容层复用动作实现。<code>webserver/plugins/runtime/interfaces.py</code> 扩展 <code>TransformProvider</code>；<code>webserver/plugins/tool/</code> 四个 provider 与基类。前端：<code>app/utils/book-tools.ts</code>（<code>pluginExecUrl</code>）、四个工具页、<code>PluginCapabilityTester.vue</code>、<code>pages/plugins/weread.vue</code>、mock server。spec：<code>spec/插件/插件平台.md</code>（5.8 统一接口与 7.2）、<code>元数据源.md</code>、<code>评价源.md</code>、<code>外部书库源.md</code>、<code>微信读书.md</code>、四篇书籍工具的 7.2。开发文档：<code>document/PluginGuide.md</code>。</p></article>
+              <article class="choice"><h3>集成范围</h3><p>数据库结构与平台资源接口沿用主干。前端继续使用主干登录浮窗，工具原有写回方式和审计记录由统一动作处理。</p></article>
             </div>
-            <div class="callout danger"><strong>主要风险：</strong>外部脚本直接调用旧路由（<code>/api/plugins/tools/&lt;tool&gt;/*</code>、<code>/api/admin/plugins/&lt;key&gt;/metadata/search</code> 等、<code>/features/&lt;action&gt;</code>）会失效，能力测试的请求体字段从 <code>query</code> 改为 <code>params</code> → PR 与发布说明列出新旧对照。</div>
-            <div class="callout"><strong>回滚：</strong>整体回退本次提交即可，无数据迁移与配置变更。</div>
+            <div class="callout warn"><strong>迁移范围</strong> 兼容层保留八个书籍工具入口、三个管理端能力测试入口和一个额外功能路由。管理端能力测试的旧 <code>query</code> 转为 <code>params</code>，繁简转换保留旧接口的 <code>replace</code>，EPUB 预设的旧 GET 继续返回顶层选项。新客户端按动作表迁移。</div>
+            <div class="callout"><strong>发布回退</strong> 前后端一起回退到原版本。本次变更无需迁移数据库。书籍写回的异常补偿由工具运行处理。</div>
           </section>
 
           <section id="tests" class="card">
             <h2>7. 测试计划与结果</h2>
+            <h3>合并验收 · 2026-12-08</h3>
+            <ul>
+              <li><code>make pytest</code>：Calibre 8.5、FFmpeg、Poppler 与可读 TLS 测试夹具的隔离容器中，2382 项通过，12 项跳过，零失败。</li>
+              <li><code>python3 -m pytest -q tests/test_texttools.py tests/test_plugins_api.py tests/test_plugin_capability_lookup.py tests/test_plugin_contract.py tests/test_plugin_protocol_tightening.py tests/test_plugin_runtime.py tests/test_book_auto_transform.py tests/test_weread_plugin.py</code>：248 项通过。</li>
+              <li>真实 API：隔离 Calibre 测试书库运行 <code>python3 -m tests.plugin_api_server --address 0.0.0.0</code>。在前端目录设置 <code>TALEBOOK_PLUGIN_API_TEST_URL</code> 并运行 <code>npx playwright test test/e2e/plugins-api.integration.spec.ts</code>，6 项通过。覆盖平台资源、六种标准能力动作、额外功能、十二组旧路由、角色权限、写回和审计。外站调用使用可重复的测试数据。</li>
+              <li>Chromium：插件中心、书籍工具、微信读书工作台与导入、主干登录浮窗共 32 项通过。验证码新标签页验证后原表单重试、EPUB 停用提示另有 2 项通过。现有 <code>playwright.library.config.ts</code> 已包含相关浏览器用例。</li>
+              <li><code>interface-review full</code> 复审通过。修复首次正文预览无验证码入口及 EPUB 预设错误静默后，未发现新的高或中等级界面问题。</li>
+              <li><code>make lint-py</code>、<code>make check-spec</code> 通过，<code>npm run lint</code> 零错误。</li>
+            </ul>
+            <p>下表保留兼容适配与权限调整前的 PR 验证记录。</p>
             <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
               <table>
                 <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
@@ -352,7 +372,8 @@ POST /api/plugins/talebook.combo.weread/exec/search
             <ol>
               <li><strong>2026-10-08：</strong>需求未说明范围，第一轮默认只收敛“每插件一套接口”的书籍工具，采用 <code>/api/plugins/&lt;key&gt;/tool[/action]</code>。</li>
               <li><strong>2026-10-08：</strong>繁简转换页面上的「保留备份」勾选框此前后端就不读取（写回原书始终备份），维持界面不变，只是不再随请求发送。</li>
-              <li><strong>2026-10-19：</strong>Rex 指定统一调用形态为 <code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code> 并要求梳理全部插件接口。本方案在同一份文档内迭代：工具的 <code>/tool*</code> 路由、三条管理端能力测试路由和 <code>/features/</code> 逃生舱全部并入 exec；资源接口与网络书库接口不在 exec 范围内（理由见关键决策）。</li>
+              <li><strong>2026-10-19：</strong>Rex 指定统一调用形态为 <code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code> 并要求梳理全部插件接口。本方案在同一份文档内迭代：工具的 <code>/tool*</code> 路由、三条管理端能力测试路由和 <code>/features/</code> 逃生舱全部并入 exec；资源接口与网络书库接口按原领域组织。</li>
+              <li><strong>2026-12-08</strong> 确认保留插件 ID 在前的统一入口。在最新主干上保留旧路由兼容窗口，补齐请求验证、连接选择、书籍权限与两层集成测试。</li>
             </ol>
           </section>
         </main>

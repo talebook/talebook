@@ -41,7 +41,9 @@ class TextTransformPlugin(BuiltinCapabilityProvider):
     # 写回方式：new 另存为新书；overwrite 覆盖原书对应格式（可回滚）。
     output_modes = ("new", "overwrite")
     new_book_suffix = ""
-    preview_timeout = 30
+    # 只有不返回正文的预览可以跳过在线阅读检查。
+    preview_contains_content = True
+    preview_timeout = None
     apply_timeout = None
 
     def __init__(self, manifest, supported_formats, supports_auto_trigger=False, input_formats=None):

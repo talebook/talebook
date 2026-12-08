@@ -1,25 +1,46 @@
-import io
 import json
 import os
 import tempfile
 import zipfile
 from unittest import mock
 
+import pytest
+
+from tests.test_main import BID_EPUB, BID_TXT, TestApp, get_db, temporary_book_scope
+from tests.test_main import setUpModule as init_main
 from webserver.handlers.base import BaseHandler
+from webserver.models import Item, Reader
 from webserver.plugins.register import TOOL_PROVIDERS
+from webserver.plugins.runtime import ToolReport
 from webserver.plugins.tool.common import _is_control_char, _is_mojibake_char, decode_with_report, detect_encoding, fix_to_utf8
-from webserver.plugins.tool.epub import decode_entry, encode_entry, find_text_entries, read_text_entries, set_xml_encoding
-from webserver.plugins.tool.text_replace.transform import compile_rule, preview, replace_epub_file, replace_txt_file, scan_samples
+from webserver.plugins.tool.epub import decode_entry, set_xml_encoding
+from webserver.plugins.tool.text_replace.transform import (
+    compile_rule,
+    preview,
+    replace_epub_file,
+    replace_txt_file,
+    scan_samples,
+)
 from webserver.plugins.tool.txt_fixer.transform import analyze_bytes, fix_bytes
 from webserver.plugins.tool.zh_converter.engine import OpenCC
-from webserver.plugins.tool.zh_converter.transform import convert_txt_file, detect_encoding as zh_detect
-
-from tests.test_main import BID_EPUB, BID_TXT, TestApp, temporary_book_scope
-from tests.test_main import setUpModule as init_main
+from webserver.plugins.tool.zh_converter.transform import convert_txt_file
+from webserver.services.booktools import _import_private_book
 
 
 def setUpModule():
     init_main()
+
+
+def test_private_import_does_not_write_book_data_when_scope_cannot_be_saved():
+    db, session, metadata = mock.Mock(), mock.Mock(), mock.Mock()
+    db.create_book_entry.return_value = 9000
+    session.commit.side_effect = RuntimeError("cannot save scope")
+    with pytest.raises(RuntimeError, match="cannot save scope"):
+        _import_private_book(db, session, metadata, "transformed.txt", 2)
+    assert db.create_book_entry.call_args.args[0] is not metadata
+    db.set_metadata.assert_not_called()
+    db.add_format_with_hooks.assert_not_called()
+    db.delete_book.assert_called_once_with(9000, permanent=True)
 
 
 def _tmp_epub(text_map):
@@ -320,6 +341,68 @@ class TestTextReplacePreview(TestApp):
                 d = self.json("/api/plugins/talebook.tool.text-replace/exec/tool.preview", method="POST", body=body)
                 self.assertEqual(d["err"], "ok")
 
+    @mock.patch.object(Reader, "can_read", return_value=False)
+    def test_preview_requires_online_read_permission(self, _can_read):
+        with mock.patch.object(BaseHandler, "user_id", return_value=2):
+            rsp = self.fetch(
+                "/api/plugins/talebook.tool.text-replace/exec/tool.preview",
+                method="POST",
+                body=json.dumps({"book_id": BID_TXT, "params": {"pattern": "a"}}),
+            )
+        self.assertEqual(rsp.code, 403)
+        self.assertEqual(json.loads(rsp.body)["err"], "user.no_permission")
+
+    @mock.patch.object(Reader, "is_active", return_value=False)
+    def test_preview_requires_activation(self, _is_active):
+        with mock.patch.object(BaseHandler, "user_id", return_value=2):
+            rsp = self.fetch(
+                "/api/plugins/talebook.tool.text-replace/exec/tool.preview",
+                method="POST",
+                body=json.dumps({"book_id": BID_TXT, "params": {"pattern": "a"}}),
+            )
+        self.assertEqual(rsp.code, 403)
+        self.assertEqual(json.loads(rsp.body)["err"], "user.activation_required")
+
+    @mock.patch("webserver.handlers.captcha.book_captcha_enabled", return_value=True)
+    def test_content_preview_requires_read_captcha(self, _enabled):
+        with mock.patch.object(BaseHandler, "user_id", return_value=1):
+            for plugin, book_id in (("text-replace", BID_TXT), ("txt-fixer", BID_TXT), ("epub-beautify", BID_EPUB)):
+                with self.subTest(plugin=plugin):
+                    params = {"pattern": "a"} if plugin == "text-replace" else {}
+                    rsp = self.fetch(
+                        "/api/plugins/talebook.tool.%s/exec/tool.preview" % plugin,
+                        method="POST",
+                        body=json.dumps({"book_id": book_id, "params": params}),
+                    )
+                    self.assertEqual(rsp.code, 403)
+                    self.assertEqual(json.loads(rsp.body)["err"], "captcha.required")
+
+    @mock.patch.object(Reader, "can_read", return_value=False)
+    @mock.patch("webserver.handlers.captcha.book_captcha_enabled", return_value=True)
+    def test_direction_only_preview_needs_visibility_without_read_permission(self, _enabled, _can_read):
+        with mock.patch.object(BaseHandler, "user_id", return_value=2):
+            d = self.json(
+                "/api/plugins/talebook.tool.zh-converter/exec/tool.preview",
+                method="POST",
+                body=json.dumps({"book_id": BID_TXT, "params": {"direction": "t2s"}}),
+            )
+        self.assertEqual(d["err"], "ok")
+        self.assertEqual(d["direction"], "t2s")
+
+    @mock.patch("webserver.handlers.plugin_booktools.PluginRuntime.read", return_value=ToolReport.from_dict({}))
+    def test_default_preview_timeout_comes_from_connection(self, read):
+        with mock.patch.object(BaseHandler, "user_id", return_value=1):
+            for plugin, book_id, timeout in (("text-replace", BID_TXT, None), ("epub-beautify", BID_EPUB, 120)):
+                with self.subTest(plugin=plugin):
+                    params = {"pattern": "a"} if plugin == "text-replace" else {}
+                    d = self.json(
+                        "/api/plugins/talebook.tool.%s/exec/tool.preview" % plugin,
+                        method="POST",
+                        body=json.dumps({"book_id": book_id, "params": params}),
+                    )
+                    self.assertEqual(d["err"], "ok")
+                    self.assertEqual(read.call_args.kwargs["timeout"], timeout)
+
 
 class TestTxtFixerAnalyze(TestApp):
     def test_analyze_ok(self):
@@ -353,6 +436,46 @@ class TestTextReplaceRun(TestApp):
             self.assertEqual(d["err"], "ok")
             self.assertEqual(d["book_id"], 9001)
             self.assertTrue(m_import.called)
+
+    def test_new_book_preserves_private_source_owner(self):
+        db = self.get_app().settings["legacy"]
+        with temporary_book_scope(BID_TXT, "private", collector_id=2):
+            with mock.patch.object(BaseHandler, "user_id", return_value=1):
+                d = self.json(
+                    "/api/plugins/talebook.tool.text-replace/exec/tool.run",
+                    method="POST",
+                    body=json.dumps({"book_id": BID_TXT, "params": {"pattern": "a", "replacement": "b"}}),
+                )
+        self.assertEqual(d["err"], "ok", d)
+        new_book_id = d["book_id"]
+        self.addCleanup(db.delete_book, new_book_id, permanent=True)
+        session = get_db()
+        item = session.get(Item, new_book_id)
+        self.assertIsNotNone(item)
+        try:
+            self.assertEqual(item.scope, "private")
+            self.assertEqual(item.collector_id, 2)
+            self.assertTrue(db.format_abspath(new_book_id, "TXT", index_is_id=True))
+            self.assertTrue(db.cover(new_book_id, index_is_id=True))
+            title = db.get_metadata(new_book_id, index_is_id=True).title
+            self.assertTrue(title.endswith("（正文替换版）"), title)
+        finally:
+            session.delete(item)
+            session.commit()
+
+    def test_private_book_import_cleans_up_when_format_is_not_saved(self):
+        db = self.get_app().settings["legacy"]
+        before = db.new_api.all_book_ids()
+        with temporary_book_scope(BID_TXT, "private", collector_id=2):
+            with mock.patch.object(BaseHandler, "user_id", return_value=1):
+                with mock.patch.object(db, "add_format_with_hooks", return_value=False):
+                    d = self.json(
+                        "/api/plugins/talebook.tool.text-replace/exec/tool.run",
+                        method="POST",
+                        body=json.dumps({"book_id": BID_TXT, "params": {"pattern": "a", "replacement": "b"}}),
+                    )
+        self.assertEqual(d["err"], "booktools.failed", d)
+        self.assertEqual(db.new_api.all_book_ids(), before)
 
 
 class TestTxtFixerRun(TestApp):
@@ -424,6 +547,13 @@ class TestBookToolAuditTrail(TestApp):
         self.assertEqual(len(runs), before + 1, "改书操作必须留下 run 记录")
         run = runs[-1]
         self.assertEqual(run.status, "succeeded")
+        self.assertEqual(d["run_id"], run.id)
+        self.assertNotIn("path", d)
+        self.assertNotIn("backup_path", d)
+        with mock.patch.object(BaseHandler, "user_id", return_value=1):
+            detail = self.json("/api/admin/plugins/runs/%d" % d["run_id"])
+        self.assertEqual(detail["err"], "ok")
+        self.assertNotIn("backup_path", detail["run"]["cursor_after"])
         self.assertEqual(run.requested_by, 1)
         self.assertEqual(run.input_data["book_id"], BID_TXT)
         self.assertEqual(run.cursor_after["book_id"], 9101)
@@ -543,16 +673,38 @@ class TestEpubBeautifyRun(TestApp):
 class TestUnifiedBookToolRoutes(TestApp):
     """所有书籍工具共用 /api/plugins/<plugin_key>/exec/tool.* 调用，新增工具不再注册专属接口。"""
 
-    def test_routes_do_not_name_any_plugin(self):
+    def test_canonical_route_does_not_name_any_plugin(self):
         from webserver.handlers import routes
-        from webserver.services.plugin_runtime import REGISTRY
+        from webserver.handlers.plugin_exec import PluginExec
 
-        patterns = [route[0] for route in routes() if "/plugins" in route[0]]
-        for provider in REGISTRY.providers():
-            short_name = provider.manifest["id"].rsplit(".", 1)[-1]
-            for pattern in patterns:
-                self.assertNotIn("/%s/" % short_name, pattern + "/")
-        self.assertIn(r"/api/plugins/([a-z0-9.-]+)/exec/([a-z0-9_.]+)", patterns)
+        patterns = [route[0] for route in routes() if route[1] is PluginExec]
+        self.assertEqual(patterns, [r"/api/plugins/([a-z0-9.-]+)/exec/([a-z0-9_.]+)"])
+
+    @mock.patch("webserver.handlers.plugin_booktools._sync_book_meta")
+    @mock.patch("webserver.handlers.plugin_booktools.overwrite_format", return_value="/tmp/backup.txt")
+    @mock.patch("webserver.handlers.plugin_booktools.import_as_new_book", return_value=9401)
+    def test_legacy_tool_aliases_accept_original_shapes(self, _import, _overwrite, _sync):
+        cases = (
+            ("text-replace/preview", {"book_id": BID_TXT, "pattern": "a"}, "samples"),
+            ("text-replace/run", {"book_id": BID_TXT, "pattern": "a", "replacement": "b"}, "matches"),
+            ("txt-fixer/analyze", {"book_id": BID_TXT}, "sample"),
+            ("txt-fixer/run", {"book_id": BID_TXT}, "encoding"),
+            ("zh-converter/run", {"book_id": BID_TXT, "direction": "t2s", "output_mode": "replace"}, "direction"),
+            ("epub-beautify/preview", {"book_id": BID_EPUB}, "analysis"),
+            ("epub-beautify/run", {"book_id": BID_EPUB, "preset": "classic"}, "stats"),
+        )
+        with mock.patch.object(BaseHandler, "user_id", return_value=1):
+            for path, body, field in cases:
+                with self.subTest(path=path):
+                    d = self.json("/api/plugins/tools/" + path, method="POST", body=json.dumps(body))
+                    self.assertEqual(d["err"], "ok", d)
+                    self.assertIn(field, d)
+                    if path == "zh-converter/run":
+                        self.assertEqual(d["output_mode"], "replace")
+            d = self.json("/api/plugins/tools/epub-beautify/presets")
+            self.assertEqual(d["err"], "ok", d)
+            self.assertIn("presets", d)
+            self.assertNotIn("options", d)
 
     def test_admin_only_action_rejects_reader(self):
         with mock.patch.object(BaseHandler, "user_id", return_value=2):
@@ -608,7 +760,7 @@ class TestUnifiedBookToolRoutes(TestApp):
                 method="POST",
                 body=json.dumps({"book_id": BID_TXT, "params": ["a"]}),
             )
-        self.assertEqual(d["err"], "booktools.failed")
+        self.assertEqual(d["err"], "plugin.request_invalid")
 
     def test_book_without_supported_format_is_rejected(self):
         with mock.patch.object(BaseHandler, "user_id", return_value=1):

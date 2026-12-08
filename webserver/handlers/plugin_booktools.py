@@ -14,7 +14,8 @@ import tempfile
 
 from webserver import loader
 from webserver.handlers.base import BaseHandler, auth, is_admin, js
-from webserver.handlers.plugins_common import body as _body
+from webserver.handlers.book import require_online_read_permission
+from webserver.handlers.captcha import require_book_captcha
 from webserver.plugins.runtime import ToolInput, TransformProvider
 from webserver.services.booktools import (
     get_format_path,
@@ -173,15 +174,14 @@ def _tool_params(req):
     return params
 
 
-def _tool_source(handler, provider, book_id):
+def _tool_source(handler, provider, book):
     """按插件声明的格式优先级挑出输入文件。"""
-    book = _tool_resolve_book(handler, book_id)
     fmt = pick_format(book, candidates=provider.input_formats)
     if fmt is None:
         raise BookToolsError(
             "该书籍没有 %s 格式，无法使用「%s」" % (" / ".join(provider.input_formats), provider.manifest["name"])
         )
-    return book, fmt, get_format_path(handler.db, book_id, fmt)
+    return fmt, get_format_path(handler.db, book["id"], fmt)
 
 
 def _tool_input(provider, params, book, fmt, src):
@@ -211,7 +211,7 @@ def _sync_book_meta(db, book_id, updates):
         logging.warning("[booktools] Failed to update metadata for book_id=%d: %s", book_id, err)
 
 
-def tool_describe(handler, plugin_key):
+def tool_describe(handler, plugin_key, _req):
     """exec 动作 tool.describe：支持格式、写回方式与插件自述的选项（预设、方向等）。"""
     try:
         _runtime, _connection, provider = _tool_runtime(handler, plugin_key)
@@ -227,14 +227,19 @@ def tool_describe(handler, plugin_key):
         return _tool_error(exc)
 
 
-def tool_preview(handler, plugin_key):
-    """exec 动作 tool.preview：只读预览，读者可用，但只能处理自己可见的书。"""
-    req = _body(handler)
+def tool_preview(handler, plugin_key, req):
+    """预览可见书籍。含正文的预览同样遵循在线阅读的权限与验证码策略。"""
     try:
         book_id = _tool_book_id(req)
         params = _tool_params(req)
         runtime, connection, provider = _tool_runtime(handler, plugin_key)
-        book, fmt, src = _tool_source(handler, provider, book_id)
+        book = _tool_resolve_book(handler, book_id)
+        if getattr(provider, "preview_contains_content", True):
+            if not require_online_read_permission(handler, structured=True):
+                return
+            if not require_book_captcha(handler, book_id, "read"):
+                return
+        fmt, src = _tool_source(handler, provider, book)
         result = runtime.read(
             connection,
             "preview",
@@ -250,9 +255,8 @@ def tool_preview(handler, plugin_key):
         return _tool_error(exc)
 
 
-def tool_run(handler, plugin_key):
-    """exec 动作 tool.run（仅管理员）：另存为新书或覆盖原书格式（可回滚），统一留下 PluginRun 审计。"""
-    req = _body(handler)
+def tool_run(handler, plugin_key, req):
+    """管理员可以另存为新书或覆盖原书格式，运行记录由 PluginRun 持久化。"""
     work_dir = None
     try:
         book_id = _tool_book_id(req)
@@ -261,8 +265,8 @@ def tool_run(handler, plugin_key):
         output_mode = req.get("output_mode") or "new"
         if output_mode not in provider.output_modes:
             raise BookToolsError("参数错误：output_mode 必须为 %s" % " 或 ".join(provider.output_modes))
-        book, fmt, src = _tool_source(handler, provider, book_id)
-        title = book.get("title") or "Unknown"
+        book = _tool_resolve_book(handler, book_id)
+        fmt, src = _tool_source(handler, provider, book)
         tool_input = _tool_input(provider, params, book, fmt, src)
         work_dir = _tool_workdir()
         rollback_state = {}
@@ -299,7 +303,7 @@ def tool_run(handler, plugin_key):
             rsp["backup_path"] = rollback_state.get("backup_path") or ""
             return rsp
 
-        rsp = runtime.write(
+        run_id, rsp = runtime.write(
             connection,
             "apply",
             tool_input,
@@ -308,6 +312,7 @@ def tool_run(handler, plugin_key):
             requested_by=handler.user_id(),
             timeout=provider.apply_timeout,
             finalize=finalize,
+            return_run_id=True,
             rollback=lambda: _restore_backup(handler.db, book_id, fmt, rollback_state),
             audit_data={
                 **provider.audit_fields(tool_input.to_dict()),
@@ -320,12 +325,12 @@ def tool_run(handler, plugin_key):
             "[booktools] %s done: %s book=%s mode=%s result_book=%s [uid:%s]",
             plugin_key,
             fmt,
-            title,
+            book_id,
             output_mode,
             rsp.get("book_id"),
             handler.user_id(),
         )
-        return rsp
+        return {**rsp, "run_id": run_id}
     except (BookToolsError, RuntimeError) as exc:
         return _tool_error(exc)
     finally:

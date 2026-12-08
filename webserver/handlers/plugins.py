@@ -31,6 +31,7 @@ from webserver.services.plugin_runtime import (
     PluginRuntimeError,
     ensure_builtin_installations,
     install_builtin,
+    rotate_connection_secret,
     save_connection,
 )
 from webserver.services.plugin_secrets import SecretCipherError
@@ -44,7 +45,7 @@ BOOK_QUERY_FIELDS = frozenset({"title", "isbn", "publisher", "authors"})
 CAPABILITY_RESULT_LIMIT = 20
 
 
-def _capability_connection(handler, plugin_key, capability):
+def _capability_connection(handler, plugin_key, capability, connection_id=None):
     """Resolve one enabled instance connection for a declared typed capability."""
     ensure_builtin_installations(handler.session, handler.user_id(), loader.get_settings())
     provider = REGISTRY.get(plugin_key)
@@ -57,24 +58,25 @@ def _capability_connection(handler, plugin_key, capability):
     installation = handler.session.query(PluginInstallation).filter(PluginInstallation.plugin_key == plugin_key).first()
     if installation is None or not installation.enabled or installation.status != "active":
         raise PluginRuntimeError("plugin.installation_disabled", "Plugin installation is not enabled")
-    connection = (
-        handler.session.query(PluginConnection)
-        .filter(
-            PluginConnection.installation_id == installation.id,
-            PluginConnection.owner_type == "instance",
-            PluginConnection.owner_id == 0,
-            PluginConnection.enabled.is_(True),
-        )
-        .order_by(PluginConnection.id)
-        .first()
+    connections = handler.session.query(PluginConnection).filter(
+        PluginConnection.installation_id == installation.id,
+        PluginConnection.owner_type == "instance",
+        PluginConnection.owner_id == 0,
+        PluginConnection.enabled.is_(True),
     )
-    if connection is None:
-        raise PluginRuntimeError("plugin.connection_missing", "Plugin has no enabled instance configuration")
+    if connection_id is not None:
+        connection = connections.filter(PluginConnection.id == connection_id).first()
+        if connection is None:
+            raise PluginRuntimeError("plugin.connection_forbidden", "Plugin connection is not available")
+    else:
+        connection = connections.order_by(PluginConnection.id).first()
+        if connection is None:
+            raise PluginRuntimeError("plugin.connection_missing", "Plugin has no enabled instance configuration")
     return PluginRuntime(handler.session, loader.get_settings()), connection
 
 
-def _book_query(handler):
-    raw = _body(handler).get("params", {})
+def _book_query(request):
+    raw = request.get("params", {})
     if not isinstance(raw, dict):
         raise PluginRuntimeError("plugin.request_invalid", "params must be an object")
     unknown = set(raw) - BOOK_QUERY_FIELDS
@@ -683,10 +685,9 @@ class UserPluginState(BaseHandler):
             return _error(exc)
 
 
-def run_feature(handler, plugin_key, action):
+def run_feature(handler, plugin_key, action, req):
     """exec 兜底：manifest extra_features 声明的插件自有动作（受控逃生舱）。"""
     try:
-        req = _body(handler)
         provider = REGISTRY.get(plugin_key)
         manifest = PluginManifest.validate(provider.manifest)
         feature = (manifest.raw.get("extra_features") or {}).get(action)
@@ -704,52 +705,58 @@ def run_feature(handler, plugin_key, action):
 
         _, installation = _active_user_installation(handler.session, plugin_key, handler.user_id())
         credentials = req.get("credentials")
-        if credentials is not None:
-            if not isinstance(credentials, dict):
-                raise PluginRuntimeError("plugin.credentials_invalid", "credentials must be an object")
+        if credentials is not None and (not isinstance(credentials, dict) or feature["mode"] != "read"):
+            raise PluginRuntimeError("plugin.credentials_invalid", "Inline credentials require a read action and an object")
+        settings = loader.get_settings()
+        connection = (
+            handler.session.query(PluginConnection)
+            .filter(
+                PluginConnection.installation_id == installation.id,
+                PluginConnection.owner_type == "user",
+                PluginConnection.owner_id == handler.user_id(),
+                PluginConnection.role == DEFAULT_CONNECTION_ROLE,
+            )
+            .first()
+        )
+        if connection is None and credentials is not None:
+            # 初次试连需要连接 ID 供运行时审计，凭据校验通过后才写入密文。
             connection = save_connection(
                 handler.session,
-                loader.get_settings(),
+                settings,
                 installation.id,
                 "user",
                 handler.user_id(),
-                credentials,
+                None,
                 role=DEFAULT_CONNECTION_ROLE,
                 name=manifest.raw["name"],
             )
-        else:
-            connection = (
-                handler.session.query(PluginConnection)
-                .filter(
-                    PluginConnection.installation_id == installation.id,
-                    PluginConnection.owner_type == "user",
-                    PluginConnection.owner_id == handler.user_id(),
-                    PluginConnection.role == DEFAULT_CONNECTION_ROLE,
-                )
-                .first()
-            )
         if connection is None or not connection.enabled:
             raise PluginRuntimeError("plugin.connection_missing", "Plugin connection is not enabled")
-        runtime = PluginRuntime(handler.session, loader.get_settings())
+        runtime = PluginRuntime(handler.session, settings)
         dispatch = getattr(runtime, feature["mode"])
+        candidate = {"credentials_override": credentials} if credentials is not None else {}
         data = dispatch(
             connection,
             "execute_feature",
             action,
             params,
             required_scopes=tuple(feature.get("required_scopes") or ()),
+            **candidate,
         )
-        secret = handler.session.get(PluginSecret, connection.secret_id) if connection.secret_id else None
+        if credentials:
+            secret = rotate_connection_secret(handler.session, settings, connection.id, credentials)
+        else:
+            secret = handler.session.get(PluginSecret, connection.secret_id) if connection.secret_id else None
         return {"err": "ok", "connection": connection.to_public_dict(secret), "data": data}
     except (PluginRuntimeError, SecretCipherError, UpstreamError, TypeError, ValueError) as exc:
         return _error(exc)
 
 
-def metadata_search(handler, plugin_key):
+def metadata_search(handler, plugin_key, req):
     """exec 动作 metadata.search（仅管理员）：以结构化查询测试 MetadataProvider.search_books。"""
     try:
-        query = _book_query(handler)
-        runtime, connection = _capability_connection(handler, plugin_key, "metadata.lookup")
+        query = _book_query(req)
+        runtime, connection = _capability_connection(handler, plugin_key, "metadata.lookup", req.get("connection_id"))
         records = runtime.read(
             connection,
             "search_books",
@@ -764,14 +771,14 @@ def metadata_search(handler, plugin_key):
         return _error(exc)
 
 
-def source_search(handler, plugin_key):
+def source_search(handler, plugin_key, req):
     """exec 动作 source.search（仅管理员）：测试 SourceProvider.search，不创建运行任务。"""
     try:
-        params = _body(handler).get("params") or {}
+        params = req.get("params") or {}
         query = params.get("query", "") if isinstance(params, dict) else ""
         if not isinstance(query, str) or not query.strip():
             raise PluginRuntimeError("plugin.request_invalid", "query must be a non-empty string")
-        runtime, connection = _capability_connection(handler, plugin_key, "sources.search")
+        runtime, connection = _capability_connection(handler, plugin_key, "sources.search", req.get("connection_id"))
         page = runtime.read(
             connection,
             "search",
@@ -792,11 +799,11 @@ def source_search(handler, plugin_key):
         return _error(exc)
 
 
-def review_lookup(handler, plugin_key):
+def review_lookup(handler, plugin_key, req):
     """exec 动作 review.lookup（仅管理员）：测试 ReviewProvider.get_reviews。"""
     try:
-        query = _book_query(handler)
-        runtime, connection = _capability_connection(handler, plugin_key, "reviews.lookup")
+        query = _book_query(req)
+        runtime, connection = _capability_connection(handler, plugin_key, "reviews.lookup", req.get("connection_id"))
         page = runtime.read(
             connection,
             "get_reviews",

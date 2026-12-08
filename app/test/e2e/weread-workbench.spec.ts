@@ -17,7 +17,11 @@ test.describe('WeRead workbench', () => {
         await expect(page.getByText(/已保存密钥/)).toBeVisible();
 
         await page.getByLabel('搜索关键词').fill('活着');
-        await page.getByRole('button', { name: '搜索', exact: true }).click();
+        const search = page.waitForRequest(request => (
+            request.method() === 'POST' && new URL(request.url()).pathname === '/api/plugins/talebook.combo.weread/exec/search'
+        ));
+        await page.getByRole('main').getByRole('button', { name: '搜索', exact: true }).click();
+        expect((await search).postDataJSON()).toEqual({ params: { keyword: '活着', scope: 10 } });
         await expect(page.getByText('余华 · 评分 92')).toBeVisible();
         await page.getByRole('button', { name: '详情' }).first().click();
         const detailDialog = page.getByRole('dialog', { name: '活着' });

@@ -25,6 +25,8 @@ A5_PHRASES_FILE = os.path.join(os.path.dirname(__file__), "a5_phrases.txt")
 
 
 class ZhConverterTransformPlugin(TextTransformPlugin):
+    preview_contains_content = False
+
     def __init__(self):
         super().__init__(
             _manifest(
