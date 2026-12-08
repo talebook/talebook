@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TXT 阅读进度 · ACTIVE</title>
+  <style>
+    body { margin: 0 auto; max-width: 48rem; padding: 1.5rem; font: 1rem/1.65 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.3; }
+    header { border-bottom: 1px solid; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>TXT 阅读进度</h1>
+    <p>2026-12-08 · app · ACTIVE · TB-604 / talebook#466</p>
+  </header>
+  <main>
+    <section>
+      <h2>原始诉求与目标</h2>
+      <p>关闭 TXT 阅读器后，希望再次打开时继续上次阅读的章节。登录读者跨设备复用已有书籍进度接口。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>目录就绪后读取账号和书籍对应的进度。TXT 使用章节起始位置定位，缺失或失效时打开第一章。仅在读者主动切换且正文成功加载后提交；初次打开和恢复本身无需提交。</p>
+      <p>快速切换时仅处理当前章节的响应。同一阅读页按顺序提交进度，避免较早的保存盖过较新的保存。读取进度超时会回退到第一章。共享记录已有其他阅读器的位置时，保留原有记录。</p>
+      <p>影响范围包括 TXT 阅读页、浏览器回归用例以及 <code>spec/阅读器.md</code> 和 <code>spec/阅读状态.md</code> 。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <ul>
+        <li>Playwright <code>txt-reading-progress.spec.ts</code> 的 5 项用例通过。使用无头 Edge 与模拟 API，关闭标签页后重新打开，正文和目录均定位到第二章。另验证了后台准备后恢复、失效位置回退、正文加载失败、游客阅读及 EPUB 优先跳转。</li>
+        <li>Playwright <code>txt-initial-polling.spec.ts</code> 的 17 项用例在预热阅读页后全部通过。首次冷启动有两项准备页可见性断言超时。</li>
+        <li>在浏览器中加载 Candle 阅读器和 <code>tests/cases/new.epub</code> 。打开后跳转章节，关闭标签页再打开，阅读器恢复了相同的 EPUB CFI。</li>
+        <li><code>npm run lint -- --quiet</code> 与 <code>python scripts/check_spec.py</code> 通过。</li>
+      </ul>
+      <p>按 <code>interface-review full</code> 检查相对 <code>origin/master</code> 的本地变更，覆盖 TXT 准备、续读选中态、错误和访客状态，以及旧地址的 EPUB 跳转。检查了现有章节按钮、目录、状态播报和窄屏准备页。截图为 1280×720 的重开结果。未发现需要修复的 HIGH 或 MEDIUM 界面问题。</p>
+    </section>
+  </main>
+</body>
+</html>

@@ -309,6 +309,7 @@ const mainStore = useMainStore();
 const { $backend } = useNuxtApp();
 
 const bookid = route.params.bid;
+const progressUrl = `/book/${bookid}/progress`;
 const sidebar = ref(false);
 const annotationsSidebar = ref(false);
 const content = ref([]);
@@ -328,7 +329,11 @@ const tip = reactive({
 let countdown = null;
 let pollTimer = null;
 let disposed = false;
+let chapterRequest = 0;
+let canSaveProgress = false;
+let pendingProgress = Promise.resolve();
 const requests = new AbortController();
+const progressRead = new AbortController();
 
 const stopWaiting = () => {
     clearInterval(countdown);
@@ -345,13 +350,54 @@ const showError = (message) => {
     loading.value = false;
 };
 
-const openReadyBook = (data) => {
+const readSavedChapter = async (chapters) => {
+    const timeout = setTimeout(() => progressRead.abort(), 3000);
+    try {
+        const { err, progress } = await $backend(progressUrl, {
+            silent: true,
+            cache: 'no-store',
+            signal: progressRead.signal,
+        });
+        if (err !== 'ok' || !progress || typeof progress !== 'object' || Array.isArray(progress)) return 0;
+        // The shared record can still hold an EPUB or another reader's position.
+        canSaveProgress = progress.kind === 'txt' || Object.keys(progress).length === 0;
+        if (progress.kind === 'txt' && Number.isInteger(progress.chapter_start) && progress.chapter_start >= 0) {
+            const index = chapters.findIndex(chapter => chapter.start === progress.chapter_start);
+            return Math.max(0, index);
+        }
+    } catch {
+        // Progress is optional for opening the book.
+    } finally {
+        clearTimeout(timeout);
+    }
+    return 0;
+};
+
+const saveChapter = (start) => {
+    if (!canSaveProgress) return;
+    // Serialize this page's writes so an earlier chapter cannot finish saving last.
+    pendingProgress = pendingProgress.then(() => $backend(progressUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ progress: { kind: 'txt', chapter_start: start } }),
+        keepalive: true,
+        silent: true,
+    })).catch(() => {});
+};
+
+const openReadyBook = async (data) => {
     stopWaiting();
+    if (!data.content?.length) {
+        showError();
+        return;
+    }
+    name.value = data.name;
+    const chapter = await readSavedChapter(data.content);
+    if (disposed) return;
     inited.value = true;
     announcement.value = t('book.prepared');
     content.value = data.content;
-    name.value = data.name;
-    getNovelContent(0);
+    getNovelContent(chapter, false);
 };
 
 const showPreparing = () => {
@@ -375,7 +421,7 @@ const pollReady = async () => {
             return;
         }
         if (rsp.msg === '已解析') {
-            openReadyBook(rsp.data);
+            await openReadyBook(rsp.data);
             return;
         }
         schedulePoll();
@@ -399,6 +445,7 @@ const dispose = () => {
     disposed = true;
     stopWaiting();
     requests.abort();
+    progressRead.abort();
 };
 // Confirm departure before cleanup: guards or lazy route loading can fail.
 // afterEach runs before an outgoing page's transition has finished unmounting.
@@ -423,7 +470,7 @@ const init = async () => {
             return;
         }
         if (rsp.msg === '已解析') {
-            openReadyBook(rsp.data);
+            await openReadyBook(rsp.data);
             return;
         }
         loading.value = false;
@@ -478,24 +525,26 @@ const openPreferredReader = async () => {
     init();
 };
 
-const getNovelContent = (i) => {
-    if (disposed || selected.value === i) return;
+const getNovelContent = (i, remember = true) => {
+    const chapter = content.value[i];
+    if (disposed || selected.value === i || !chapter) return;
+    const request = ++chapterRequest;
     selected.value = i;
-    const {title, start, end} = {...content.value[i]};
+    const { title, start, end } = chapter;
     loading.value = true;
-    // console.log(title, start, end)
     $backend(`/read/txt?id=${bookid}&start=${start}&end=${end}`, { signal: requests.signal })
         .then(res => {
-            if (disposed) return;
+            if (disposed || request !== chapterRequest) return;
             if (res.err !== 'ok') {
                 novelContent.value = t('book.contentError') + res.msg;
                 return;
             }
             novelContent.value = `<h3>${title}</h3><br>${res.content}`;
+            if (remember) saveChapter(start);
         }).catch(() => {
-            if (!disposed) novelContent.value = t('book.prepareError');
+            if (!disposed && request === chapterRequest) novelContent.value = t('book.prepareError');
         }).finally(() => {
-            if (disposed) return;
+            if (disposed || request !== chapterRequest) return;
             loading.value = false;
             if (process.client) {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
