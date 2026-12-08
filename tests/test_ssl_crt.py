@@ -82,6 +82,11 @@ class TestSSLHandlerLogic(unittest.TestCase):
         self.assertEqual(result["err"], "internal.ssl_rollback_error")
 
 
+requires_certificate_install = unittest.skipIf(
+    os.name == "nt", "Nginx certificate installation uses POSIX locking and reload controls"
+)
+
+
 class TestSSLCertificateManager(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
@@ -102,6 +107,7 @@ class TestSSLCertificateManager(unittest.TestCase):
             run_command=self.run_command,
         )
 
+    @requires_certificate_install
     def test_install_replaces_pair_and_reloads_nginx(self):
         self.manager.install(self.crt, self.key)
 
@@ -121,6 +127,7 @@ class TestSSLCertificateManager(unittest.TestCase):
             [".ssl-update.lock", "ssl.crt", "ssl.key"],
         )
 
+    @requires_certificate_install
     def test_invalid_pair_keeps_existing_files(self):
         with self.assertRaises(CertificateValidationError):
             self.manager.install(b"not a certificate", self.key)
@@ -129,6 +136,7 @@ class TestSSLCertificateManager(unittest.TestCase):
         self.assertEqual(self.key_path.read_bytes(), self.old_key)
         self.run_command.assert_not_called()
 
+    @requires_certificate_install
     def test_save_failure_restores_existing_pair(self):
         original_atomic_write = self.manager._atomic_write
 
@@ -145,6 +153,7 @@ class TestSSLCertificateManager(unittest.TestCase):
         self.assertEqual(self.key_path.read_bytes(), self.old_key)
         self.run_command.assert_not_called()
 
+    @requires_certificate_install
     def test_nginx_config_failure_restores_existing_pair(self):
         self.run_command.side_effect = [
             subprocess.CalledProcessError(1, ["nginx", "-t"]),
@@ -164,6 +173,7 @@ class TestSSLCertificateManager(unittest.TestCase):
             ],
         )
 
+    @requires_certificate_install
     def test_nginx_reload_failure_restores_and_reloads_existing_pair(self):
         self.run_command.side_effect = [
             subprocess.CompletedProcess([], 0),
@@ -187,6 +197,7 @@ class TestSSLCertificateManager(unittest.TestCase):
             ],
         )
 
+    @requires_certificate_install
     def test_rollback_failure_is_reported_separately(self):
         self.run_command.side_effect = subprocess.CalledProcessError(1, ["nginx", "-t"])
 
@@ -209,6 +220,7 @@ class TestSSLCertificateManager(unittest.TestCase):
         )
         self.assertIsNotNone(error)
 
+    @requires_certificate_install
     def test_missing_previous_files_are_removed_on_rollback(self):
         os.unlink(self.crt_path)
         os.unlink(self.key_path)

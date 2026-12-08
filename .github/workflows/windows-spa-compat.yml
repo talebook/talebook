@@ -1,0 +1,75 @@
+name: Verify Windows SPA host compatibility
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published Docker Hub version tag
+        type: string
+        default: v26.12.04
+      host:
+        description: Host profile
+        type: choice
+        options: ['17763', '19044', '19045', '20348', all]
+        default: '17763'
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.hosts.outputs.matrix }}
+    steps:
+      - name: Select native hosts
+        id: hosts
+        env:
+          PROFILE: ${{ inputs.host }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9][A-Za-z0-9_.-]*$ ]]
+          matrix=$(jq -cn --arg profile "$PROFILE" '[
+            {host:"17763",runner:["self-hosted","Windows","X64","talebook-windows-17763"],image:17763,isolation:"process"},
+            {host:"19044",runner:["self-hosted","Windows","X64","talebook-windows-19044"],image:17763,isolation:"hyperv"},
+            {host:"19045",runner:["self-hosted","Windows","X64","talebook-windows-19045"],image:17763,isolation:"hyperv"},
+            {host:"20348",runner:["windows-2022"],image:20348,isolation:"process"}
+          ] | {include: map(select($profile == "all" or .host == $profile))}')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: Windows ${{ matrix.host }} (${{ matrix.isolation }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      VERSION: ${{ inputs.version }}
+      HOST_BUILD: ${{ matrix.host }}
+      IMAGE_BUILD: ${{ matrix.image }}
+      ISOLATION: ${{ matrix.isolation }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull and write a book into the isolated library
+        shell: powershell
+        run: |
+          ./docker/windows/wait-runner-docker.ps1
+          $ref = "docker.io/$($env:GITHUB_REPOSITORY.ToLowerInvariant()):$env:VERSION"
+          $probe = @{
+            HostBuild = $env:HOST_BUILD
+            ImageBuild = $env:IMAGE_BUILD
+            Isolation = $env:ISOLATION
+            Pull = $true
+          }
+          try {
+            ./tests/windows/library-smoke.ps1 -Image $ref @probe
+          } catch {
+            if ($env:ISOLATION -ne 'hyperv') { throw }
+            $failure = $_
+            Write-Warning 'The shared version tag did not pass. Test the explicit LTSC 2019 tag for isolation diagnostics.'
+            $compat = "docker.io/$($env:GITHUB_REPOSITORY.ToLowerInvariant()):windows-spa-ltsc2019-$env:VERSION"
+            ./tests/windows/library-smoke.ps1 -Image $compat @probe
+            throw $failure
+          }

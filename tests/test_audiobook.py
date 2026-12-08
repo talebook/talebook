@@ -421,6 +421,29 @@ class TestAudiobookAPI(AudiobookFixture, test_main.TestWithAdminUser):
         self.assertEqual(response.headers["Content-Type"], "audio/mpeg")
         self.assertEqual(response.body, preview.read_bytes())
 
+    def test_missing_voicebook_returns_friendly_catalog_and_generation_status(self):
+        command = [
+            r"C:\Program Files\Calibre\calibre-debug.exe",
+            "-e",
+            r"C:\Talebook App\voicebook.py",
+            "--",
+        ]
+        missing = FileNotFoundError("[WinError 2] C:/private/runtime/voicebook.exe")
+        with (
+            mock.patch.dict(main.CONF, {"VOICEBOOK_COMMAND": command}),
+            mock.patch("webserver.handlers.audiobook.subprocess.run", side_effect=missing) as run,
+        ):
+            response = self.json("/api/audio-voices")
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], command + ["voices", "--format", "json", "--include-paths"])
+            detail = self.json(f"/api/book/{test_main.BID_EPUB}/audios")
+
+        self.assertEqual(response["err"], "voicebook.unavailable")
+        self.assertEqual(response["catalog"]["voices"], [])
+        self.assertNotIn("WinError", response["msg"])
+        self.assertNotIn("C:/private/runtime", response["msg"])
+        self.assertEqual(detail["generation"]["health"], {"ok": False, "reason": "voicebook.unavailable"})
+
     def test_create_deduplicate_cancel_and_retry_job(self):
         body = json.dumps({"mode": "quick", "engine": "edgetts", "speed": "x1.0"})
         created = self.json(

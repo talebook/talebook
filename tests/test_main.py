@@ -12,12 +12,13 @@ import sys
 import time
 import unittest
 import urllib
+from pathlib import Path
 from unittest import mock
 
 from tornado import testing, web
 
 
-testdir = os.path.dirname(os.path.realpath(__file__))
+testdir = Path(__file__).resolve().parent.as_posix()
 projdir = os.path.realpath(testdir + "/../../")
 sys.path.append(projdir)
 
@@ -148,7 +149,8 @@ def temporary_book_scope(book_id, scope, collector_id=1):
     item = session.query(models.Item).filter(models.Item.book_id == book_id).first()
     created = item is None
     if created:
-        item = models.Item(book_id=book_id)
+        item = models.Item()
+        item.book_id = book_id
         session.add(item)
     original_scope = item.scope
     original_collector_id = item.collector_id
@@ -175,6 +177,7 @@ class FakeHandler(BaseHandler):
         h.request.headers = {}
         h.request.remote_ip = "1.2.3.4"
         h.rsp_headers = {}
+        h._headers = h.rsp_headers
         h.rsp = None
         h.cookie = {}
         h._finished = False
@@ -627,16 +630,63 @@ class TestBook(TestWithUserLogin):
         self.assertEqual(rsp.code, 206)
         self.assertEqual(rsp.body, book_body[1:])
 
+    def test_download_filename_presets(self):
+        cases = (
+            ("id-title", BID_EPUB, "epub", "1-百年孤独.epub"),
+            ("title", BID_EPUB, "epub", "百年孤独.epub"),
+            ("title-author", BID_EPUB, "epub", "百年孤独-加西亚·马尔克斯.epub"),
+            ("title-author", 6, "epub", "唐诗三百首-蘅塘退士 & 陈婉俊补注.epub"),
+            ("title", BID_TXT, "TXT", "漫漫自由路.txt"),
+            ("invalid", BID_EPUB, "epub", "1-百年孤独.epub"),
+        )
+        for naming, book_id, fmt, expected in cases:
+            with self.subTest(naming=naming, book_id=book_id), mock.patch.dict(main.CONF, DOWNLOAD_FILENAME_FORMAT=naming):
+                rsp = self.fetch(f"/api/book/{book_id}.{fmt}")
+                self.assertEqual(rsp.code, 200)
+                disposition = rsp.headers["Content-Disposition"]
+                self.assertTrue(disposition.startswith("attachment;"))
+                encoded = disposition.split("filename*=UTF-8''")[1]
+                self.assertEqual(urllib.parse.unquote(encoded), expected)
+
+    def test_download_filename_without_author(self):
+        get_book = BaseHandler.get_book_or_404
+
+        def book_without_author(handler, book_id):
+            return dict(get_book(handler, book_id), title="西方 哲学史", authors=authors)
+
+        with (
+            mock.patch.dict(main.CONF, DOWNLOAD_FILENAME_FORMAT="title-author"),
+            mock.patch.object(BaseHandler, "get_book_or_404", book_without_author),
+        ):
+            for authors in ([], ["Unknown", "佚名", " "]):
+                with self.subTest(authors=authors):
+                    rsp = self.fetch(f"/api/book/{BID_EPUB}.epub")
+                    self.assertEqual(rsp.code, 200)
+                    encoded = rsp.headers["Content-Disposition"].split("filename*=UTF-8''")[1]
+                    self.assertEqual(urllib.parse.unquote(encoded), "西方 哲学史.epub")
+                    self.assertIn("%20", encoded)
+
+    def test_opds_download_keeps_id_filename(self):
+        with mock.patch.dict(main.CONF, DOWNLOAD_FILENAME_FORMAT="title-author"):
+            rsp = self.fetch(f"/api/book/{BID_EPUB}.epub?from=opds")
+
+        self.assertEqual(rsp.code, 200)
+        self.assertEqual(rsp.headers["Content-Disposition"], f'attachment; filename="{BID_EPUB}.epub"')
+
+    @mock.patch.dict(main.CONF, DOWNLOAD_FILENAME_FORMAT="title")
     def test_pdf_download_and_inline_preview_use_distinct_dispositions(self):
         rsp = self.fetch(f"/api/book/{BID_PDF}.pdf")
         self.assertEqual(rsp.code, 200)
         self.assertEqual(rsp.headers["Content-Type"], "application/pdf")
-        self.assertTrue(rsp.headers["Content-Disposition"].startswith("attachment;"))
+        disposition = rsp.headers["Content-Disposition"]
+        self.assertTrue(disposition.startswith("attachment;"))
+        self.assertEqual(urllib.parse.unquote(disposition.split("filename*=UTF-8''")[1]), "鳄鱼怕怕牙医怕怕.pdf")
 
         rsp = self.fetch(f"/api/book/{BID_PDF}.pdf?inline=1")
         self.assertEqual(rsp.code, 200)
         self.assertEqual(rsp.headers["Content-Type"], "application/pdf")
-        self.assertTrue(rsp.headers["Content-Disposition"].startswith("inline;"))
+        disposition = rsp.headers["Content-Disposition"]
+        self.assertEqual(urllib.parse.unquote(disposition), f'inline; filename="{BID_PDF}-鳄鱼怕怕牙医怕怕.pdf"')
 
     def test_download_permission(self):
         with mock_permission() as user:
@@ -1028,7 +1078,7 @@ class TestReferCoverUpdate(TestWithUserLogin):
         save_metadata.assert_called_once()
         saved_mi = save_metadata.call_args.args[3]
         self.assertEqual(saved_mi.cover_data, refer_mi.cover_data)
-        self.assertNotEqual(saved_mi.timestamp.strftime("%s"), original_mi.timestamp.strftime("%s"))
+        self.assertNotEqual(int(saved_mi.timestamp.timestamp()), int(original_mi.timestamp.timestamp()))
         self.assertEqual(saved_mi.title, original_mi.title)
         self.assertEqual(saved_mi.authors, original_mi.authors)
 
@@ -1398,7 +1448,7 @@ class TestOpds(TestWithUserLogin):
     def parse_xml(self, text):
         from xml.parsers.expat import ParserCreate
 
-        ParserCreate()
+        ParserCreate().Parse(text, True)
 
     def test_opds(self):
         rsp = self.fetch("/opds/")
@@ -1473,6 +1523,125 @@ class TestOpds(TestWithUserLogin):
         rsp = self.fetch("/opds/nav/%s" % b"Otitle".hex())
         self.assertEqual(rsp.code, 401)
         main.CONF["INVITE_MODE"] = False
+
+
+class TestOpds2(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        settings = mock.patch.dict(main.CONF, {"OPDS_ENABLED": True, "opds_max_ungrouped_items": 100})
+        settings.start()
+        self.addCleanup(settings.stop)
+
+    def opds_feed(self, url):
+        response = self.fetch(url.removeprefix(self.get_url("")))
+        self.assertEqual(response.code, 200, response.body)
+        self.assertEqual(response.headers["Content-Type"], "application/opds+json")
+        return json.loads(response.body)
+
+    def test_catalog_navigation_pagination_and_legacy_atom(self):
+        with mock.patch.dict(main.CONF, {"opds_max_items": 1}):
+            root = self.opds_feed("/opds/v2/")
+            self.assertEqual(root["links"][0]["href"], self.get_url("/opds/v2/"))
+            title_url = next(link["href"] for link in root["navigation"] if link["href"].endswith(b"Otitle".hex()))
+            first = self.opds_feed(title_url)
+            links = {link["rel"]: link["href"] for link in first["links"]}
+            page2 = self.opds_feed(links["next"])
+            self.assertEqual(page2["metadata"]["currentPage"], 2)
+            self.assertEqual(len(page2["publications"]), 1)
+            self.assertNotEqual(first["publications"], page2["publications"])
+            last = self.opds_feed(links["last"])
+            self.assertEqual(last["metadata"]["currentPage"], first["metadata"]["numberOfItems"])
+            self.assertFalse(any(link["rel"] == "next" for link in last["links"]))
+            authors_url = next(link["href"] for link in root["navigation"] if link["href"].endswith(b"Nauthors".hex()))
+            categories = self.opds_feed(authors_url)
+            category = self.opds_feed(categories["navigation"][0]["href"])
+            self.assertIn("publications", category)
+
+        legacy = self.fetch("/opds/")
+        self.assertEqual(legacy.code, 200)
+        self.assertTrue(legacy.headers["Content-Type"].startswith("application/atom+xml"))
+        self.assertIn(b"/opds/nav/", legacy.body)
+
+    def test_category_groups_link_to_category_navigation(self):
+        with mock.patch.dict(main.CONF, {"opds_max_ungrouped_items": 2}):
+            groups = self.opds_feed("/opds/v2/nav/" + b"Nauthors".hex())
+            group = self.opds_feed(groups["navigation"][0]["href"])
+            category = self.opds_feed(group["navigation"][0]["href"])
+            self.assertTrue(category["publications"])
+
+    def test_search_template_and_empty_results(self):
+        root = self.opds_feed("/opds/v2/")
+        search = next(link for link in root["links"] if link["rel"] == "search")
+        self.assertTrue(search["templated"])
+        self.assertEqual(search["href"], self.get_url("/opds/v2/search{?query}"))
+        search_url = "/opds/v2/search?" + urllib.parse.urlencode({"query": "韩寒"})
+        result = self.opds_feed(search_url)
+        self.assertGreater(result["metadata"]["numberOfItems"], 0)
+        self.assertEqual(result["links"][0]["href"], self.get_url(search_url))
+        traditional_url = "/opds/v2/search?" + urllib.parse.urlencode({"query": "韓寒"})
+        self.assertEqual(self.opds_feed(traditional_url)["publications"], result["publications"])
+        empty = self.opds_feed("/opds/v2/search?query=TALEBOOK_NOEXIST_QUERY_XYZ%2B")
+        self.assertEqual(empty["publications"], [])
+        self.assertEqual(empty["metadata"]["numberOfItems"], 0)
+        self.assertTrue(empty["links"][0]["href"].endswith("TALEBOOK_NOEXIST_QUERY_XYZ%2B"))
+
+    def test_epub_publication_links_and_byte_range(self):
+        with mock.patch.dict(main.CONF, {"ALLOW_GUEST_DOWNLOAD": True}):
+            feed = self.opds_feed("/opds/v2/nav/" + b"Otitle".hex())
+            book = next(
+                item
+                for item in feed["publications"]
+                if any(link["href"] == self.get_url(f"/api/book/{BID_EPUB}.epub?from=opds") for link in item["links"])
+            )
+            self.assertEqual(book["images"][0]["href"], self.get_url(f"/get/cover/{BID_EPUB}.jpg"))
+            self.assertTrue(all(link["rel"] == "http://opds-spec.org/acquisition" for link in book["links"]))
+            download = next(link for link in book["links"] if link["type"] == "application/epub+zip")
+            url = download["href"].removeprefix(self.get_url(""))
+            head = self.fetch(url, method="HEAD")
+            self.assertEqual(head.code, 200)
+            self.assertEqual(head.headers["Accept-Ranges"], "bytes")
+            response = self.fetch(url, headers={"Range": "bytes=0-0"})
+            self.assertEqual(response.code, 206, response.body)
+            self.assertEqual(response.body, b"P")
+            self.assertEqual(response.headers["Content-Range"], f"bytes 0-0/{head.headers['Content-Length']}")
+            self.assertTrue(response.headers["Content-Disposition"].startswith("attachment;"))
+
+    def test_private_books_are_filtered_and_link_prefix_is_applied(self):
+        with (
+            mock.patch.object(BaseHandler, "_get_private_book_ids", return_value={BID_EPUB}),
+            mock.patch.dict(main.CONF, {"opds_url_prefix": "/library"}),
+        ):
+            root = self.opds_feed("/opds/v2/")
+            self.assertEqual(root["links"][0]["href"], self.get_url("/library/opds/v2/"))
+            self.assertTrue(all(link["href"].startswith(self.get_url("/library/opds/v2/")) for link in root["navigation"]))
+            feed = self.opds_feed("/opds/v2/nav/" + b"Otitle".hex())
+            links = [link["href"] for book in feed["publications"] for link in book["links"]]
+            self.assertTrue(links)
+            self.assertTrue(all(href.startswith(self.get_url("/library/")) for href in links))
+            self.assertNotIn(self.get_url(f"/library/api/book/{BID_EPUB}.epub?from=opds"), links)
+            self.assertTrue(any(href.endswith(".epub?from=opds") for href in links))
+
+    def test_v2_checks_invitation_and_service_setting(self):
+        with mock.patch.dict(main.CONF, {"INVITE_MODE": True}):
+            response = self.fetch("/opds/v2/", follow_redirects=False)
+            self.assertEqual(response.code, 401)
+            self.assertEqual(response.headers["WWW-Authenticate"], "Basic")
+        with mock.patch.dict(main.CONF, {"OPDS_ENABLED": False}):
+            self.assertEqual(self.fetch("/opds/v2/", follow_redirects=False).code, 404)
+        self.assertEqual(self.fetch("/opds/v2/nav/f").code, 404)
+
+    def test_v2_links_use_public_proxy_host(self):
+        response = self.fetch("/opds/v2/", headers={"X-Forwarded-Host": "books.example.test:8443"})
+        self.assertEqual(response.code, 200)
+        root = json.loads(response.body)
+        self.assertEqual(root["links"][0]["href"], "http://books.example.test:8443/opds/v2/")
+        self.assertTrue(root["navigation"])
+        for link in root["navigation"]:
+            with self.subTest(href=link["href"]):
+                url = urllib.parse.urlsplit(link["href"])
+                self.assertEqual(url.scheme, "http")
+                self.assertEqual(url.hostname, "books.example.test")
+                self.assertEqual(url.port, 8443)
 
 
 class TestJsonResponse(TestApp):

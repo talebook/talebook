@@ -645,6 +645,7 @@ class AudiobookJobAction(BaseHandler):
 
 class AudiobookWorkspace(BaseHandler):
     def _reserve_review(self, job):
+        # Hold the job row through script edits or confirmation so they cannot race.
         from webserver.services.audiobook import AudiobookLeaseLost
 
         try:
@@ -1136,6 +1137,7 @@ class PlaybackSessionUpdate(BaseHandler):
         chapter = self.session.get(AudiobookChapter, int(body.get("chapter_id", 0)))
         if not chapter or chapter.edition_id != row.edition_id:
             return {"err": "params.invalid", "msg": _("章节无效")}
+        # Accumulate the reported delta separately from the resume position, with a one-minute cap per update.
         delta = max(0, min(60_000, int(body.get("listened_delta_ms", 0))))
         row.current_ms = max(0, int(body.get("position_ms", 0)))
         row.listened_ms += delta
@@ -1618,13 +1620,18 @@ class AudiobookVoices(BaseHandler):
             result = subprocess.run(
                 process.command + ["voices", "--format", "json", "--include-paths"],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
                 timeout=10,
                 check=True,
             )
             catalog = json.loads(result.stdout)
-        except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            return {"err": "voicebook.unavailable", "msg": str(exc), "catalog": {"voices": [], "scene_definitions": []}}
+        except (OSError, subprocess.SubprocessError, ValueError):
+            logging.warning("could not load the Voicebook catalog", exc_info=True)
+            return {
+                "err": "voicebook.unavailable",
+                "msg": _("音色列表暂不可用，请联系管理员检查 Voicebook 和 FFmpeg。"),
+                "catalog": {"voices": [], "scene_definitions": []},
+            }
         for voice in catalog.get("voices", []):
             preview_path = voice.pop("preview_path", None)
             if preview_path:
@@ -1642,7 +1649,7 @@ class AudiobookVoicePreview(BaseHandler):
             result = subprocess.run(
                 process.command + ["voices", "--engine", engine, "--format", "json", "--include-paths"],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
                 timeout=10,
                 check=True,
             )

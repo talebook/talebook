@@ -15,12 +15,14 @@ def routes():
         captcha,
         comic,
         files,
+        kosync,
         meta,
         network_comic,
         network_library,
         opds,
         plugin_exec,
         plugins,
+        reading_progress,
         scan,
         theme,
         upgrade,
@@ -33,7 +35,9 @@ def routes():
     routes += scan.routes()
     routes += opds.routes()
     routes += book.routes()
+    routes += reading_progress.routes()
     routes += annotations.routes()
+    routes += kosync.routes()
     routes += comic.routes()
     routes += user.routes()
     routes += meta.routes()

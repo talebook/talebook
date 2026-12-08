@@ -4,6 +4,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MAKEFILE = ROOT / "Makefile"
@@ -17,6 +18,7 @@ def test_coverage_targets_report_current_webserver_package():
     assert '"*talebook*"' not in makefile
 
 
+@pytest.mark.skipif(os.name == "nt", reason="The Makefile exercises Linux Docker and POSIX tools")
 def test_non_build_targets_do_not_probe_git_during_makefile_parse():
     env = os.environ.copy()
     env["PATH"] = ""
@@ -33,6 +35,7 @@ def test_non_build_targets_do_not_probe_git_during_makefile_parse():
     assert "git" not in result.stderr.lower()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="The Makefile exercises Linux Docker and POSIX tools")
 def test_local_build_uses_lazy_branch_version_for_tags_and_build_arg():
     makefile = MAKEFILE.read_text(encoding="utf-8")
 
@@ -52,6 +55,7 @@ def test_local_build_uses_lazy_branch_version_for_tags_and_build_arg():
     assert "talebook/talebook:feature-docker-slim" in result.stdout
 
 
+@pytest.mark.skipif(os.name == "nt", reason="The Makefile exercises Linux Docker and POSIX tools")
 def test_local_build_tags_match_compose_image_names():
     cases = (
         ("build-spa", "talebook/talebook:latest", "ghcr.io/talebook/talebook:latest"),

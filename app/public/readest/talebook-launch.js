@@ -38,6 +38,7 @@ export function validateReadestBootstrap(payload, { bookId, origin }) {
   if (resource.origin !== origin || resource.pathname !== `/read/resource/${bookId}.epub`) {
     throw new ReadestLaunchError('EPUB 资源不是受信任的同源地址');
   }
+  // Range reads must stay on the EPUB revision advertised by the bootstrap response.
   if (resource.searchParams.get('revision') !== revision) {
     throw new ReadestLaunchError('EPUB 资源版本与书籍不一致');
   }
@@ -57,6 +58,7 @@ export function buildReadestReaderUrl(bootstrap, { bookId, origin }) {
   target.searchParams.set('mokeBookId', String(bookId));
   target.searchParams.set('mokeSourceServerUrl', origin);
   target.searchParams.set('mokeReturnTo', '/library');
+  if (bootstrap.capabilities?.kosync === true) target.searchParams.set('mokeKOSync', '1');
   return { target: target.href, ...validated };
 }
 

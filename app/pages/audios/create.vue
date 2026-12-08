@@ -175,7 +175,7 @@
                         {{ t('audiobook.unsupportedFormatDescription') }}
                     </v-alert>
                     <v-alert
-                        v-else-if="generationReason"
+                        v-if="generationReason"
                         type="warning"
                         variant="tonal"
                         class="mt-5"
@@ -229,6 +229,8 @@
                                     item-title="title"
                                     item-value="value"
                                     :label="t('audiobook.ttsEngine')"
+                                    :hint="t(generation.engine === 'qwen3tts' ? 'audiobook.qwenOnlineHint' : 'audiobook.edgeOnlineHint')"
+                                    persistent-hint
                                     variant="outlined"
                                     :disabled="!canConfigure"
                                 />
@@ -399,12 +401,14 @@ const canConfigure = computed(() => Boolean(selectedBook.value && !selectedActiv
 const canSubmit = computed(() => Boolean(canConfigure.value && selectedGeneration.value?.can_generate));
 const generationReason = computed(() => {
     const reason = selectedGeneration.value?.reason;
-    if (!reason || reason === 'format.not_supported') return '';
+    if (!reason) {
+        return selectedGeneration.value?.health?.ok === false ? t('audiobook.voicebookUnavailable') : '';
+    }
+    if (reason === 'format.not_supported') return '';
     if (reason === 'disabled') return t('audiobook.audiobookDisabled');
     if (reason === 'login.required') return t('audiobook.loginRequiredForGeneration');
     if (reason === 'permission') return t('audiobook.permissionDeniedForGeneration');
     if (reason === 'disk.low') return t('audiobook.capacityUnavailable');
-    if (selectedGeneration.value?.health && !selectedGeneration.value.health.ok) return t('audiobook.voicebookUnavailable');
     return t('audiobook.createUnavailable');
 });
 const selectedStatus = computed(() => selectedBook.value ? bookStatus(selectedBook.value) : { label: '', color: 'default' });

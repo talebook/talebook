@@ -29,7 +29,7 @@ REQUIRED_MANIFEST_FIELDS = frozenset(
         "license",
     }
 )
-# 可选但受类型约束；其余未知键一律拒绝，避免协议被悄悄扩写。
+# 正式可选字段受类型约束。额外字段只允许使用 x- 前缀。
 OPTIONAL_MANIFEST_FIELDS = frozenset({"description", "ui", "download_mode", "extra_features"})
 CONNECTION_OWNERS = frozenset({"instance", "user"})
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)+$")
@@ -77,6 +77,7 @@ class ProviderItem:
 
     def __post_init__(self):
         value = self.data
+        # 旧书源结果可能只在外层带 ID，补给类型化条目后再进行字段校验。
         if self.entity_type == "book_source" and isinstance(value, dict) and "external_id" not in value:
             value = {"external_id": self.external_id, **value}
         object.__setattr__(self, "data", coerce_entity(self.entity_type, value))

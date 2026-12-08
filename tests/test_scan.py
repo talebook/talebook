@@ -5,7 +5,6 @@ import io
 import json
 import os
 import tempfile
-import threading
 import time
 import urllib.parse
 import zipfile
@@ -13,6 +12,7 @@ from unittest import mock
 
 from tests.test_main import TestWithUserLogin, testdir
 from tests.test_main import setUpModule as init
+from tests.test_pdf_import_cover import assert_pdf_cover, minimal_pdf
 from webserver import handlers, loader, main
 from webserver.models import Item, ScanFile
 from webserver.services.external_index import delete_external_index_book_record
@@ -83,18 +83,16 @@ class TestScan(TestWithUserLogin):
     def test_scan_background(self):
         self.async_service.return_value = True
 
-        n = threading.active_count() + 1
         d = self.json("/api/admin/scan/run", method="POST", body="")
         self.assertEqual(d["err"], "ok")
-        self.assertEqual(n + 1, threading.active_count())
 
-        # wait job done
-        time.sleep(2)
         q = ScanService().get_queue("do_scan")
-        n = q.qsize()
-        while n:
-            n = q.qsize()
-            time.sleep(0.1)
+        self.assertIsNotNone(q)
+        deadline = time.monotonic() + 10
+        while q.unfinished_tasks and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(q.unfinished_tasks, 0)
+        self.session.expire_all()
 
         row = self.session.query(ScanFile).filter(ScanFile.id == self.NEW_ROW_ID).one()
         self.assertEqual(row.status, ScanFile.READY)
@@ -330,7 +328,10 @@ class TestImport(TestWithUserLogin):
                             if mode == "index":
                                 self.assertEqual(stored, source)
                             else:
-                                self.assertTrue(os.path.basename(stored).startswith(main.safe_filename(expected) + " - "))
+                                self.assertEqual(
+                                    os.path.basename(stored),
+                                    main.utf8_construct_file_name(book_id, expected, row.author, len(fmt)) + "." + fmt,
+                                )
                             self.assertEqual(os.path.exists(source), mode != "move")
                         finally:
                             if book_id:
@@ -344,6 +345,86 @@ class TestImport(TestWithUserLogin):
                             session.commit()
                             if os.path.exists(source):
                                 os.unlink(source)
+
+    @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
+    def test_pdf_scan_import_generates_cover(self, auto_fill):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        with tempfile.TemporaryDirectory() as directory:
+            for mode in ("copy", "move"):
+                with self.subTest(mode=mode):
+                    source = os.path.join(directory, f"PDF cover scan {mode}.pdf")
+                    with open(source, "wb") as stream:
+                        stream.write(minimal_pdf() + f"% {mode}\n".encode("ascii"))
+                    row = None
+                    book_id = None
+                    try:
+                        with mock.patch(
+                            "calibre.ebooks.metadata.meta.get_metadata", return_value=Metadata("PDF", ["Unknown"])
+                        ):
+                            ScanService().do_scan(directory)
+                            session.rollback()
+                            row = session.query(ScanFile).filter(ScanFile.path == source).one()
+                            self.assertEqual(row.status, ScanFile.READY)
+                            ScanService().do_import([row.hash], 1, import_mode=mode)
+                        session.rollback()
+                        session.refresh(row)
+                        book_id = row.book_id
+                        self.assertEqual(row.status, ScanFile.IMPORTED)
+                        assert_pdf_cover(legacy.cover(book_id, index_is_id=True))
+                        self.assertEqual(os.path.exists(source), mode == "copy")
+                    finally:
+                        if book_id:
+                            legacy.delete_book(book_id)
+                            session.query(Item).filter(Item.book_id == book_id).delete()
+                        if row is not None:
+                            session.delete(row)
+                        session.commit()
+                        if os.path.exists(source):
+                            os.unlink(source)
+
+    @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
+    def test_scan_appending_pdf_adds_cover_to_existing_book(self, auto_fill):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        from webserver.i18n import _
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        session.rollback()
+        with tempfile.TemporaryDirectory() as directory:
+            title = "PDF cover append scan"
+            txt = os.path.join(directory, title + ".txt")
+            with open(txt, "wb") as stream:
+                stream.write(b"existing book")
+            book_id = legacy.import_book(Metadata(title, [_("佚名")]), [txt])
+            os.unlink(txt)
+            source = os.path.join(directory, title + ".pdf")
+            with open(source, "wb") as stream:
+                stream.write(minimal_pdf())
+            row = None
+            try:
+                self.assertFalse(legacy.new_api.field_for("cover", book_id))
+                with mock.patch("calibre.ebooks.metadata.meta.get_metadata", return_value=Metadata("PDF", ["Unknown"])):
+                    ScanService().do_scan(directory)
+                    session.rollback()
+                    row = session.query(ScanFile).filter(ScanFile.path == source).one()
+                    self.assertEqual(row.status, ScanFile.READY)
+                    ScanService().do_import([row.hash], 1, import_mode="copy")
+                session.rollback()
+                session.refresh(row)
+                self.assertEqual(row.status, ScanFile.IMPORTED)
+                self.assertEqual(row.book_id, book_id)
+                self.assertTrue(legacy.new_api.has_format(book_id, "PDF"))
+                assert_pdf_cover(legacy.cover(book_id, index_is_id=True))
+            finally:
+                legacy.delete_book(book_id)
+                session.query(Item).filter(Item.book_id == book_id).delete()
+                if row is not None:
+                    session.delete(row)
+                session.commit()
 
     def _cleanup_external_books(self, book_ids):
         legacy = self.get_app().settings["legacy"]
@@ -823,6 +904,10 @@ class TestScanBatchWindow(TestWithUserLogin):
     """
 
     def setUp(self):
+        # Production workers close their session after each queued operation.
+        # Direct synchronous tests must do the same when fixtures delete rows.
+        ScanService().close_session()
+        self.addCleanup(ScanService().close_session)
         self.session = self.get_app().settings["ScopedSession"]
         self.session.rollback()
         return super().setUp()
@@ -856,6 +941,43 @@ class TestScanBatchWindow(TestWithUserLogin):
         mi.tags = []
         mi.publisher = None
         return mi
+
+    @mock.patch("calibre.ebooks.metadata.meta.get_metadata")
+    def test_same_name_and_size_in_different_directories_are_both_scanned(self, mock_get_metadata):
+        mock_get_metadata.return_value = self._mock_metadata()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for folder, content in [("a", b"%PDF-1.4 AAA"), ("b", b"%PDF-1.4 BBB")]:
+                os.mkdir(os.path.join(tmpdir, folder))
+                with open(os.path.join(tmpdir, folder, "book.pdf"), "wb") as stream:
+                    stream.write(content)
+            try:
+                ScanService()._do_scan(tmpdir)
+                self.session.rollback()
+                rows = self._tmpdir_rows(tmpdir)
+                self.assertEqual(len(rows), 2)
+                self.assertEqual({row.status for row in rows}, {ScanFile.READY})
+                self.assertEqual(len({row.hash for row in rows}), 2)
+            finally:
+                self._remove_tmpdir_rows(tmpdir)
+
+    @mock.patch("calibre.ebooks.metadata.meta.get_metadata")
+    def test_full_hash_distinguishes_unsampled_content(self, mock_get_metadata):
+        import hashlib
+
+        mock_get_metadata.return_value = self._mock_metadata()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            expected = set()
+            for name, middle in [("a", b"A"), ("b", b"B")]:
+                content = b"%PDF-1.4" + b"x" * (2 * 1024 * 1024) + middle + b"z" * (2 * 1024 * 1024)
+                with open(os.path.join(tmpdir, name + ".pdf"), "wb") as stream:
+                    stream.write(content)
+                expected.add("sha256:" + hashlib.sha256(content).hexdigest())
+            try:
+                ScanService()._do_scan(tmpdir)
+                self.session.rollback()
+                self.assertEqual({row.hash for row in self._tmpdir_rows(tmpdir)}, expected)
+            finally:
+                self._remove_tmpdir_rows(tmpdir)
 
     @mock.patch("calibre.ebooks.metadata.meta.get_metadata")
     def test_done_files_do_not_block_batch_window(self, mock_get_metadata):

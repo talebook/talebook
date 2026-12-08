@@ -5,6 +5,8 @@
 
 import os
 
+from social_core.pipeline import DEFAULT_AUTH_PIPELINE
+
 settings = {
     'installed'     : False,
     "autoreload"    : True,
@@ -51,6 +53,7 @@ settings = {
     "opds_max_tags_shown"      : 10240,
     "opds_max_items"           : 50,
     "opds_max_ungrouped_items" : 100,
+    # Public prefix for feed links behind a proxy. An empty value uses the app's base path.
     "opds_url_prefix"          : "",
 
     "db_engine_args": {
@@ -120,6 +123,11 @@ settings = {
     "SOCIAL_AUTH_LOGIN_URL"          : '/',
     "SOCIAL_AUTH_LOGIN_REDIRECT_URL" : '/api/done/',
     "SOCIAL_AUTH_USER_MODEL"         : 'webserver.models.Reader',
+    "SOCIAL_AUTH_PIPELINE": tuple(
+        "webserver.social_routes.create_user_if_registration_allowed"
+        if step == "social_core.pipeline.user.create_user" else step
+        for step in DEFAULT_AUTH_PIPELINE
+    ),
     "SOCIAL_AUTH_AUTHENTICATION_BACKENDS" : (
         'social_core.backends.qq.QQOAuth2',
         'social_core.backends.weibo.WeiboOAuth2',
@@ -158,6 +166,7 @@ settings = {
     'avatar_service'    : "https://cravatar.cn",
 
     'BOOK_NAMES_FORMAT': 'en',
+    'DOWNLOAD_FILENAME_FORMAT': 'id-title',
     'BOOK_NAV'          : '''经管=经济学/管理/经济/金融/商业/投资/营销/理财/创业/广告/股票/企业史/策划
 文学=小说/外国文学/文学/随笔/中国文学/经典/散文/日本文学/村上春树/童话/诗歌/王小波/杂文/张爱玲/儿童文学/余华/古典文学/名著/钱钟书/当代文学/鲁迅/外国名著/诗词/茨威格/杜拉斯/米兰·昆德拉/港台
 流行=漫画/绘本/推理/青春/言情/科幻/韩寒/武侠/悬疑/耽美/亦舒/东野圭吾/日本漫画/奇幻/安妮宝贝/三毛/郭敬明/网络小说/穿越/金庸/几米/轻小说/推理小说/阿加莎·克里斯蒂/张小娴/幾米/魔幻/青春文学/高木直子/J.K.罗琳/沧月/落落/张悦然/古龙/科幻小说/蔡康永
@@ -184,6 +193,7 @@ settings = {
     'ENABLE_WEBDAV_SERVICE' : True,
     'WEBDAV_SYNC_FOLDER' : False,
     'WEBDAV_SYNC_FOLDER_NAME' : 'reader',
+    'WEBDAV_SYNC_ROOT' : '/data',
     'FEEDBACK_URL' : 'https://github.com/talebook/talebook/issues',
     'HEADER': '欢迎访问！如果你喜欢此项目，请前往 Github <a target="_blank" href="https://github.com/talebook/talebook"> 给 talebook 点击一个Star！</a>',
     'FOOTER': '本站基于Calibre构建，感谢开源界的力量。所有资源搜集于互联网，如有侵权请邮件联系。',

@@ -308,6 +308,7 @@ function upwardMenuLocationStrategy(data, _props, contentStyles) {
         const viewportWidth = document.documentElement.clientWidth;
         const maxLeft = Math.max(viewportMargin, viewportWidth - contentBox.width - viewportMargin);
         const left = Math.min(Math.max(targetBox.left, viewportMargin), maxLeft);
+        // 菜单从触发按钮上方展开，可用高度以顶部安全间距为界。
         const availableHeight = Math.max(0, targetBox.top - menuOffset - viewportMargin);
         const contentHeight = Math.min(Math.max(contentBox.height, content.scrollHeight), availableHeight);
 

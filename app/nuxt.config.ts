@@ -122,6 +122,7 @@ export default defineNuxtConfig({
             nitroConfig.hooks['prerender:done'] = async () => {
                 const publicDir = resolve('.output/public')
                 const cacheDir = resolve('node_modules/.cache/nuxt/.nuxt/dist/client/_nuxt')
+                // The generated client requests this build-specific path. Mirror it for static hosting.
                 let hash = ''
                 try {
                     const jsFiles = readdirSync(cacheDir).filter((f: string) => f.endsWith('.js'))

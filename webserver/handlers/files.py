@@ -175,6 +175,7 @@ class EpubReader(BaseHandler):
         if not fpath:
             raise web.HTTPError(404)
 
+        # Serve a single member directly from the EPUB without extracting it to disk.
         with zipfile.ZipFile(fpath, "r") as zf:
             if path not in zf.namelist():
                 raise web.HTTPError(404)

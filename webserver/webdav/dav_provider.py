@@ -272,7 +272,7 @@ class MyBooksDavProvider(DAVProvider):
             self.enable_sync_folder = False
 
     def _get_user_sync_path(self, user_id):
-        return f"/data/{self.sync_folder_name}/{user_id}/"
+        return os.path.join(CONF["WEBDAV_SYNC_ROOT"], self.sync_folder_name, str(user_id), "")
 
     def _get_or_create_fs_provider(self, user_id):
         if user_id not in self._user_fs_providers:
@@ -288,14 +288,15 @@ class MyBooksDavProvider(DAVProvider):
                 os.makedirs(folder_path, mode=0o755, exist_ok=True)
                 logging.info(f"Created sync folder: {folder_path}")
 
-                try:
-                    import pwd
+                if os.name == "posix":
+                    try:
+                        import pwd
 
-                    current_user = pwd.getpwuid(os.getuid())
-                    os.chown(folder_path, current_user.pw_uid, current_user.pw_gid)
-                    logging.info(f"Set owner of sync folder to: {current_user.pw_name}")
-                except Exception as e:
-                    logging.warning(f"Could not set owner of sync folder: {e}")
+                        current_user = pwd.getpwuid(os.getuid())
+                        os.chown(folder_path, current_user.pw_uid, current_user.pw_gid)
+                        logging.info(f"Set owner of sync folder to: {current_user.pw_name}")
+                    except Exception as e:
+                        logging.warning(f"Could not set owner of sync folder: {e}")
             else:
                 logging.debug(f"Sync folder already exists: {folder_path}")
         except Exception as e:

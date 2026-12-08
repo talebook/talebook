@@ -21,6 +21,7 @@ export function loadTurnstileSDK() {
     script.onerror = fail;
     document.head.appendChild(script);
   }).catch((error) => {
+    // 释放失败的共享 Promise，让刷新验证码可以重新加载 SDK。
     turnstileSDK = undefined;
     throw error;
   });

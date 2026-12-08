@@ -160,15 +160,30 @@ def _safe_image_dimensions(data, mime_type):
     return width, height
 
 
-def _validate_page_header(name, byte_size, header):
+def _validate_page_header(extension, byte_size, header):
     if byte_size <= 0 or byte_size > MAX_COMIC_PAGE_BYTES:
         raise ComicArchiveError("comic.page_size", "漫画单页体积超过在线阅读上限")
     mime_type = _detect_image_mime(header)
-    extension = posixpath.splitext(name)[1].lower()
     if not mime_type or extension not in _IMAGE_MIME_EXTENSIONS.get(mime_type, ()):
         raise ComicArchiveError("comic.page_type", "漫画图片类型与内容不匹配")
     width, height = _safe_image_dimensions(header, mime_type)
     return mime_type, width, height
+
+
+def comic_image_extension(data):
+    """Return a reader-compatible extension for a generated CBZ page."""
+    mime_type = _detect_image_mime(data)
+    extensions = _IMAGE_MIME_EXTENSIONS.get(mime_type)
+    if not extensions:
+        raise ComicArchiveError("comic.page_type", "漫画图片格式不受在线阅读器支持")
+    extension = min(extensions, key=lambda value: (len(value), value))
+    _validate_page_header(extension, len(data), data[:MAX_COMIC_PAGE_HEADER_BYTES])
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.verify()
+    except (OSError, ValueError, SyntaxError) as err:
+        raise ComicArchiveError("comic.page_corrupt", "漫画图片已损坏") from err
+    return extension
 
 
 def select_comic_container(book):
@@ -241,6 +256,7 @@ class ComicArchiveService:
 
         archive_lock = self._enter_read(real_path)
         try:
+            # Another request may have filled the cache while this request waited for the archive lock.
             with self._cache_lock:
                 cached = self._cache.get(key)
                 if cached:
@@ -272,7 +288,8 @@ class ComicArchiveService:
             pages = []
             for index, (name, byte_size, _checksum) in enumerate(entries):
                 header = self._read_entry(path, analysis.detected_format, name, MAX_COMIC_PAGE_HEADER_BYTES)
-                mime_type, width, height = _validate_page_header(name, byte_size, header)
+                extension = posixpath.splitext(name)[1].lower()
+                mime_type, width, height = _validate_page_header(extension, byte_size, header)
                 pages.append(
                     ComicPage(
                         index=index,

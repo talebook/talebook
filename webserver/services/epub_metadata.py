@@ -34,6 +34,7 @@ def extract_epub_metadata(archive_bytes):
     def texts(name):
         return [str(node.text or "").strip() for node in package.findall(".//{*}%s" % name) if str(node.text or "").strip()]
 
+    # An EPUB package may list several identifier schemes. Use the first value shaped like an ISBN.
     identifiers = texts("identifier")
     isbn = next(
         (value for value in identifiers if re.fullmatch(r"(?:97[89])?\d{9}[\dXx]", re.sub(r"[^0-9Xx]", "", value))),

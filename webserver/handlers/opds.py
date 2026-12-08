@@ -11,6 +11,7 @@ import sys
 from collections import defaultdict
 from functools import partial
 from itertools import repeat
+from urllib.parse import urlencode, urljoin
 
 from calibre import guess_type
 from calibre import prepare_string_for_xml as xml
@@ -22,7 +23,7 @@ from calibre.utils.filenames import ascii_text
 from calibre.utils.icu import sort_key
 from lxml import etree, html
 from lxml.builder import ElementMaker
-from tornado import web
+from tornado import escape, web
 
 from webserver import loader
 from webserver.base_path import BASE_PATH, public_url
@@ -31,6 +32,9 @@ from webserver.i18n import _
 
 
 CONF = loader.get_settings()
+OPDS2_TYPE = "application/opds+json"
+ACQUISITION_REL = "http://opds-spec.org/acquisition"
+ATOM = "{http://www.w3.org/2005/Atom}"
 
 
 def custom_fields_to_display(db):
@@ -47,11 +51,13 @@ def custom_fields_to_display(db):
 class Offsets(object):
     "Calculate offsets for a paginated view"
 
-    def __init__(self, offset, delta, total):
+    def __init__(self, offset, delta, total, *, allow_empty=False):
         if offset < 0:
             offset = 0
-        if offset >= total:
+        if offset >= total and not (allow_empty and offset == total == 0):
             raise web.HTTPError(404, reason="Invalid offset: %r" % offset)
+        self.total = total
+        self.page_size = delta
         last_allowed_index = total - 1
         last_current_index = offset + delta - 1
         self.slice_upper_bound = offset + delta
@@ -109,7 +115,10 @@ def hexlify(x):
 
 
 def unhexlify(x):
-    return binascii.unhexlify(x).decode("utf-8")
+    try:
+        return binascii.unhexlify(x).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError) as error:
+        raise web.HTTPError(404, reason="Invalid category") from error
 
 
 E = ElementMaker(
@@ -296,7 +305,7 @@ def ACQUISITION_ENTRY(item, db, updated, CFM, CKEYS, prefix):
             href = prefix + "/api/book/%s.%s?from=opds" % (item[FM["id"]], fmt)
             if mt:
                 link = E.link(type=mt, href=href)
-                link.set("rel", "http://opds-spec.org/acquisition")
+                link.set("rel", ACQUISITION_REL)
                 ans.append(link)
     ans.append(
         E.link(
@@ -380,6 +389,7 @@ class TopLevel(Feed):
 
 class NavFeed(Feed):
     def __init__(self, id_, updated, offsets, page_url, up_url, title=None):
+        self.offsets = offsets
         kwargs = {"up_link": up_url}
         kwargs["first_link"] = page_url
         kwargs["last_link"] = page_url + "?offset=%d" % offsets.last_offset
@@ -430,6 +440,8 @@ class CategoryGroupFeed(NavFeed):
 
 
 class OpdsHandler(BaseHandler):
+    allow_empty_acquisition = False
+
     def send_error_of_not_invited(self):
         self.set_header("WWW-Authenticate", "Basic")
         self.set_status(401)
@@ -454,6 +466,19 @@ class OpdsHandler(BaseHandler):
         # 检查 OPDS 是否启用，统一放到基类中
         # self.should_enable_opds()
 
+    def categories(self):
+        return self.db.get_categories()
+
+    def render_navigation(self, feed, updated):
+        self.set_header("Last-Modified", self.last_modified(updated))
+        self.set_header("Content-Type", "application/atom+xml; charset=UTF-8")
+        return bytes(feed)
+
+    def acquisition_items(self, ids):
+        idx = self.db.FIELD_MAP["id"]
+        ids = set(ids)
+        return [item for item in self.db.data.iterall() if item[idx] in ids]
+
     def get_opds_acquisition_feed(
         self,
         ids,
@@ -465,15 +490,17 @@ class OpdsHandler(BaseHandler):
         ascending=True,
         feed_title=None,
     ):
-        idx = self.db.FIELD_MAP["id"]
-        if not ids:
+        if not ids and not self.allow_empty_acquisition:
             raise web.HTTPError(404, reason="No books found")
-        items = [x for x in self.db.data.iterall() if x[idx] in ids]
+        items = self.acquisition_items(ids)
         self.sort(items, sort_by, ascending)
         max_items = CONF["opds_max_items"]
-        offsets = Offsets(offset, max_items, len(items))
+        offsets = Offsets(offset, max_items, len(items), allow_empty=self.allow_empty_acquisition)
         items = items[offsets.offset : offsets.offset + max_items]
         updated = self.db.last_modified()
+        return self.render_acquisition(items, offsets, page_url, up_url, id_, updated, feed_title)
+
+    def render_acquisition(self, items, offsets, page_url, up_url, id_, updated, feed_title):
         self.set_header("Last-Modified", self.last_modified(updated))
         self.set_header("Content-Type", "application/atom+xml; profile=opds-catalog; charset=UTF-8")
         return bytes(
@@ -490,7 +517,7 @@ class OpdsHandler(BaseHandler):
             )
         )
 
-    def opds_search(self, query=None, offset=0):
+    async def opds_search(self, query=None, offset=0):
         try:
             offset = int(offset)
         except:
@@ -498,13 +525,17 @@ class OpdsHandler(BaseHandler):
         if query is None:
             raise web.HTTPError(404, reason="Not found")
         try:
-            ids = self.search_for_books(query)
+            if self.use_simplified_keywords(query):
+                ids = await self.search_library(query.strip())
+            else:
+                ids = self.search_for_books(query)
         except:
             raise web.HTTPError(404, reason="Search: %r not understood" % query)
         private_ids = self._get_private_book_ids()
         ids = [i for i in ids if i not in private_ids]
-        if not ids:
+        if not ids and not self.allow_empty_acquisition:
             raise web.HTTPError(404, reason="No results found")
+        # 翻页和订阅链接保留读者的原始查询，让下一页沿用相同的搜索语义。
         page_url = url_for("opdssearch", query=query)
         return self.get_opds_acquisition_feed(ids, offset, page_url, url_for("opds"), "calibre-search:" + query)
 
@@ -542,7 +573,7 @@ class OpdsHandler(BaseHandler):
         if not which or not category:
             raise web.HTTPError(404, reason="Not found")
 
-        categories = self.db.get_categories()
+        categories = self.categories()
         page_url = url_for("opdscategorygroup", category=category, which=which)
 
         category = unhexlify(category)
@@ -570,10 +601,7 @@ class OpdsHandler(BaseHandler):
         offsets = Offsets(offset, max_items, len(items))
         items = list(items)[offsets.offset : offsets.offset + max_items]
 
-        self.set_header("Last-Modified", self.last_modified(updated))
-        self.set_header("Content-Type", "application/atom+xml; charset=UTF-8")
-
-        return bytes(
+        return self.render_navigation(
             CategoryFeed(
                 items,
                 category,
@@ -584,7 +612,8 @@ class OpdsHandler(BaseHandler):
                 up_url,
                 self.db,
                 title=feed_title,
-            )
+            ),
+            updated,
         )
 
     def opds_navcatalog(self, which=None, offset=0):
@@ -608,7 +637,7 @@ class OpdsHandler(BaseHandler):
         raise web.HTTPError(404, reason="Not found")
 
     def get_opds_navcatalog(self, which, page_url, up_url, offset=0):
-        categories = self.db.get_categories()
+        categories = self.categories()
         if which not in categories:
             raise web.HTTPError(404, reason="Category %r not found" % which)
 
@@ -658,10 +687,7 @@ class OpdsHandler(BaseHandler):
             items = items[offsets.offset : offsets.offset + max_items]
             ans = CategoryGroupFeed(items, which, id_, updated, offsets, page_url, up_url, title=feed_title)
 
-        self.set_header("Last-Modified", self.last_modified(updated))
-        self.set_header("Content-Type", "application/atom+xml; charset=UTF-8")
-
-        return bytes(ans)
+        return self.render_navigation(ans, updated)
 
     def opds_category(self, category=None, which=None, offset=0):
         try:
@@ -690,7 +716,7 @@ class OpdsHandler(BaseHandler):
                 if not (category in self.db.field_metadata and self.db.field_metadata[category]["datatype"] == "composite"):
                     raise web.HTTPError(404, reason="Tag %r not found" % which)
 
-        categories = self.db.get_categories()
+        categories = self.categories()
         if category not in categories:
             raise web.HTTPError(404, reason="Category %r not found" % which)
 
@@ -724,7 +750,7 @@ class OpdsHandler(BaseHandler):
         )
 
     def opds(self):
-        categories = self.db.get_categories()
+        categories = self.categories()
         category_meta = self.db.field_metadata
         cats = [
             (_("Newest"), _("Date"), "Onewest"),
@@ -751,12 +777,7 @@ class OpdsHandler(BaseHandler):
             cats.append((name, name, "N" + category))
 
         updated = self.db.last_modified()
-        self.set_header("Last-Modified", self.last_modified(updated))
-        self.set_header("Content-Type", "application/atom+xml; charset=UTF-8")
-
-        feed = TopLevel(updated, cats)
-
-        return bytes(feed)
+        return self.render_navigation(TopLevel(updated, cats), updated)
 
 
 class OpdsIndex(OpdsHandler):
@@ -783,13 +804,147 @@ class OpdsCategoryGroup(OpdsHandler):
 
 
 class OpdsSearch(OpdsHandler):
-    def get(self, which):
+    async def get(self, which):
         offset = self.get_argument("offset", 0)
-        self.write(self.opds_search(which, offset=offset))
+        self.write(await self.opds_search(which, offset=offset))
+
+
+class Opds2Handler(OpdsHandler):
+    allow_empty_acquisition = True
+
+    def prepare(self):
+        super().prepare()
+        if not CONF.get("OPDS_ENABLED", False):
+            raise web.HTTPError(404)
+        # OPDS 客户端使用公开 URL。先去掉站点路径，再接代理配置的 OPDS 前缀，避免重复拼接。
+        public_origin = self.site_url.removesuffix(BASE_PATH)
+        self.public_prefix = urljoin(public_origin, CONF["opds_url_prefix"] or BASE_PATH).rstrip("/")
+        self.catalog_url = self.public_prefix + "/opds/v2"
+
+    def categories(self):
+        private_ids = self._get_private_book_ids()
+        if private_ids:
+            return self.cache.get_categories(book_ids=set(self.cache.all_book_ids()) - private_ids)
+        return super().categories()
+
+    def acquisition_items(self, ids):
+        fmt_index = self.db.FIELD_MAP["formats"]
+        return [item for item in super().acquisition_items(ids) if item[fmt_index]]
+
+    def page_url(self, offset=0):
+        suffix = self.request.path.removeprefix("/opds/v2") or "/"
+        query = {}
+        if suffix == "/search":
+            query["query"] = self.get_argument("query", "")
+        if offset:
+            query["offset"] = offset
+        url = self.catalog_url + suffix
+        if query:
+            url += "?" + urlencode(query)
+        return url
+
+    def json_feed(self, title, updated, collection, entries, offsets=None):
+        current_offset = offsets.offset if offsets else 0
+        links = [
+            {"rel": "self", "href": self.page_url(current_offset), "type": OPDS2_TYPE},
+            {"rel": "start", "href": self.catalog_url + "/", "type": OPDS2_TYPE},
+            {"rel": "search", "href": self.catalog_url + "/search{?query}", "type": OPDS2_TYPE, "templated": True},
+        ]
+        metadata = {"title": title}
+        if offsets:
+            last = max(0, (offsets.total - 1) // offsets.page_size * offsets.page_size)
+            metadata.update(
+                numberOfItems=offsets.total,
+                itemsPerPage=offsets.page_size,
+                currentPage=offsets.offset // offsets.page_size + 1,
+            )
+            page_links = {"first": 0, "last": last}
+            if offsets.offset:
+                page_links["previous"] = offsets.previous_offset
+            if offsets.next_offset >= 0:
+                page_links["next"] = offsets.next_offset
+            links.extend({"rel": rel, "href": self.page_url(offset), "type": OPDS2_TYPE} for rel, offset in page_links.items())
+        self.set_header("Last-Modified", self.last_modified(updated))
+        self.set_header("Content-Type", OPDS2_TYPE)
+        self.set_header("Cache-Control", "private, no-cache")
+        return escape.json_encode({"metadata": metadata, "links": links, collection: entries})
+
+    def render_navigation(self, feed, updated):
+        entries = []
+        for entry in feed.root.findall(ATOM + "entry"):
+            href = entry.find(ATOM + "link").get("href")
+            entries.append(
+                {
+                    "title": entry.findtext(ATOM + "title"),
+                    "href": self.catalog_url + href.removeprefix(feed.base_href),
+                    "type": OPDS2_TYPE,
+                    "rel": "subsection",
+                }
+            )
+        return self.json_feed(
+            feed.root.findtext(ATOM + "title"), updated, "navigation", entries, getattr(feed, "offsets", None)
+        )
+
+    def render_acquisition(self, items, offsets, page_url, up_url, id_, updated, feed_title):
+        fields = self.db.FIELD_MAP
+        publications = []
+        for item in items:
+            book_id = item[fields["id"]]
+            formats = item[fields["formats"]].lower().split(",")
+            links = [
+                {
+                    "rel": ACQUISITION_REL,
+                    "href": f"{self.public_prefix}/api/book/{book_id}.{fmt}?from=opds",
+                    "type": guess_type("a." + fmt)[0] or "application/octet-stream",
+                }
+                for fmt in formats
+            ]
+            metadata = {"title": item[fields["title"]] or _("Unknown")}
+            uuid = item[fields["uuid"]]
+            if uuid:
+                metadata["identifier"] = f"urn:uuid:{uuid}"
+            authors = item[fields["authors"]]
+            if authors:
+                metadata["author"] = [{"name": name.replace("|", ",")} for name in authors.split(",") if name]
+            publications.append(
+                {
+                    "metadata": metadata,
+                    "links": links,
+                    "images": [{"href": f"{self.public_prefix}/get/cover/{book_id}.jpg", "type": "image/jpeg"}],
+                }
+            )
+        return self.json_feed(feed_title or default_feed_title, updated, "publications", publications, offsets)
+
+
+class Opds2Index(Opds2Handler, OpdsIndex):
+    pass
+
+
+class Opds2Nav(Opds2Handler, OpdsNav):
+    pass
+
+
+class Opds2Category(Opds2Handler, OpdsCategory):
+    pass
+
+
+class Opds2CategoryGroup(Opds2Handler, OpdsCategoryGroup):
+    pass
+
+
+class Opds2Search(Opds2Handler):
+    async def get(self):
+        query = self.get_argument("query")
+        self.write(await self.opds_search(query, offset=self.get_argument("offset", 0)))
 
 
 def routes():
     return [
+        (r"/opds/v2/?", Opds2Index),
+        (r"/opds/v2/nav/([0-9a-f]+)", Opds2Nav),
+        (r"/opds/v2/category/([0-9a-f]+)/([0-9a-f]+)", Opds2Category),
+        (r"/opds/v2/categorygroup/([0-9a-f]+)/([0-9a-f]+)", Opds2CategoryGroup),
+        (r"/opds/v2/search", Opds2Search),
         (r"/opds/?", OpdsIndex),
         (r"/opds/nav/(.*)", OpdsNav),
         (r"/opds/category/(.*)/(.*)", OpdsCategory),

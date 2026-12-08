@@ -22,10 +22,19 @@ from webserver.i18n import _, set_language
 # import social_tornado.handlers
 from webserver.models import Item, Message, Reader, ReadingState
 from webserver.services.external_index import is_external_index_format
+from webserver.services.metadata_search import search_books, supports_simplified_keywords
 
 
 messages = defaultdict(list)
 CONF = loader.get_settings()
+
+
+def reader_identity_error(field, *, admin=False):
+    if field == "username":
+        if admin:
+            return {"err": "params.user.exist", "msg": _("用户名已存在")}
+        return {"err": "params.username.exist", "msg": _("用户名已被使用")}
+    return {"err": "params.email.exist", "msg": _("邮箱已被使用")}
 
 
 def day_format(value, format="%Y-%m-%d"):
@@ -72,7 +81,8 @@ def js(func):
         origin = self.request.headers.get("origin", "*")
         self.set_header("Access-Control-Allow-Origin", origin)
         self.set_header("Access-Control-Allow-Credentials", "true")
-        self.set_header("Cache-Control", "max-age=0")
+        if "Cache-Control" not in self._headers:
+            self.set_header("Cache-Control", "max-age=0")
         self.write(rsp)
         self.finish()
         return
@@ -164,16 +174,24 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         return self.get(*args, **kwargs)
 
     def mark_invited(self):
-        self.set_secure_cookie("invited", str(int(time.time())))
+        timestamp = str(int(time.time()))
+        version = CONF.get("INVITE_GRANT_VERSION", "")
+        self.set_secure_cookie("invited", f"{timestamp}:{version}" if version else timestamp)
 
     def need_invited(self):
         return CONF["INVITE_MODE"] is True
 
     def invited_code_is_ok(self):
-        t = self.get_secure_cookie("invited")
-        if t and int(float(t)) > int(time.time()) - 7 * 86400:
-            return True
-        return False
+        grant = self.get_secure_cookie("invited")
+        if not grant:
+            return False
+        # Timestamp-only cookies belong to configurations that predate grant rotation.
+        timestamp, _, version = escape.to_unicode(grant).partition(":")
+        return (
+            version == CONF.get("INVITE_GRANT_VERSION", "")
+            and timestamp.isdecimal()
+            and int(timestamp) > int(time.time()) - 7 * 86400
+        )
 
     def process_auth_header(self):
         auth_header = self.request.headers.get("Authorization", "")
@@ -346,11 +364,10 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         return messages
 
     def user_history(self, action, book):
-        if demo_mode.is_demo_restricted(CONF, self.current_user):
+        user = self.current_user
+        if user is None or demo_mode.is_demo_restricted(CONF, user):
             return
-        if not self.user_id():
-            return
-        extra = self.current_user.extra
+        extra = user.extra
         history = extra.get(action, [])
         for val in history[:12]:
             if val["id"] == book["id"]:
@@ -365,7 +382,6 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         # we have five type of history, so make a average limit of max history
         ITEM_COUNT_LIMIT = 60  # = 32KB/100B/5
         extra[action] = history[:ITEM_COUNT_LIMIT]
-        user = self.current_user
         user.extra.update(extra)
         user.save()
 
@@ -511,7 +527,9 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if user_id:
             return set(
                 item.book_id
-                for item in self.session.query(Item).filter(Item.scope == "private", Item.collector_id != user_id).all()
+                for item in self.session.query(Item)
+                .filter(Item.scope == "private", Item.collector_id.is_distinct_from(user_id))
+                .all()
             )
         return set(item.book_id for item in self.session.query(Item).filter(Item.scope == "private").all())
 
@@ -658,6 +676,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         item.count_download += kwargs.get("count_download", 0)
         item.save()
 
+    def use_simplified_keywords(self, query):
+        return supports_simplified_keywords(query)
+
+    async def search_library(self, query):
+        return await search_books(self.cache, query)
+
     def search_for_books(self, query):
         self.search_restriction = ""
         return self.db.search_getting_ids(
@@ -689,6 +713,11 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         with self._db_lock:
             rows = self.cache.backend.conn.get(sql)
         items = [{"id": a, "name": b, "count": c} for a, b, c in rows]
+        if field == "author":
+            # Calibre stores commas in author names as pipes; its public API
+            # and search use the decoded name, as do book-detail author links.
+            for item in items:
+                item["name"] = item["name"].replace("|", ",")
         return items
 
     def books_by_id(self):

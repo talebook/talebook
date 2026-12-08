@@ -1,5 +1,6 @@
 import datetime
 import json
+import os
 import subprocess
 import sys
 import time
@@ -9,6 +10,7 @@ from unittest import mock
 
 import pytest
 
+from tests import PYTHON_CLI
 from tests.test_audiobook_reliability import (
     _revision_fixture,
     _scheduler,
@@ -206,6 +208,29 @@ def test_scheduler_heartbeat_does_not_hide_stalled_progress(running_job):
     assert job.data["generation"]["completed"] == 1
 
 
+def test_inspection_stays_live_without_events_while_worker_renews_lease(running_job):
+    f = running_job
+    job = f.job
+    job.status = "inspecting"
+    job.phase = "INSPECTING"
+    job.update_time = datetime.datetime.now() - datetime.timedelta(minutes=1)
+    invocation = {**job.data["voicebook_invocation"], "last_received_at": "2020-01-01T00:00:00+00:00"}
+    job.data = {**job.data, "voicebook_invocation": invocation}
+    f.session.commit()
+    assert audiobook_job_generation(job)["connection"] == "stale"
+
+    assert f.scheduler._control(job.id)["lease_owned"]
+    job = refresh(f)
+    generation = _job_dict(job)["generation"]
+    assert generation["connection"] == "live"
+    assert generation["attempt_id"] == invocation["attempt_id"]
+    assert generation["snapshot"] is None
+
+    job.lease_until = datetime.datetime.now() - datetime.timedelta(seconds=1)
+    f.session.commit()
+    assert audiobook_job_generation(job)["connection"] == "interrupted"
+
+
 def test_generator_completed_does_not_complete_host_and_failed_event_keeps_reason(running_job):
     f = running_job
     f.scheduler._consume_event(
@@ -220,6 +245,27 @@ def test_generator_completed_does_not_complete_host_and_failed_event_keeps_reaso
     )
     assert refresh(f).error_code == "WaitBudgetExceeded"
     assert f.job.error_message == "累计等待已耗尽"
+
+
+def test_provider_network_error_gives_actionable_message(running_job):
+    f = running_job
+    f.scheduler._consume_event(
+        f.job.id,
+        event(
+            f.job,
+            1,
+            event="failed",
+            status="failed",
+            code="QwenTTSAPIError",
+            message="HTTPS connection failed",
+            reason="network_error",
+            retryable=True,
+        ),
+    )
+    job = refresh(f)
+    assert job.error_code == "QwenTTSAPIError"
+    assert job.error_message == "无法连接所选在线语音服务。请检查服务器网络，或切换语音引擎后重试。"
+    assert job.data["generation_retryable"] is True
 
 
 @pytest.mark.parametrize("problem", ["incomplete", "empty_audio", "invalid_timeline"])
@@ -294,7 +340,7 @@ def test_legacy_cli_detection(version, expected, tmp_path):
 
 def test_subprocess_receives_registered_identity_and_shared_options(running_job):
     f = running_job
-    command = [sys.executable, "-u", "-c", "import json,sys; print(json.dumps({'args':sys.argv[1:]}))"]
+    command = [PYTHON_CLI, "-u", "-c", "import json,sys; print(json.dumps({'args':sys.argv[1:]}))"]
     records = []
     with mock.patch.object(VoicebookProcess, "command", new_callable=mock.PropertyMock, return_value=command):
         assert VoicebookProcess(f.storage).run(f.job, ["generate", "book.script", "--engine", "edgetts"], records.append) == 0
@@ -315,7 +361,8 @@ def test_pinned_voicebook_generates_real_audio_and_host_publishes(running_job):
     directory = f.storage.edition_dir(f.job.edition_id)
     script = directory / "book.script"
     script.write_text(
-        script.read_text().replace("[旁白] 第一章。", "\n".join(f"[旁白] 测试片段{i}。" for i in range(4))), encoding="utf-8"
+        script.read_text(encoding="utf-8").replace("[旁白] 第一章。", "\n".join(f"[旁白] 测试片段{i}。" for i in range(4))),
+        encoding="utf-8",
     )
     records = []
 
@@ -381,7 +428,13 @@ except ValueError:
 else:
     raise AssertionError('worker config must not silently diverge')
 """
-    result = subprocess.run([sys.executable, "-c", code, path], capture_output=True, text=True, timeout=10, check=True)
+    if os.name == "nt" and hasattr(sys, "executables_location"):
+        script = tmp_path / "budget_probe.py"
+        script.write_text("import sys\nsys.path.append('C:/talebook/dependencies')\n" + code, encoding="utf-8")
+        command = [sys.executable, "-e", str(script), "--", path]
+    else:
+        command = [PYTHON_CLI, "-c", code, path]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=10, check=True)
     admission = json.loads(result.stdout.splitlines()[0])
     assert not admission["admitted"]
     assert admission["reason"] in {"request_interval", "global_concurrency"}

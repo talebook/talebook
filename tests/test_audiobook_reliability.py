@@ -1,17 +1,18 @@
 import datetime
 import json
 import os
-import sys
 import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import psutil
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from tests import PYTHON_CLI
 from webserver import models
 from webserver.services.audiobook import (
     AudiobookScheduler,
@@ -186,7 +187,7 @@ def test_silent_voicebook_process_keeps_calling_control_callback():
         storage.ensure()
         process = VoicebookProcess(storage)
         controls = []
-        command = [sys.executable, "-u", "-c", "import time; time.sleep(0.25)"]
+        command = [PYTHON_CLI, "-u", "-c", "import time; time.sleep(0.25)"]
         with (
             mock.patch.object(VoicebookProcess, "command", new_callable=mock.PropertyMock, return_value=command),
             mock.patch.dict(
@@ -211,7 +212,7 @@ def test_chatty_voicebook_process_throttles_control_callback_to_heartbeat():
         process = VoicebookProcess(storage)
         controls = []
         command = [
-            sys.executable,
+            PYTHON_CLI,
             "-u",
             "-c",
             "import time\nfor _ in range(200): print('{}')\ntime.sleep(0.12)",
@@ -239,7 +240,7 @@ def test_cancel_escalates_to_term_and_returns_cancelled_status():
         storage = AudiobookStorage(directory)
         storage.ensure()
         process = VoicebookProcess(storage)
-        command = [sys.executable, "-u", "-c", "import time; time.sleep(30)"]
+        command = [PYTHON_CLI, "-u", "-c", "import time; time.sleep(30)"]
         with (
             mock.patch.object(VoicebookProcess, "command", new_callable=mock.PropertyMock, return_value=command),
             mock.patch.dict(
@@ -265,10 +266,11 @@ def test_lease_loss_reaps_a_child_that_ignores_termination():
         storage = AudiobookStorage(directory)
         storage.ensure()
         command = [
-            sys.executable,
+            PYTHON_CLI,
             "-u",
             "-c",
-            "import os, signal, json, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "import os, signal, json, time; "
+            "os.name == 'nt' or signal.signal(signal.SIGTERM, signal.SIG_IGN); "
             "print(json.dumps({'ready': os.getpid()}), flush=True); time.sleep(30)",
         ]
         events = []
@@ -288,8 +290,7 @@ def test_lease_loss_reaps_a_child_that_ignores_termination():
                 lambda: {"lease_owned": not bool(events), "cancel_requested": False},
             )
         assert time.monotonic() - started < 3
-        with pytest.raises(ProcessLookupError):
-            os.kill(events[0]["ready"], 0)
+        assert not psutil.pid_exists(events[0]["ready"])
 
 
 def test_event_sequence_is_idempotent_and_renews_lease():

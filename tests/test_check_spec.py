@@ -1,10 +1,10 @@
 import importlib.util
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
+from tests import PYTHON_CLI
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "check_spec.py"
 REPO_ROOT = Path(__file__).parents[1]
@@ -380,6 +380,16 @@ def test_links_outside_spec_are_not_checked(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_links_in_generated_app_are_not_checked(tmp_path):
+    write_spec(tmp_path, {"书籍.md": build_doc()})
+    dist = tmp_path / "app" / "dist"
+    dist.mkdir(parents=True)
+    (dist / "Generated.md").write_text("[已删除](../../spec/不存在.md)", encoding="utf-8")
+
+    result = run_check(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_registered_plugin_must_be_documented(tmp_path):
     write_spec(tmp_path, {"书籍.md": build_doc()}, with_plugins=True)
 
@@ -399,7 +409,7 @@ def test_repository_spec_passes():
 def test_command_line_entry_point():
     """唯一一条子进程用例：校验命令行入口与退出码契约。"""
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(REPO_ROOT)],
+        [PYTHON_CLI, str(SCRIPT), "--root", str(REPO_ROOT)],
         capture_output=True,
         text=True,
         check=False,

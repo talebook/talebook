@@ -107,6 +107,7 @@ async function applyTheme(theme: Theme | null) {
 
     try {
         const staged = await stageTheme(theme);
+        // 路由或主题可能在组件加载期间变化，只应用最近一次请求的结果。
         if (generation !== applyGeneration || !mounted) return;
 
         dynamicHeader.value = staged.header;
@@ -141,6 +142,7 @@ onMounted(async () => {
     }
 
     if (cachedTheme) {
+        // 先用缓存主题显示页面，再用服务端的当前设置校准。
         await applyTheme(cachedTheme);
         await themeStore.fetchActiveTheme();
         await applyTheme(themeStore.activeTheme);

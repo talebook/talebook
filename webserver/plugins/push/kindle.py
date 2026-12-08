@@ -57,6 +57,7 @@ class KindleProvider:
         from webserver.services.convert import ConvertService
         from webserver.services.mail import MailService
 
+        # Success reports that delivery was queued. The background service reports the eventual result.
         for fmt in ("epub", "pdf", "txt"):
             path = book.get("fmt_%s" % fmt)
             if path:

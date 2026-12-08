@@ -21,6 +21,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import object_session
 
 from webserver import loader
+from webserver.i18n import _
 from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob
 from webserver.services.convert import ConvertService
 
@@ -154,24 +155,36 @@ def _reset_generation_progress(job):
 
 
 def audiobook_job_generation(job):
-    """Public generation state is independent of the scheduler's lease heartbeat."""
+    """Use worker liveness for inspection and producer progress for synthesis."""
     data = job.data or {}
     invocation = data.get("voicebook_invocation") or {}
     snapshot = data.get("generation")
     connection = "idle"
     if job.status in {"inspecting", "generating"}:
         connection = "unknown"
+        stale_after = max(3, float(CONF.get("AUDIOBOOK_PROGRESS_STALE_SECONDS", 15)))
         received = invocation.get("last_received_at") or invocation.get("started_at")
         if received:
             try:
                 age = (
                     datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(received)
                 ).total_seconds()
-                connection = "stale" if age > max(3, float(CONF.get("AUDIOBOOK_PROGRESS_STALE_SECONDS", 15))) else "live"
+                connection = "stale" if age > stale_after else "live"
             except (TypeError, ValueError):
                 pass
-        if job.lease_until and job.lease_until < utcnow():
+        now = utcnow()
+        if job.lease_until and job.lease_until <= now:
             connection = "interrupted"
+        elif (
+            job.status == "inspecting"
+            and invocation
+            and job.lease_owner
+            and job.lease_until
+            and job.update_time
+            and (now - job.update_time).total_seconds() <= stale_after
+        ):
+            # Voicebook inspection reports phase boundaries, with no intermediate progress events.
+            connection = "live"
     if data.get("generation_interrupted"):
         connection = "interrupted"
     return {
@@ -630,14 +643,21 @@ class VoicebookProcess:
 
     @property
     def command(self):
-        return shlex.split(str(CONF.get("VOICEBOOK_COMMAND", "voicebook-tool")))
+        command = CONF.get("VOICEBOOK_COMMAND", "voicebook-tool")
+        return list(command) if isinstance(command, (list, tuple)) else shlex.split(str(command))
 
     def health(self):
         try:
-            result = subprocess.run(self.command + ["--version"], capture_output=True, text=True, timeout=8, check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
-            return {"ok": False, "reason": str(exc)}
-        return {"ok": result.returncode == 0, "version": result.stdout.strip(), "reason": result.stderr.strip()}
+            result = subprocess.run(
+                self.command + ["--version"], capture_output=True, encoding="utf-8", timeout=8, check=False
+            )
+        except (OSError, subprocess.SubprocessError, ValueError):
+            logging.warning("could not check Voicebook", exc_info=True)
+            return {"ok": False, "reason": "voicebook.unavailable"}
+        if result.returncode:
+            logging.warning("Voicebook check failed (%s): %s", result.returncode, result.stderr.strip())
+            return {"ok": False, "reason": "voicebook.unavailable"}
+        return {"ok": True, "version": result.stdout.strip(), "reason": ""}
 
     def progress_version(self):
         health = self.health()
@@ -682,7 +702,10 @@ class VoicebookProcess:
                 engine = arguments[arguments.index("--engine") + 1] if "--engine" in arguments else "edgetts"
                 command.extend(self.generation_options(engine))
         with log_file.open("a", encoding="utf-8") as errors, events_file.open("a", encoding="utf-8") as events:
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, text=True, bufsize=1)
+            try:
+                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, encoding="utf-8", bufsize=1)
+            except FileNotFoundError as exc:
+                raise RuntimeError("有声书生成工具不可用，请联系管理员检查 Voicebook 和 FFmpeg。") from exc
             output = queue.Queue()
             finished = object()
 
@@ -693,6 +716,7 @@ class VoicebookProcess:
                 finally:
                     output.put(finished)
 
+            # Read stdout separately so a silent producer cannot block lease and cancellation checks.
             reader = threading.Thread(target=read_output, name=f"voicebook-output-{job.id}", daemon=True)
             reader.start()
             heartbeat = max(0.05, float(CONF.get("AUDIOBOOK_HEARTBEAT_SECONDS", 3)))
@@ -704,6 +728,7 @@ class VoicebookProcess:
             output_finished = False
             control = {}
             last_control_at = 0.0
+            # Drain through the EOF marker so a final event can still be saved after the process exits.
             while process.poll() is None or not output_finished:
                 try:
                     line = output.get(timeout=heartbeat)
@@ -1088,6 +1113,7 @@ class AudiobookScheduler:
             if not (version_dir / Path(*relative.parts)).is_file():
                 raise ValueError("已提交的修订资产不完整")
 
+        # Publish the candidate manifest only after its referenced asset directory is complete.
         manifest_path = edition_dir / "manifests" / f"job-{job.id}.v2.json"
         _atomic_text(manifest_path, json.dumps(committed, ensure_ascii=False, indent=2) + "\n")
         return manifest_path
@@ -1367,6 +1393,7 @@ class AudiobookScheduler:
             write_conditions = self._worker_write_conditions(session, job)
             data = dict(job.data or {})
             invocation = data.get("voicebook_invocation") or {}
+            # A retry starts a new invocation. Accept v2 events only for its task and attempt before advancing sequence.
             if invocation.get("version") == 2:
                 if (
                     event.get("schema") != PROGRESS_SCHEMA
@@ -1506,7 +1533,10 @@ class AudiobookScheduler:
                 _mark_plan_phase(plan, "generate", "completed", timestamp)
             elif name == "failed":
                 job.error_code = str(event.get("code") or "VoicebookError")[:100]
-                job.error_message = str(event.get("message") or "语音生成失败")[:4000]
+                message = str(event.get("message") or _("语音生成失败"))
+                if event.get("reason") == "network_error":
+                    message = _("无法连接所选在线语音服务。请检查服务器网络，或切换语音引擎后重试。")
+                job.error_message = message[:4000]
                 data["generation_retryable"] = bool(event.get("retryable"))
             data["plan"] = plan
             job.data = data

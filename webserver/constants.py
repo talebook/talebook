@@ -44,6 +44,8 @@ MEDIA_TYPE_COMIC = "comic"
 # 支持的电子书格式
 SUPPORTED_EBOOK_FORMATS = ["azw3", "epub", "mobi", "pdf", "txt", "azw", "cbz", "zip", "cbr", "rar"]
 
+DOWNLOAD_FILENAME_FORMATS = ("id-title", "title", "title-author")
+
 # 配置键名
 META_SELECTED_SOURCES = "META_SELECTED_SOURCES"
 AUTO_FILL_META = "auto_fill_meta"

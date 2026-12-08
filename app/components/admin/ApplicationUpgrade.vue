@@ -10,6 +10,7 @@
             {{ t('upgrade.current', { version: status.current?.version || currentVersion || '—' }) }}
         </p>
         <v-alert
+            v-if="status.disabled === 'loader'"
             type="info"
             variant="tonal"
             class="mb-3"
@@ -80,7 +81,7 @@
         >
             {{ t('upgrade.sourceWarning') }}
         </p>
-        <div class="d-flex flex-wrap ga-3">
+        <div class="upgrade-actions d-flex flex-wrap ga-3">
             <v-btn
                 variant="outlined"
                 :disabled="busy || pending || !!status.disabled"
@@ -548,6 +549,7 @@ const command = async (action, values = {}) => {
         schedule();
     }
 };
+// 镜像检查与应用包升级是独立入口，当前运行模式禁用应用包时仍可查询镜像版本。
 const checkImage = async () => {
     pending.value = true;
     error.value = '';
@@ -574,7 +576,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 :deep(.v-btn:focus-visible) { outline: 2px solid rgb(var(--v-theme-on-surface)); outline-offset: 3px; }
 a { color: rgb(var(--v-theme-on-surface)); text-decoration: underline; }
 .upgrade-notes { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 20rem; overflow-y: auto; }
+.upgrade-actions :deep(.v-btn),
 .upgrade-library :deep(.v-btn) { max-width: 100%; height: auto; min-height: 36px; }
+.upgrade-actions :deep(.v-btn__content),
 .upgrade-library :deep(.v-btn__content) { white-space: normal; }
 .upgrade-items { list-style: none; padding: 0; display: grid; gap: 12px; }
 .upgrade-item { padding: 16px; border: 1px solid rgba(var(--v-theme-on-surface), .25); border-radius: 8px; min-width: 0; }

@@ -10,7 +10,21 @@ import secrets
 
 import bcrypt
 from social_sqlalchemy.storage import JSONType, SQLAlchemyMixin
-from sqlalchemy import BigInteger, Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.mutable import Mutable
 from sqlalchemy.orm import declarative_base, object_session, relationship
 
@@ -21,6 +35,15 @@ from webserver.i18n import _
 READ_STATE_UNREAD = 0
 READ_STATE_READING = 1
 READ_STATE_FINISHED = 2
+READER_IDENTITY_FIELDS = ("username", "email")
+
+
+def is_duplicate_key_error(error):
+    if not isinstance(error, IntegrityError):
+        return False
+    details = error.orig.args
+    # PyMySQL reports ER_DUP_ENTRY. SQLite reports the failed UNIQUE columns.
+    return bool(details) and (details[0] == 1062 or str(details[0]).startswith("UNIQUE constraint failed: "))
 
 
 def mksalt():
@@ -114,6 +137,8 @@ class Reader(Base, SQLAlchemyMixin):
     RE_PASSWORD = r'[-a-zA-Z0-9!@#$%^&*()_+=[\]{};\':",./<>?\|]*'
 
     __tablename__ = "readers"
+    __table_args__ = tuple(Index(f"uq_readers_{field}", field, unique=True) for field in READER_IDENTITY_FIELDS)
+
     id = Column(Integer, primary_key=True)
     username = Column(String(200))
     password = Column(String(200), default="")
@@ -136,6 +161,16 @@ class Reader(Base, SQLAlchemyMixin):
             return False
         labels = domain.split(".")
         return len(labels) >= 2 and all(labels)
+
+    @classmethod
+    def identity_conflict(cls, session, *, username=None, email=None, exclude_id=None):
+        query = session.query(cls.id)
+        if exclude_id is not None:
+            query = query.filter(cls.id != exclude_id)
+        for field, value in (("username", username), ("email", email)):
+            if value is not None and query.filter(getattr(cls, field) == value).first() is not None:
+                return field
+        return None
 
     def __str__(self):
         return "<id=%d, username=%s, email=%s>" % (self.id, self.username, self.email)
@@ -164,8 +199,9 @@ class Reader(Base, SQLAlchemyMixin):
 
         self.init(DefaultUserInfo())
 
-    def init(self, social_user):
-        self.username = self.get_social_username(social_user)
+    def init(self, social_user, *, set_username=True):
+        if set_username:
+            self.username = self.get_social_username(social_user)
         self.create_time = datetime.datetime.now()
         self.update_time = datetime.datetime.now()
         self.access_time = datetime.datetime.now()
@@ -242,9 +278,15 @@ class Reader(Base, SQLAlchemyMixin):
 
     def check_and_update(self, social_user):
         name = self.get_social_username(social_user)
-        if self.username != name:
-            logging.info("userid[%s] username needs update to [%s]" % (self.id, name))
+        session = object_session(self)
+        if self.username != name and not self.identity_conflict(session, username=name, exclude_id=self.id):
             self.username = name
+            try:
+                session.flush()
+            except IntegrityError as error:
+                if not is_duplicate_key_error(error):
+                    raise
+                session.rollback()
 
     def set_permission(self, operations):
         ALL = "delprsuv"
@@ -379,6 +421,12 @@ class AuthorAlias(Base, SQLAlchemyMixin):
 
 class ScanFile(Base, SQLAlchemyMixin):
     __tablename__ = "scanfiles"
+    __table_args__ = (
+        Index("ix_scanfiles_path", "path", mysql_length=191),
+        Index("ix_scanfiles_scan_id_status", "scan_id", "status"),
+        Index("ix_scanfiles_import_id_status", "import_id", "status"),
+        Index("ix_scanfiles_status_id", "status", "id"),
+    )
     id = Column(Integer, primary_key=True)
     scan_id = Column(Integer, default=0)
     import_id = Column(Integer, default=0)
@@ -564,10 +612,35 @@ class ReadingState(Base, SQLAlchemyMixin):
 
     def set_progress(self, progress):
         self.progress = progress or {}
-        self.progress_update_time = datetime.datetime.now()
+        now = datetime.datetime.now()
+        # The version includes this timestamp, so identical writes still advance it.
+        if self.progress_update_time is not None and now <= self.progress_update_time:
+            now = self.progress_update_time + datetime.timedelta(microseconds=1)
+        self.progress_update_time = now
 
     def get_progress(self):
         return self.progress or {}
+
+
+class ProgressIdentity(Base):
+    __tablename__ = "reading_progress_identity"
+
+    id = Column(Integer, primary_key=True)
+    value = Column(String(32), nullable=False)
+
+
+class ProgressReceipt(Base):
+    __tablename__ = "reading_progress_receipts"
+    __table_args__ = (Index("ix_progress_receipt_position", "instance_id", "account_id", "book_id", "progress_version"),)
+
+    instance_id = Column(String(64), primary_key=True)
+    account_id = Column(String(64), primary_key=True)
+    write_id = Column(String(36), primary_key=True)
+    book_id = Column(Integer, nullable=False)
+    payload_hash = Column(String(64), nullable=False)
+    progress_version = Column(String(64))
+    # Only position-changing receipts establish the provenance of a CFI.
+    file_version = Column(String(71))
 
 
 class Annotation(Base, SQLAlchemyMixin):

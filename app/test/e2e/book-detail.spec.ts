@@ -41,6 +41,7 @@ test.describe('Book Detail Page', () => {
                     },
                 } });
             });
+            // Navigate in the browser so Playwright can intercept the book-detail request.
             await page.locator(`a[href="/book/${bookId}"]`).first().click();
             await expect(page.getByTestId('online-reading-unsupported')).toBeDisabled({ timeout: 15_000 });
             await expect(page.getByTestId('open-online-reader')).toHaveCount(0);
@@ -260,7 +261,7 @@ test.describe('Book Detail Page', () => {
         }
     });
 
-    test('keeps the three reading choices for guests and opens the login dialog after a click', async ({ page, request }) => {
+    test('keeps the three reading choices for guests and opens the login prompt after a click', async ({ page, request }) => {
         await request.post(`${mockApiUrl}/_test/reset`, {
             data: { installed: true, loggedIn: false },
         });
@@ -288,14 +289,10 @@ test.describe('Book Detail Page', () => {
         await expect(page.getByTestId('metadata-shelf-action')).toHaveCount(0);
 
         await page.getByTestId('metadata-reading-option-finished').click();
-        const dialog = page.getByTestId('reading-login-dialog');
-        await expect(dialog).toBeVisible();
-        await expect(dialog).toContainText('登录后即可将书籍加入书架并设置阅读状态。');
-        const loginTarget = await dialog.getByRole('link', { name: '登录' }).evaluate(link => {
-            const url = new URL(link.href);
-            return { pathname: url.pathname, next: url.searchParams.get('next') };
-        });
-        expect(loginTarget).toEqual({ pathname: '/login', next: `/book/${bookId}` });
+        const prompt = page.locator('.login-prompt .v-overlay__content');
+        await expect(prompt).toBeVisible();
+        await expect(page.getByTestId('login-prompt-hint')).toHaveText('登录后即可将书籍加入书架并设置阅读状态。');
+        await expect(page).toHaveURL(new RegExp(`/book/${bookId}$`));
         expect(stateWrites).toEqual([]);
     });
 
@@ -645,6 +642,46 @@ test.describe('Book Detail Page', () => {
         await expect(page.getByText('AZW3')).toBeVisible();
         await expect(page.getByText('PDF')).toBeVisible();
     });
+
+    for (const outcome of ['queued', 'rejected'] as const) {
+        test(`shows feedback for a ${outcome} comic conversion request`, async ({ page }) => {
+            await page.goto('/');
+            const detailLink = page.locator(`a[href="/book/${bookId}"]`).first();
+            await expect(detailLink).toBeVisible();
+            await page.route(`**/api/book/${bookId}`, route => route.fulfill({ json: {
+                ...apiBook,
+                book: { ...apiBook.book, media_type: 'comic' },
+                conversion_options: [{
+                    source_format: 'epub',
+                    target_format: 'cbz',
+                    converter: 'epub-to-cbz',
+                    available: true,
+                    reason: null,
+                }],
+            } }));
+            await page.route(`**/api/book/${bookId}/convert`, route => outcome === 'queued'
+                ? route.fulfill({ json: { err: 'ok', status: 'running', task_id: 1, progress: 0 } })
+                : route.abort());
+            await detailLink.click();
+            await page.getByText('文件处理').click();
+            await page.getByText('转换格式').click();
+            await expect(page.getByRole('radio', { name: /EPUB.*CBZ/ })).toBeChecked();
+
+            const submitted = page.waitForRequest(request => request.method() === 'POST'
+                && new URL(request.url()).pathname === `/api/book/${bookId}/convert`);
+            const confirm = page.getByTestId('conversion-confirm');
+            await confirm.click();
+            expect(new URLSearchParams((await submitted).postData() || '').get('target_format')).toBe('cbz');
+
+            if (outcome === 'queued') {
+                await expect(page.getByText('已提交 EPUB 转 CBZ，请在站内通知查看结果')).toBeVisible();
+                await expect(confirm).toBeHidden();
+            } else {
+                await expect(page.getByText('提交转换失败，请稍后重试')).toBeVisible();
+                await expect(confirm).toBeEnabled();
+            }
+        });
+    }
 
     test('shows the empty state when every target format already exists', async ({ page }) => {
         await page.goto('/book/3');

@@ -102,6 +102,8 @@
     "convert": "转换格式",
     "convert_to_pdf": "转为PDF格式",
     "convertSuccessful": "开始转换，请稍后刷新页面查看",
+    "comicConversionQueued": "已提交 EPUB 转 CBZ，请在站内通知查看结果",
+    "conversionRequestFailed": "提交转换失败，请稍后重试",
     "conversionDialogTitle": "转换格式",
     "currentFormats": "当前文件格式",
     "availableConversions": "可用转换",
@@ -468,6 +470,12 @@
     "checkValidityStarted": "已开始后台检测 {n} 个书源",
     "selectAll": "全选",
     "selectNone": "取消全选",
+    "selectPage": "全选本页",
+    "clearPageSelection": "取消本页选择",
+    "selectMatching": "选中当前筛选的全部 {n} 项",
+    "crossPageSelected": "已跨页选中 {n} 项",
+    "selectMatchingError": "无法选中全部筛选结果，请重试",
+    "selectionChanged": "部分书源已变化，本次实际处理 {n} 项",
     "selectedCount": "已选 {n} 项",
     "enable": "启用",
     "disable": "停用",
@@ -612,6 +620,8 @@
     "willSendFormat": "将发送 {format} 格式"
   },
   "index": {
+    "noUnreadRecommendations": "暂无未读书籍推荐",
+    "noUnreadRecommendationsHint": "可以浏览书库，或在书籍详情中更新阅读状态",
     "newReleases": "新书推荐",
     "browseByCategory": "分类浏览"
   },
@@ -920,6 +930,16 @@
         "queued": "排队中 {0}",
         "importing": "导入中 {0}",
         "failed": "失败 {0}"
+      },
+      "task": {
+        "stop": "停止当前任务",
+        "stopping": "正在停止，当前书籍处理完成后结束。",
+        "stopped": "任务已停止，已完成结果保留；剩余文件可重新扫描或导入。自动监控任务停止后需重新开启。",
+        "progress": "已处理 {count} 项，失败 {failed} 项",
+        "completed": "任务已完成，已处理 {count} 项，失败 {failed} 项；请查看下方扫描记录。",
+        "stopFailed": "停止请求失败，请重试。",
+        "startFailed": "无法启动任务，请重试。",
+        "failed": "任务异常结束，请检查失败记录后重试。"
       }
     },
     "settings": {
@@ -940,7 +960,8 @@
         "captchaSettings": "人机验证设置",
         "trashManagement": "回收站管理",
         "updateCheck": "检查更新",
-        "databaseManagement": "数据库管理"
+        "databaseManagement": "数据库管理",
+        "calibreLibrary": "Calibre 书库"
       },
       "group": {
         "site": "站点",
@@ -956,6 +977,7 @@
         "checkUpdate": "检查更新",
         "viewRelease": "查看发布",
         "testDbConnection": "测试连接",
+        "reconnectLibrary": "重新连接到 Calibre 书库",
         "migrateDb": "迁移数据库",
         "forceMigrateDb": "强制迁移"
       },
@@ -973,7 +995,7 @@
         "inviteMode": "开启私人图书馆模式",
         "inviteCode": "访问码",
         "inviteMessage": "提示语",
-        "allowRegister": "允许访客以邮箱注册账号",
+        "allowRegister": "允许访客注册账号（邮箱或社交账号）",
         "activationEmailTitle": "激活邮件标题",
         "activationEmailContent": "激活邮件正文",
         "resetPasswordEmailTitle": "重置密码邮件标题",
@@ -986,6 +1008,7 @@
         "metaSelectedSource": "选择启用的元数据源",
         "staticHost": "CDN 域名",
         "bookNamesFormat": "目录和文件名模式",
+        "downloadFilenameFormat": "下载文件名",
         "epubViewer": "EPUB 阅读器",
         "avatarService": "可使用 www.gravatar.com 或 cravatar.cn 头像服务",
         "maxUploadSize": "允许上传的最大文件大小；开启分片后作为分片合并后的总大小上限 (例如 100MB)",
@@ -1025,7 +1048,7 @@
         "trashCalibreSize": "Calibre 回收站占用空间",
         "trashUploadSize": "上传临时目录占用空间",
         "trashUnknown": "未知",
-        "mainPageRandomCount": "首页 - 随机推荐图书数量（为 0 时隐藏）",
+        "mainPageRandomCount": "首页 - 推荐图书数量（为 0 时隐藏）",
         "mainPageRecentCount": "首页 - 新书推荐显示数量",
         "defaultPageSize": "书籍列表中分页大小",
         "currentVersion": "当前版本",
@@ -1044,6 +1067,9 @@
         "dbSqlite": "SQLite",
         "dbMysql": "MySQL / MariaDB",
         "pinyinDir": "使用拼音字母目录名 (兼容性高)",
+        "downloadFilenameIdTitle": "书籍 ID-书名",
+        "downloadFilenameTitle": "书名",
+        "downloadFilenameTitleAuthor": "书名-作者",
         "chineseDir": "使用中文目录名 (UTF8 编码，更美观)",
         "oldEpubReader": "Epub Reader（旧版）",
         "candleReader": "Candle Reader（Beta 版，支持章评功能）",
@@ -1072,6 +1098,9 @@
         "upToDate": "已是最新版本",
         "updateAvailable": "发现新版本 {version}，请及时更新以获取最新功能和安全修复",
         "checkError": "检查更新失败",
+        "reconnectLibraryHelp": "在 Calibre 中添加或编辑图书后，可重连书库以读取最新内容。",
+        "reconnectLibrarySuccess": "已重新连接 Calibre 书库。可以在书库中查看最新内容。",
+        "reconnectLibraryFailed": "重连 Calibre 书库失败。请检查书库目录是否可访问，再重试。",
         "dbInfo": "Talebook 自身数据（用户、书架、配置等）支持迁移至 MySQL/MariaDB，Calibre 书籍元数据仍保持使用 SQLite。迁移完成后需重启服务器生效。",
         "dbMigrateWarning": "迁移将把当前数据库所有数据复制到新数据库，完成后需要重启服务器。操作不可逆，请提前备份！",
         "dbMigrateConfirmTitle": "确认迁移数据库？",
@@ -1411,7 +1440,9 @@
     "maleProtagonistVoice": "男主角音色（可选）",
     "femaleProtagonistVoice": "女主角音色（可选）",
     "protagonistVoiceHint": "选择目录音色，或输入 Voicebook 音色 ID；留空自动选角。",
-    "voicebookUnavailable": "Voicebook 当前不可用，任务仍可保存，但生成前请先恢复命令环境",
+    "voicebookUnavailable": "有声书暂时无法生成。请联系管理员检查 Voicebook 和 FFmpeg。",
+    "edgeOnlineHint": "需要服务器连接 Microsoft Edge 在线语音服务。",
+    "qwenOnlineHint": "需要服务器连接 Qwen 在线语音服务。服务限流时请稍后重试。",
     "capacityUnavailable": "可用磁盘空间低于管理员设置的安全线，新的生成任务已暂停。",
     "editionManagementEyebrow": "EDITION CONTROL",
     "editionManagement": "候选与历史版本",

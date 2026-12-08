@@ -98,6 +98,8 @@
     "convert": "Convert Format",
     "convert_to_pdf": "Convert to PDF",
     "convertSuccessful": "Conversion started, please refresh the page later",
+    "comicConversionQueued": "EPUB to CBZ conversion requested. Check your notifications for the result.",
+    "conversionRequestFailed": "Could not submit the conversion. Please try again.",
     "conversionDialogTitle": "Convert Format",
     "currentFormats": "Current formats",
     "availableConversions": "Available conversions",
@@ -463,6 +465,12 @@
     "checkValidityStarted": "Started background checks for {n} sources",
     "selectAll": "Select all",
     "selectNone": "Clear selection",
+    "selectPage": "Select this page",
+    "clearPageSelection": "Deselect this page",
+    "selectMatching": "Select all {n} matching sources",
+    "crossPageSelected": "{n} sources selected across pages",
+    "selectMatchingError": "Could not select matching sources. Try again.",
+    "selectionChanged": "Some sources changed. Processed {n} sources.",
     "selectedCount": "{n} selected",
     "enable": "Enable",
     "disable": "Disable",
@@ -607,6 +615,8 @@
     "willSendFormat": "Will send {format} format"
   },
   "index": {
+    "noUnreadRecommendations": "No unread recommendations available",
+    "noUnreadRecommendationsHint": "Browse the library or update your reading status on a book's details page",
     "newReleases": "New Releases",
     "browseByCategory": "Browse by Category"
   },
@@ -900,6 +910,16 @@
         "queued": "Queued {0}",
         "importing": "Importing {0}",
         "failed": "Failed {0}"
+      },
+      "task": {
+        "stop": "Stop current task",
+        "stopping": "Stopping after the current book finishes.",
+        "stopped": "Task stopped. Completed work is saved; remaining files can be scanned or imported again. Restart automatic monitoring if needed.",
+        "progress": "{count} processed, {failed} failed",
+        "completed": "Task completed: {count} processed, {failed} failed. Review the scan records below.",
+        "stopFailed": "Unable to stop the task. Please retry.",
+        "startFailed": "Unable to start the task. Please retry.",
+        "failed": "The task failed. Check the failed records before retrying."
       }
     },
     "settings": {
@@ -920,7 +940,8 @@
         "captchaSettings": "CAPTCHA Settings",
         "trashManagement": "Trash Management",
         "updateCheck": "Check for Updates",
-        "databaseManagement": "Database Management"
+        "databaseManagement": "Database Management",
+        "calibreLibrary": "Calibre Library"
       },
       "group": {
         "site": "Site",
@@ -936,6 +957,7 @@
         "checkUpdate": "Check for Updates",
         "viewRelease": "View Release",
         "testDbConnection": "Test Connection",
+        "reconnectLibrary": "Reconnect to Calibre Library",
         "migrateDb": "Migrate Database",
         "forceMigrateDb": "Force Migrate"
       },
@@ -953,7 +975,7 @@
         "inviteMode": "Enable private library mode",
         "inviteCode": "Access code",
         "inviteMessage": "Invitation message",
-        "allowRegister": "Allow visitors to register with email",
+        "allowRegister": "Allow visitor registration (email or social account)",
         "activationEmailTitle": "Activation email title",
         "activationEmailContent": "Activation email content",
         "resetPasswordEmailTitle": "Password reset email title",
@@ -966,6 +988,7 @@
         "metaSelectedSource": "Select enabled metadata sources",
         "staticHost": "CDN domain",
         "bookNamesFormat": "Directory naming format",
+        "downloadFilenameFormat": "Download filename",
         "epubViewer": "EPUB Reader",
         "avatarService": "Avatar service",
         "maxUploadSize": "Max file size allowed to upload; when chunking is enabled this is the total merged size limit (e.g. 100MB)",
@@ -1005,7 +1028,7 @@
         "trashCalibreSize": "Calibre Trash Size",
         "trashUploadSize": "Upload Temp Directory Size",
         "trashUnknown": "Unknown",
-        "mainPageRandomCount": "Random Books Count (0 to hide)",
+        "mainPageRandomCount": "Recommended Books Count (0 to hide)",
         "mainPageRecentCount": "New Books Count",
         "defaultPageSize": "Book List Page Size",
         "currentVersion": "Current Version",
@@ -1024,6 +1047,9 @@
         "dbMysql": "MySQL / MariaDB",
         "tls": "TLS (most email services use this)",
         "pinyinDir": "Use Pinyin directory names (better compatibility)",
+        "downloadFilenameIdTitle": "Book ID-Title",
+        "downloadFilenameTitle": "Title",
+        "downloadFilenameTitleAuthor": "Title-Author",
         "chineseDir": "Use Chinese directory names (UTF8, more beautiful)",
         "oldEpubReader": "Epub Reader (Old Version)",
         "candleReader": "Candle Reader (Beta, supports chapter comments)",
@@ -1052,6 +1078,9 @@
         "upToDate": "Already up to date",
         "updateAvailable": "New version {version} available. Please update to get the latest features and security fixes.",
         "checkError": "Failed to check for updates",
+        "reconnectLibraryHelp": "Reconnect to load the latest changes after adding or editing books in Calibre.",
+        "reconnectLibrarySuccess": "Reconnected to the Calibre library. The latest changes are now available in the library.",
+        "reconnectLibraryFailed": "Could not reconnect to the Calibre library. Check that the library folder is accessible and try again.",
         "dbInfo": "Talebook's own data (users, bookshelves, configuration) can be migrated to MySQL/MariaDB. Calibre book metadata remains in SQLite. A server restart is required after migration.",
         "dbMigrateWarning": "Migration will copy all current database data to the new database. A server restart is required. This action cannot be undone — please backup first!",
         "dbMigrateConfirmTitle": "Confirm database migration?",
@@ -1405,7 +1434,9 @@
     "maleProtagonistVoice": "Male lead voice (optional)",
     "femaleProtagonistVoice": "Female lead voice (optional)",
     "protagonistVoiceHint": "Choose a catalog voice or enter a Voicebook voice ID. Leave blank for automatic casting.",
-    "voicebookUnavailable": "Voicebook is currently unavailable. Jobs can be saved, but the command environment must be restored before generation.",
+    "voicebookUnavailable": "Audiobook generation is unavailable. Ask your administrator to check Voicebook and FFmpeg.",
+    "edgeOnlineHint": "The server needs access to the Microsoft Edge online voice service.",
+    "qwenOnlineHint": "The server needs access to the Qwen online voice service. If rate-limited, try again later.",
     "capacityUnavailable": "Free disk space is below the configured safety threshold, so new generation jobs are paused.",
     "editionManagementEyebrow": "EDITION CONTROL",
     "editionManagement": "Candidate and historical editions",

@@ -50,6 +50,7 @@ assert(/^[1-9][0-9]*$/.test(bookId));
           const started = Date.now();
           await page.goto(base + `/read/${bookId}?reader=readest`);
           await page.waitForFunction(() => /\d+\s*\/\s*\d+/.test(document.body.innerText), null, { timeout: 90000 });
+          // The page counter can appear before the book is readable; wait for content in a visible frame too.
           await page.waitForFunction(() => {
             const walk = root => [...root.querySelectorAll('*')].some(el => {
               if (el.shadowRoot && walk(el.shadowRoot)) return true;
@@ -67,10 +68,12 @@ assert(/^[1-9][0-9]*$/.test(bookId));
           assert(page.frames().length > 1);
           const network = [...requests.values()];
           const bootstrap = network.find(r => r.path.endsWith('/reader-bootstrap'));
-          const reader = network.find(r => r.type === 'Document' && r.path === '/readest/reader.html');
+          const reader = network.find(r => r.type === 'Document' && r.path === '/readest/reader.html') ??
+            network.find(r => r.type === 'Document' && r.path === `/read/${bookId}`);
+          assert(reader, 'Expected the Readest document');
           const earlyAssets = network.filter(r => r.path.startsWith('/readest/_next/static/') && r.startMs < reader.startMs);
           const result = { variant: index ? 'progressive' : 'baseline', trial, readyMs,
-            bootstrapEndMs: bootstrap.endMs, readerStartMs: reader.startMs,
+            bootstrapEndMs: bootstrap?.endMs ?? null, readerStartMs: reader.startMs,
             earlyAssetCount: earlyAssets.length,
             staticBytes: network.filter(r => r.path.startsWith('/readest/_next/static/')).reduce((sum, r) => sum + (r.bytes || 0), 0),
             earlyAssets, network, errors };

@@ -134,11 +134,64 @@ jobs:
           name: application-upgrade-${{ matrix.arch }}
           path: output/
           if-no-files-found: error
+  package-windows:
+    needs: prepare
+    runs-on: windows-2022
+    environment: application-upgrade
+    defaults:
+      run:
+        shell: powershell
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+      SEQUENCE: ${{ needs.prepare.outputs.sequence }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - name: Build Windows SPA and export application
+        run: |
+          ./docker/windows/wait-runner-docker.ps1
+          python -m pip install 'setuptools<81' wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./docker/windows/build.ps1 -Frontend spa -Tag upgrade-candidate:windows -Python (Get-Command python.exe).Source -Version $env:RELEASE_VERSION -Commit $env:RELEASE_COMMIT -Sequence $env:SEQUENCE -UpgradeExport ./export
+      - name: Sign Windows application package
+        env:
+          UPGRADE_SIGNING_KEY: ${{ secrets.UPGRADE_SIGNING_KEY }}
+          UPGRADE_KEY_ID: ${{ vars.UPGRADE_KEY_ID }}
+        run: |
+          if (!$env:UPGRADE_SIGNING_KEY -or !$env:UPGRADE_KEY_ID) { throw 'Configure Windows package signing.' }
+          python -m pip install 'cryptography>=38'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $event = Get-Content -Raw -Encoding UTF8 -LiteralPath $env:GITHUB_EVENT_PATH | ConvertFrom-Json
+          $notes = $event.release.body
+          if (!$notes) { $notes = (git log -1 --format=%B | Out-String).Trim() }
+          [IO.File]::WriteAllText((Join-Path (Get-Location).Path 'notes.txt'), $notes.Substring(0, [Math]::Min(10000, $notes.Length)))
+          python scripts/upgrade/package.py --root export --image export/image.json --output output --key-id $env:UPGRADE_KEY_ID --notes notes.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-application-upgrade-amd64
+          path: output/
+          if-no-files-found: error
   publish:
     if: github.event_name == 'release' || inputs.publish
     needs: [prepare, package]
     runs-on: ubuntu-latest
     environment: application-upgrade-publish
+    concurrency:
+      group: application-upgrade-channel-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -156,6 +209,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           UPGRADE_TRUSTED_KEYS: ${{ vars.UPGRADE_TRUSTED_KEYS }}
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          python3 -m pip install 'cryptography>=38'
+          python3 scripts/upgrade/github_publish.py
+  publish-windows:
+    if: github.event_name == 'release' || inputs.publish
+    needs: [prepare, package-windows]
+    runs-on: ubuntu-latest
+    environment: application-upgrade-publish
+    concurrency:
+      group: application-upgrade-channel-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-application-upgrade-amd64
+          path: output
+      - name: Publish immutable Windows resources, then Windows channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          UPGRADE_TRUSTED_KEYS: ${{ vars.UPGRADE_TRUSTED_KEYS }}
+          UPGRADE_PLATFORM: windows
           RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}

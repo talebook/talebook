@@ -117,6 +117,7 @@ const waiting = computed(() => snapshot.value?.waiting);
 const nextRequest = computed(() => Date.parse(waiting.value?.next_request_at || ''));
 const validNextRequest = computed(() => Number.isFinite(nextRequest.value));
 const countdown = computed(() => Math.max(0, Math.ceil((nextRequest.value - now.value) / 1000)));
+// 优先显示整书任务状态。语音片段完成时，整书仍可能处于收尾阶段。
 const stateLabel = computed(() => {
     const job = props.job;
     if (['completed', 'failed', 'cancelled', 'finalizing', 'queued', 'inspecting', 'awaiting_review'].includes(job.status)) {
