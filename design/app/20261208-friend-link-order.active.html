@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>友情链接排序 · ACTIVE</title>
+    <style>
+        body { max-width: 48rem; margin: auto; padding: 1.5rem; color: #263244; font: 1rem/1.6 system-ui, sans-serif; }
+        a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+        code { overflow-wrap: anywhere; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>友情链接排序</h1>
+        <p>ACTIVE · 2026-12-08 · app · TB-606 · <a href="https://github.com/talebook/talebook/issues/297">GitHub #297</a></p>
+    </header>
+    <main>
+        <section>
+            <h2>原始诉求</h2>
+            <p>管理员希望调整已添加的友情链接的位置。验收要求覆盖旧书库升级后的顺序和保存后刷新页面的顺序。</p>
+        </section>
+        <section>
+            <h2>目标</h2>
+            <p>管理员能逐项上移或下移链接。原有列表顺序直接载入，保存后重新打开管理页和站点导航均按新顺序展示。</p>
+        </section>
+        <section>
+            <h2>方案</h2>
+            <p>复用设置页的保存按钮和现有 <code>FRIENDS</code> 数组。每次交换相邻条目，首尾禁用相应操作。上下移使用现有本地图标库中的成对方向图标。移动整行，连同尚未保存的名称和网址一起移动。站点导航沿用已有的顺序渲染。</p>
+            <p>影响范围包括通用设置的友情链接表单、前端语言包和 <code>spec/系统设置.md</code>。</p>
+        </section>
+        <section>
+            <h2>测试结果</h2>
+            <ul>
+                <li><code>python -m pytest -q -p no:cacheprovider tests/test_friend_link_settings.py</code> 通过。用旧格式的 <code>auto.py</code> 验证原顺序，再写入新顺序并重新加载。</li>
+                <li><code>playwright test test/e2e/settings.spec.ts -g 友情链接</code> 通过。在 Edge 和 mock API 下验证旧顺序、首尾禁用、键盘焦点、保存请求及刷新后的管理页和首页导航。320px 下按钮均在视口内，行内无横向溢出。</li>
+                <li><code>eslint --quiet components/admin/GeneralSettingsContent.vue</code> 通过，三个语言包的新增文案键均可解析。</li>
+                <li>对照 <code>origin/master</code> 完成 interface-review full 审查，范围包括通用设置、导航和三种语言文案。检查了控件名称、方向图标、焦点、禁用状态、目标尺寸、窄屏与颜色使用。无高或中等级问题。</li>
+            </ul>
+            <p>浏览器验收使用测试 API。磁盘持久化由真实配置加载器的独立测试覆盖。本机 Docker 服务未启动。</p>
+        </section>
+    </main>
+</body>
+</html>

@@ -10,6 +10,80 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         });
     });
 
+    test('保留已有友情链接顺序，并在保存后按新顺序展示', async ({ page, request }) => {
+        const legacyLinks = [
+            { text: '图书馆', href: 'https://example.org/library' },
+            { text: '书评', href: 'https://example.org/reviews' },
+            { text: '出版社', href: 'https://example.org/publisher' },
+        ];
+        const initialOrder = legacyLinks.map(link => link.text);
+        await request.post(`${mockApi}/_test/reset`, {
+            data: { installed: true, friendLinks: legacyLinks },
+        });
+
+        await page.route('**/api/admin/upgrade', route =>
+            route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
+        );
+        const sidebarLinks = page.locator('nav a[href^="https://example.org/"]');
+        await page.goto('/', { waitUntil: 'domcontentloaded' });
+        await expect(page.locator('.loading-page')).toBeHidden();
+        await expect(sidebarLinks).toHaveText(initialOrder);
+
+        const section = page.locator('#sec-friendshipLinks');
+        const rows = section.getByRole('group');
+        const labels = rows.getByRole('textbox', { name: '名称' });
+        const expectOrder = async (order: string[]) => {
+            await expect(labels).toHaveCount(order.length);
+            for (const [index, name] of order.entries()) {
+                await expect(labels.nth(index)).toHaveValue(name);
+            }
+        };
+
+        await page.goto('/admin/settings/general', { waitUntil: 'domcontentloaded' });
+        await expect(page.locator('.loading-page')).toBeHidden();
+        await expectOrder(initialOrder);
+        await expect(rows.first().getByRole('button', { name: '上移' })).toBeDisabled();
+        await expect(rows.last().getByRole('button', { name: '下移' })).toBeDisabled();
+
+        const moveUp = rows.last().getByRole('button', { name: '上移' });
+        await moveUp.press('Enter');
+        await expectOrder(['图书馆', '出版社', '书评']);
+        const publisherRow = section.getByRole('group', { name: '出版社' });
+        await expect(publisherRow.getByRole('button', { name: '上移' })).toBeFocused();
+        await publisherRow.getByRole('button', { name: '下移' }).click();
+        await expectOrder(initialOrder);
+
+        await rows.first().getByRole('button', { name: '下移' }).click();
+        const newOrder = ['书评', '图书馆', '出版社'];
+        await expectOrder(newOrder);
+
+        const saved = page.waitForResponse(response =>
+            response.url().endsWith('/api/admin/settings') && response.request().method() === 'POST'
+        );
+        await page.getByRole('button', { name: '保存配置' }).click();
+        const response = await saved;
+        expect(await response.json()).toMatchObject({ err: 'ok' });
+        expect(response.request().postDataJSON().FRIENDS).toEqual([legacyLinks[1], legacyLinks[0], legacyLinks[2]]);
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expectOrder(newOrder);
+
+        const desktopViewport = page.viewportSize()!;
+        await page.setViewportSize({ width: 320, height: 720 });
+        const middleRow = rows.nth(1);
+        await middleRow.scrollIntoViewIfNeeded();
+        await expect(middleRow.getByRole('button', { name: '上移' })).toBeInViewport();
+        await expect(middleRow.getByRole('button', { name: '下移' })).toBeInViewport();
+        await expect(middleRow.getByRole('button', { name: '删除友情链接' })).toBeInViewport();
+        expect(await middleRow.evaluate(row => row.scrollWidth <= row.clientWidth)).toBe(true);
+        await page.setViewportSize(desktopViewport);
+
+        await page.goto('/', { waitUntil: 'domcontentloaded' });
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect(page.locator('.loading-page')).toBeHidden();
+        await expect(sidebarLinks).toHaveText(newOrder);
+    });
+
     test('路径页签与保存栏在滚动时保持可见', async ({ page }) => {
         await page.goto('/admin/settings');
         await expect(page.locator('.loading-page')).toBeHidden();
