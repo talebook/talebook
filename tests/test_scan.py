@@ -8,7 +8,10 @@ import tempfile
 import time
 import urllib.parse
 import zipfile
+from pathlib import Path
 from unittest import mock
+
+from PIL import Image
 
 from tests.test_main import TestWithUserLogin, testdir
 from tests.test_main import setUpModule as init
@@ -503,6 +506,58 @@ class TestImport(TestWithUserLogin):
             self.assertEqual(item.src_path, source_path)
         finally:
             self._cleanup_external_books([book_id])
+
+    @mock.patch("calibre.ebooks.metadata.meta.get_metadata")
+    def test_indexed_book_serves_saved_cover_after_metadata_edit(self, get_metadata):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        metadata = Metadata("Indexed book with a saved cover", ["Index Cover Author"])
+        with io.BytesIO() as image:
+            Image.new("RGB", (120, 180), "red").save(image, "PNG")
+            metadata.cover_data = ("png", image.getvalue())
+        get_metadata.return_value = metadata
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        book_id = None
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, "indexed-cover.epub").resolve()
+            write_supported_media(source, "epub")
+            sidecar = source.with_name("cover.jpg")
+            sidecar.write_bytes(b"unrelated cover in the source directory")
+            row = ScanFile(str(source), "sha256:index-mode-cover", 10100)
+            row.status = ScanFile.READY
+            session.add(row)
+            session.commit()
+            try:
+                req = {"hashlist": [row.hash], "import_mode": "index"}
+                self.assertEqual(self.json("/api/admin/import/run", method="POST", body=json.dumps(req))["err"], "ok")
+                session.rollback()
+                session.refresh(row)
+                self.assertEqual(row.status, ScanFile.INDEXED)
+                book_id = row.book_id
+                cache = legacy.new_api
+                self.assertEqual(cache.field_for("path", book_id), str(source.parent))
+                library_path = cache.backend.construct_path_name(book_id, metadata.title, metadata.authors[0])
+                stored_cover = Path(cache.backend.library_path, library_path, "cover.jpg").read_bytes()
+
+                cover_url = f"/get/cover/{book_id}.jpg"
+                self.assertEqual(self.fetch(cover_url).body, stored_cover)
+                thumbnail = self.fetch(f"/get/thumb_60_80/{book_id}.jpg")
+                self.assertEqual(thumbnail.code, 200)
+                with Image.open(io.BytesIO(thumbnail.body)) as image:
+                    red, green, blue = image.convert("RGB").getpixel((0, 0))
+                    self.assertGreater(red, max(green, blue))
+
+                changes = {"title": "Renamed indexed book", "authors": ["Renamed index author"]}
+                edit = self.json(f"/api/book/{book_id}/edit", method="POST", body=json.dumps(changes))
+                self.assertEqual(edit["err"], "ok")
+                self.assertEqual(self.fetch(cover_url).body, stored_cover)
+                self.assertEqual(legacy.format_abspath(book_id, "EPUB", index_is_id=True), str(source))
+                self.assertEqual(sidecar.read_bytes(), b"unrelated cover in the source directory")
+            finally:
+                self._cleanup_external_books([book_id])
+                session.delete(row)
+                session.commit()
 
     @mock.patch("calibre.ebooks.metadata.meta.get_metadata")
     def test_import_index_mode_supports_all_supported_formats(self, get_metadata):
