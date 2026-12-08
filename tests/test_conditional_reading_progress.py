@@ -185,6 +185,22 @@ class TestConditionalReadingProgress(AsyncHTTPTestCase):
         assert info["sys"] == {"books": 1} and detail["sys"] == {}
         return info["user"], detail["user"]
 
+    def test_online_progress_is_scoped_to_the_page_account(self):
+        account_one = self.fetch_json(CAPABILITY)["account_id"]
+        account_two = self.fetch_json(CAPABILITY, reader=2)["account_id"]
+        first = {"X-Talebook-Progress-Account": account_one}
+        second = {"X-Talebook-Progress-Account": account_two}
+        progress = {"cfi": EARLY}
+
+        assert self.fetch_json(LEGACY, {"progress": progress}, **first)["err"] == "ok"
+        assert self.fetch_json(LEGACY, **first)["progress"] == progress
+        assert self.fetch_json(LEGACY, reader=None, **first)["err"] == "user.need_login"
+        assert self.fetch_json(LEGACY, reader=2, **first)["err"] == "progress.account_mismatch"
+        stale = self.fetch_json(LEGACY, {"progress": {"cfi": LATE}}, reader=2, **first)
+        assert stale["err"] == "progress.account_mismatch"
+        assert self.fetch_json(LEGACY, reader=2, **second)["progress"] == {}
+        assert self.fetch_json(LEGACY, **first)["progress"] == progress
+
     def test_user_info_identifies_the_current_reader_in_both_responses(self):
         ordinary, detailed = self.user_info()
         assert ordinary["is_login"] is detailed["is_login"] is True
