@@ -572,6 +572,7 @@
     "system": "System",
     "systemVersion": "System Version",
     "userCount": "User Count",
+    "bookCount": "Public Books",
     "opdsIntroduction": "OPDS Introduction",
     "webdavIntroduction": "WebDAV Introduction",
     "all": "All",

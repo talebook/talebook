@@ -577,6 +577,7 @@
     "system": "系统",
     "systemVersion": "系统版本",
     "userCount": "用户数",
+    "bookCount": "公开书籍数",
     "opdsIntroduction": "OPDS 介绍",
     "webdavIntroduction": "WebDAV 介绍",
     "all": "全部",

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>系统信息公开书籍数 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: auto; padding: 1rem; font: 16px/1.65 system-ui, sans-serif; }
+    section { border-top: 1px solid #bbb; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>系统信息公开书籍数</h1>
+    <p>2026-12-08 · app · ACTIVE · TB-605</p>
+  </header>
+  <main>
+    <section>
+      <h2>原始诉求与目标</h2>
+      <p>在侧栏帮助菜单的系统信息区显示书库总书籍数，统计范围为当前书库的公开书籍。混合书库只计公开书，仅含私藏书时显示 0。</p>
+    </section>
+    <section>
+      <h2>方案与影响范围</h2>
+      <p>沿用 <code>GET /api/user/info</code> 的 <code>sys.books</code> 字段。以 Calibre 当前书籍 ID 为准，扣除业务数据库中标记为私藏的 ID。访客、私藏书所有者及管理员使用相同的统计口径。没有扩展记录的书按公开书处理，已离开书库的记录不影响统计。</p>
+      <p>默认主题和内置主题复用侧栏帮助菜单。书籍数和系统版本、用户数并列展示，缺值时显示占位符。首页与主导航已有的书籍数继续使用同一个字段。影响规格 <code>spec/用户.md</code>。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <ul>
+        <li>在 Windows Calibre 容器中运行 <code>unittest</code> 的 <code>TestSystemInfo</code> 和 <code>TestUser.test_userinfo</code>，3 项通过。混合书库覆盖访客、管理员、私藏书所有者和已脱离书库的记录。仅私藏书的书库返回 0。</li>
+        <li><code>npx vitest run --maxWorkers=1 test/components/SidebarHelpMenu.spec.ts</code> 的 2 项测试通过。<code>npm run lint</code> 完成，得到 0 个错误和仓库中的 lint 警告。</li>
+        <li><code>interface-review full</code> 审查当前分支相对 <code>origin/master</code> 的全部改动及默认主题、内置主题的侧栏入口。新增行沿用既有样式与菜单语义，未发现高或中等级问题。</li>
+        <li>通过 Playwright 在 Edge 中渲染实际菜单组件，使用隔离的模拟数据检查键盘打开菜单、浅色下的 12 和深色下的 0。中文、英文、俄文的窄屏显示均通过文字裁切检查。当前环境未提供 Chrome DevTools MCP。</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

@@ -569,6 +569,7 @@
     "system": "Система",
     "systemVersion": "Версия системы",
     "userCount": "Число пользователей",
+    "bookCount": "Общедоступные книги",
     "opdsIntroduction": "О протоколе OPDS",
     "webdavIntroduction": "О протоколе WebDAV",
     "all": "Все",
