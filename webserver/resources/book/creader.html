@@ -23,6 +23,7 @@
     // 回调契约见 candle-reader 的 DESIGN.md。
     const API = "{{RES}}/api"
     const BOOK_API = API + "/book/{{ book.id }}"
+    const BOOK_URL = "{{RES}}{{epub_dir}}/"
     const READER = {{ reader_user_json }}
     const PROGRESS_ACCOUNT = "{{ reader_progress_account }}"
     const AUDIOBOOK_EDITION_ID = {% if audiobook_edition_id %}{{ audiobook_edition_id }}{% else %}null{% endif %}
@@ -46,6 +47,46 @@
 
     const progressUrl = `${BOOK_API}/progress`
     const guestProgressKey = `candle-reader:guest-progress:${BOOK_API}`
+    const legacyProgressKey = `lastReadPosition_${BOOK_URL}`
+
+    function guestProgressCallbacks() {
+      const restore = document.getElementById('restore-legacy-progress')
+
+      function legacyCfi() {
+        const cfi = localStorage.getItem(legacyProgressKey)
+        return cfi?.startsWith('epubcfi(') && cfi.endsWith(')') ? cfi : null
+      }
+
+      function save(cfi) {
+        localStorage.setItem(guestProgressKey, cfi)
+        restore.hidden = true
+      }
+
+      restore.addEventListener('click', () => {
+        try {
+          // 按下按钮时重新检查，避免覆盖其他标签页已保存的游客进度。
+          const cfi = localStorage.getItem(guestProgressKey) === null ? legacyCfi() : null
+          if (!cfi) {
+            restore.hidden = true
+            return
+          }
+          save(cfi)
+          window.location.reload()
+        } catch (error) {
+          console.warn('Candle Reader legacy progress could not be restored:', error)
+        }
+      })
+
+      return {
+        load() {
+          const saved = localStorage.getItem(guestProgressKey)
+          restore.hidden = saved !== null || !legacyCfi()
+          return saved
+        },
+        save,
+      }
+    }
+
     const progressHeaders = { 'X-Talebook-Progress-Account': PROGRESS_ACCOUNT }
     const progressCallbacks = PROGRESS_ACCOUNT ? {
       async load() {
@@ -60,10 +101,7 @@
           keepalive: true,
         })
       },
-    } : {
-      load() { return localStorage.getItem(guestProgressKey) },
-      save(cfi) { localStorage.setItem(guestProgressKey, cfi) },
-    }
+    } : guestProgressCallbacks()
 
     // 轮询登录态，直到登录成功或读者关掉登录窗口。
     async function waitForLogin(popup) {
@@ -178,7 +216,7 @@
       new Reader('#app', {
         debug: false,
         themes_css: "{{RES}}/static/candle-reader/css/themes.css?v={{ CANDLE_READER_VERSION }}",
-        book_url: "{{RES}}{{epub_dir}}/",
+        book_url: BOOK_URL,
         display_url: "",
         book_id: {{ book.id }},
         annotation_callbacks: annotationCallbacks,
@@ -217,6 +255,21 @@
     {% endif %}
   </script>
   <style>
+    #restore-legacy-progress {
+      position: fixed;
+      inset-inline-end: calc(12px + env(safe-area-inset-right));
+      inset-block-end: calc(64px + env(safe-area-inset-bottom));
+      z-index: 100;
+      min-height: 44px;
+      padding: 0 14px;
+      border: 1px solid #64748b;
+      border-radius: 8px;
+      background: #fff;
+      color: #1e293b;
+      font: 500 0.875rem/1.4 system-ui, sans-serif;
+      cursor: pointer;
+    }
+
     #converting {
       display: none;
       position: fixed;
@@ -248,6 +301,9 @@
 </head>
 <body>
   <div id="app"></div>
+  {% if not reader_progress_account %}
+  <button type="button" id="restore-legacy-progress" hidden>恢复旧阅读位置</button>
+  {% endif %}
   <div id="converting">
     <div class="spinner"></div>
     <h3>{{ book.title }}</h3>
