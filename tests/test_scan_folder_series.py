@@ -26,7 +26,7 @@ def scanner(monkeypatch):
         monkeypatch.setattr(service, "db", db)
         monkeypatch.setattr(scan.AutoFillService, "auto_fill_all", lambda *args: None)
 
-        def prepare(path, saved=None):
+        def prepare(self, path, saved=None):
             title = Path(path).stem
             has_series = title == "embedded"
             metadata = SimpleNamespace(
@@ -44,7 +44,7 @@ def scanner(monkeypatch):
                 "hash": full_hash(path),
             }
 
-        monkeypatch.setattr(service, "_prepare_file", prepare)
+        monkeypatch.setattr(type(service), "_prepare_file", prepare)
         yield service
     engine.dispose()
 
@@ -148,7 +148,8 @@ def test_autofill_only_supplies_series_when_missing(monkeypatch, existing_series
     monkeypatch.setattr(service, "session_maker", None)
     monkeypatch.setattr("webserver.services.autofill.utils.get_title_sort", lambda title: title)
     remote = SimpleNamespace(series="Online series", series_index=8, cover_data=(None, None))
-    monkeypatch.setattr(service, "plugin_search_best_book_info", lambda mi: remote)
+    # Patch the class so teardown leaves no bound method on the shared service instance.
+    monkeypatch.setattr(AutoFillService, "plugin_search_best_book_info", lambda self, mi: remote)
     metadata = SimpleNamespace(
         title="Book",
         series=existing_series,
