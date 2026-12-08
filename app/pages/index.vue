@@ -98,6 +98,8 @@ import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
 import RecommendationBookCard from '@/components/RecommendationBookCard.vue';
 
+definePageMeta({ middleware: 'home-auth' });
+
 const store = useMainStore();
 const { $backend, $alert } = useNuxtApp();
 const route = useRoute();

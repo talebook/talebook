@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>书库主页登录限制 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>书库主页登录限制</h1>
+      <p>2026-12-08 · app / webserver · ACTIVE · TB-602</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p>在设置中提供开关，让管理员将书库主页限定为登录后访问。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>开关默认关闭，兼容已有书库。访问限制覆盖书库主页及主页书单。开启后游客打开主页时进入登录流程，登录后加载主页原本的内容。书籍详情、分类和外部协议按各自规则授权。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>在系统设置的首页配置中加入布尔开关。主页进入前检查会话和站点设置，复用现有登录浮窗，登录成功后按当前账号加载主页。直接进入主页且没有站内返回路径时，关闭浮窗会进入独立登录页，登录后仍可回到原主页。后端在生成首页列表前独立校验登录状态。</p>
+      <p>涉及 <code>spec/系统设置.md</code>。后端测试覆盖默认行为、配置保存、游客和登录账号的主页接口，浏览器测试覆盖直达主页与登录后加载。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <p>Windows Calibre 容器中运行 <code>tests/windows/server-tests.ps1</code>，以 <code>TestRecommendationIndex or test_settings_save_homepage_login_requirement</code> 过滤，13 项通过。覆盖匿名和已登录访问、设置启停与落盘以及既有主页书单行为。</p>
+      <p><code>npm run build</code> 构建成功。使用 <code>npx playwright test --config playwright.tb602.local.config.ts</code> 分批针对主页、安装与邀请、登录和设置用例运行 Edge。14 项回归和 1 项截图检查通过。浏览器用例使用模拟 API。</p>
+      <p><code>interface-review full</code> 审查了从 <code>origin/master</code>（<code>ee218d52</code>）到工作分支的整组变更，覆盖主页、登录浮窗和独立登录页、默认与空白布局中的登录入口，以及通用设置页。核对新增开关的可访问名称和三种语言文案，验证保存后刷新、登录前页面隐藏、关闭浮窗后的导航及 320 像素宽度下的登录浮窗。未发现需要修改的高或中级问题。</p>
+      <p><code>python scripts/check_spec.py</code> 和 <code>python scripts/check_design_docs.py</code> 校验通过。</p>
+    </section>
+  </main>
+</body>
+</html>

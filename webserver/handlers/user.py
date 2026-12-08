@@ -387,6 +387,7 @@ class UserInfo(BaseHandler):
             "header": CONF["HEADER"],
             "show_sidebar_sys": CONF.get("SHOW_SIDEBAR_SYS", True),
             "show_network_library": CONF.get("SHOW_NETWORK_LIBRARY", True),
+            "main_page_require_login": CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False),
             "opds_enabled": CONF.get("OPDS_ENABLED", True),
             "webdav_enabled": CONF.get("ENABLE_WEBDAV_SERVICE", True),
             "FEEDBACK_URL": CONF["FEEDBACK_URL"],

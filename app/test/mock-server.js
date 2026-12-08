@@ -17,6 +17,7 @@ let inviteMode = false;
 let isInvited = true;
 let demoMode = false;
 let showNetworkLibrary = true;
+let mainPageRequireLogin = false;
 let networkSourceState = 'ready';
 let indexOverride = null;
 let readingBooksOverride = null;
@@ -176,6 +177,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
   isInvited = body?.invited !== false;
   demoMode = !!(body && body.demoMode);
   showNetworkLibrary = body?.showNetworkLibrary !== false;
+  mainPageRequireLogin = body?.mainPageRequireLogin === true;
   networkSourceState = body?.networkSourceState || 'ready';
   indexOverride = body?.indexData || null;
   readingBooksOverride = body?.readingBooks ?? null;
@@ -885,6 +887,7 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
     users: 5,
     friends: [],
     show_network_library: showNetworkLibrary,
+    main_page_require_login: mainPageRequireLogin,
     opds_enabled: true,
     webdav_enabled: true,
     FEEDBACK_URL: 'https://github.com/talebook/talebook/issues',
@@ -946,6 +949,7 @@ router.get('/api/index', eventHandler(() => {
   console.log('[Mock] GET /api/index, isInstalled:', isInstalled);
   const accessError = accessControlEnvelope();
   if (accessError) return accessError;
+  if (mainPageRequireLogin && !isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
   return indexOverride || readJson('api_index.json') || { err: 'error', msg: 'mock not found' };
 }));
 
@@ -962,6 +966,8 @@ router.post('/api/admin/install', eventHandler(async (event) => {
 }));
 
 // Admin Settings
+router.get('/api/admin/upgrade', eventHandler(() => ({ err: 'ok', status: { phase: 'idle' } })));
+
 router.get('/api/admin/settings', eventHandler(() => ({
   err: 'ok',
   site_url: 'http://localhost:8000',
@@ -973,6 +979,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
     site_title: 'Talebook Mock',
     ALLOW_REGISTER: true,
     SHOW_NETWORK_LIBRARY: showNetworkLibrary,
+    MAIN_PAGE_REQUIRE_LOGIN: mainPageRequireLogin,
     SOCIALS: [],
     FRIENDS: [],
     smtp_server: 'smtp.example.com',
@@ -988,6 +995,9 @@ router.post('/api/admin/settings', eventHandler(async (event) => {
   const body = await readBody(event);
   if (body?.SHOW_NETWORK_LIBRARY !== undefined) {
     showNetworkLibrary = body.SHOW_NETWORK_LIBRARY !== false;
+  }
+  if (body?.MAIN_PAGE_REQUIRE_LOGIN !== undefined) {
+    mainPageRequireLogin = body.MAIN_PAGE_REQUIRE_LOGIN === true;
   }
   return { err: 'ok', msg: 'Settings saved' };
 }));

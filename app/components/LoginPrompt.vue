@@ -63,7 +63,7 @@ const onCancel = () => {
     if (window.history.state?.back) {
         router.back();
     } else {
-        router.replace('/');
+        router.replace(route.path === '/' ? { path: '/login', query: { next: route.fullPath } } : '/');
     }
 };
 </script>

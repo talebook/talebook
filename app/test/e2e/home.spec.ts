@@ -22,6 +22,53 @@ test.describe('Homepage', () => {
 
     // No page.route here, relying on real mock server
 
+    test('allows guests on the homepage by default', async ({ page, request }) => {
+        await request.post(`${mockApiUrl}/_test/reset`, { data: { loggedIn: false } });
+
+        await page.goto('/');
+
+        await expect(page.getByText('新书推荐')).toBeVisible();
+        await expect(page.locator('.login-prompt .v-overlay__content')).toHaveCount(0);
+    });
+
+    test('opens sign-in before displaying a restricted homepage', async ({ page, request }) => {
+        await request.post(`${mockApiUrl}/_test/reset`, {
+            data: { loggedIn: false, mainPageRequireLogin: true }
+        });
+
+        await page.goto('/');
+        const prompt = page.locator('.login-prompt .v-overlay__content');
+        await expect(prompt).toBeVisible();
+        await expect(page.getByText('新书推荐')).toHaveCount(0);
+        await expect(page.getByTestId('recommendation-book-card')).toHaveCount(0);
+
+        await prompt.getByLabel('用户名').fill('admin');
+        await prompt.getByLabel('密码').fill('admin');
+        await prompt.getByRole('button', { name: '登录', exact: true }).click();
+
+        await expect(prompt).toBeHidden();
+        await expect(page).toHaveURL(/\/$/);
+        await expect(page.getByText('新书推荐')).toBeVisible();
+        await expect(page.getByTestId('recommendation-book-card').first()).toBeVisible();
+
+        await page.reload();
+        await expect(page.getByText('新书推荐')).toBeVisible();
+        await expect(prompt).toHaveCount(0);
+    });
+
+    test('keeps the restricted homepage hidden when a direct visitor dismisses sign-in', async ({ page, request }) => {
+        await request.post(`${mockApiUrl}/_test/reset`, {
+            data: { loggedIn: false, mainPageRequireLogin: true }
+        });
+
+        await page.goto('/');
+        await page.getByTestId('login-prompt-close').click();
+
+        await expect(page).toHaveURL(/\/login\?next=/);
+        await expect(page.locator('.login-container').getByLabel('用户名')).toBeVisible();
+        await expect(page.getByText('新书推荐')).toHaveCount(0);
+    });
+
     test('displays recommended and recent books', async ({ page }) => {
         await page.goto('/');
 
