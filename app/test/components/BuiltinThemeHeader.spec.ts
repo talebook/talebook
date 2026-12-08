@@ -92,14 +92,12 @@ describe('BuiltinThemeHeader.vue search', () => {
     it('keeps the light-gray field prefix inside the name query value', async () => {
         const wrapper = mountHeader('light-gray');
         const header = wrapper.findComponent(BuiltinThemeHeader).vm as unknown as {
-            search: string;
             searchCategory: string;
-            doSearch: () => void;
         };
 
-        header.search = 'author:  加西亚';
         header.searchCategory = 'title';
-        header.doSearch();
+        await wrapper.get('.tb-theme-search input').setValue('author:  加西亚');
+        await wrapper.get('.tb-theme-search').trigger('submit');
 
         expect(pushMock).toHaveBeenCalledWith({
             path: '/search',
