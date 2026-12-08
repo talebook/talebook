@@ -913,6 +913,8 @@
         "moveImportConfirm": "当前模式为“剪切到书库”，导入成功后会删除源文件。确认继续？",
         "autoWatch": "自动监控导入",
         "autoWatchHint": "开启后，新加入目录的电子书会自动排队导入。",
+        "seriesFromFolder": "按文件夹归为丛书",
+        "seriesFromFolderHint": "为缺少丛书信息的新书使用相对文件夹路径作为丛书名，例如「文学 / 文集」。",
         "lastScan": "最近扫描",
         "neverScanned": "尚未扫描",
         "enableWatchConfirm": "开启后将立即扫描当前目录，并自动导入符合条件的文件。是否继续？",

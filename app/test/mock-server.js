@@ -54,6 +54,7 @@ let importSettings = {
   scan_upload_path: '/mock/scan/dir',
   import_mode: 'copy',
   auto_watch_enabled: false,
+  series_from_folder: false,
   directory_check: {
     status: 'ok',
     path: '/mock/scan/dir',
@@ -218,6 +219,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
     scan_upload_path: '/mock/scan/dir',
     import_mode: 'copy',
     auto_watch_enabled: false,
+    series_from_folder: false,
     directory_check: {
       status: 'ok',
       path: '/mock/scan/dir',
@@ -1207,6 +1209,7 @@ router.post('/api/admin/import/settings', eventHandler(async (event) => {
     scan_upload_path: body.scan_upload_path,
     import_mode: body.import_mode,
     auto_watch_enabled: !!body.auto_watch_enabled,
+    series_from_folder: body.series_from_folder ?? importSettings.series_from_folder,
     directory_check: {
       status: 'ok',
       path: body.scan_upload_path,
@@ -1280,6 +1283,11 @@ router.get('/api/admin/import/directory/list', eventHandler((event) => {
 router.get('/api/admin/import/watch/status', eventHandler(() => ({
   err: 'ok',
   watch_status: importSettings.watch_status
+})));
+
+router.get('/api/admin/import/task', eventHandler(() => ({
+  err: 'ok',
+  task: { active: false, kind: null, cancelled: false, processed: 0, failed: 0 }
 })));
 
 router.post('/api/admin/scan/run', eventHandler(() => ({

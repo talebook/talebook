@@ -215,12 +215,13 @@ class TestImportSettings(TestWithUserLogin):
         self.assertIn("allowed", [item["name"] for item in d["items"]])
         self.assertNotIn("secret", [item["name"] for item in d["items"]])
 
-    def test_save_import_settings_persists_mode_and_directory(self):
+    def test_save_import_settings_persists_mode_directory_and_series_option(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             previous = {
                 "scan_upload_path": main.CONF.get("scan_upload_path"),
                 "import_mode": main.CONF.get("import_mode"),
                 "import_auto_watch_enabled": main.CONF.get("import_auto_watch_enabled"),
+                "import_series_from_folder": main.CONF.get("import_series_from_folder"),
                 "import_allowed_roots": main.CONF.get("import_allowed_roots"),
                 "nuxt_env_path": main.CONF.get("nuxt_env_path"),
             }
@@ -236,6 +237,7 @@ class TestImportSettings(TestWithUserLogin):
                                 "scan_upload_path": tmpdir,
                                 "import_mode": "index",
                                 "auto_watch_enabled": False,
+                                "series_from_folder": True,
                             }
                         ),
                     )
@@ -244,6 +246,8 @@ class TestImportSettings(TestWithUserLogin):
                 self.assertEqual(d["settings"]["import_mode"], "index")
                 self.assertEqual(main.CONF["scan_upload_path"], tmpdir)
                 self.assertEqual(main.CONF["import_mode"], "index")
+                self.assertIs(d["settings"]["series_from_folder"], True)
+                self.assertIs(main.CONF["import_series_from_folder"], True)
             finally:
                 for key, value in previous.items():
                     main.CONF[key] = value
@@ -276,6 +280,38 @@ class TestScanContinue(TestWithUserLogin):
 
 class TestImport(TestWithUserLogin):
     READY_ROW_ID = 69
+
+    @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
+    def test_imported_folder_series_can_be_browsed(self, auto_fill):
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(main.CONF, {"import_series_from_folder": True}):
+            folder = os.path.join(root, "Folder series test", "Collected works")
+            os.makedirs(folder)
+            source = os.path.join(folder, "Folder series test book.txt")
+            with open(source, "w", encoding="utf-8") as stream:
+                stream.write("A book in a nested folder.")
+            ScanService().do_scan(root)
+            session.rollback()
+            row = session.query(ScanFile).filter(ScanFile.path == source).one()
+            try:
+                self.assertEqual(row.status, ScanFile.READY)
+                ScanService().do_import([row.hash], 1, import_mode="copy")
+                session.rollback()
+                session.refresh(row)
+                self.assertEqual(row.status, ScanFile.IMPORTED)
+                series = "Folder series test / Collected works"
+                self.assertEqual(legacy.new_api.field_for("series", row.book_id), series)
+                book = self.json("/api/book/%s" % row.book_id)["book"]
+                self.assertEqual(book["series"], series)
+                results = self.json("/api/series/" + urllib.parse.quote(series, safe=""))
+                self.assertIn(row.book_id, [book["id"] for book in results["books"]])
+            finally:
+                if row.book_id:
+                    legacy.delete_book(row.book_id)
+                    session.query(Item).filter(Item.book_id == row.book_id).delete()
+                session.delete(row)
+                session.commit()
 
     @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
     def test_long_titles_survive_scan_import_and_api(self, auto_fill):
