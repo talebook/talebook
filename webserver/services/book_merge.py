@@ -314,7 +314,8 @@ def merge_books(cache, session, target_id, source_ids, user_id, *, private=False
         _write_journal(stage, plan)
 
         try:
-            with backend:
+            # Both Calibre versions expose the transaction on the APSW connection.
+            with backend.conn:
                 for fmt, path in source_files.items():
                     if not cache.add_format(target_id, fmt, path, replace=False, run_hooks=False):
                         raise BookMergeError("format.conflict", _("以下格式重复，未合并书籍：%s") % fmt, formats=[fmt])

@@ -318,18 +318,16 @@ class TestBookMerge(TestWithAdminUser):
         retained = self.book("TXT", b"target")
         source = self.book("PDF", b"source")
         scan_id = self.add_related_records(source)
-        exit_transaction = type(self.cache.backend).__exit__
-
-        def fail_commit(backend, exc_type, exc_value, traceback):
-            if backend is self.cache.backend and exc_type is None:
-                error = OSError("injected Calibre commit failure")
-                exit_transaction(backend, type(error), error, None)
-                raise error
-            return exit_transaction(backend, exc_type, exc_value, traceback)
+        connection = self.cache.backend.conn
+        reject_commit = mock.Mock(return_value=True)
 
         with temporary_book_scope(retained, "private", collector_id=1):
-            with mock.patch.object(type(self.cache.backend), "__exit__", fail_commit):
+            connection.setcommithook(reject_commit)
+            try:
                 self.assertEqual(self.merge(retained, source)["err"], "merge.failed")
+            finally:
+                connection.setcommithook(None)
+            reject_commit.assert_called_once_with()
             self.assert_originals_after_record_failure(retained, source, scan_id)
             self.assertEqual(self.merge(retained, source)["err"], "ok")
 
