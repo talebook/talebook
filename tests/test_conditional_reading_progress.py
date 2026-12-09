@@ -120,6 +120,52 @@ class TestConditionalReadingProgress(AsyncHTTPTestCase):
             **extra,
         }
 
+    def test_txt_progress_ignores_a_delayed_older_save_and_an_equal_revision(self):
+        latest = {"kind": "txt", "chapter_start": 200, "revision": 2}
+        older = {"kind": "txt", "chapter_start": 100, "revision": 1}
+        assert self.fetch_json(LEGACY, {"progress": latest})["progress"] == latest
+        saved = self.fetch_json(LEGACY)
+
+        for stale in (older, latest, {**latest, "chapter_start": 0}):
+            response = self.fetch_json(LEGACY, {"progress": stale})
+            assert response["err"] == "ok"
+            assert response["progress"] == latest
+            assert self.fetch_json(LEGACY) == saved
+
+        reread = {"kind": "txt", "chapter_start": 0, "revision": 3}
+        assert self.fetch_json(LEGACY, {"progress": reread})["progress"] == reread
+
+    def test_txt_scope_is_per_reader_and_library_and_opt_in(self):
+        txt = LEGACY + "?format=txt"
+        first = self.fetch_json(txt)
+        assert first["progress"] == {}
+        assert re.fullmatch(r"[0-9a-f]{64}", first["txt_scope"])
+        assert self.fetch_json(txt)["txt_scope"] == first["txt_scope"]
+        assert self.fetch_json(txt, reader=2)["txt_scope"] != first["txt_scope"]
+        assert "txt_scope" not in self.fetch_json(LEGACY)
+        assert "txt_scope" not in self.fetch_json(txt, reader=None)
+        self.library.library_id = "library-two"
+        assert self.fetch_json(txt)["txt_scope"] != first["txt_scope"]
+
+    def test_txt_progress_preserves_a_newer_epub_write(self):
+        scope = self.fetch_json()
+        epub = self.fetch_json(data=self.write(scope))["current"]
+        txt = {"progress": {"kind": "txt", "chapter_start": 100, "revision": 1}}
+        assert self.fetch_json(LEGACY, txt)["progress"]["cfi"] == EARLY
+        assert self.fetch_json()["current"] == epub
+
+    def test_txt_progress_validates_position_and_can_update_a_versionless_record(self):
+        with self.sessions.begin() as session:
+            state = ReadingState(1, 1)
+            state.set_progress({"kind": "txt", "chapter_start": 100})
+            session.add(state)
+        assert self.fetch_json(LEGACY)["progress"]["chapter_start"] == 100
+        for bad in ({"revision": True}, {"revision": 2**53}, {"revision": 0}, {"chapter_start": -1}):
+            position = {"kind": "txt", "chapter_start": 200, "revision": 1, **bad}
+            assert self.fetch_json(LEGACY, {"progress": position})["err"] == "params.invalid"
+        position = {"kind": "txt", "chapter_start": 200, "revision": 1}
+        assert self.fetch_json(LEGACY, {"progress": position})["progress"] == position
+
     @contextmanager
     def second_worker(self, engine):
         ready = Barrier(2, timeout=8)

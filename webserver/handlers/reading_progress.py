@@ -82,6 +82,8 @@ class BookReadingProgress(BaseHandler):
             return {"err": "params.invalid", "msg": _("阅读进度参数错误")}
         if len(json.dumps(progress)) > self.MAX_PROGRESS_BYTES:
             return {"err": "params.invalid", "msg": _("阅读进度数据过大")}
+        if progress.get("kind") == "txt" and not progress_service.valid_txt_progress(progress):
+            return {"err": "params.invalid", "msg": _("阅读进度参数错误")}
         # 旧客户端和条件写入更新同一行。SQLite 中两条路径都先取写锁，确保按顺序更新。
         progress_service.lock_progress_transaction(self.session)
         reading_state = progress_service.save_progress(self.session, book_id, user_id, progress)
@@ -96,10 +98,16 @@ class BookReadingProgress(BaseHandler):
         reading_state = (
             self.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()
         )
-        if not reading_state:
-            return {"err": "ok", "progress": {}, "update_time": None}
-        update_time = reading_state.progress_update_time.isoformat() if reading_state.progress_update_time else None
-        return {"err": "ok", "progress": reading_state.get_progress(), "update_time": update_time}
+        response = {"err": "ok", "progress": {}, "update_time": None}
+        if reading_state:
+            response["progress"] = reading_state.get_progress()
+            if reading_state.progress_update_time:
+                response["update_time"] = reading_state.progress_update_time.isoformat()
+        if self.get_argument("format", "") == "txt":
+            response["txt_scope"] = progress_service.digest(
+                [self.cache.library_id, progress_service.account_id(self.current_user), book_id]
+            )
+        return response
 
 
 class ProgressHandler(BaseHandler):

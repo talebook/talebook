@@ -330,10 +330,12 @@ let countdown = null;
 let pollTimer = null;
 let disposed = false;
 let chapterRequest = 0;
-let canSaveProgress = false;
-let pendingProgress = Promise.resolve();
+let canSaveProgress = null;
+let progressRevision = 0;
+let progressStorageKey = '';
+let progressRead = null;
+let latestChapterSave = 0;
 const requests = new AbortController();
-const progressRead = new AbortController();
 
 const stopWaiting = () => {
     clearInterval(countdown);
@@ -350,39 +352,112 @@ const showError = (message) => {
     loading.value = false;
 };
 
-const readSavedChapter = async (chapters) => {
-    const timeout = setTimeout(() => progressRead.abort(), 3000);
+const revisionOf = (progress) => Number.isSafeInteger(progress?.revision) && progress.revision > 0
+    ? progress.revision
+    : 0;
+
+const getPendingProgress = () => {
+    if (!progressStorageKey) return null;
     try {
-        const { err, progress } = await $backend(progressUrl, {
-            silent: true,
-            cache: 'no-store',
-            signal: progressRead.signal,
-        });
-        if (err !== 'ok' || !progress || typeof progress !== 'object' || Array.isArray(progress)) return 0;
-        // The shared record can still hold an EPUB or another reader's position.
-        canSaveProgress = progress.kind === 'txt' || Object.keys(progress).length === 0;
-        if (progress.kind === 'txt' && Number.isInteger(progress.chapter_start) && progress.chapter_start >= 0) {
-            const index = chapters.findIndex(chapter => chapter.start === progress.chapter_start);
-            return Math.max(0, index);
-        }
+        const progress = JSON.parse(localStorage.getItem(progressStorageKey));
+        if (progress?.kind === 'txt' && revisionOf(progress)) return progress;
     } catch {
-        // Progress is optional for opening the book.
-    } finally {
-        clearTimeout(timeout);
+        // Browser storage can be unavailable.
     }
-    return 0;
+    return null;
 };
 
-const saveChapter = (start) => {
-    if (!canSaveProgress) return;
-    // Serialize this page's writes so an earlier chapter cannot finish saving last.
-    pendingProgress = pendingProgress.then(() => $backend(progressUrl, {
+const clearPendingProgress = (savedRevision) => {
+    const pending = getPendingProgress();
+    if (!pending || pending.revision > savedRevision) return;
+    try {
+        localStorage.removeItem(progressStorageKey);
+    } catch {
+        // The next open can reconcile an already acknowledged entry.
+    }
+};
+
+const sendProgress = (progress) => {
+    $backend(progressUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ progress: { kind: 'txt', chapter_start: start } }),
+        body: JSON.stringify({ progress }),
         keepalive: true,
         silent: true,
-    })).catch(() => {});
+    }).then(({ err, progress: saved }) => {
+        if (err !== 'ok') return;
+        if (saved?.kind !== 'txt') {
+            canSaveProgress = false;
+            clearPendingProgress(progress.revision);
+            return;
+        }
+        const savedRevision = revisionOf(saved);
+        progressRevision = Math.max(progressRevision, savedRevision);
+        clearPendingProgress(savedRevision);
+    }).catch(() => {});
+};
+
+const chapterIndex = (chapters, progress) => chapters.findIndex(chapter => chapter.start === progress?.chapter_start);
+
+const readProgress = () => {
+    if (progressRead) return progressRead.result;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
+    const result = $backend(`${progressUrl}?format=txt`, {
+        silent: true,
+        cache: 'no-store',
+        signal: controller.signal,
+    }).then(({ err, progress, txt_scope }) => {
+        if (disposed) return null;
+        if (err === 'user.need_login') canSaveProgress = false;
+        if (err !== 'ok' || !progress || typeof progress !== 'object' || Array.isArray(progress)) return null;
+        if (txt_scope) progressStorageKey = withBasePath(`/txt-progress/${txt_scope}`);
+        // The shared record can still hold an EPUB or another reader's position.
+        canSaveProgress = progress.kind === 'txt' || Object.keys(progress).length === 0;
+        if (!canSaveProgress) clearPendingProgress(Number.MAX_SAFE_INTEGER);
+        progressRevision = Math.max(progressRevision, revisionOf(progress));
+        return progress;
+    }).catch(() => null).finally(() => {
+        clearTimeout(timeout);
+        progressRead = null;
+    });
+    progressRead = { controller, result };
+    return result;
+};
+
+const readSavedChapter = async (chapters) => {
+    const progress = await readProgress();
+    if (disposed || !canSaveProgress) return 0;
+    const savedRevision = revisionOf(progress);
+    const pending = getPendingProgress();
+    progressRevision = Math.max(savedRevision, revisionOf(pending));
+    if (pending && pending.revision > savedRevision) {
+        const index = chapterIndex(chapters, pending);
+        if (index >= 0) {
+            sendProgress(pending);
+            return index;
+        }
+    }
+    clearPendingProgress(progressRevision);
+    return Math.max(0, chapterIndex(chapters, progress));
+};
+
+const saveChapter = async (start) => {
+    const save = ++latestChapterSave;
+    // A failed read leaves the format unknown. Recheck before saving a chapter in that case.
+    if (canSaveProgress === null) await readProgress();
+    if (disposed || save !== latestChapterSave || !canSaveProgress) return;
+    progressRevision = Math.max(progressRevision, revisionOf(getPendingProgress())) + 1;
+    const progress = { kind: 'txt', chapter_start: start, revision: progressRevision };
+    // Keep a copy before starting the request so a reopened tab can recover an unacknowledged save.
+    if (progressStorageKey) {
+        try {
+            localStorage.setItem(progressStorageKey, JSON.stringify(progress));
+        } catch {
+            // The server can still accept the in-flight save.
+        }
+    }
+    sendProgress(progress);
 };
 
 const openReadyBook = async (data) => {
@@ -445,7 +520,7 @@ const dispose = () => {
     disposed = true;
     stopWaiting();
     requests.abort();
-    progressRead.abort();
+    progressRead?.controller.abort();
 };
 // Confirm departure before cleanup: guards or lazy route loading can fail.
 // afterEach runs before an outgoing page's transition has finished unmounting.
