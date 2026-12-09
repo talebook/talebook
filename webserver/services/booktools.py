@@ -92,6 +92,44 @@ def overwrite_format(
     return backup_path
 
 
+def _import_private_book(db, session, metadata, out_path, collector_id):
+    """先建立私有权限，再把正文和元数据写入 Calibre。"""
+    from calibre.ebooks.metadata.book.base import Metadata
+
+    from webserver.models import Item
+
+    # Item 和 Calibre 分属两个数据库。权限提交前，只创建不含原书数据的空记录。
+    book_id = db.create_book_entry(Metadata(None))
+    if not book_id:
+        raise RuntimeError("导入文件失败，Calibre未返回书籍ID")
+    acl_saved = False
+    try:
+        item = Item()
+        item.book_id = book_id
+        item.scope = "private"
+        item.collector_id = collector_id
+        session.add(item)
+        session.commit()
+        acl_saved = True
+        db.set_metadata(book_id, metadata, force_changes=True)
+        fmt = os.path.splitext(out_path)[1][1:].upper()
+        if not db.add_format_with_hooks(book_id, fmt, out_path, index_is_id=True):
+            raise RuntimeError("导入文件失败，Calibre未写入书籍格式")
+    except Exception:
+        session.rollback()
+        try:
+            # 如果书库清理失败，保留已保存的私有权限。
+            db.delete_book(book_id, permanent=True)
+            if acl_saved:
+                session.delete(item)
+                session.commit()
+        except Exception:
+            session.rollback()
+            logging.exception("[booktools] Failed to clean up book_id=%d", book_id)
+        raise
+    return book_id
+
+
 def import_as_new_book(
     db,
     session,
@@ -113,15 +151,14 @@ def import_as_new_book(
     :param title_suffix:  追加到标题末尾的后缀（如「（正文替换版）」）。
     :param language:      可选，覆盖语言字段（如 ``"zh"`` / ``"zht"``）。
     :param convert_text:  可选，标题 / 作者文本转换函数（繁简转换使用）。
-    :param collector_id:  可选，操作用户 ID（创建 Item 收藏记录）。
+    :param collector_id:  公开书另存时的收藏者 ID。私有书继承源书收藏者。
     :return: 新书 Calibre book_id。
     """
     from webserver.models import Item
 
     # get_metadata 每次返回全新对象，可直接原地修改（勿 deepcopy，
     # 其内部挂有指向 Cache 的代理，深拷贝不安全）
-    mi = db.get_metadata(src_book_id, index_is_id=True, get_cover=True)
-    cover_bytes = getattr(mi, "cover", None)
+    mi = db.get_metadata(src_book_id, index_is_id=True, get_cover=True, cover_as_data=True)
 
     title = (title_override if title_override is not None else mi.title or "Unknown").strip()
     if convert_text:
@@ -143,22 +180,25 @@ def import_as_new_book(
     elif not mi.languages:
         mi.languages = ["zho"]
     mi.uuid = None  # 新书应使用独立 UUID，避免与原书冲突
-    # calibre 的 add_books 仅通过 cover_data 写入封面，必须显式填充；
-    # 格式传 "jpeg"（fmt 为 None 时部分 calibre 版本不认）
-    if cover_bytes:
-        mi.cover_data = ("jpeg", cover_bytes)
 
-    logging.info("[booktools] Importing as new book: book_id=%d -> %s", src_book_id, mi.title)
+    source_item = session.get(Item, src_book_id)
+    logging.info("[booktools] Importing as new book: book_id=%d", src_book_id)
+    if source_item is not None and source_item.scope == "private":
+        return _import_private_book(db, session, mi, out_path, source_item.collector_id)
+
     new_book_id = db.import_book(mi, [out_path])
     if not new_book_id:
         raise RuntimeError("导入文件失败，Calibre未返回书籍ID")
 
     if collector_id:
         try:
-            item = Item()
-            item.book_id = new_book_id
-            item.collector_id = collector_id
-            item.save()
+            with session.begin_nested():
+                item = session.get(Item, new_book_id)
+                if item is None:
+                    item = Item()
+                    item.book_id = new_book_id
+                    session.add(item)
+                item.collector_id = collector_id
         except Exception as err:
             # Item 记录失败不影响入库结果
             logging.warning("[booktools] Failed to create Item for book_id=%s: %s", new_book_id, err)

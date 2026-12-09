@@ -128,8 +128,10 @@ export default defineNuxtPlugin((nuxtApp) => {
     const pageLoadPath = pageLoading ? loadingPath : null;
     const quietMaintenance = args.quietMaintenance === true;
     const silent = args.silent === true;
+    const structuredForbiddenErrors = args.structuredForbiddenErrors;
     delete args.quietMaintenance;
     delete args.silent;
+    delete args.structuredForbiddenErrors;
     try {
       const rsp = await fetch(full_url, args);
       if (quietMaintenance && (rsp.status === 502 || rsp.status === 503)) {
@@ -142,6 +144,10 @@ export default defineNuxtPlugin((nuxtApp) => {
       if (silent) {
         if (!rsp.ok) throw new Error('Backend request failed: ' + rsp.status);
         return rsp.json();
+      }
+      if (rsp.status === 403 && Array.isArray(structuredForbiddenErrors)) {
+        const data = await rsp.json().catch(() => null);
+        if (structuredForbiddenErrors.includes(data?.err)) return data;
       }
       var msg = '';
       if (rsp.status === 413) {

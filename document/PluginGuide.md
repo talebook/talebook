@@ -377,10 +377,31 @@ class ReviewProvider(Protocol):
 class TransformProvider(Protocol):
     supported_formats: frozenset
     supports_auto_trigger: bool
+    input_formats: tuple            # 书籍有多种格式时的挑选顺序，如 ("EPUB", "TXT")
+    output_modes: tuple             # "new" 另存为新书 / "overwrite" 写回原书
+    preview_timeout: float | None
+    apply_timeout: float | None
 
+    def describe(self) -> dict: ...                       # 预设、方向等无书籍依赖的选项
+    def tool_input(self, params, book) -> dict: ...       # 白名单收敛客户端 params
+    def audit_fields(self, tool_input) -> dict: ...       # 写进运行记录的参数摘要
+    def book_updates(self, output) -> dict: ...           # 写回后同步的 title/authors/language
+    def new_book_title_suffix(self, output) -> str: ...
     def preview(self, src: ToolInput, context) -> ToolReport: ...
     def apply(self, src: ToolInput, out_dir: str, context) -> ToolOutput: ...
 ```
+
+内置工具继承 `webserver/plugins/tool/base.py` 的 `TextTransformPlugin` 即可获得上述默认实现。所有书籍工具都通过能力调用入口 `POST /api/plugins/<plugin_key>/exec/<action>` 使用（见 7.3），**新增工具不新增 Handler 或路由**：
+
+| 动作 | 权限 | 请求体与说明 |
+|---|---|---|
+| `tool.describe` | 登录 | `{}`；返回 `formats`、`output_modes`、`options`（即 `describe()`） |
+| `tool.preview` | 登录且书籍可见。含正文时还须具备在线阅读权限 | `{"book_id", "params"}` |
+| `tool.run` | 仅管理员 | `{"book_id", "output_mode", "suffix", "params"}`，留下 PluginRun 审计，返回 `run_id` |
+
+平台负责书籍可见性校验、按 `input_formats` 挑选文件、临时目录、覆盖前备份、另存为新书和审计。含正文的预览遵循在线阅读的权限和验证码策略。只返回转换方向等描述信息的预览可声明 `preview_contains_content = False`。`preview_timeout` 省略时沿用连接的超时。
+
+覆盖写入失败时，平台尝试从备份恢复原格式文件。连接回滚处理支持撤销的连接运行。另存私有原书时，新书沿用原书的可见范围和所有者。
 
 书籍工具的长期入口在书籍详情页“书籍管理”菜单，由已启用 Capability 动态生成。插件中心只负责启停与全局策略；既有工作台可作为全局配置或兼容入口，但不要把手工执行当成插件中心的核心交互。
 
@@ -406,13 +427,15 @@ class ExtraFeatureProvider(Protocol):
     def execute_feature(self, action, params, context) -> dict: ...
 ```
 
-这是受控逃生舱，只用于尚未形成稳定标准接口、且确实属于复杂综合服务的额外能力。使用时必须在 `extra_features` 中为每个 action 声明：
+这是受控逃生舱，只用于尚未形成稳定标准接口、且确实属于复杂综合服务的额外能力。调用方式是 `POST /api/plugins/<plugin_key>/exec/<action>`，`action` 以小写字母开头，后续可用小写字母、数字、下划线。请求体的业务字段放在 `params`。使用时必须在 `extra_features` 中为每个 action 声明：
 
 - `mode`：`read`、`write` 或 `sync`；
 - 参数 `schema`；
 - `required_scopes`，并且这些 scope 已出现在 `permissions`。
 
-如果多个插件重复出现同一种 action，应将其提升为标准 Capability 和类型化 Protocol，而不是继续扩张 `ExtraFeatureProvider`。
+额外功能使用当前用户的默认连接。只读动作可在顶层传入可选的 `credentials`，凭据用于本次上游请求。请求成功后才保存凭据，已有连接沿用其配置、scope 和计划。已停用的连接须通过连接管理启用。
+
+多个插件重复出现同一种 action 时，应将其提升为标准 Capability 和类型化 Protocol。
 
 ## 5. 生命周期与配置所有权
 
@@ -540,7 +563,28 @@ enabled installation
 
 ### 7.3 通用 API 与专用 API
 
-通用插件 API 适合 definition、activation、connection、run 和 manifest 这类平台对象。复杂插件的工作台可以提供专用 API，但必须遵守同一套认证、owner、启停与 Capability 规则。
+插件 API 按资源与能力组织。
+
+- **资源接口**：definition、activation、connection、run、preferences 这类平台对象，按 REST 资源组织，例如 `/api/admin/plugins/connections/<id>/state`、`/api/plugins/runs/<id>`。
+- **能力调用**：`POST /api/plugins/<plugin_key>/exec/<action>` 是对单个插件发起能力调用的标准入口。插件参数放在 `params`，各动作支持的平台字段放在顶层。请求体和 `params` 使用 JSON 对象，可以省略无参数动作的请求体。非 JSON、非对象和未知顶层字段返回 `plugin.request_invalid`。
+
+`action` 分两种：
+
+| action | 能力 | 权限 |
+|---|---|---|
+| `tool.describe` | 书籍工具 | 登录 |
+| `tool.preview` | 书籍工具 | 登录且书籍可见。含正文时适用在线阅读权限和验证码 |
+| `tool.run` | 书籍工具 | 管理员 |
+| `metadata.search` | `metadata.lookup`，`params` 为 MetadataQuery 字段 | 管理员 |
+| `source.search` | `sources.search`，`params.query` 为关键词 | 管理员 |
+| `review.lookup` | `reviews.lookup`，`params` 为 isbn、title 等 | 管理员 |
+| 小写动作名，例如 `search` | `extra_features` 中声明的额外功能 | 登录，并受声明的 scope 约束 |
+
+三个管理端能力测试都接受可选的顶层 `connection_id`。显式传入时，连接 ID 必须是正整数，该连接须属于目标插件、由实例持有且已启用。省略时使用该插件第一个启用的实例连接。
+
+平台拒绝未知的带点号动作，并返回 `plugin.action_not_supported`。新增标准能力调用时，在 `webserver/handlers/plugin_exec.py` 的 `EXEC_ACTIONS` 登记动作即可。
+
+已发布的工具专属接口、管理端能力测试和 `features/<action>` 路径保留一个发布周期，沿用原请求和成功响应结构。统一入口和旧路径使用同一套权限。新客户端使用 `exec`，元数据和评价测试将旧 `query` 对象改为 `params`，书源搜索将旧 `query` 字符串移入 `params.query`。繁简转换用 `overwrite` 覆盖原书，EPUB 美化用 `POST tool.describe` 查询预设并从 `options` 取值。
 
 不要为了一个插件新建只属于它的顶层 Handler 文件，再让公共 Handler 硬编码转发。优先将协议实现收进具体插件目录，由稳定的服务层或路由装配调用。
 
