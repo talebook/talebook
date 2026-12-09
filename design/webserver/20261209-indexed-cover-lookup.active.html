@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>仅索引封面查询索引 · ACTIVE</title>
+    <style>
+      :root { color-scheme: light; background: #f6f7fb; color: #1f2937; }
+      body { margin: 0 auto; max-width: 52rem; padding: 1.5rem; font: 1rem/1.65 system-ui, sans-serif; }
+      header, section { margin-bottom: 1rem; padding: 1rem 1.25rem; background: #fff; border: 1px solid #d7dfeb; border-radius: .75rem; }
+      h1, h2 { margin: 0 0 .5rem; }
+      p, ul { margin: .5rem 0; }
+      code { overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>仅索引封面查询索引</h1>
+      <p>创建日期 <time datetime="2026-12-09">2026-12-09</time> · 模块 <code>webserver</code> · 状态 ACTIVE</p>
+      <p>需求来源 <a href="https://github.com/talebook/talebook/pull/1141">TB-600 与 PR #1141</a></p>
+    </header>
+    <main>
+      <section>
+        <h2>原始诉求</h2>
+        <p>仅索引书籍每次请求原图或缩略图都会按书籍 ID 查询扫描记录。QA 在 SQLite 上确认该查询会扫描整张表。</p>
+      </section>
+      <section>
+        <h2>目标与影响范围</h2>
+        <p>新库和已有库都能按书籍 ID 直接查找扫描记录。本次影响范围限于扫描记录索引和数据库初始化。封面行为见 <a href="../../spec/元数据.md">元数据</a>。</p>
+      </section>
+      <section>
+        <h2>方案</h2>
+        <p>在 <code>ScanFile</code> 声明 <code>scanfiles(book_id)</code> 普通索引。新库创建表时生成索引。已有库由 <code>ensure_scanfile_indexes</code> 补建，Windows 启动使用的 <code>--syncdb</code> 和 Linux 的迁移入口都调用该逻辑。复用现有的等价索引识别和失败重试逻辑。大型书库首次建立索引可能延长启动时间。</p>
+      </section>
+      <section>
+        <h2>测试结果</h2>
+        <ul>
+          <li>Windows Docker 中运行 <code>pytest tests/test_scan_performance.py tests/test_scan.py tests/test_aliases.py -q</code>，69 项通过。覆盖新建索引、已有库经迁移和启动同步补建、重复迁移，以及原图和缩略图请求的实际 SQL。两条 SQL 的计划均为 <code>SEARCH scanfiles USING INDEX ix_scanfiles_book_id (book_id=?)</code>。</li>
+          <li>在兼容的 Windows Server Core 测试镜像里，用 <code>v26.12.04</code> 源码的导入服务生成旧库，复用书库数据运行新版 <code>--syncdb</code> 和 HTTP 服务。查询计划从 <code>SCAN scanfiles</code> 变为索引查找。</li>
+          <li>当前书目目录有封面的条目直接恢复原图和缩略图。封面缺失及遗留在旧目录的条目先显示占位图，在原书目补传后读取到新图。三本书的 ID、外部 EPUB 路径和文件摘要均一致。补传日志记录了既有的 <code>Cache.invalidate</code> 异常，补传后的真实 HTTP 读取确认了实际保存结果。</li>
+          <li>四个修改过的 Python 文件通过 Ruff 检查与格式检查。</li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>

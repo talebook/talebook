@@ -12,11 +12,13 @@ from pathlib import Path
 from unittest import mock
 
 from PIL import Image
+from sqlalchemy import event
 
 from tests.test_main import TestWithUserLogin, testdir
 from tests.test_main import setUpModule as init
 from tests.test_pdf_import_cover import assert_pdf_cover, minimal_pdf
 from webserver import handlers, loader, main
+from webserver.migrate_db import ensure_scanfile_indexes
 from webserver.models import Item, ScanFile
 from webserver.services.external_index import delete_external_index_book_record
 from webserver.services.scan import SCAN_EXT, ScanService
@@ -518,6 +520,9 @@ class TestImport(TestWithUserLogin):
         get_metadata.return_value = metadata
         legacy = self.get_app().settings["legacy"]
         session = self.get_app().settings["ScopedSession"]
+        # The HTTP fixture opens an existing database without running startup sync.
+        engine = session.get_bind()
+        ensure_scanfile_indexes(engine)
         book_id = None
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory, "indexed-cover.epub").resolve()
@@ -541,8 +546,24 @@ class TestImport(TestWithUserLogin):
                 stored_cover = Path(cache.backend.library_path, library_path, "cover.jpg").read_bytes()
 
                 cover_url = f"/get/cover/{book_id}.jpg"
-                self.assertEqual(self.fetch(cover_url).body, stored_cover)
-                thumbnail = self.fetch(f"/get/thumb_60_80/{book_id}.jpg")
+                queries = []
+
+                def record_scan_query(_conn, _cursor, statement, parameters, _context, _executemany):
+                    if "FROM scanfiles" in statement and statement.lstrip().startswith("SELECT"):
+                        queries.append((statement, parameters))
+
+                event.listen(engine, "before_cursor_execute", record_scan_query)
+                try:
+                    self.assertEqual(self.fetch(cover_url).body, stored_cover)
+                    thumbnail = self.fetch(f"/get/thumb_60_80/{book_id}.jpg")
+                finally:
+                    event.remove(engine, "before_cursor_execute", record_scan_query)
+                self.assertEqual(len(queries), 2)
+                with engine.connect() as connection:
+                    for statement, parameters in queries:
+                        plan = connection.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters).all()
+                        details = "\n".join(row[-1] for row in plan)
+                        self.assertIn("SEARCH scanfiles USING INDEX ix_scanfiles_book_id", details)
                 self.assertEqual(thumbnail.code, 200)
                 with Image.open(io.BytesIO(thumbnail.body)) as image:
                     red, green, blue = image.convert("RGB").getpixel((0, 0))

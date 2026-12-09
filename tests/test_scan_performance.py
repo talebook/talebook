@@ -8,9 +8,10 @@ from unittest import mock
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import sessionmaker
 
+from webserver import main
 from webserver.handlers.scan import Scanner
 from webserver.migrate_db import compare_and_migrate, ensure_scanfile_indexes
-from webserver.models import ScanFile
+from webserver.models import ScanFile, user_syncdb
 from webserver.services.scan import ScanService, iter_scan_files, iter_scan_rows, iter_scan_task_batches
 
 
@@ -24,7 +25,7 @@ class TestScanIndexes(unittest.TestCase):
             connection.execute(
                 text(
                     "CREATE TABLE scanfiles (id INTEGER PRIMARY KEY, path VARCHAR(1024), "
-                    "hash VARCHAR(512) UNIQUE, status VARCHAR(24), scan_id INTEGER, import_id INTEGER)"
+                    "hash VARCHAR(512) UNIQUE, status VARCHAR(24), scan_id INTEGER, import_id INTEGER, book_id INTEGER)"
                 )
             )
 
@@ -49,8 +50,46 @@ class TestScanIndexes(unittest.TestCase):
         self.legacy_table()
         self.assertTrue(compare_and_migrate(self.engine))
         self.assertTrue(compare_and_migrate(self.engine))
-        self.assertEqual(len(inspect(self.engine).get_indexes("scanfiles")), 4)
+        self.assertEqual(len(inspect(self.engine).get_indexes("scanfiles")), 5)
         self.assertIn("data", {column["name"] for column in inspect(self.engine).get_columns("scanfiles")})
+
+    def test_startup_adds_book_index_without_column_changes(self):
+        user_syncdb(self.engine)
+
+        def indexes():
+            return {entry["name"]: entry["column_names"] for entry in inspect(self.engine).get_indexes("scanfiles")}
+
+        self.assertEqual(indexes()["ix_scanfiles_book_id"], ["book_id"])
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("DROP INDEX ix_scanfiles_book_id")
+            connection.exec_driver_sql("INSERT INTO scanfiles (hash, book_id) VALUES ('existing-book', 42)")
+
+        user_syncdb(self.engine)
+        self.assertNotIn("ix_scanfiles_book_id", indexes())
+        self.assertTrue(compare_and_migrate(self.engine))
+        self.assertEqual(indexes()["ix_scanfiles_book_id"], ["book_id"])
+        self.assertTrue(compare_and_migrate(self.engine))
+        with self.engine.connect() as connection:
+            self.assertEqual(connection.exec_driver_sql("SELECT book_id FROM scanfiles").scalar_one(), 42)
+
+    def test_syncdb_adds_book_index_to_existing_database(self):
+        user_syncdb(self.engine)
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("DROP INDEX ix_scanfiles_book_id")
+
+        self.addCleanup(setattr, main.options, "syncdb", main.options.syncdb)
+        main.options.syncdb = True
+        with (
+            mock.patch.object(main, "create_engine", return_value=self.engine),
+            mock.patch.object(main, "init_social"),
+            mock.patch.object(main.models, "bind_session"),
+            self.assertRaises(SystemExit) as exit_status,
+        ):
+            main.make_app()
+
+        self.assertEqual(exit_status.exception.code, 0)
+        indexes = {entry["name"]: entry["column_names"] for entry in inspect(self.engine).get_indexes("scanfiles")}
+        self.assertEqual(indexes["ix_scanfiles_book_id"], ["book_id"])
 
     def test_existing_equivalent_index_is_reused(self):
         self.legacy_table()
@@ -82,11 +121,11 @@ class TestScanIndexes(unittest.TestCase):
             ensure_scanfile_indexes(self.engine)
         finally:
             event.remove(self.engine, "before_cursor_execute", fail_path)
-        self.assertEqual(len(inspect(self.engine).get_indexes("scanfiles")), 3)
+        self.assertEqual(len(inspect(self.engine).get_indexes("scanfiles")), 4)
         with self.engine.connect() as connection:
             self.assertEqual(connection.execute(text("SELECT hash FROM scanfiles")).scalar(), "kept")
         ensure_scanfile_indexes(self.engine)
-        self.assertEqual(len(inspect(self.engine).get_indexes("scanfiles")), 4)
+        self.assertEqual(len(inspect(self.engine).get_indexes("scanfiles")), 5)
 
     def test_mysql_path_index_fits_utf8mb4_key_limit(self):
         from sqlalchemy.dialects.mysql import dialect
