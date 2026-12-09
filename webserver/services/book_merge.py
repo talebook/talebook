@@ -28,11 +28,9 @@ JOURNAL_VERSION = 1
 def unsupported_merge_book_ids(session, book_ids):
     if not book_ids:
         return set()
-    online_ids = {
-        book_id for (book_id,) in session.query(OnlineBookMeta.book_id).filter(OnlineBookMeta.book_id.in_(book_ids))
-    }
+    online = session.query(OnlineBookMeta.book_id).filter(OnlineBookMeta.book_id.in_(book_ids))
     indexed = session.query(ScanFile).filter(ScanFile.book_id.in_(book_ids), ScanFile.status == ScanFile.INDEXED)
-    return online_ids | {row.book_id for row in indexed if is_external_index_scanfile(row)}
+    return {book_id for (book_id,) in online} | {row.book_id for row in indexed if is_external_index_scanfile(row)}
 
 
 def _library_directory(cache):

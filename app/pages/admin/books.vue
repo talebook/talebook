@@ -71,6 +71,13 @@
                     </v-btn>
                 </template>
             </BookMergeDialog>
+            <span
+                v-else-if="store.user.can_merge_books && books_selected.length >= 2 && selectedBookDetails.size === books_selected.length"
+                role="status"
+                class="text-body-2"
+            >
+                {{ t('bookMerge.ineligibleSelection') }}
+            </span>
             <v-spacer />
             <v-text-field
                 v-model="search"

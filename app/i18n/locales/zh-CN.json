@@ -1,5 +1,6 @@
 {
   "bookMerge": {
+    "ineligibleSelection": "取消选择已保存的网络书或仅索引图书后再合并。",
     "cleanupPending": "回收站或暂存文件待整理，可在此重试。",
     "retryCleanup": "重试收尾",
     "cleanupRetryFailed": "暂时无法完成收尾，请重试。",

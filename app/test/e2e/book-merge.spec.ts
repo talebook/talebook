@@ -11,7 +11,8 @@ test.beforeEach(async ({ request }) => {
     await request.post(`${mockApi}/_test/reset`, { data: { installed: true, loggedIn: true } });
 });
 
-test('the local library keeps both books selected when the server reports a format conflict', async ({ page }, info) => {
+test('the local library keeps both eligible books selected after a format conflict', async ({ page, request }, info) => {
+    await request.post(`${mockApi}/_test/reset`, { data: { installed: true, loggedIn: true, admin: false } });
     await page.setViewportSize({ width: 390, height: 844 });
     const otherReaderBook = { id: 104, title: '其他读者的书', author: '另一位作者', formats: ['TXT'], can_merge: false };
     const conflictingBooks = [books[0], { ...books[1], formats: ['EPUB', 'PDF'] }, networkBook, otherReaderBook];
@@ -28,7 +29,7 @@ test('the local library keeps both books selected when the server reports a form
     await expect(page.getByText(networkBook.title, { exact: true })).toBeVisible();
     await expect(page.getByText(otherReaderBook.title, { exact: true })).toBeVisible();
     await expect(page.getByRole('checkbox', { name: /编号 (103|104)/ })).toHaveCount(0);
-    await page.getByRole('checkbox', { name: /编号 101/ }).check();
+    await page.getByRole('checkbox', { name: /编号 101/ }).press('Space');
     const openMerge = page.getByRole('button', { name: '合并图书', exact: true });
     await expect(openMerge).toBeDisabled();
     await page.getByRole('checkbox', { name: /编号 102/ }).check();
@@ -129,6 +130,7 @@ test('the admin table retries cleanup with the same request and reloads after a 
     const networkCheckbox = rows.filter({ hasText: '103' }).getByRole('checkbox');
     await networkCheckbox.check();
     await expect(mergeButton).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: '取消选择已保存的网络书或仅索引图书后再合并' })).toBeVisible();
     await networkCheckbox.uncheck();
     await mergeButton.click();
 

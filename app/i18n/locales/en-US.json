@@ -1,5 +1,6 @@
 {
   "bookMerge": {
+    "ineligibleSelection": "Deselect saved online books and index-only books to merge the rest.",
     "cleanupPending": "The trash or temporary files still need cleanup. You can retry here.",
     "retryCleanup": "Retry cleanup",
     "cleanupRetryFailed": "Cleanup could not finish. Please try again.",
