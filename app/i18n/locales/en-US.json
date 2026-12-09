@@ -951,6 +951,9 @@
       },
       "button": {
         "saveSettings": "Save Settings",
+        "moveFriendUp": "Move up",
+        "moveFriendDown": "Move down",
+        "deleteFriend": "Delete friendship link",
         "testEmail": "Test Email",
         "trashClear": "Clear Trash",
         "trashClearConfirm": "Confirm Clear",

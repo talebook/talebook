@@ -971,6 +971,9 @@
       },
       "button": {
         "saveSettings": "保存配置",
+        "moveFriendUp": "上移",
+        "moveFriendDown": "下移",
+        "deleteFriend": "删除友情链接",
         "testEmail": "测试邮件",
         "trashClear": "清理回收站",
         "trashClearConfirm": "确认清理",

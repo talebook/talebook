@@ -234,12 +234,17 @@
                         <template v-if="card.show_friends">
                             <v-row
                                 v-for="(friend, idx) in settings.FRIENDS"
-                                :key="'friend-'+idx"
+                                :key="friendKey(friend)"
+                                :aria-label="friend.text || t('admin.settings.label.link')"
                                 align="center"
+                                class="friend-link-row"
+                                role="group"
+                                dense
                             >
                                 <v-col
                                     class="py-1"
-                                    cols="3"
+                                    cols="12"
+                                    sm="3"
                                 >
                                     <v-text-field
                                         v-model="friend.text"
@@ -252,7 +257,8 @@
                                 </v-col>
                                 <v-col
                                     class="py-1"
-                                    cols="9"
+                                    cols="12"
+                                    sm
                                 >
                                     <v-text-field
                                         v-model="friend.href"
@@ -261,16 +267,41 @@
                                         variant="underlined"
                                         :label="t('admin.settings.label.link')"
                                         type="text"
-                                    >
-                                        <template #append>
-                                            <v-icon
-                                                color="error"
-                                                @click="settings.FRIENDS.splice(idx, 1)"
-                                            >
-                                                mdi-delete
-                                            </v-icon>
-                                        </template>
-                                    </v-text-field>
+                                    />
+                                </v-col>
+                                <v-col
+                                    class="d-flex ga-1 ml-auto py-1"
+                                    cols="auto"
+                                >
+                                    <v-btn
+                                        :aria-label="t('admin.settings.button.moveFriendUp')"
+                                        :title="t('admin.settings.button.moveFriendUp')"
+                                        :aria-disabled="idx === 0"
+                                        class="friend-link-move"
+                                        icon="mdi-chevron-up"
+                                        variant="text"
+                                        :size="44"
+                                        @click="moveFriend(idx, -1, $event)"
+                                    />
+                                    <v-btn
+                                        :aria-label="t('admin.settings.button.moveFriendDown')"
+                                        :title="t('admin.settings.button.moveFriendDown')"
+                                        :aria-disabled="idx === settings.FRIENDS.length - 1"
+                                        class="friend-link-move"
+                                        icon="mdi-chevron-down"
+                                        variant="text"
+                                        :size="44"
+                                        @click="moveFriend(idx, 1, $event)"
+                                    />
+                                    <v-btn
+                                        :aria-label="t('admin.settings.button.deleteFriend')"
+                                        :title="t('admin.settings.button.deleteFriend')"
+                                        color="error"
+                                        icon="mdi-delete"
+                                        variant="text"
+                                        :size="44"
+                                        @click="settings.FRIENDS.splice(idx, 1)"
+                                    />
                                 </v-col>
                             </v-row>
                             <v-row>
@@ -559,6 +590,27 @@ store.setNavbar(true);
 
 const sns_items = ref([]);
 const settings = ref({ FRIENDS: [], SOCIALS: [] }); // Init with defaults to avoid v-if errors
+const friendKeys = new WeakMap();
+
+const friendKey = (friend) => {
+    if (!friendKeys.has(friend)) {
+        friendKeys.set(friend, Symbol());
+    }
+    return friendKeys.get(friend);
+};
+
+const moveFriend = async (index, offset, event) => {
+    const friends = settings.value.FRIENDS;
+    const nextIndex = index + offset;
+    if (nextIndex < 0 || nextIndex >= friends.length) return;
+
+    const button = event.currentTarget;
+    const [friend] = friends.splice(index, 1);
+    friends.splice(nextIndex, 0, friend);
+    await nextTick();
+    button.focus();
+};
+
 const site_url = ref('');
 const trashSizes = ref({ trash: 0, upload: 0 });
 const trashSizeTexts = ref({ trash: '', upload: '' });
@@ -1262,6 +1314,16 @@ useHead(() => ({
     padding-bottom: 6px;
     border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
 }
+
+.friend-link-row + .friend-link-row {
+    border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
+
+.friend-link-move[aria-disabled="true"] {
+    opacity: var(--v-disabled-opacity);
+    cursor: default;
+}
+
 /* 紧凑表单：缩小各控件之间的垂直间距 */
 .settings-section-body :deep(.v-input) {
     margin-bottom: 2px;

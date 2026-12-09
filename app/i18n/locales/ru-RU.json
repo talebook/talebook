@@ -936,6 +936,9 @@
       },
       "button": {
         "saveSettings": "Сохранить настройки",
+        "moveFriendUp": "Переместить вверх",
+        "moveFriendDown": "Переместить вниз",
+        "deleteFriend": "Удалить ссылку",
         "testEmail": "Проверить почту",
         "trashClear": "Очистить корзину",
         "trashClearConfirm": "Подтвердить очистку",

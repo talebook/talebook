@@ -18,6 +18,7 @@ let inviteMode = false;
 let isInvited = true;
 let demoMode = false;
 let showNetworkLibrary = true;
+let friendLinks = [];
 let networkSourceState = 'ready';
 let indexOverride = null;
 let readingBooksOverride = null;
@@ -178,6 +179,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
   isInvited = body?.invited !== false;
   demoMode = !!(body && body.demoMode);
   showNetworkLibrary = body?.showNetworkLibrary !== false;
+  friendLinks = body?.friendLinks ?? [];
   networkSourceState = body?.networkSourceState || 'ready';
   indexOverride = body?.indexData || null;
   readingBooksOverride = body?.readingBooks ?? null;
@@ -885,7 +887,7 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
     formats: 3,
     version: '1.0.0',
     users: 5,
-    friends: [],
+    friends: friendLinks,
     show_network_library: showNetworkLibrary,
     opds_enabled: true,
     webdav_enabled: true,
@@ -976,7 +978,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
     ALLOW_REGISTER: true,
     SHOW_NETWORK_LIBRARY: showNetworkLibrary,
     SOCIALS: [],
-    FRIENDS: [],
+    FRIENDS: friendLinks,
     smtp_server: 'smtp.example.com',
     smtp_username: 'user',
     smtp_password: 'password',
@@ -990,6 +992,9 @@ router.post('/api/admin/settings', eventHandler(async (event) => {
   const body = await readBody(event);
   if (body?.SHOW_NETWORK_LIBRARY !== undefined) {
     showNetworkLibrary = body.SHOW_NETWORK_LIBRARY !== false;
+  }
+  if (Array.isArray(body?.FRIENDS)) {
+    friendLinks = body.FRIENDS;
   }
   return { err: 'ok', msg: 'Settings saved' };
 }));
