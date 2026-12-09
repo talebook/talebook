@@ -973,7 +973,7 @@ class AdminBookList(BaseHandler):
         if page_ids:
             books = [utils.SimpleBookFormatter(b, self.cdn_url, self.api_url).format() for b in self.get_books(ids=page_ids)]
 
-        return {"err": "ok", "items": books, "total": total}
+        return {"err": "ok", "items": self.attach_merge_eligibility(books), "total": total}
 
 
 class AdminBookFill(BaseHandler):

@@ -95,6 +95,7 @@
     "以下格式重复，未合并书籍：%s": "These formats occur more than once. The books were not merged: %s",
     "找不到书籍目录": "The book folder could not be found",
     "只能合并书库托管的书籍": "Only books managed by the library can be merged",
+    "只能合并书库托管的非网络书籍": "Only library-managed books without a network source can be merged",
     "来源条目没有可合并的文件": "The source entry has no files to merge",
     "找不到 %s 格式文件": "The %s format file could not be found",
     "请选择至少两本书籍及要保留的条目": "Select at least two books and choose which entry to keep",

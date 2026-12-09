@@ -8,8 +8,9 @@ import tempfile
 from pathlib import Path
 
 from webserver.i18n import _
-from webserver.models import BookAlias, Item, ScanFile
+from webserver.models import BookAlias, Item, OnlineBookMeta, ScanFile
 from webserver.services.aliases import AliasService
+from webserver.services.external_index import is_external_index_scanfile
 
 
 class BookMergeError(Exception):
@@ -22,6 +23,16 @@ STAGING_PREFIX = ".talebook-merge-"
 JOURNAL_NAME = "journal.json"
 JOURNAL_TEMP_NAME = "journal.tmp"
 JOURNAL_VERSION = 1
+
+
+def unsupported_merge_book_ids(session, book_ids):
+    if not book_ids:
+        return set()
+    online_ids = {
+        book_id for (book_id,) in session.query(OnlineBookMeta.book_id).filter(OnlineBookMeta.book_id.in_(book_ids))
+    }
+    indexed = session.query(ScanFile).filter(ScanFile.book_id.in_(book_ids), ScanFile.status == ScanFile.INDEXED)
+    return online_ids | {row.book_id for row in indexed if is_external_index_scanfile(row)}
 
 
 def _library_directory(cache):

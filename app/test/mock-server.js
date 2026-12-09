@@ -1114,7 +1114,7 @@ app.use('/api/admin/book/list', eventHandler(() => {
   return {
     err: 'ok',
     total: books.length,
-    items: books
+    items: books.map(book => ({ ...book, can_merge: isLoggedIn && !demoMode }))
   };
 }));
 
@@ -1318,6 +1318,7 @@ router.get('/api/library', eventHandler(() => {
   const data = readJson('api_recent.json') || { title: '本地书库', total: 0, books: [] };
   const books = (data.books || []).map((book, index) => ({
     ...book,
+    can_merge: isLoggedIn && !demoMode,
     state: { read_state: index === 0 ? 2 : 0 },
   }));
   const lines = [

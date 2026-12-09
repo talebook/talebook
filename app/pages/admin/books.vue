@@ -573,7 +573,10 @@ const editFieldLabel = ref('');
 
 const coverDialog = ref(false);
 const selectedBookDetails = ref(new Map());
-const mergeSelection = computed(() => [...selectedBookDetails.value.values()]);
+const mergeSelection = computed(() => {
+    const books = [...selectedBookDetails.value.values()];
+    return books.length === books_selected.value.length && books.every(book => book.can_merge) ? books : [];
+});
 
 // The table keeps selected IDs across pages, while the dialog needs their display metadata.
 watch([books_selected, items], ([ids, currentItems]) => {

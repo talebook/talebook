@@ -74,7 +74,7 @@
                     <v-btn
                         v-if="!selectingBooks"
                         variant="outlined"
-                        :disabled="!books.length"
+                        :disabled="!books.some(book => book.can_merge)"
                         @click="selectingBooks = true"
                     >
                         {{ t('bookMerge.selectBooks') }}
@@ -122,6 +122,7 @@
                         #selection="{ book }"
                     >
                         <v-checkbox-btn
+                            v-if="book.can_merge"
                             :model-value="selectedBooks.has(book.id)"
                             :aria-label="t('bookMerge.selectBook', { title: book.title, id: book.id })"
                             density="compact"

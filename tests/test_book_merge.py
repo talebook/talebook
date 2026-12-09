@@ -8,7 +8,7 @@ from unittest import mock
 from tests.test_main import BID_EPUB, TestWithAdminUser, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init
 from webserver.handlers.base import BaseHandler
-from webserver.models import Item, ScanFile
+from webserver.models import Item, OnlineBookMeta, ScanFile
 from webserver.services.aliases import AliasService
 
 
@@ -38,6 +38,7 @@ class TestBookMerge(TestWithAdminUser):
             for book_id in self.ids:
                 aliases.delete_book_aliases(book_id)
             session.query(Item).filter(Item.book_id.in_(self.ids)).delete()
+            session.query(OnlineBookMeta).filter(OnlineBookMeta.book_id.in_(self.ids)).delete()
             session.commit()
         for book_id in self.ids:
             if self.cache.has_id(book_id):
@@ -76,6 +77,9 @@ class TestBookMerge(TestWithAdminUser):
         # Calibre may re-encode JPEG data when it stores the cover.
         retained_cover = self.cache.cover(retained)
         self.assertTrue(retained_cover)
+        self.assertEqual(self.json(f"/api/book/{retained}")["book"]["formats"], ["TXT"])
+        before = {book["id"]: book for book in self.json("/api/library")["books"]}
+        self.assertEqual(before[retained]["formats"], ["TXT"])
 
         result = self.merge(retained, pdf, mobi)
         self.assertEqual(result["err"], "ok", result)
@@ -86,7 +90,15 @@ class TestBookMerge(TestWithAdminUser):
         self.assertEqual(self.cache.field_for("title", retained), "Chosen title")
         self.assertEqual(self.cache.field_for("comments", retained), "Chosen introduction")
         self.assertEqual(self.cache.cover(retained), retained_cover)
-        self.assertEqual(self.json(f"/api/book/{retained}")["err"], "ok")
+        detail = self.json(f"/api/book/{retained}")
+        self.assertEqual(detail["err"], "ok")
+        self.assertCountEqual(detail["book"]["formats"], ["MOBI", "PDF", "TXT"])
+        self.assertCountEqual([file["format"] for file in detail["book"]["files"]], ["MOBI", "PDF", "TXT"])
+        listed = self.fetch("/api/library?stream=1")
+        self.assertEqual(listed.code, 200)
+        rows = {book["id"]: book for book in map(json.loads, listed.body.splitlines()[1:])}
+        self.assertCountEqual(rows[retained]["formats"], ["MOBI", "PDF", "TXT"])
+        self.assertTrue({pdf, mobi}.isdisjoint(rows))
         self.assert_download(retained, "TXT", b"text edition")
         self.assert_download(retained, "PDF", b"pdf edition")
         self.assert_download(retained, "MOBI", b"mobi edition")
@@ -348,6 +360,54 @@ class TestBookMerge(TestWithAdminUser):
                     self.assertEqual(self.merge(retained, other)["err"], "permission")
         self.assert_download(retained, "TXT", b"retained")
         self.assert_download(other, "PDF", b"other")
+
+    def test_library_merge_eligibility_matches_book_ownership(self):
+        owned = self.book("TXT", b"owned")
+        other = self.book("PDF", b"other")
+        unowned = self.book("MOBI", b"unowned")
+
+        with (
+            temporary_book_scope(owned, "public", collector_id=2),
+            temporary_book_scope(other, "public", collector_id=1),
+            mock.patch.object(BaseHandler, "user_id", return_value=2),
+        ):
+            rows = {book["id"]: book["can_merge"] for book in self.json("/api/library")["books"]}
+            self.assertTrue(rows[owned])
+            self.assertFalse(rows[other])
+            self.assertFalse(rows[unowned])
+
+        rows = {book["id"]: book["can_merge"] for book in self.json("/api/library")["books"]}
+        for book_id in (owned, other, unowned):
+            self.assertTrue(rows[book_id])
+
+        with mock.patch.object(BaseHandler, "user_id", return_value=None):
+            rows = {book["id"]: book["can_merge"] for book in self.json("/api/library")["books"]}
+            self.assertFalse(rows[owned])
+
+    def test_saved_network_books_are_excluded_and_keep_their_status(self):
+        local = self.book("PDF", b"local")
+        online = self.book("TXT", b"online")
+        session = get_db()
+        meta = OnlineBookMeta(online, source_url="https://example.com/source", origin_book_url="book-1")
+        meta.serialize_status = OnlineBookMeta.SERIAL
+        session.add(meta)
+        session.commit()
+        before = self.json("/api/library/online?status=serial")
+
+        for path, key in (("/api/library", "books"), ("/api/admin/book/list?desc=true", "items")):
+            rows = {book["id"]: book for book in self.json(path)[key]}
+            self.assertTrue(rows[local]["can_merge"])
+            self.assertFalse(rows[online]["can_merge"])
+
+        for target, source in ((local, online), (online, local)):
+            self.assertEqual(self.merge(target, source)["err"], "book.unsupported")
+
+        self.assert_download(local, "PDF", b"local")
+        self.assert_download(online, "TXT", b"online")
+        after = self.json("/api/library/online?status=serial")
+        self.assertEqual(after["total"], before["total"])
+        self.assertIn(online, {book["id"] for book in after["books"]})
+        self.assertEqual(get_db().get(OnlineBookMeta, online).serialize_status, OnlineBookMeta.SERIAL)
 
     def test_private_sources_do_not_enter_the_shared_trash(self):
         retained = self.book("TXT", b"retained")

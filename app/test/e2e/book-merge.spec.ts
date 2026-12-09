@@ -2,9 +2,10 @@ import { expect, test } from '@playwright/test';
 
 const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
 const books = [
-    { id: 101, title: '百年孤独', author: '加西亚·马尔克斯', img: '/get/cover/101.jpg', formats: ['EPUB'], comments: '<p>保留的简介</p>' },
-    { id: 102, title: '百年孤独', author: '加西亚·马尔克斯', formats: ['PDF'], comments: '' },
+    { id: 101, title: '百年孤独', author: '加西亚·马尔克斯', img: '/get/cover/101.jpg', formats: ['EPUB'], comments: '<p>保留的简介</p>', can_merge: true },
+    { id: 102, title: '百年孤独', author: '加西亚·马尔克斯', formats: ['PDF'], comments: '', can_merge: true },
 ];
+const networkBook = { id: 103, title: '已保存的网络书', author: '测试作者', formats: ['TXT'], can_merge: false };
 
 test.beforeEach(async ({ request }) => {
     await request.post(`${mockApi}/_test/reset`, { data: { installed: true, loggedIn: true } });
@@ -12,7 +13,8 @@ test.beforeEach(async ({ request }) => {
 
 test('the local library keeps both books selected when the server reports a format conflict', async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    const conflictingBooks = [books[0], { ...books[1], formats: ['EPUB', 'PDF'] }];
+    const otherReaderBook = { id: 104, title: '其他读者的书', author: '另一位作者', formats: ['TXT'], can_merge: false };
+    const conflictingBooks = [books[0], { ...books[1], formats: ['EPUB', 'PDF'] }, networkBook, otherReaderBook];
     await page.route(/\/api\/library\?/, route => route.fulfill({
         contentType: 'application/x-ndjson',
         body: [{ err: 'ok', total: conflictingBooks.length }, ...conflictingBooks].map(book => JSON.stringify(book)).join('\n') + '\n',
@@ -23,6 +25,9 @@ test('the local library keeps both books selected when the server reports a form
 
     await page.goto('/library/local');
     await page.getByRole('button', { name: '选择图书' }).click();
+    await expect(page.getByText(networkBook.title, { exact: true })).toBeVisible();
+    await expect(page.getByText(otherReaderBook.title, { exact: true })).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: /编号 (103|104)/ })).toHaveCount(0);
     await page.getByRole('checkbox', { name: /编号 101/ }).check();
     const openMerge = page.getByRole('button', { name: '合并图书', exact: true });
     await expect(openMerge).toBeDisabled();
@@ -105,8 +110,9 @@ test('the local library retries cleanup with the same request after a failed ret
 
 test('the admin table retries cleanup with the same request and reloads after a merge', async ({ page }, info) => {
     let merged = false;
+    const adminBooks = [...books, networkBook];
     await page.route(/\/api\/admin\/book\/list\?/, route => route.fulfill({
-        json: { err: 'ok', items: merged ? [books[0]] : books, total: merged ? 1 : books.length },
+        json: { err: 'ok', items: merged ? [books[0], networkBook] : adminBooks, total: merged ? 2 : adminBooks.length },
     }));
     await page.route('**/api/book/merge', route => {
         const cleanupPending = !merged;
@@ -118,7 +124,13 @@ test('the admin table retries cleanup with the same request and reloads after a 
     const rows = page.locator('tbody tr');
     await rows.filter({ hasText: '101' }).getByRole('checkbox').check();
     await rows.filter({ hasText: '102' }).getByRole('checkbox').check();
-    await page.getByRole('button', { name: /合并图书/ }).click();
+    const mergeButton = page.getByRole('button', { name: /合并图书/ });
+    await expect(mergeButton).toBeVisible();
+    const networkCheckbox = rows.filter({ hasText: '103' }).getByRole('checkbox');
+    await networkCheckbox.check();
+    await expect(mergeButton).toHaveCount(0);
+    await networkCheckbox.uncheck();
+    await mergeButton.click();
 
     const dialog = page.getByRole('dialog', { name: '合并图书' });
     await dialog.getByTestId('merge-target-101').getByRole('radio').check();

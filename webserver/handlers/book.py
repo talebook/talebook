@@ -50,7 +50,7 @@ from webserver.services.aliases import AliasService, clean_aliases, find_simplif
 from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
-from webserver.services.book_merge import BookMergeError, merge_books, retry_merge_cleanup
+from webserver.services.book_merge import BookMergeError, merge_books, retry_merge_cleanup, unsupported_merge_book_ids
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
@@ -1277,6 +1277,9 @@ class RecentBook(ListHandler):
 
 
 class LibraryBook(ListHandler):
+    def format_books(self, books):
+        return self.attach_merge_eligibility(super().format_books(books))
+
     @js
     async def get(self):
         title = _("书库")
@@ -2789,8 +2792,8 @@ class BookMerge(BaseHandler):
                         return {"err": "permission", "msg": _("无权操作")}
                     if visibility(self.session.get(Item, book_id)) != target_visibility:
                         return {"err": "scope.conflict", "msg": _("只能合并可见范围和私藏收藏者相同的书籍")}
-                if any(is_external_index_book(self.session, book_id) for book_id in ids):
-                    return {"err": "book.unsupported", "msg": _("只能合并书库托管的书籍")}
+                if unsupported_merge_book_ids(self.session, ids):
+                    return {"err": "book.unsupported", "msg": _("只能合并书库托管的非网络书籍")}
 
                 private = target_visibility[0] == "private"
                 result = merge_books(self.cache, self.session, target_id, source_ids, user.id, private=private)
