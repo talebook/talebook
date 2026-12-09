@@ -789,10 +789,15 @@ class ListHandler(BaseHandler):
         if ids:
             ids = [book_id for book_id in ids if book_id not in private_book_ids]
             count = len(ids)
-            books = self.get_books(ids=ids[start : start + delta], check_permission=False)
+            page_ids = ids[start : start + delta]
+            books = self.get_books(ids=page_ids, check_permission=False) if page_ids else []
             if sort_by_id:
                 # 归一化，按照 id 从大到小排列。
                 self.do_sort(books, "id", False)
+            else:
+                # Calibre can return books in the shared library view's order.
+                positions = {book_id: index for index, book_id in enumerate(page_ids)}
+                books.sort(key=lambda book: positions[book["id"]])
         else:
             all_books = [b for b in all_books if b["id"] not in private_book_ids]
             count = len(all_books)
