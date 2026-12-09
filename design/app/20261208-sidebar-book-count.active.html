@@ -24,6 +24,7 @@
       <h2>方案与影响范围</h2>
       <p>沿用 <code>GET /api/user/info</code> 的 <code>sys.books</code> 字段。以 Calibre 当前书籍 ID 为准，扣除业务数据库中标记为私藏的 ID。访客、私藏书所有者及管理员使用相同的统计口径。没有扩展记录的书按公开书处理，已离开书库的记录不影响统计。</p>
       <p>默认主题和内置主题复用侧栏帮助菜单。书籍数和系统版本、用户数并列展示，缺值时显示占位符。首页与主导航已有的书籍数继续使用同一个字段。影响规格 <code>spec/用户.md</code>。</p>
+      <p>详情页成功切换书籍可见性后，会并行重新获取书籍详情和系统信息。侧栏使用返回的公开书籍数，更新发生在当前页面。</p>
     </section>
     <section>
       <h2>测试结果</h2>
@@ -32,6 +33,9 @@
         <li><code>npx vitest run --maxWorkers=1 test/components/SidebarHelpMenu.spec.ts</code> 的 2 项测试通过。<code>npm run lint</code> 完成，得到 0 个错误和仓库中的 lint 警告。</li>
         <li><code>interface-review full</code> 审查当前分支相对 <code>origin/master</code> 的全部改动及默认主题、内置主题的侧栏入口。新增行沿用既有样式与菜单语义，未发现高或中等级问题。</li>
         <li>通过 Playwright 在 Edge 中渲染实际菜单组件，使用隔离的模拟数据检查键盘打开菜单、浅色下的 12 和深色下的 0。中文、英文、俄文的窄屏显示均通过文字裁切检查。当前环境未提供 Chrome DevTools MCP。</li>
+        <li>浏览器回归 <code>app/test/e2e/book-scope.spec.ts</code> 纳入现有书库 Playwright CI 配置。用本地 Edge 和隔离 API 数据运行修复前后的同一用例。修复前在期望 0 时仍显示 1，修复后依次显示 1、0、1，并通过文档加载时间检查确认未刷新页面。</li>
+        <li>Windows Calibre 容器中通过真实 HTTP 切换最后一本公开书的可见性。<code>/api/user/info</code> 依次返回 1、0、1，连同混合书库和仅私藏书库两项回归共 3 项通过。</li>
+        <li>重新检查分支相对于 <code>origin/master</code> 的界面差异及默认、内置主题的侧栏入口。书籍管理操作和侧栏菜单沿用既有样式，计数会随操作更新，未发现高或中等级问题。</li>
       </ul>
     </section>
   </main>
