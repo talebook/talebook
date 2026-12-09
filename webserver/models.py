@@ -1279,6 +1279,9 @@ class PluginRun(Base, SQLAlchemyMixin):
     finished_at = Column(DateTime)
 
     def to_public_dict(self):
+        cursor_after = dict(self.cursor_after or {})
+        if self.trigger == "capability" and self.action == "write":
+            cursor_after.pop("backup_path", None)
         return {
             "id": self.id,
             "connection_id": self.connection_id,
@@ -1289,7 +1292,7 @@ class PluginRun(Base, SQLAlchemyMixin):
             "requested_by": self.requested_by,
             "counts": dict(self.counts or {}),
             "cursor_before": dict(self.cursor_before or {}),
-            "cursor_after": dict(self.cursor_after or {}),
+            "cursor_after": cursor_after,
             "error_code": self.error_code or "",
             "error_message": self.error_message or "",
             "attempt": self.attempt,

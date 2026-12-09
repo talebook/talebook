@@ -131,6 +131,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { pluginExecUrl } from '@/utils/book-tools';
 
 type ProbeKind = 'metadata' | 'source' | 'review';
 type ProbeItem = Record<string, any>;
@@ -146,6 +147,7 @@ const { t } = useI18n();
 const { $backend } = useNuxtApp();
 
 const availableKinds = computed<ProbeKind[]>(() => {
+    // 管理端测试使用站点级连接，只展示支持由实例持有连接的能力。
     if (!props.plugin.connection_owners?.includes('instance')) return [];
     const capabilities = props.plugin.capabilities || [];
     const kinds: ProbeKind[] = [];
@@ -199,20 +201,21 @@ function labelFor(kindValue: ProbeKind) {
     })[kindValue];
 }
 
+// 能力自测与正式调用共用 exec 路由。查询字段放在 params 内，由各能力处理。
 function requestFor(kindValue: ProbeKind) {
-    const base = `/admin/plugins/${props.plugin.plugin_key}`;
+    const pluginKey = props.plugin.plugin_key;
     if (kindValue === 'source') {
-        return { url: `${base}/source/search`, body: { query: form.value.keyword.trim() } };
+        return { url: pluginExecUrl(pluginKey, 'source.search'), body: { params: { query: form.value.keyword.trim() } } };
     }
-    const query = {
+    const params = {
         title: form.value.title.trim(),
         isbn: form.value.isbn.trim(),
         authors: form.value.authors.split(',').map(item => item.trim()).filter(Boolean),
         publisher: form.value.publisher.trim(),
     };
     return {
-        url: kindValue === 'metadata' ? `${base}/metadata/search` : `${base}/reviews/lookup`,
-        body: { query },
+        url: pluginExecUrl(pluginKey, kindValue === 'metadata' ? 'metadata.search' : 'review.lookup'),
+        body: { params },
     };
 }
 
