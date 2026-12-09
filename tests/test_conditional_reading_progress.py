@@ -121,19 +121,20 @@ class TestConditionalReadingProgress(AsyncHTTPTestCase):
         }
 
     def test_txt_progress_ignores_a_delayed_older_save_and_an_equal_revision(self):
-        latest = {"kind": "txt", "chapter_start": 200, "revision": 2}
+        latest = {"kind": "txt", "chapter_start": 200, "revision": 2, "write_id": "first-tab"}
         older = {"kind": "txt", "chapter_start": 100, "revision": 1}
+        conflicting = {**latest, "chapter_start": 0, "write_id": "second-tab"}
         assert self.fetch_json(LEGACY, {"progress": latest})["progress"] == latest
         saved = self.fetch_json(LEGACY)
 
-        for stale in (older, latest, {**latest, "chapter_start": 0}):
+        for stale in (older, latest, conflicting):
             response = self.fetch_json(LEGACY, {"progress": stale})
             assert response["err"] == "ok"
             assert response["progress"] == latest
             assert self.fetch_json(LEGACY) == saved
 
-        reread = {"kind": "txt", "chapter_start": 0, "revision": 3}
-        assert self.fetch_json(LEGACY, {"progress": reread})["progress"] == reread
+        retry = {**conflicting, "revision": 3}
+        assert self.fetch_json(LEGACY, {"progress": retry})["progress"] == retry
 
     def test_txt_scope_is_per_reader_and_library_and_opt_in(self):
         txt = LEGACY + "?format=txt"

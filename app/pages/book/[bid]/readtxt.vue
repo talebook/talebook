@@ -335,6 +335,7 @@ let progressRevision = 0;
 let progressStorageKey = '';
 let progressRead = null;
 let latestChapterSave = 0;
+let lastSentProgress = null;
 const requests = new AbortController();
 
 const stopWaiting = () => {
@@ -356,7 +357,7 @@ const revisionOf = (progress) => Number.isSafeInteger(progress?.revision) && pro
     ? progress.revision
     : 0;
 
-const getPendingProgress = () => {
+const getLocalProgress = () => {
     if (!progressStorageKey) return null;
     try {
         const progress = JSON.parse(localStorage.getItem(progressStorageKey));
@@ -367,17 +368,13 @@ const getPendingProgress = () => {
     return null;
 };
 
-const clearPendingProgress = (savedRevision) => {
-    const pending = getPendingProgress();
-    if (!pending || pending.revision > savedRevision) return;
-    try {
-        localStorage.removeItem(progressStorageKey);
-    } catch {
-        // The next open can reconcile an already acknowledged entry.
-    }
-};
+const isSameWrite = (first, second) => Boolean(first && second
+    && first.revision === second.revision
+    && first.chapter_start === second.chapter_start
+    && first.write_id === second.write_id);
 
-const sendProgress = (progress) => {
+const sendProgress = (progress, localWrite = progress) => {
+    lastSentProgress = progress;
     $backend(progressUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -388,12 +385,16 @@ const sendProgress = (progress) => {
         if (err !== 'ok') return;
         if (saved?.kind !== 'txt') {
             canSaveProgress = false;
-            clearPendingProgress(progress.revision);
             return;
         }
         const savedRevision = revisionOf(saved);
         progressRevision = Math.max(progressRevision, savedRevision);
-        clearPendingProgress(savedRevision);
+        if (disposed || lastSentProgress !== progress || savedRevision !== progress.revision
+            || isSameWrite(saved, progress)) return;
+        // A same-version response can acknowledge another tab's write. Only retry the latest choice.
+        if (isSameWrite(getLocalProgress() ?? localWrite, localWrite)) {
+            sendProgress({ ...progress, revision: ++progressRevision }, localWrite);
+        }
     }).catch(() => {});
 };
 
@@ -414,7 +415,6 @@ const readProgress = () => {
         if (txt_scope) progressStorageKey = withBasePath(`/txt-progress/${txt_scope}`);
         // The shared record can still hold an EPUB or another reader's position.
         canSaveProgress = progress.kind === 'txt' || Object.keys(progress).length === 0;
-        if (!canSaveProgress) clearPendingProgress(Number.MAX_SAFE_INTEGER);
         progressRevision = Math.max(progressRevision, revisionOf(progress));
         return progress;
     }).catch(() => null).finally(() => {
@@ -429,16 +429,16 @@ const readSavedChapter = async (chapters) => {
     const progress = await readProgress();
     if (disposed || !canSaveProgress) return 0;
     const savedRevision = revisionOf(progress);
-    const pending = getPendingProgress();
-    progressRevision = Math.max(savedRevision, revisionOf(pending));
-    if (pending && pending.revision > savedRevision) {
-        const index = chapterIndex(chapters, pending);
+    const local = getLocalProgress();
+    progressRevision = Math.max(savedRevision, revisionOf(local));
+    if (local && local.revision >= savedRevision && !isSameWrite(local, progress)) {
+        const index = chapterIndex(chapters, local);
         if (index >= 0) {
-            sendProgress(pending);
+            const progressToSend = local.revision === savedRevision ? { ...local, revision: ++progressRevision } : local;
+            sendProgress(progressToSend, local);
             return index;
         }
     }
-    clearPendingProgress(progressRevision);
     return Math.max(0, chapterIndex(chapters, progress));
 };
 
@@ -447,9 +447,14 @@ const saveChapter = async (start) => {
     // A failed read leaves the format unknown. Recheck before saving a chapter in that case.
     if (canSaveProgress === null) await readProgress();
     if (disposed || save !== latestChapterSave || !canSaveProgress) return;
-    progressRevision = Math.max(progressRevision, revisionOf(getPendingProgress())) + 1;
-    const progress = { kind: 'txt', chapter_start: start, revision: progressRevision };
-    // Keep a copy before starting the request so a reopened tab can recover an unacknowledged save.
+    progressRevision = Math.max(progressRevision, revisionOf(getLocalProgress())) + 1;
+    const progress = {
+        kind: 'txt',
+        chapter_start: start,
+        revision: progressRevision,
+        write_id: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+    };
+    // Keep the latest choice and its revision for other tabs, including after the server acknowledges it.
     if (progressStorageKey) {
         try {
             localStorage.setItem(progressStorageKey, JSON.stringify(progress));

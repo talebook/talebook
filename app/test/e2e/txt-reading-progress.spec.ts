@@ -26,7 +26,8 @@ async function mockTxtBook(context: BrowserContext, saved: Record<string, unknow
     });
     await context.route(progressRoute, route => {
         if (route.request().method() === 'POST') {
-            state.saved = route.request().postDataJSON().progress;
+            const { progress } = route.request().postDataJSON();
+            if (progress.revision > Number(state.saved?.revision ?? 0)) state.saved = progress;
             state.writes++;
         }
         return route.fulfill({ json: state.saved === null
@@ -109,6 +110,51 @@ test('keeps the latest chapter when the tab closes with an older save pending', 
     }
 });
 
+test('shares acknowledged TXT revisions across two tabs and restores the second tab’s chapter', async ({ context, page }) => {
+    const state = await mockTxtBook(context, { kind: 'txt', chapter_start: 0, revision: 7 });
+    const secondTab = await context.newPage();
+    await Promise.all([page.goto(readerPath), secondTab.goto(readerPath)]);
+    await expect(page.locator('.novel-content')).toContainText('第一章');
+    await expect(secondTab.locator('.novel-content')).toContainText('第一章');
+
+    const acknowledged = page.waitForResponse(response => response.url().endsWith('/progress')
+        && response.request().method() === 'POST');
+    await page.getByRole('button', { name: '下一章' }).click();
+    expect(await (await acknowledged).json()).toMatchObject({ progress: { chapter_start: 100, revision: 8 } });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(null))));
+
+    await secondTab.locator('.v-navigation-drawer').getByText('第三章', { exact: true }).click();
+    await expect(secondTab.locator('.novel-content')).toContainText('第三章');
+    await secondTab.close();
+
+    const reopened = await context.newPage();
+    await reopened.goto(readerPath);
+    await expect(reopened.locator('.novel-content')).toContainText('第三章');
+    await expect.poll(() => state.saved).toMatchObject({ chapter_start: 200, revision: 9 });
+});
+
+test('retries the latest TXT write when the server returns a different write at the same revision', async ({ context, page }) => {
+    const state = await mockTxtBook(context, { kind: 'txt', chapter_start: 0, revision: 7 });
+    const submitted: Array<{ chapter_start: number; revision: number; write_id?: string }> = [];
+    await context.route(progressRoute, route => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        const { progress } = route.request().postDataJSON();
+        submitted.push(progress);
+        if (submitted.length > 1) return route.fallback();
+        state.saved = { kind: 'txt', chapter_start: 100, revision: 8, write_id: 'other-tab' };
+        return route.fulfill({ json: { err: 'ok', progress: state.saved } });
+    });
+
+    await page.goto(readerPath);
+    await expect(page.locator('.novel-content')).toContainText('第一章');
+    await page.locator('.v-navigation-drawer').getByText('第三章', { exact: true }).click();
+    await expect(page.locator('.novel-content')).toContainText('第三章');
+    await expect.poll(() => state.saved).toMatchObject({ chapter_start: 200, revision: 9 });
+    expect(submitted).toHaveLength(2);
+    expect(submitted[0].write_id).toBeTruthy();
+    expect(submitted[1]).toEqual({ ...submitted[0], revision: 9 });
+});
+
 test('restores the saved chapter when TXT preparation completes in the background', async ({ context, page }) => {
     const state = await mockTxtBook(context, { kind: 'txt', chapter_start: 200 }, true);
     await page.clock.install();
@@ -151,7 +197,7 @@ for (const [format, saved] of [
             await recovered;
 
             if (format === 'TXT') {
-                await expect.poll(() => state.saved).toEqual({ kind: 'txt', chapter_start: 100, revision: 8 });
+                await expect.poll(() => state.saved).toMatchObject({ kind: 'txt', chapter_start: 100, revision: 8 });
                 await page.reload();
                 await expect(page.locator('.novel-content')).toContainText('第二章');
             } else {
