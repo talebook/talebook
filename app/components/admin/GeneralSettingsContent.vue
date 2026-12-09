@@ -294,19 +294,21 @@
                                         @click="moveFriend(idx, 1, $event)"
                                     />
                                     <v-btn
+                                        :ref="button => friendDeleteButtons.set(friend, button?.$el)"
                                         :aria-label="t('admin.settings.button.deleteFriend')"
                                         :title="t('admin.settings.button.deleteFriend')"
                                         color="error"
                                         icon="mdi-delete"
                                         variant="text"
                                         :size="44"
-                                        @click="settings.FRIENDS.splice(idx, 1)"
+                                        @click="removeFriend(idx)"
                                     />
                                 </v-col>
                             </v-row>
                             <v-row>
                                 <v-col align="center">
                                     <v-btn
+                                        :ref="button => { addFriendButton = button?.$el; }"
                                         color="primary"
                                         @click="settings.FRIENDS.push({text:'', href: ''})"
                                     >
@@ -316,6 +318,11 @@
                                     </v-btn>
                                 </v-col>
                             </v-row>
+                            <span
+                                class="d-sr-only"
+                                role="status"
+                                aria-atomic="true"
+                            >{{ friendOrderStatus }}</span>
                         </template>
 
                         <template v-if="card.show_socials">
@@ -591,6 +598,9 @@ store.setNavbar(true);
 const sns_items = ref([]);
 const settings = ref({ FRIENDS: [], SOCIALS: [] }); // Init with defaults to avoid v-if errors
 const friendKeys = new WeakMap();
+const friendDeleteButtons = new WeakMap();
+const friendOrderStatus = ref('');
+let addFriendButton;
 
 const friendKey = (friend) => {
     if (!friendKeys.has(friend)) {
@@ -607,8 +617,25 @@ const moveFriend = async (index, offset, event) => {
     const button = event.currentTarget;
     const [friend] = friends.splice(index, 1);
     friends.splice(nextIndex, 0, friend);
+    friendOrderStatus.value = '';
     await nextTick();
     button.focus();
+    friendOrderStatus.value = t('admin.settings.message.friendMoved', {
+        name: friend.text?.trim() || t('admin.settings.label.link'),
+        position: nextIndex + 1,
+        total: friends.length,
+    });
+};
+
+const removeFriend = async (index) => {
+    const friends = settings.value.FRIENDS;
+    friends.splice(index, 1);
+    friendOrderStatus.value = '';
+    await nextTick();
+
+    const nextFriend = friends[index] ?? friends[index - 1];
+    const focusTarget = nextFriend ? friendDeleteButtons.get(nextFriend) : addFriendButton;
+    focusTarget?.focus();
 };
 
 const site_url = ref('');

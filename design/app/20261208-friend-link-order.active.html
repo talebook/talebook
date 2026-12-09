@@ -27,15 +27,17 @@
         <section>
             <h2>方案</h2>
             <p>复用设置页的保存按钮和现有 <code>FRIENDS</code> 数组。每次交换相邻条目，首尾禁用相应操作。上下移使用现有本地图标库中的成对方向图标。移动整行，连同尚未保存的名称和网址一起移动。站点导航沿用已有的顺序渲染。</p>
-            <p>影响范围包括通用设置的友情链接表单、前端语言包和 <code>spec/系统设置.md</code>。</p>
+            <p>删除后把焦点交给下一行的删除按钮，末行删除后交给上一行，列表清空后交给「添加」。移动后保留操作按钮的焦点，由常驻状态区域播报链接名称、新位置和总数。</p>
+            <p>影响范围包括通用设置的友情链接表单、前端语言包、浏览器回归配置和 <code>spec/系统设置.md</code>。</p>
         </section>
         <section>
             <h2>测试结果</h2>
             <ul>
                 <li><code>python -m pytest -q -p no:cacheprovider tests/test_friend_link_settings.py</code> 通过。用旧格式的 <code>auto.py</code> 验证原顺序，再写入新顺序并重新加载。</li>
-                <li><code>playwright test test/e2e/settings.spec.ts -g 友情链接</code> 通过。在 Edge 和 mock API 下验证旧顺序、首尾禁用、键盘焦点、保存请求及刷新后的管理页和首页导航。320px 下按钮均在视口内，行内无横向溢出。</li>
+                <li><code>npm run build</code> 和 <code>playwright test -c .tb606-a11y.config.ts friend-links.spec.ts</code> 通过。本地配置沿用 CI 测试清单，在 Edge、生产构建和 mock API 下运行两条回归。覆盖旧顺序、保存后刷新、320px 窄屏、移动后的状态区域及删除后焦点的三个分支。</li>
+                <li><code>playwright test -c playwright.library.config.ts friend-links.spec.ts -g 报告移动位置 --list</code> 确认现有浏览器 CI 配置可单独选中无障碍用例。</li>
                 <li><code>eslint --quiet components/admin/GeneralSettingsContent.vue</code> 通过，三个语言包的新增文案键均可解析。</li>
-                <li>对照 <code>origin/master</code> 完成 interface-review full 审查，范围包括通用设置、导航和三种语言文案。检查了控件名称、方向图标、焦点、禁用状态、目标尺寸、窄屏与颜色使用。无高或中等级问题。</li>
+                <li>对照 <code>origin/master</code> 完成 interface-review full 审查，范围包括通用设置、导航和三种语言文案。复核了控件名称、方向图标、移动和删除后的焦点、状态播报、禁用状态、目标尺寸、窄屏和颜色使用。评审提出的两处问题已修复，无高或中等级问题。</li>
             </ul>
             <p>浏览器验收使用测试 API。磁盘持久化由真实配置加载器的独立测试覆盖。本机 Docker 服务未启动。</p>
         </section>
