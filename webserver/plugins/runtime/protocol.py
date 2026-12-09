@@ -35,6 +35,7 @@ CONNECTION_OWNERS = frozenset({"instance", "user"})
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)+$")
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$")
 CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+EXTRA_FEATURE_ACTION_RE = re.compile(r"[a-z][a-z0-9_]*")
 
 
 class ManifestError(ValueError):
@@ -152,7 +153,7 @@ class PluginManifest:
         if not isinstance(extra_features, dict):
             raise ManifestError("manifest.extra_features_invalid", "extra_features must be an object")
         for action, feature in extra_features.items():
-            if not isinstance(action, str) or not action or not isinstance(feature, dict):
+            if not isinstance(action, str) or not EXTRA_FEATURE_ACTION_RE.fullmatch(action) or not isinstance(feature, dict):
                 raise ManifestError("manifest.extra_features_invalid", "extra feature declarations are invalid")
             if feature.get("mode") not in {"read", "write", "sync"} or not isinstance(feature.get("schema", {}), dict):
                 raise ManifestError("manifest.extra_features_invalid", "extra feature mode and schema are required")

@@ -72,6 +72,21 @@ def test_manifest_plugin_id_respects_storage_width():
     assert exc.value.code == "manifest.id_invalid"
 
 
+@pytest.mark.parametrize("action", ["tool.preview", "two-words", "UPPERCASE", "123action", ""])
+def test_extra_feature_names_share_the_exec_namespace(action):
+    raw = _valid_manifest()
+    raw["extra_features"] = {action: {"mode": "read", "schema": {}}}
+    with pytest.raises(ManifestError) as exc:
+        PluginManifest.validate(raw)
+    assert exc.value.code == "manifest.extra_features_invalid"
+
+
+def test_extra_feature_accepts_lowercase_tokens_with_underscores():
+    raw = _valid_manifest()
+    raw["extra_features"] = {"book_info2": {"mode": "read", "schema": {}}}
+    assert PluginManifest.validate(raw).raw["extra_features"] == raw["extra_features"]
+
+
 SCHEMA = {
     "type": "object",
     "properties": {

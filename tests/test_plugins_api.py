@@ -343,10 +343,16 @@ class TestPluginsApi(TestWithAdminUser):
                 method="POST",
                 body="{}",
             )
+        state = self.json(
+            "/api/admin/plugins/connections/%d/state" % connection_id,
+            method="POST",
+            body=json.dumps({"enabled": False}),
+        )
         listed = self.json("/api/admin/plugins/runs?include_items=true")
         detail = self.json("/api/admin/plugins/runs/%d" % run_id)
 
         self.assertEqual(action["err"], "plugin.connection_forbidden")
+        self.assertEqual(state["err"], "plugin.connection_forbidden")
         prepare.assert_not_called()
         self.assertNotIn(run_id, [value["id"] for value in listed["runs"]])
         self.assertNotIn("user-two-private-note", json.dumps(listed, ensure_ascii=False))
@@ -385,18 +391,26 @@ class TestPluginsApi(TestWithAdminUser):
 
         with mock.patch.object(provider, "search_books", return_value=[candidate]) as search:
             data = self.json(
+                "/api/plugins/%s/exec/metadata.search" % plugin_key,
+                method="POST",
+                body=json.dumps({"params": {"title": "活着", "authors": ["余华"]}}),
+            )
+            legacy = self.json(
                 "/api/admin/plugins/%s/metadata/search" % plugin_key,
                 method="POST",
                 body=json.dumps({"query": {"title": "活着", "authors": ["余华"]}}),
             )
 
         self.assertEqual(data["err"], "ok")
+        self.assertEqual(legacy, data)
         self.assertEqual(data["capability"], "metadata.lookup")
         self.assertEqual(data["items"][0]["title"], "活着")
         self.assertNotIn("_calibre_mi", data["items"][0])
-        query = search.call_args.args[0]
-        self.assertIsInstance(query, MetadataQuery)
-        self.assertEqual(query.authors, ("余华",))
+        self.assertEqual(search.call_count, 2)
+        for call in search.call_args_list:
+            query = call.args[0]
+            self.assertIsInstance(query, MetadataQuery)
+            self.assertEqual(query.authors, ("余华",))
 
     def test_source_probe_calls_source_provider_search_contract(self):
         plugin_key = "talebook.source.standard-ebooks"
@@ -417,15 +431,21 @@ class TestPluginsApi(TestWithAdminUser):
 
         with mock.patch.object(provider, "search", return_value=page) as search:
             data = self.json(
+                "/api/plugins/%s/exec/source.search" % plugin_key,
+                method="POST",
+                body=json.dumps({"params": {"query": "Pride"}}),
+            )
+            legacy = self.json(
                 "/api/admin/plugins/%s/source/search" % plugin_key,
                 method="POST",
                 body=json.dumps({"query": "Pride"}),
             )
 
         self.assertEqual(data["err"], "ok")
+        self.assertEqual(legacy, data)
         self.assertEqual(data["capability"], "sources.search")
         self.assertEqual(data["items"][0]["title"], "Pride and Prejudice")
-        self.assertEqual(search.call_args.args[:2], ("Pride", {}))
+        self.assertEqual([call.args[:2] for call in search.call_args_list], [("Pride", {}), ("Pride", {})])
 
     def test_review_probe_calls_review_provider_lookup_contract(self):
         plugin_key = "talebook.review.google-books"
@@ -445,23 +465,138 @@ class TestPluginsApi(TestWithAdminUser):
 
         with mock.patch.object(provider, "get_reviews", return_value=page) as lookup:
             data = self.json(
+                "/api/plugins/%s/exec/review.lookup" % plugin_key,
+                method="POST",
+                body=json.dumps({"params": {"isbn": "9787506365437"}}),
+            )
+            legacy = self.json(
                 "/api/admin/plugins/%s/reviews/lookup" % plugin_key,
                 method="POST",
                 body=json.dumps({"query": {"isbn": "9787506365437"}}),
             )
 
         self.assertEqual(data["err"], "ok")
+        self.assertEqual(legacy, data)
         self.assertEqual(data["capability"], "reviews.lookup")
         self.assertEqual(data["items"][0]["rating"]["value"], 4.5)
-        self.assertEqual(lookup.call_args.args[0]["isbn"], "9787506365437")
+        self.assertEqual([call.args[0]["isbn"] for call in lookup.call_args_list], ["9787506365437", "9787506365437"])
+
+    def test_probe_uses_only_the_selected_enabled_instance_connection(self):
+        plugin_key = "talebook.source.standard-ebooks"
+        self._enable_plugin_for_test(plugin_key)
+        session = get_db()
+        installation_id = session.query(PluginInstallation.id).filter_by(plugin_key=plugin_key).scalar()
+        created = self.json(
+            "/api/admin/plugins/connections",
+            method="POST",
+            body=json.dumps({"installation_id": installation_id, "role": "probe-explicit", "credentials": {}}),
+        )
+        self.assertEqual(created["err"], "ok")
+        connection_id = created["connection"]["id"]
+        run_url = "/api/admin/plugins/runs?connection_id=%d" % connection_id
+        prior_run_ids = {run["id"] for run in self.json(run_url)["runs"]}
+
+        def cleanup():
+            cleanup_session = get_db()
+            cleanup_session.query(PluginRun).filter(
+                PluginRun.connection_id == connection_id, PluginRun.id.not_in(prior_run_ids)
+            ).delete(synchronize_session=False)
+            cleanup_session.query(PluginConnection).filter_by(id=connection_id).delete()
+            cleanup_session.commit()
+
+        self.addCleanup(cleanup)
+        provider = REGISTRY.get(plugin_key)
+        endpoint = "/api/plugins/%s/exec/source.search" % plugin_key
+        body = json.dumps({"params": {"query": "Pride"}, "connection_id": connection_id})
+
+        with mock.patch.object(provider, "search", return_value=Page()) as search:
+            result = self.json(endpoint, method="POST", body=body)
+            self.assertEqual(result["err"], "ok")
+            runs = self.json(run_url)["runs"]
+            new_runs = [run for run in runs if run["id"] not in prior_run_ids]
+            self.assertEqual([(run["connection_id"], run["status"]) for run in new_runs], [(connection_id, "succeeded")])
+
+            disabled = self.json(
+                "/api/admin/plugins/connections/%d/state" % connection_id,
+                method="POST",
+                body=json.dumps({"enabled": False}),
+            )
+            self.assertEqual(disabled["err"], "ok")
+            self.assertFalse(disabled["connection"]["enabled"])
+            rejected = self.json(endpoint, method="POST", body=body)
+
+        self.assertEqual(rejected["err"], "plugin.connection_forbidden")
+        search.assert_called_once()
+        self.assertEqual(self.json(run_url)["runs"], runs)
+
+    def test_probe_cannot_use_connection_from_another_plugin_or_owner(self):
+        plugin_key = "talebook.source.standard-ebooks"
+        self._enable_plugin_for_test(plugin_key)
+        catalog = self.json("/api/admin/plugins")
+        opds_id = next(item["id"] for item in catalog["installations"] if item["plugin_key"] == "talebook.source.opds")
+        connections = self.json("/api/admin/plugins/connections")["connections"]
+        wrong_plugin = next(item["id"] for item in connections if item["installation_id"] == opds_id)
+
+        weread_key = "talebook.combo.weread"
+        self._enable_plugin_for_test(weread_key)
+        personal = self.json(
+            "/api/plugins/connections",
+            method="POST",
+            body=json.dumps({"plugin_key": weread_key, "credentials": {}, "role": "probe-personal"}),
+        )
+        self.assertEqual(personal["err"], "ok")
+        wrong_owner = personal["connection"]["id"]
+
+        def cleanup():
+            session = get_db()
+            session.query(PluginConnection).filter_by(id=wrong_owner).delete()
+            session.commit()
+
+        self.addCleanup(cleanup)
+        for key, action, params, connection_id in (
+            (plugin_key, "source.search", {"query": "Pride"}, wrong_plugin),
+            (weread_key, "metadata.search", {"title": "活着"}, wrong_owner),
+        ):
+            with self.subTest(action=action):
+                result = self.json(
+                    "/api/plugins/%s/exec/%s" % (key, action),
+                    method="POST",
+                    body=json.dumps({"params": params, "connection_id": connection_id}),
+                )
+                self.assertEqual(result["err"], "plugin.connection_forbidden")
+
+    def test_exec_rejects_malformed_envelopes_before_provider_dispatch(self):
+        cases = (
+            ("talebook.meta.calibre", "metadata.search"),
+            ("talebook.source.standard-ebooks", "source.search"),
+            ("talebook.review.google-books", "review.lookup"),
+            ("talebook.combo.weread", "search"),
+        )
+        invalid_bodies = ("{", "[]", "null", '{"params": []}', '{"params": null}', '{"unexpected": true}')
+        for plugin_key, action in cases:
+            for body in invalid_bodies:
+                with self.subTest(action=action, body=body):
+                    data = self.json("/api/plugins/%s/exec/%s" % (plugin_key, action), method="POST", body=body)
+                    self.assertEqual(data["err"], "plugin.request_invalid")
+                    self.assertNotIn("traceback", data["msg"].lower())
+
+    def test_probe_connection_id_requires_a_positive_integer(self):
+        for connection_id in (0, -1, True, "1", 1.5):
+            with self.subTest(connection_id=connection_id):
+                data = self.json(
+                    "/api/plugins/talebook.source.standard-ebooks/exec/source.search",
+                    method="POST",
+                    body=json.dumps({"params": {"query": "Pride"}, "connection_id": connection_id}),
+                )
+                self.assertEqual(data["err"], "plugin.request_invalid")
 
     def test_capability_probe_rejects_the_wrong_provider_protocol(self):
         plugin_key = "talebook.source.standard-ebooks"
         self._enable_plugin_for_test(plugin_key)
         data = self.json(
-            "/api/admin/plugins/%s/metadata/search" % plugin_key,
+            "/api/plugins/%s/exec/metadata.search" % plugin_key,
             method="POST",
-            body=json.dumps({"query": {"title": "Pride"}}),
+            body=json.dumps({"params": {"title": "Pride"}}),
         )
         self.assertEqual(data["err"], "plugin.capability_not_supported")
 
@@ -613,7 +748,7 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
         gateway.return_value = {"results": []}
 
         data = self.json(
-            "/api/plugins/talebook.combo.weread/features/search",
+            "/api/plugins/talebook.combo.weread/exec/search",
             method="POST",
             body=json.dumps(
                 {
@@ -628,16 +763,52 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
         gateway.assert_called_once_with(self.api_key, "/store/search", keyword="活着")
         self.assertNotIn(self.api_key, json.dumps(data, ensure_ascii=False))
 
+    @mock.patch("webserver.handlers.plugins.loader.get_settings", return_value={"PLUGIN_SECRET_KEY": "weread-api-test-key"})
+    @mock.patch.object(WereadProvider, "_gateway", return_value={"results": []})
+    def test_legacy_feature_route_keeps_request_and_response_compatible(self, gateway, _settings):
+        legacy = self.json(
+            "/api/plugins/talebook.combo.weread/features/search",
+            method="POST",
+            body=json.dumps({"credentials": {"api_key": self.api_key}, "params": {"keyword": "活着"}}),
+        )
+        current = self.json(
+            "/api/plugins/talebook.combo.weread/exec/search",
+            method="POST",
+            body=json.dumps({"params": {"keyword": "活着"}}),
+        )
+
+        self.assertEqual(legacy["err"], "ok")
+        self.assertEqual(current["err"], "ok")
+        self.assertEqual(legacy["data"], current["data"])
+        self.assertEqual(legacy["connection"]["id"], current["connection"]["id"])
+        self.assertNotIn(self.api_key, json.dumps(legacy, ensure_ascii=False))
+        expected = mock.call(self.api_key, "/store/search", keyword="活着")
+        self.assertEqual(gateway.call_args_list, [expected, expected])
+
+    def test_ordinary_user_cannot_access_probes_through_either_route(self):
+        for plugin_key, legacy_path, action in (
+            ("talebook.meta.calibre", "metadata/search", "metadata.search"),
+            ("talebook.source.standard-ebooks", "source/search", "source.search"),
+            ("talebook.review.google-books", "reviews/lookup", "review.lookup"),
+        ):
+            for endpoint in (
+                "/api/admin/plugins/%s/%s" % (plugin_key, legacy_path),
+                "/api/plugins/%s/exec/%s" % (plugin_key, action),
+            ):
+                with self.subTest(endpoint=endpoint):
+                    response = self.json(endpoint, method="POST", body="{}")
+                    self.assertEqual(response["err"], "permission.not_admin")
+
     def test_extra_feature_rejects_undeclared_action_and_unknown_params(self):
         unsupported = self.json(
-            "/api/plugins/talebook.combo.weread/features/delete_account",
+            "/api/plugins/talebook.combo.weread/exec/delete_account",
             method="POST",
             body=json.dumps({"credentials": {"api_key": self.api_key}, "params": {}}),
         )
         self.assertEqual(unsupported["err"], "plugin.feature_not_supported")
 
         invalid = self.json(
-            "/api/plugins/talebook.combo.weread/features/statistics",
+            "/api/plugins/talebook.combo.weread/exec/statistics",
             method="POST",
             body=json.dumps({"credentials": {"api_key": self.api_key}, "params": {"surprise": True}}),
         )
@@ -653,7 +824,7 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
         }
 
         data = self.json(
-            "/api/plugins/talebook.combo.weread/features/search",
+            "/api/plugins/talebook.combo.weread/exec/search",
             method="POST",
             body=json.dumps({"credentials": {"api_key": self.api_key}, "params": {"keyword": "活着"}}),
         )
@@ -679,12 +850,67 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
         ):
             gateway.side_effect = error
             data = self.json(
-                "/api/plugins/talebook.combo.weread/features/notebooks",
+                "/api/plugins/talebook.combo.weread/exec/notebooks",
                 method="POST",
                 body=json.dumps({"credentials": {"api_key": self.api_key}, "params": {"count": 1}}),
             )
             self.assertEqual(data["err"], code)
             self.assertNotIn(self.api_key, json.dumps(data, ensure_ascii=False))
+
+        connection = self.json("/api/plugins/talebook.combo.weread")["connections"][0]
+        self.assertFalse(connection["secret"]["configured"])
+
+    @mock.patch("webserver.handlers.plugins.loader.get_settings", return_value={"PLUGIN_SECRET_KEY": "weread-api-test-key"})
+    @mock.patch.object(WereadProvider, "_gateway")
+    def test_inline_credentials_change_only_after_success_and_preserve_connection_settings(self, gateway, _settings):
+        plugin_key = "talebook.combo.weread"
+        rejected_key, replacement_key = "rejected-unit-test-key", "replacement-unit-test-key"
+        config = {"max_retries": 0, "backoff_seconds": 1}
+        scopes = ["profile.read"]
+        schedule = "0 9 * * *"
+        response = self.json(
+            "/api/plugins/connections",
+            method="POST",
+            body=json.dumps(
+                {
+                    "plugin_key": plugin_key,
+                    "credentials": {"api_key": self.api_key},
+                    "config": config,
+                    "scopes": scopes,
+                    "schedule": schedule,
+                }
+            ),
+        )
+        self.assertEqual(response["err"], "ok")
+        saved = response["connection"]
+        success = {"results": []}
+        gateway.side_effect = [UpstreamAuthError("Rejected %s" % rejected_key), success, success, success]
+        endpoint = "/api/plugins/%s/exec/search" % plugin_key
+        params = {"keyword": "活着"}
+        for candidate, expected_code in (
+            (rejected_key, "provider_unauthorized"),
+            (None, "ok"),
+            (replacement_key, "ok"),
+            (None, "ok"),
+        ):
+            with self.subTest(expected_code=expected_code, rotating=candidate is not None):
+                body = {"params": params}
+                if candidate is not None:
+                    body["credentials"] = {"api_key": candidate}
+                response = self.json(endpoint, method="POST", body=json.dumps(body))
+                self.assertEqual(response["err"], expected_code)
+                if candidate is not None:
+                    self.assertNotIn(candidate, json.dumps(response, ensure_ascii=False))
+                connection = self.json("/api/plugins/%s" % plugin_key)["connections"][0]
+                self.assertEqual(connection["id"], saved["id"])
+                self.assertEqual(connection["config"], config)
+                self.assertEqual(connection["scopes"], scopes)
+                self.assertEqual(connection["schedule"], schedule)
+                if expected_code == "provider_unauthorized":
+                    self.assertEqual(connection["health"], saved["health"])
+
+        used_keys = (rejected_key, self.api_key, replacement_key, replacement_key)
+        self.assertEqual(gateway.call_args_list, [mock.call(key, "/store/search", keyword="活着") for key in used_keys])
 
     @mock.patch("webserver.services.AsyncService.async_mode", return_value=False)
     @mock.patch("webserver.handlers.plugins.loader.get_settings", return_value={"PLUGIN_SECRET_KEY": "weread-api-test-key"})
@@ -692,7 +918,7 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
     @mock.patch.object(WereadProvider, "_gateway", return_value={"results": []})
     def test_generic_import_preview_reuses_saved_connection_without_api_key(self, gateway, fetch_all, _settings, _async_mode):
         connected = self.json(
-            "/api/plugins/talebook.combo.weread/features/search",
+            "/api/plugins/talebook.combo.weread/exec/search",
             method="POST",
             body=json.dumps({"credentials": {"api_key": self.api_key}, "params": {"keyword": "活着"}}),
         )
@@ -755,9 +981,15 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
         try:
             state = self.json("/api/plugins/talebook.combo.weread")
             self.assertEqual([item["id"] for item in state["connections"]], [own["id"]])
-            self.assertIn(own_run.id, [item["id"] for item in state["runs"]])
+            self.assertIn(own_run_id, [item["id"] for item in state["runs"]])
             self.assertNotIn(foreign_run_id, [item["id"] for item in state["runs"]])
-            self.assertEqual(self.json("/api/plugins/runs")["err"], "ok")
+            runs = self.json("/api/plugins/runs")
+            self.assertEqual(runs["err"], "ok")
+            self.assertIn(own_run_id, [run["id"] for run in runs["runs"]])
+            self.assertNotIn(foreign_run_id, [run["id"] for run in runs["runs"]])
+            self.assertEqual(self.json("/api/plugins/runs/%d" % foreign_run_id)["err"], "plugin.run_missing")
+            foreign_preview = self.json("/api/plugins/connections/%d/preview" % foreign_id, method="POST", body="{}")
+            self.assertEqual(foreign_preview["err"], "plugin.connection_forbidden")
         finally:
             cleanup = get_db()
             cleanup.query(PluginRun).filter(PluginRun.id.in_([own_run_id, foreign_run_id])).delete(synchronize_session=False)
@@ -787,7 +1019,7 @@ class TestGenericActionInputData(OrdinaryUserMixin, TestWithUserLogin):
     def test_weread_no_longer_rejected_by_generic_action_endpoint(self, mocked):
         with mock.patch.object(WereadProvider, "_gateway", return_value={"books": []}):
             self.json(
-                "/api/plugins/talebook.combo.weread/features/shelf",
+                "/api/plugins/talebook.combo.weread/exec/shelf",
                 method="POST",
                 body=json.dumps({"credentials": {"api_key": "unit-test-key"}, "params": {}}),
             )
@@ -809,7 +1041,7 @@ class TestGenericActionInputData(OrdinaryUserMixin, TestWithUserLogin):
     def test_client_supplied_allowed_book_ids_is_discarded(self, mocked):
         with mock.patch.object(WereadProvider, "_gateway", return_value={"books": []}):
             self.json(
-                "/api/plugins/talebook.combo.weread/features/shelf",
+                "/api/plugins/talebook.combo.weread/exec/shelf",
                 method="POST",
                 body=json.dumps({"credentials": {"api_key": "unit-test-key"}, "params": {}}),
             )
