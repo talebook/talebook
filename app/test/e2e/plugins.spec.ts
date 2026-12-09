@@ -1,6 +1,10 @@
-import { test, expect, type Locator } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 
 const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
+
+const waitForExec = (page: Page, pluginKey: string, action: string) => page.waitForRequest(request => (
+    request.method() === 'POST' && new URL(request.url()).pathname === `/api/plugins/${pluginKey}/exec/${action}`
+));
 
 const renderedContrast = (locator: Locator) => locator.evaluate((element) => {
     type Color = { red: number; green: number; blue: number; alpha: number };
@@ -362,7 +366,9 @@ test.describe('Plugin management', () => {
         await expect(detailsDialog.getByRole('button', { name: '预览', exact: true })).toHaveCount(0);
         await expect(detailsDialog.getByRole('button', { name: '立即执行' })).toHaveCount(0);
         await detailsDialog.getByRole('textbox', { name: '搜索关键词' }).fill('Pride');
+        const source = waitForExec(page, 'talebook.source.opds', 'source.search');
         await detailsDialog.getByRole('button', { name: '搜索书源' }).click();
+        expect((await source).postDataJSON()).toEqual({ params: { query: 'Pride' } });
         await expect(detailsDialog.getByText('Pride and Prejudice', { exact: true })).toBeVisible();
     });
 
@@ -377,9 +383,19 @@ test.describe('Plugin management', () => {
         await expect(dialog.getByText('连接名称')).toHaveCount(0);
         await expect(dialog.getByText('公开配置（JSON）')).toHaveCount(0);
         await expect(dialog.getByRole('tab', { name: '检索元数据' })).toBeVisible();
+
+        await dialog.getByRole('textbox', { name: '书名', exact: true }).fill('活着');
+        await dialog.getByRole('textbox', { name: '作者（多个作者用逗号分隔）' }).fill('余华, 测试作者');
+        const metadata = waitForExec(page, 'talebook.combo.open-library', 'metadata.search');
+        await dialog.getByRole('button', { name: '检索元数据' }).click();
+        expect((await metadata).postDataJSON()).toEqual({ params: { title: '活着', isbn: '', authors: ['余华', '测试作者'], publisher: '' } });
+        await expect(dialog.getByText('活着', { exact: true })).toBeVisible();
+
         await dialog.getByRole('tab', { name: '查询评价' }).click();
         await dialog.getByRole('textbox', { name: 'ISBN' }).fill('9787506365437');
+        const review = waitForExec(page, 'talebook.combo.open-library', 'review.lookup');
         await dialog.getByRole('button', { name: '查询评价' }).click();
+        expect((await review).postDataJSON()).toEqual({ params: { title: '', isbn: '9787506365437', authors: [], publisher: '' } });
         await expect(dialog.getByText('Google Books', { exact: true })).toBeVisible();
         await expect(dialog.getByText(/评分 4.5 \/ 5/)).toBeVisible();
     });
@@ -487,7 +503,9 @@ test.describe('Plugin management', () => {
         await bookSelect.click();
         await page.getByRole('option', { name: /测试书/ }).click();
         await page.getByRole('textbox', { name: '查找内容' }).fill('测试');
+        const preview = waitForExec(page, 'talebook.tool.text-replace', 'tool.preview');
         await page.getByRole('button', { name: '预览' }).click();
+        expect((await preview).postDataJSON()).toEqual({ book_id: 1, params: { pattern: '测试', replacement: '', use_regex: false } });
 
         const highlight = page.locator('mark', { hasText: '测试' });
         await expect(highlight).toBeVisible();
@@ -497,6 +515,63 @@ test.describe('Plugin management', () => {
             element.classList.replace('v-theme--light', 'v-theme--dark');
         });
         await expect.poll(() => renderedContrast(highlight)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    test('detects and repairs TXT through the shared tool actions', async ({ page }) => {
+        await page.goto('/plugins/txt-fixer?book_id=1');
+        const preview = waitForExec(page, 'talebook.tool.txt-fixer', 'tool.preview');
+        await page.getByRole('button', { name: '检测', exact: true }).click();
+        expect((await preview).postDataJSON()).toEqual({ book_id: 1 });
+        await expect(page.getByText('UTF-8 · 100%')).toBeVisible();
+
+        const run = waitForExec(page, 'talebook.tool.txt-fixer', 'tool.run');
+        await page.getByRole('button', { name: '另存为新书' }).click();
+        expect((await run).postDataJSON()).toEqual({ book_id: 1, output_mode: 'new' });
+        await expect(page.getByText('修复完成（编码：UTF-8），已另存为新书 #2')).toBeVisible();
+    });
+
+    test('loads EPUB options, analyzes the selected book and creates a new edition', async ({ page }) => {
+        const describe = waitForExec(page, 'talebook.tool.epub-beautify', 'tool.describe');
+        await page.goto('/plugins/epub-beautify?book_id=1');
+        expect((await describe).postDataJSON()).toEqual({});
+        await expect(page.getByText('经典 EPUB 排版')).toBeVisible();
+
+        const preview = waitForExec(page, 'talebook.tool.epub-beautify', 'tool.preview');
+        await page.getByRole('button', { name: '检测', exact: true }).click();
+        expect((await preview).postDataJSON()).toEqual({ book_id: 1 });
+        await expect(page.getByText('书名：测试书')).toBeVisible();
+
+        const run = waitForExec(page, 'talebook.tool.epub-beautify', 'tool.run');
+        await page.getByRole('button', { name: '另存为新书' }).click();
+        expect((await run).postDataJSON()).toMatchObject({ book_id: 1, params: { preset: 'classic', toc_style: 'elegant' } });
+        await expect(page.getByText(/美化完成.*已另存为新书 #2/)).toBeVisible();
+    });
+
+    test('writes Chinese conversion using the canonical overwrite mode and nested options', async ({ page }) => {
+        await page.goto('/plugins/zh-converter?book_id=1');
+        await page.getByRole('radio', { name: '写回原书' }).check();
+        page.once('dialog', dialog => dialog.accept());
+        const run = waitForExec(page, 'talebook.tool.zh-converter', 'tool.run');
+        await page.getByRole('button', { name: '写回原书' }).click();
+        expect((await run).postDataJSON()).toEqual({
+            book_id: 1,
+            output_mode: 'overwrite',
+            params: { direction: 't2s', use_a5: false, convert_title: true },
+        });
+        await expect(page.getByText(/已转换为.*并替换原书 #1/)).toBeVisible();
+    });
+
+    test('shows a tool permission failure to a reader after a successful preview', async ({ page, request }) => {
+        await request.post(`${mockApi}/_test/reset`, { data: { admin: false } });
+        await page.goto('/plugins/text-replace?book_id=1');
+        await page.getByRole('textbox', { name: '查找内容' }).fill('测试');
+        await page.getByRole('button', { name: '预览' }).click();
+        await expect(page.locator('mark', { hasText: '测试' })).toBeVisible();
+
+        const run = waitForExec(page, 'talebook.tool.text-replace', 'tool.run');
+        await page.getByRole('button', { name: '另存为新书' }).click();
+        expect((await run).postDataJSON()).toMatchObject({ book_id: 1, output_mode: 'new', params: { pattern: '测试' } });
+        await expect(page.getByText('当前用户非管理员')).toBeVisible();
     });
 
     test('keeps plugin run decision badges readable in both themes', async ({ page }) => {
