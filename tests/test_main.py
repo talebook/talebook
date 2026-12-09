@@ -9,6 +9,7 @@ import logging
 import os
 import shutil
 import sys
+import tempfile
 import time
 import unittest
 import urllib
@@ -303,6 +304,74 @@ class TestAppWithoutLogin(TestApp):
         self.assert_book_list(d, 10)
         for book in d["books"]:
             self.assertEqual(book["state"]["read_state"], 0)
+
+    def test_library_matches_any_requested_format_before_paginating(self):
+        for filters in ("format=pdf,TXT", "format=pdf&format=TXT"):
+            for start, expected in enumerate(([(BID_PDF, ["PDF"])], [(BID_TXT, ["TXT"])], [])):
+                with self.subTest(filters=filters, start=start):
+                    result = self.json("/api/library?%s&size=1&start=%d" % (filters, start))
+                    self.assertEqual(result["err"], "ok")
+                    self.assertEqual(result["total"], 2)
+                    self.assertEqual([(book["id"], book["available_formats"]) for book in result["books"]], expected)
+
+    def test_library_format_filter_excludes_catalog_entries_with_missing_files(self):
+        db = self.get_app().settings["legacy"]
+        path = db.format_abspath(BID_TXT, "TXT", index_is_id=True)
+        self.assertTrue(os.path.isfile(path))
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as directory:
+            saved_path = os.path.join(directory, "original")
+            os.replace(path, saved_path)
+            try:
+                self.assertIn("TXT", db.new_api.field_for("formats", BID_TXT))
+                result = self.json("/api/library?format=TXT&size=1")
+                self.assertEqual((result["err"], result["total"], result["books"]), ("ok", 0, []))
+            finally:
+                os.replace(saved_path, path)
+
+    def test_library_treats_keywords_as_literal_and_combines_them_with_filters(self):
+        for filters in (
+            {"query": "自由路", "format": "TXT"},
+            {"query": "曼德拉", "format": "TXT"},
+            {
+                "title": "自由路",
+                "author": "纳尔逊·曼德拉",
+                "publisher": "广西师范大学出版社",
+                "tag": "自传",
+                "format": "TXT",
+            },
+        ):
+            with self.subTest(filters=filters):
+                result = self.json("/api/library?" + urllib.parse.urlencode(filters))
+                self.assertEqual(result["err"], "ok")
+                self.assertEqual(result["total"], 1)
+                self.assertEqual([book["id"] for book in result["books"]], [BID_TXT])
+
+        for filters in (
+            {"title": "曼德拉"},
+            {"query": "title:漫漫自由路"},
+            {"query": "自由路", "format": "EPUB"},
+            {"title": "自由路", "author": "五味太郎"},
+            {"query": "自由路", "publisher": "unmatched publisher"},
+        ):
+            with self.subTest(filters=filters):
+                result = self.json("/api/library?" + urllib.parse.urlencode(filters))
+                self.assertEqual(result["err"], "ok")
+                self.assertEqual((result["total"], result["books"]), (0, []))
+
+    def test_library_stream_uses_the_same_format_and_keyword_filters(self):
+        for formats, start, total, expected in (
+            ("PDF,TXT", 0, 1, [(BID_TXT, ["TXT"])]),
+            ("PDF,TXT", 1, 1, []),
+            ("PDF", 0, 0, []),
+        ):
+            with self.subTest(formats=formats, start=start):
+                filters = {"query": "曼德拉", "format": formats, "start": start, "stream": "1"}
+                response = self.fetch("/api/library?" + urllib.parse.urlencode(filters))
+                self.assertEqual(response.code, 200)
+                self.assertEqual(response.headers["Content-Type"], "application/x-ndjson")
+                metadata, *books = [json.loads(line) for line in response.body.splitlines()]
+                self.assertEqual((metadata["err"], metadata["total"]), ("ok", total))
+                self.assertEqual([(book["id"], book["available_formats"]) for book in books], expected)
 
     def test_download(self):
         rsp = self.fetch("/api/book/1.epub", follow_redirects=False)
@@ -1786,6 +1855,24 @@ class TestBookDetailScope(TestApp):
                 self.assertEqual(d["err"], "ok")
                 ids = [b["id"] for b in d["books"]]
                 self.assertNotIn(BID_EPUB, ids)
+
+    def test_filtered_library_count_and_book_detail_share_book_visibility(self):
+        library_url = "/api/library?format=TXT&size=1&query=" + Q("自由路")
+        detail_url = "/api/book/%d" % BID_TXT
+        with temporary_book_scope(BID_TXT, "private", collector_id=2):
+            for user_id in (None, 3):
+                with self.subTest(user_id=user_id), mock.patch.object(BaseHandler, "user_id", return_value=user_id):
+                    result = self.json(library_url)
+                    self.assertEqual((result["err"], result["total"], result["books"]), ("ok", 0, []))
+                    self.assertEqual(self.json(detail_url)["err"], "book.not_found")
+
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                result = self.json(library_url)
+                detail = self.json(detail_url)
+                self.assertEqual((result["err"], result["total"]), ("ok", 1))
+                self.assertEqual([book["id"] for book in result["books"]], [BID_TXT])
+                self.assertEqual(detail["err"], "ok")
+                self.assertEqual([file["format"].upper() for file in detail["book"]["files"]], ["TXT"])
 
     def test_admin_search_shows_private_book_owned_by_other_user(self):
         with temporary_book_scope(BID_EPUB, "private", collector_id=2):

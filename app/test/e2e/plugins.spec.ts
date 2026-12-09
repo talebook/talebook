@@ -485,14 +485,14 @@ test.describe('Plugin management', () => {
         await page.goto('/plugins/text-replace');
         const bookSelect = page.getByRole('combobox', { name: '选择书籍' });
         await bookSelect.click();
-        await page.getByRole('option', { name: /测试书/ }).click();
+        await page.getByRole('option', { name: /百年孤独/ }).click();
         await page.getByRole('textbox', { name: '查找内容' }).fill('测试');
         await page.getByRole('radio', { name: '写回原书' }).check();
 
         const confirmation = page.waitForEvent('dialog');
         const overwrite = page.getByRole('button', { name: '写回原书' }).click();
         const dialog = await confirmation;
-        expect(dialog.message()).toContain('《测试书》');
+        expect(dialog.message()).toContain('《百年孤独》');
         await dialog.dismiss();
         await overwrite;
     });
@@ -501,7 +501,7 @@ test.describe('Plugin management', () => {
         await page.goto('/plugins/text-replace');
         const bookSelect = page.getByRole('combobox', { name: '选择书籍' });
         await bookSelect.click();
-        await page.getByRole('option', { name: /测试书/ }).click();
+        await page.getByRole('option', { name: /百年孤独/ }).click();
         await page.getByRole('textbox', { name: '查找内容' }).fill('测试');
         const preview = waitForExec(page, 'talebook.tool.text-replace', 'tool.preview');
         await page.getByRole('button', { name: '预览' }).click();
@@ -515,6 +515,83 @@ test.describe('Plugin management', () => {
             element.classList.replace('v-theme--light', 'v-theme--dark');
         });
         await expect.poll(() => renderedContrast(highlight)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    test('matches a combined title and author through the format-filtered library', async ({ page }) => {
+        await page.setViewportSize({ width: 320, height: 640 });
+        const requests: string[] = [];
+        const query = '孤独 加西亚';
+        const isSearch = (url: string) => {
+            const requestUrl = new URL(url);
+            return requestUrl.pathname === '/api/library' && requestUrl.searchParams.get('query') === query;
+        };
+        let resumeSearch = () => {};
+        const pendingSearch = new Promise<void>(resolve => { resumeSearch = resolve; });
+        await page.route('**/api/library?*', async route => {
+            if (isSearch(route.request().url())) await pendingSearch;
+            await route.continue();
+        });
+        page.on('request', request => requests.push(new URL(request.url()).pathname));
+        await page.goto('/plugins/text-replace');
+        const bookSelect = page.getByRole('combobox', { name: '选择书籍' });
+        await bookSelect.click();
+        const oldOption = page.getByRole('option', { name: /漫漫自由路/ });
+        await expect(oldOption).toBeVisible();
+        const searchRequested = page.waitForRequest(request => isSearch(request.url()));
+        const search = page.waitForResponse(response => isSearch(response.url()));
+        try {
+            await bookSelect.fill(query);
+            await searchRequested;
+            await expect(oldOption).toHaveCount(0);
+        } finally {
+            resumeSearch();
+        }
+        const response = await search;
+        const params = new URL(response.url()).searchParams;
+        expect(params.get('format')?.split(',')).toEqual(['EPUB', 'TXT']);
+        expect(params.has('stream')).toBe(false);
+        const data = await response.json();
+        expect(data).toMatchObject({ err: 'ok', books: [{ id: 1, available_formats: ['EPUB'] }] });
+
+        const options = page.getByRole('listbox', { name: '选择书籍' });
+        const option = options.getByRole('option', { name: /百年孤独.*马尔克斯.*EPUB/ });
+        await expect(option).toBeVisible();
+        await expect(options.getByRole('option')).toHaveCount(1);
+        await bookSelect.press('ArrowDown');
+        await page.keyboard.press('Enter');
+        await expect(page.getByText('可用格式：EPUB', { exact: true })).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+        expect(requests).not.toContain('/api/plugins/tools/books');
+    });
+
+    test('keeps a deep-linked PDF unavailable to the TXT tool', async ({ page }) => {
+        const detail = page.waitForResponse(response => new URL(response.url()).pathname === '/api/book/5');
+        await page.goto('/plugins/txt-fixer?book_id=5');
+        const { book } = await (await detail).json();
+        expect(book.files.map((file: { format: string }) => file.format.toUpperCase())).toEqual(['PDF']);
+        await expect(page.getByRole('combobox', { name: '选择书籍' })).toHaveValue('');
+        await expect(page.getByRole('button', { name: '检测', exact: true })).toBeDisabled();
+    });
+
+    test('waits for login before requesting books from the tool page', async ({ page, request }) => {
+        await request.post(`${mockApi}/_test/reset`, { data: { loggedIn: false } });
+        const requests: string[] = [];
+        page.on('request', event => requests.push(new URL(event.url()).pathname));
+        await page.goto('/plugins/txt-fixer');
+
+        const prompt = page.locator('.login-prompt .v-overlay__content');
+        await expect(prompt).toBeVisible();
+        await expect(page.getByRole('combobox', { name: '选择书籍' })).toHaveCount(0);
+        expect(requests).not.toContain('/api/library');
+
+        await prompt.getByLabel('用户名').fill('admin');
+        await prompt.getByLabel('密码').fill('admin');
+        const library = page.waitForResponse(response => new URL(response.url()).pathname === '/api/library');
+        await prompt.getByRole('button', { name: '登录', exact: true }).click();
+        expect(new URL((await library).url()).searchParams.get('format')).toBe('TXT');
+        await expect(prompt).toBeHidden();
+        await expect(page).toHaveURL('/plugins/txt-fixer');
+        await expect(page.getByRole('combobox', { name: '选择书籍' })).toBeVisible();
     });
 
     test('detects and repairs TXT through the shared tool actions', async ({ page }) => {

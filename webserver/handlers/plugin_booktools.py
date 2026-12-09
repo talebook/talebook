@@ -24,10 +24,12 @@ from webserver.services.booktools import (
     pick_format,
     resolve_book,
 )
+from webserver.services.metadata_search import filter_library_book_ids
 from webserver.services.plugin_runtime import PluginRuntime, ensure_builtin_installations
 
 
 TRANSFORM_CAPABILITY = "integrations.tool"
+BOOK_OPTION_FORMATS = ("EPUB", "TXT")
 
 
 class BookToolsError(RuntimeError):
@@ -68,7 +70,7 @@ def _tool_backup_dir():
 
 def _book_option(book):
     formats = [fmt.upper() for fmt in (book.get("available_formats") or [])]
-    usable = [fmt for fmt in ("EPUB", "TXT") if fmt in formats]
+    usable = [fmt for fmt in BOOK_OPTION_FORMATS if fmt in formats]
     return {
         "id": book["id"],
         "title": book.get("title") or "",
@@ -114,17 +116,14 @@ class UserBookToolsBooks(BaseHandler):
             item = _book_option(book)
             return {"err": "ok", "books": [item] if item["formats"] else [], "total": 1 if item["formats"] else 0}
 
-        keyword = (self.get_argument("query", "") or "").strip().lower()
-        items = []
-        for book in self.get_books():
-            item = _book_option(book)
-            if not item["formats"]:
-                continue
-            if keyword:
-                haystack = "%s %s" % (item["title"], " ".join(item["authors"]))
-                if keyword not in haystack.lower():
-                    continue
-            items.append(item)
+        ids = filter_library_book_ids(
+            self.cache,
+            self.books_by_id(),
+            formats=BOOK_OPTION_FORMATS,
+            query=self.get_argument("query", ""),
+        )
+        items = [_book_option(book) for book in self.get_books(ids=set(ids))] if ids else []
+        items = [item for item in items if item["formats"]]
         items.sort(key=lambda item: item["timestamp"], reverse=True)
         return {"err": "ok", "books": items[:100], "total": len(items)}
 

@@ -1315,15 +1315,33 @@ router.get('/api/recent', eventHandler(() => {
   return readJson('api_recent.json') || { err: 'error', msg: 'mock not found' };
 }));
 
-router.get('/api/library', eventHandler(() => {
+router.get('/api/library', eventHandler((event) => {
+  const params = getQuery(event);
+  const query = String(params.query || '').trim().toLowerCase();
+  const title = String(params.title || '').trim().toLowerCase();
+  const formats = [params.format ?? ''].flat().flatMap(value => value.split(','))
+    .map(value => value.trim().toUpperCase()).filter(value => value && value !== '全部');
   const data = readJson('api_recent.json') || { title: '本地书库', total: 0, books: [] };
   const books = (data.books || []).map((book, index) => ({
     ...book,
+    available_formats: (book.available_formats || []).map(value => value.toUpperCase()),
     state: { read_state: index === 0 ? 2 : 0 },
-  }));
+  })).filter(book => {
+    const bookTitle = book.title.toLowerCase();
+    const matchesQuery = `${book.title} ${book.authors.join(' ')}`.toLowerCase().includes(query);
+    return matchesQuery && bookTitle.includes(title)
+      && (!formats.length || formats.some(format => book.available_formats.includes(format)));
+  });
+  const start = Math.max(0, Number.parseInt(params.start, 10) || 0);
+  const size = Number.parseInt(params.size, 10);
+  const stream = params.stream === '1';
+  const pageSize = stream || Number.isNaN(size) ? 60 : Math.min(60, Math.max(1, size));
+  const meta = { err: 'ok', title: '本地书库', total: books.length };
+  const page = books.slice(start, start + pageSize);
+  if (!stream) return { ...meta, books: page };
   const lines = [
-    JSON.stringify({ err: 'ok', title: '本地书库', total: books.length }),
-    ...books.map(book => JSON.stringify(book)),
+    JSON.stringify(meta),
+    ...page.map(book => JSON.stringify(book)),
   ];
   return new Response(`${lines.join('\n')}\n`, {
     headers: { 'Content-Type': 'application/x-ndjson' },

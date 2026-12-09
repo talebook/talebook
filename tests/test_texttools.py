@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from tests.test_main import BID_EPUB, BID_TXT, TestApp, get_db, temporary_book_scope
+from tests.test_main import BID_EPUB, BID_PDF, BID_TXT, Q, TestApp, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init_main
 from webserver.handlers.base import BaseHandler
 from webserver.models import Item, Reader
@@ -234,12 +234,44 @@ class TestBookToolsBooksList(TestApp):
             ids = [b["id"] for b in d["books"]]
             self.assertIn(BID_EPUB, ids)
             self.assertIn(BID_TXT, ids)
+            self.assertNotIn(BID_PDF, ids)
+            # 书籍 12 的时间新于书籍 13，旧接口仍按时间排序。
+            self.assertLess(ids.index(12), ids.index(13))
 
     def test_books_list_can_resolve_one_deep_linked_book(self):
         with mock.patch.object(BaseHandler, "user_id", return_value=1):
             d = self.json("/api/plugins/tools/books?book_id=%s" % BID_TXT)
             self.assertEqual(d["err"], "ok")
+            self.assertEqual(d["total"], 1)
             self.assertEqual([book["id"] for book in d["books"]], [BID_TXT])
+            self.assertEqual(d["books"][0]["formats"], ["TXT"])
+            self.assertEqual(set(d["books"][0]), {"id", "title", "authors", "formats", "timestamp"})
+
+    def test_books_list_keeps_legacy_query_and_unsupported_book_behavior(self):
+        endpoint = "/api/plugins/tools/books"
+        with mock.patch.object(BaseHandler, "user_id", return_value=1):
+            for query in ("自由路", "曼德拉", "自由路 纳尔逊"):
+                with self.subTest(query=query):
+                    result = self.json(endpoint + "?query=" + Q(query))
+                    self.assertEqual((result["err"], result["total"]), ("ok", 1))
+                    self.assertEqual([book["id"] for book in result["books"]], [BID_TXT])
+            result = self.json(endpoint + "?book_id=%d" % BID_PDF)
+            self.assertEqual((result["err"], result["total"], result["books"]), ("ok", 0, []))
+
+    def test_books_list_keeps_legacy_login_and_private_book_scope(self):
+        endpoint = "/api/plugins/tools/books"
+        detail_url = endpoint + "?book_id=%d" % BID_TXT
+        search_url = endpoint + "?query=" + Q("自由路")
+        self.assertEqual(self.json(endpoint)["err"], "user.need_login")
+        with temporary_book_scope(BID_TXT, "private", collector_id=2):
+            with mock.patch.object(BaseHandler, "user_id", return_value=3):
+                result = self.json(search_url)
+                self.assertEqual((result["err"], result["total"], result["books"]), ("ok", 0, []))
+                self.assertEqual(self.json(detail_url)["err"], "booktools.failed")
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                result = self.json(detail_url)
+                self.assertEqual((result["err"], result["total"]), ("ok", 1))
+                self.assertEqual([book["id"] for book in result["books"]], [BID_TXT])
 
 
 class TestBookToolActions(TestApp):
