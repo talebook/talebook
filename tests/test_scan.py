@@ -8,6 +8,7 @@ import tempfile
 import time
 import urllib.parse
 import zipfile
+from pathlib import Path
 from unittest import mock
 
 from tests.test_main import TestWithUserLogin, testdir
@@ -280,6 +281,74 @@ class TestScanContinue(TestWithUserLogin):
 
 class TestImport(TestWithUserLogin):
     READY_ROW_ID = 69
+
+    def test_numbered_folder_series_can_be_browsed_after_copy(self):
+        self._assert_numbered_folder_series("copy")
+
+    def test_numbered_folder_series_can_be_browsed_after_index(self):
+        self._assert_numbered_folder_series("index")
+
+    @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
+    def _assert_numbered_folder_series(self, mode, auto_fill):
+        from calibre.ebooks.metadata.book.base import Metadata
+        from calibre.ebooks.metadata.meta import set_metadata
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        shelf = f"Numbered series {mode}"
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(main.CONF, {"import_series_from_folder": True}):
+            expected = {}
+            for suffix in ("[1]", "[2]", "[[1]]"):
+                folder = Path(root, shelf, f"Collection {suffix}")
+                folder.mkdir(parents=True)
+                path = folder / f"{shelf} {suffix}.txt"
+                path.write_text(path.stem, encoding="utf-8")
+                expected[str(path)] = (f"{shelf} / Collection [{suffix}]", 1.0)
+
+            folder = Path(root, shelf, "Embedded [3]")
+            folder.mkdir()
+            path = folder / f"{shelf} embedded.epub"
+            write_supported_media(path, "epub")
+            metadata = Metadata(path.stem, ["Series test author"])
+            metadata.series, metadata.series_index = f"{shelf} original series", 4.5
+            with path.open("r+b") as stream:
+                set_metadata(stream, metadata, "epub")
+            expected[str(path)] = (metadata.series, metadata.series_index)
+
+            query = session.query(ScanFile).filter(ScanFile.path.in_(expected))
+            try:
+                ScanService().do_scan(root)
+                session.rollback()
+                rows = query.all()
+                self.assertEqual({row.path for row in rows}, set(expected))
+                self.assertTrue(all(row.status == ScanFile.READY for row in rows))
+                ScanService().do_import([row.hash for row in rows], 1, import_mode=mode)
+                session.rollback()
+
+                status = ScanFile.INDEXED if mode == "index" else ScanFile.IMPORTED
+                for row in query.all():
+                    with self.subTest(path=row.path):
+                        self.assertEqual(row.status, status)
+                        series, index = expected[row.path]
+                        self.assertEqual(legacy.new_api.field_for("series", row.book_id), series)
+                        self.assertEqual(legacy.new_api.field_for("series_index", row.book_id), index)
+                        result = self.json("/api/series/" + urllib.parse.quote(series, safe=""))
+                        self.assertEqual([book["id"] for book in result["books"]], [row.book_id])
+                        fmt = Path(row.path).suffix[1:].upper()
+                        stored_path = legacy.format_abspath(row.book_id, fmt, index_is_id=True)
+                        self.assertTrue(os.path.isfile(stored_path))
+                        self.assertEqual(Path(stored_path).samefile(row.path), mode == "index")
+            finally:
+                session.rollback()
+                book_ids = [row.book_id for row in query.all() if row.book_id]
+                if mode == "index":
+                    self._cleanup_external_books(book_ids)
+                else:
+                    for book_id in book_ids:
+                        legacy.delete_book(book_id)
+                    session.query(Item).filter(Item.book_id.in_(book_ids)).delete(synchronize_session=False)
+                query.delete(synchronize_session=False)
+                session.commit()
 
     @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
     def test_imported_folder_series_can_be_browsed(self, auto_fill):

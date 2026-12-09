@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import logging
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -48,6 +49,7 @@ IMPORT_MODE_INDEX = "index"
 IMPORT_MODE_COPY = "copy"
 IMPORT_MODE_MOVE = "move"
 IMPORT_MODES = (IMPORT_MODE_INDEX, IMPORT_MODE_COPY, IMPORT_MODE_MOVE)
+FOLDER_SERIES_INDEX_SUFFIX = re.compile(r"(?<=\s)(\[+[.0-9]+\]+)\Z")
 
 
 def normalize_import_mode(import_mode=None, delete_after=False):
@@ -811,7 +813,9 @@ class ScanService(AsyncService):
 
         folder_series = (row.data or {}).get("folder_series")
         if series_from_folder and folder_series and not mi.series:
-            mi.series = folder_series
+            # Calibre parses a trailing " [number]" as the volume number.
+            # Add a bracket layer even when the directory already uses several layers.
+            mi.series = FOLDER_SERIES_INDEX_SUFFIX.sub(r"[\1]", folder_series.strip())
             mi.series_index = None
 
         # 再次检查是否有重复书籍
