@@ -22,13 +22,19 @@ test.describe('Homepage', () => {
 
     // No page.route here, relying on real mock server
 
-    test('allows guests on the homepage by default', async ({ page, request }) => {
+    test('allows guests on the homepage by default and keeps manual sign-in dismissible', async ({ page, request }) => {
         await request.post(`${mockApiUrl}/_test/reset`, { data: { loggedIn: false } });
 
         await page.goto('/');
 
         await expect(page.getByText('新书推荐')).toBeVisible();
-        await expect(page.locator('.login-prompt .v-overlay__content')).toHaveCount(0);
+        const prompt = page.locator('.login-prompt .v-overlay__content');
+        await expect(prompt).toHaveCount(0);
+
+        await page.getByTestId('header-login').click();
+        await prompt.getByTestId('login-prompt-close').click();
+        await expect(prompt).toBeHidden();
+        await expect(page).toHaveURL(/\/$/);
     });
 
     test('opens sign-in before displaying a restricted homepage', async ({ page, request }) => {
@@ -39,6 +45,7 @@ test.describe('Homepage', () => {
         await page.goto('/');
         const prompt = page.locator('.login-prompt .v-overlay__content');
         await expect(prompt).toBeVisible();
+        await expect(prompt.getByRole('button', { name: '关闭', exact: true })).toHaveCount(0);
         await expect(page.getByText('新书推荐')).toHaveCount(0);
         await expect(page.getByTestId('recommendation-book-card')).toHaveCount(0);
 
@@ -56,17 +63,25 @@ test.describe('Homepage', () => {
         await expect(prompt).toHaveCount(0);
     });
 
-    test('keeps the restricted homepage hidden when a direct visitor dismisses sign-in', async ({ page, request }) => {
+    test('opens standalone sign-in on Escape and returns to the restricted homepage after login', async ({ page, request }) => {
         await request.post(`${mockApiUrl}/_test/reset`, {
             data: { loggedIn: false, mainPageRequireLogin: true }
         });
 
-        await page.goto('/');
-        await page.getByTestId('login-prompt-close').click();
+        await page.goto('/?from=restricted');
+        const prompt = page.locator('.login-prompt .v-overlay__content');
+        await expect(prompt.getByLabel('用户名')).toBeFocused();
+        await page.keyboard.press('Escape');
 
-        await expect(page).toHaveURL(/\/login\?next=/);
-        await expect(page.locator('.login-container').getByLabel('用户名')).toBeVisible();
+        await expect(page).toHaveURL(url => url.pathname === '/login' && url.searchParams.get('next') === '/?from=restricted');
         await expect(page.getByText('新书推荐')).toHaveCount(0);
+        const form = page.locator('.login-container');
+        await form.getByLabel('用户名').fill('admin');
+        await form.getByLabel('密码').fill('admin');
+        await form.getByRole('button', { name: '登录', exact: true }).click();
+
+        await expect(page).toHaveURL(/\/\?from=restricted$/);
+        await expect(page.getByTestId('recommendation-book-card').first()).toBeVisible();
     });
 
     test('displays recommended and recent books', async ({ page }) => {
