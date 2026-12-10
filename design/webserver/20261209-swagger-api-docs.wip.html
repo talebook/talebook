@@ -158,7 +158,7 @@
         <section class="card">
           <h2>影响范围</h2>
           <p><code>conf/swagger/</code> 保存静态 API 定义、Swagger 初始化和中文目录。Docker 开发镜像安装官方 UI，<code>conf/nginx/dev.conf</code> 提供静态文件。<code>tests/</code> 核对关键文档契约。<code>spec/书库.md</code> 的实现对照移除了已弃用的四条扫描和导入入口。</p>
-          <p>接口演进时需同步编辑 YAML。改用静态文件后的验证计划包括 YAML 与已审查定义逐项对比、OpenAPI 校验、Nginx 原站及公开子路径访问、实际页面渲染和 pytest。</p>
+          <p>仓库的 <code>AGENTS.md</code> 要求在同一 PR 中同步更新接口实现与 YAML。改用静态文件后的验证计划包括 YAML 与已审查定义逐项对比、OpenAPI 校验、Nginx 原站及公开子路径访问、实际页面渲染和 pytest。</p>
         </section>
         <section class="card">
           <h2>测试结果</h2>

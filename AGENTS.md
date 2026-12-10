@@ -100,6 +100,7 @@ cp design/TEMPLATE.html design/<module>/yyyymmdd-<feature>.wip.html
 
 ### API 设计规范
 
+- **新增、删除、变更或弃用 API 时，必须在同一个 PR 中同步更新 Swagger 定义 `conf/swagger/definition.yaml` 。** 按实际实现更新对应的路径、HTTP 方法、参数、请求体、响应、鉴权与弃用状态。提交前运行 `pytest -q tests/test_swagger.py` 。
 - HTTP 接口应当遵守 RESTFUL 的 API 设计原则:
   - 例如，设计 作者 的 别名 功能是，应当设计为：
     - 已有接口：
