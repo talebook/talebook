@@ -481,6 +481,50 @@ test.describe('Plugin management', () => {
         await expect(details).toBeFocused();
     });
 
+    test('discovers linked tools for the current book through the plugin list', async ({ page }) => {
+        const catalogPath = '/api/plugins/list';
+        const requestedPaths: string[] = [];
+        page.on('request', request => requestedPaths.push(new URL(request.url()).pathname));
+        await page.route('**/api/plugins/list?*', async route => {
+            const response = await route.fetch();
+            const result = await response.json();
+            await route.fulfill({ response, json: {
+                ...result,
+                plugins: [...result.plugins, {
+                    plugin_key: 'talebook.tool.headless',
+                    name: '后台工具',
+                    capabilities: ['integrations.tool'],
+                    icon: 'mdi-puzzle-outline',
+                    route: null,
+                }],
+            } });
+        });
+        const catalog = page.waitForResponse(response => new URL(response.url()).pathname === catalogPath);
+        await page.goto('/book/1');
+
+        const params = new URL((await catalog).url()).searchParams;
+        expect(params.get('capability')).toBe('integrations.tool');
+        expect(params.get('book_id')).toBe('1');
+        await page.getByText('文件处理', { exact: true }).click();
+        await expect(page.getByRole('link', { name: 'TXT 编码修复' })).toHaveAttribute('href', '/plugins/txt-fixer?book_id=1');
+        await expect(page.getByTestId('book-tool-talebook.tool.headless')).toHaveCount(0);
+        expect(requestedPaths).not.toContain('/api/plugins/tools/book-actions');
+    });
+
+    test('keeps book details visible when plugin discovery requires login', async ({ page }) => {
+        const catalogPath = '/api/plugins/list';
+        await page.route('**/api/plugins/list?*', route => route.fulfill({ json: { err: 'user.need_login' } }));
+        const catalog = page.waitForResponse(response => new URL(response.url()).pathname === catalogPath);
+        await page.goto('/book/1');
+        await catalog;
+
+        await expect(page.getByRole('heading', { level: 1, name: '百年孤独' })).toBeVisible();
+        await expect(page.locator('.login-prompt .v-overlay__content')).toHaveCount(0);
+        await page.getByText('文件处理', { exact: true }).click();
+        await expect(page.getByText('转换格式', { exact: true })).toBeVisible();
+        await expect(page.getByTestId('book-tool-talebook.tool.txt-fixer')).toHaveCount(0);
+    });
+
     test('requires confirmation before a text tool overwrites the original book', async ({ page }) => {
         await page.goto('/plugins/text-replace');
         const bookSelect = page.getByRole('combobox', { name: '选择书籍' });

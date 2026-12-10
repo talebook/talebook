@@ -941,25 +941,36 @@ const hasBookLabels = computed(() => (
 const bookProvenanceText = computed(() => (
     [book.value.collector, book.value.timestamp].filter(Boolean).join(' @ ')
 ));
-const bookToolActions = ref([]);
+const discoveredBookToolActions = ref([]);
 
-async function loadBookToolActions(currentBookId, isAdmin) {
-    if (!currentBookId || !isAdmin) {
-        bookToolActions.value = [];
-        return;
-    }
-    try {
-        const response = await $backend(`/plugins/tools/book-actions?book_id=${encodeURIComponent(currentBookId)}`);
-        bookToolActions.value = response.err === 'ok' ? (response.actions || []) : [];
-    } catch {
-        bookToolActions.value = [];
-    }
-}
+// 路由和图书详情分别刷新，待两者同步后再显示工具链接。
+const bookToolActions = computed(() => (
+    store.user.is_admin && routeBookId.value && Number(book.value.id) === Number(routeBookId.value)
+        ? discoveredBookToolActions.value
+        : []
+));
 
 watch(
     [routeBookId, () => store.user.is_admin],
-    ([currentBookId, isAdmin]) => loadBookToolActions(currentBookId, isAdmin),
-    { immediate: true },
+    async ([currentBookId, isAdmin], _previous, onCleanup) => {
+        discoveredBookToolActions.value = [];
+        if (!currentBookId || !isAdmin) return;
+
+        const controller = new AbortController();
+        onCleanup(() => controller.abort());
+        try {
+            const response = await $backend(
+                `/plugins/list?capability=integrations.tool&book_id=${encodeURIComponent(currentBookId)}`,
+                { signal: controller.signal, silent: true },
+            );
+            if (!controller.signal.aborted && response.err === 'ok') {
+                discoveredBookToolActions.value = (response.plugins ?? []).filter(plugin => plugin.route);
+            }
+        } catch {
+            // 工具目录不可用时仍显示图书详情和其它操作。
+        }
+    },
+    { immediate: true, flush: 'sync' },
 );
 
 // Dialogs
