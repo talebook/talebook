@@ -630,6 +630,14 @@ class TestBook(TestWithUserLogin):
         self.assertEqual(rsp.code, 206)
         self.assertEqual(rsp.body, book_body[1:])
 
+    def test_download_head_returns_file_headers(self):
+        response = self.fetch(f"/api/book/{BID_EPUB}.epub", method="HEAD", follow_redirects=False)
+        self.assertEqual(response.code, 200)
+        self.assertEqual(response.body, b"")
+        self.assertTrue(response.headers.get("ETag"))
+        self.assertTrue(response.headers.get("Last-Modified"))
+        self.assertEqual(response.headers.get("Accept-Ranges"), "bytes")
+
     def test_download_filename_presets(self):
         cases = (
             ("id-title", BID_EPUB, "epub", "1-百年孤独.epub"),

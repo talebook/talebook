@@ -1,0 +1,98 @@
+#api-contents {
+  color: #303646;
+  font: 0.875rem/1.45 system-ui, sans-serif;
+  margin: 1.25rem 1.25rem 0;
+  border-block-end: 1px solid #d8dde5;
+}
+
+#api-contents summary {
+  min-block-size: 2rem;
+  padding-block: 0.35rem;
+  cursor: pointer;
+  color: #252c3a;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+#api-contents nav {
+  padding-block: 0.25rem 0.75rem;
+}
+
+#api-contents p {
+  margin: 0.875rem 0 0.25rem;
+  color: #4d586b;
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+#api-contents ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+#api-contents a {
+  display: block;
+  min-block-size: 1.75rem;
+  border-inline-start: 2px solid transparent;
+  padding: 0.25rem 0.5rem;
+  color: #394356;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+#api-contents a:hover {
+  text-decoration: underline;
+}
+
+#api-contents a[aria-current="location"] {
+  border-inline-start-color: currentColor;
+  background: #e9eff9;
+  color: #214978;
+  font-weight: 650;
+}
+
+#api-contents :is(a, summary):focus-visible,
+.api-docs-layout .opblock-tag:focus-visible {
+  outline: 2px solid #214978;
+  outline-offset: 2px;
+}
+
+.api-docs-layout .opblock-tag {
+  scroll-margin-block-start: 0.75rem;
+}
+
+@media (min-width: 56rem) {
+  .api-docs-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 13rem;
+    grid-template-areas: "swagger contents";
+    max-inline-size: 100rem;
+    margin-inline: auto;
+  }
+
+  .api-docs-layout #swagger-ui {
+    grid-area: swagger;
+  }
+
+  #api-contents {
+    grid-area: contents;
+    position: sticky;
+    inset-block-start: 1.25rem;
+    align-self: start;
+    max-block-size: calc(100vh - 2.5rem);
+    margin: 2.75rem 1.25rem 0 0;
+    border-block-end: 0;
+    border-inline-start: 1px solid #d8dde5;
+    padding-inline-start: 0.75rem;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+
+@media (pointer: coarse) {
+  #api-contents a, #api-contents summary {
+    min-block-size: 2.75rem;
+    padding-block: 0.65rem;
+  }
+}

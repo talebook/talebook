@@ -1,6 +1,7 @@
 #!/usr/bin/python
 # -*- coding: UTF-8 -*-
 import logging
+import os
 
 
 def routes():
@@ -52,5 +53,9 @@ def routes():
     logging.info("CAPTCHA routes registered: %s", [r[0] for r in captcha_routes])
     routes += theme.routes()  # 必须在 files.routes() 之前，否则静态 catch-all 会拦截 /api/themes/*
     routes += webdav.routes()  # 必须在 files.routes() 之前，否则静态 catch-all 会拦截 /books/*
+    if os.environ.get("TALEBOOK_UPGRADE_MODE") == "dev":
+        from . import swagger
+
+        routes += swagger.routes(list(routes))
     routes += files.routes()
     return routes
