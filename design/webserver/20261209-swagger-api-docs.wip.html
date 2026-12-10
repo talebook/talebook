@@ -135,7 +135,7 @@
         <section class="card">
           <h2>方案</h2>
           <ol>
-            <li>在 Tornado 路由集中装配处启用开发文档。文档入口为 <code>/docs/api</code> ，跳转到目录页 <code>/docs/api/</code> 。API 定义位于 <code>/docs/api/definition.json</code> ，Swagger 静态资源位于同一目录下。仅开发镜像的 Nginx 将该目录代理至 Tornado。目录内使用相对 URL 以保留公开子路径。</li>
+            <li>在 Tornado 路由集中装配处启用开发文档。文档入口为 <code>/docs/api</code> ，跳转到目录页 <code>/docs/api/</code> 。API 定义位于 <code>/docs/api/definition.json</code> ，Swagger 静态资源位于同一目录下。开发镜像的 Nginx 将 <code>docs</code> 与 <code>api</code> 、<code>get</code> 等一级路径放在同一条代理规则中，转发至 Tornado。目录内使用相对 URL 以保留公开子路径。</li>
             <li>从实际注册的路由及处理器提取方法和路径参数。文档将用户组排在管理组之前。管理前缀下的接口归入管理组，对路径前缀之外的管理员操作及升级内部探针按 HTTP 方法明示例外，接口分组不参与鉴权。单本书籍的详情和管理操作排在目录首组。EPUB 阅读器启动、TXT 正文、漫画页、阅读位置与同步归入独立的「书籍阅读」。所有带书籍 ID 的路径仍在定义中连续排列。有声书的详情、生成、播放、删除和备份均归各自角色的有声书主题。实例插件、个人插件、工具和通用执行路由统一使用插件主题，分别归入各自的角色组。共用执行入口的权限由所选 action 决定。默认省略基础处理器转发给 GET 的隐式 HEAD。官方客户端实际使用的文件 HEAD 明确收录。路径正则映射为 OpenAPI 路径模板，用测试约束当前路由覆盖率及重名冲突。路径片段校验使用预编译正则，避免被规格检查器误识别为已注册路由。对每个操作核对处理器、共享解析函数、调用方及相关测试，提交与实际契约对应的文档。覆盖缺失由测试暴露。保留规格来源和当前权限语义。</li>
             <li>开发镜像安装官方 <code>swagger-ui-dist@5.36.0</code> ，直接提供随包发布的 HTML、样式、脚本和图标。<code>conf/swagger/swagger-initializer.js</code> 设置同目录的定义文件、原版默认布局、折叠分组、筛选、深链接和只读浏览，并关闭外部规范校验。页面的间距、字体和交互样式由官方资产决定。</li>
             <li>在 <code>document/</code> 提供启动、访问和更新说明。</li>
@@ -166,6 +166,7 @@
             <li><code>curl</code> 和 <code>cmp</code> 确认开发实例返回的 HTML 和官方样式与随包文件逐字节一致。<code>nginx -t</code> 已通过。<code>/docs/api</code> 进入接口目录，<code>/docs/api/definition.json</code> 继续提供经过 <code>swagger-cli validate</code> 校验的 265 操作定义，前后 JSON 逐字节一致。</li>
             <li><code>make lint-py-fix</code> 、<code>make lint-py</code> 、<code>ruff check --no-cache tests/test_swagger.py</code> 、导航 JavaScript 语法检查、<code>git diff --check</code> 和 <code>make check-spec</code> 通过。<code>make check-design</code> 报告本方案的 WIP 合并门禁。</li>
           </ul>
+          <p>简化一级代理路径后，在开发容器执行 <code>nginx -t</code> 并重载。HTTP 验证 <code>/docs/api</code> 的跳转、首页、定义文件和样式资源，以及 <code>/opds</code> 的原有跳转。<code>/api/welcome</code> 与 <code>/api/index</code> 经 Nginx 与直连 Tornado 均返回同样的 JSON 结构和未初始化状态。</p>
           <h3>调用方与弃用审查</h3>
           <p>以生成的路径与 HTTP 方法为清单，核对应用、主题模板、服务端生成的链接、内置阅读器、维护脚本、规格、回归测试及公开客户端。匹配动态路径、拼接前缀与调用方法后，再查缺少实际调用或仅见测试的操作。官方 Moke 核对提交为 <code>f7fcaf3e952b0944bd57609ef38f83dd118d7351</code> 。第三方私有集成与实例访问日志未纳入审查。</p>
           <table>
