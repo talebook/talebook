@@ -38,10 +38,12 @@ from webserver.models import (
     AudiobookPlaybackSession,
     AudiobookProgress,
     AudiobookStudio,
+    AudiobookStudioProject,
     Item,
     PodcastAccessLog,
     PodcastSubscription,
     Reader,
+    studio_project_query,
 )
 from webserver.services.audiobook import (
     ACTIVE_JOB_STATUSES,
@@ -469,6 +471,7 @@ class AudiobookDetail(BaseHandler):
         if job_ids:
             self.session.query(AudiobookJob).filter(AudiobookJob.id.in_(job_ids)).delete(synchronize_session=False)
         self.session.query(AudiobookStudio).filter_by(book_id=book_id).delete()
+        self.session.query(AudiobookStudioProject).filter_by(book_id=book_id).delete()
         if edition_ids:
             self.session.query(AudiobookEdition).filter(AudiobookEdition.id.in_(edition_ids)).delete(synchronize_session=False)
         self.session.commit()
@@ -540,8 +543,16 @@ class AudiobookJobCreate(BaseHandler):
         if any(len(str(key)) > 200 or len(str(value)) > 500 for key, value in protagonist_voices.items()):
             return {"err": "params.invalid", "msg": _("主角音色设置无效")}
         studio = body.get("studio") is True
+        project_key = body.get("studio_project")
+        project_title = body.get("studio_title") or book["title"]
         if studio:
-            project = self.session.get(AudiobookStudio, int(book_id))
+            if project_key is not None and (
+                not isinstance(project_key, str) or not re.fullmatch(r"[0-9a-f]{32}", project_key)
+            ):
+                return {"err": "params.invalid", "msg": _("项目标识无效")}
+            if not isinstance(project_title, str) or not project_title.strip() or len(project_title) > 512:
+                return {"err": "params.invalid", "msg": _("项目名称无效")}
+            project = studio_project_query(self.session, book_id, project_key).first()
             if project:
                 return {
                     "err": "ok",
@@ -558,8 +569,22 @@ class AudiobookJobCreate(BaseHandler):
         }
         if studio:
             config["studio"] = True
+            if project_key:
+                config["studio_project"] = project_key
+            if project_title != book["title"]:
+                config["studio_title"] = project_title
             versions = self.session.query(AudiobookEdition.config).filter_by(book_id=int(book_id))
-            config["revision_number"] = max((int((row[0] or {}).get("revision_number", 1)) for row in versions), default=0) + 1
+            config["revision_number"] = (
+                max(
+                    (
+                        int((row[0] or {}).get("revision_number", 1))
+                        for row in versions
+                        if (row[0] or {}).get("studio_project") == project_key
+                    ),
+                    default=0,
+                )
+                + 1
+            )
         config_hash = stable_json_hash({"book_id": int(book_id), "mode": mode, "chapters": chapters, **config})
         duplicate = (
             self.session.query(AudiobookJob)
@@ -602,12 +627,14 @@ class AudiobookJobCreate(BaseHandler):
         self.session.add(job)
         if studio:
             self.session.flush()
-            self.session.add(AudiobookStudio(book_id=int(book_id), latest_job_id=job.id, title=book["title"]))
+            project = AudiobookStudioProject(project_key=project_key) if project_key else AudiobookStudio()
+            project.book_id, project.latest_job_id, project.title = int(book_id), job.id, project_title
+            self.session.add(project)
             try:
                 self.session.flush()
             except IntegrityError:
                 self.session.rollback()
-                project = self.session.get(AudiobookStudio, int(book_id))
+                project = studio_project_query(self.session, book_id, project_key).first()
                 if not project:
                     raise
                 return {
@@ -688,10 +715,10 @@ class AudiobookJobAction(BaseHandler):
             if job.status not in {"failed", "cancelled"}:
                 return {"err": "state.invalid", "msg": _("只有失败或已取消任务可以重试")}
             if (job.config or {}).get("studio"):
-                current = (
-                    self.session.query(AudiobookStudio)
-                    .filter_by(book_id=job.book_id, latest_job_id=job.id)
-                    .update({AudiobookStudio.revision: AudiobookStudio.revision}, synchronize_session=False)
+                query = studio_project_query(self.session, job.book_id, job.config.get("studio_project"))
+                model = AudiobookStudioProject if job.config.get("studio_project") else AudiobookStudio
+                current = query.filter_by(latest_job_id=job.id).update(
+                    {model.revision: model.revision}, synchronize_session=False
                 )
                 if not current:
                     return {"err": "state.invalid", "msg": _("请从当前工作室版本重试")}
@@ -953,7 +980,7 @@ class AudiobookBackupCleanup(BaseHandler):
         job_directories = []
         freed_bytes = 0
         for edition in historical[retention:]:
-            project = self.session.get(AudiobookStudio, edition.book_id)
+            project = studio_project_query(self.session, edition.book_id, (edition.config or {}).get("studio_project")).first()
             if project and self.session.get(AudiobookJob, project.latest_job_id).edition_id == edition.id:
                 skipped.append(edition.id)
                 continue
@@ -1031,7 +1058,7 @@ class AudiobookEditionAction(BaseHandler):
         elif action == "delete":
             if edition.status == "published":
                 return {"err": "state.invalid", "msg": _("当前发布版本不能直接删除")}
-            project = self.session.get(AudiobookStudio, edition.book_id)
+            project = studio_project_query(self.session, edition.book_id, (edition.config or {}).get("studio_project")).first()
             if project and self.session.get(AudiobookJob, project.latest_job_id).edition_id == edition.id:
                 return {"err": "state.invalid", "msg": _("当前工作室的制作版本不能单独删除")}
             jobs = self.session.query(AudiobookJob).filter(AudiobookJob.edition_id == edition.id).all()

@@ -1,54 +1,43 @@
 import { expect, test } from '@playwright/test';
 
-test('studio draft, immutable mixes, chapter regeneration and publication rollback', async ({ page, request }) => {
-    const server = 'http://127.0.0.1:8091/api';
-    const project = server + '/book/1/audio-studio';
-    const state = async () => (await request.get(project)).json();
-    await request.post('http://127.0.0.1:8091/_test/offline', { data: { hold: false } });
-    // Warm Nuxt's dev client before entering the wizard, as in the legacy workflow suite.
-    await page.goto('/');
-    try {
-        await expect(page.locator('.v-main')).toBeVisible({ timeout: 10000 });
-    } catch {
-        await page.reload();
-        await expect(page.locator('.v-main')).toBeVisible({ timeout: 45000 });
-    }
+test('design workflow persists a mix, auditions a selection, reuses an immutable chapter and rolls back publication', async ({
+    page,
+    request,
+}) => {
+    const base = 'http://127.0.0.1:8091';
+    const root = base + '/api/book/1/audio-studio';
+    const state = async () => (await request.get(root)).json();
+    const f = page.frameLocator('iframe.studio-document');
+    await request.post(base + '/_test/offline', { data: { hold: false } });
     await page.goto('/audios/create?studio=1&book=1');
-    await page.getByRole('button', { name: '高级模式', exact: true }).click();
-    await page.getByRole('combobox', { name: '语音引擎' }).focus();
-    await page.keyboard.press('ArrowDown');
-    await page.getByRole('option', { name: 'Qwen3 TTS', exact: true }).click();
-    await page.getByTestId('submit-create-wizard').click();
-    await expect(page).toHaveURL(/\/audio-studio\/1/);
-    const markdown = page.getByRole('button', { name: 'Markdown', exact: true });
-    await expect(markdown).toBeVisible({ timeout: 45000 });
-    const initial = await state();
-    await markdown.click();
-    const field = page.getByRole('textbox', { name: 'Markdown', exact: true });
-    const original = await field.inputValue();
-    await field.fill(original + '\n[#空白 1.5s]\n[旁白] 工作室混音验收。');
-    await page.getByRole('button', { name: '可视化剧本' }).click();
-    await page.getByRole('button', { name: '保存', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: '草稿已保存' })).toBeVisible();
-    const saved = await state();
-    expect(saved.draft.chapters[0].lines.at(-1).gap).toBe(1.5);
-    const conflict = await request.patch(project, { data: { revision: initial.revision, draft: initial.draft } });
-    expect((await conflict.json()).err).toBe('revision.conflict');
-
-    const auditionLine = page.locator('.utterance textarea').last();
-    await auditionLine.focus();
-    await auditionLine.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(0, 3));
-    await page.getByRole('button', { name: '段落试听与历史' }).click();
-    await page.getByRole('button', { name: '生成选区试听' }).click();
-    await expect(page.getByRole('dialog').locator('audio')).toHaveAttribute('src', /asset\/.*wav/, {
-        timeout: 45000,
+    await f.getByRole('radio', { name: /高级制作/ }).check();
+    await f.getByRole('button', { name: '开始识别角色' }).click();
+    await f.getByRole('button', { name: '继续校对剧本' }).click({ timeout: 45000 });
+    await f.locator('[data-panel="project"]').click();
+    await f.getByLabel('项目语音模型').selectOption({ label: 'Qwen3 TTS' });
+    await f.locator('#modeMarkdown').click();
+    const source = f.locator('#sourceText');
+    await source.fill((await source.inputValue()) + '\n[#空白 0.5s]\n[旁白] 工作室混音验收。');
+    await f.locator('#applySource').click();
+    await f.locator('#modeVisual').click();
+    const row = f.locator('#script textarea').last();
+    await expect(row).toHaveValue('工作室混音验收。');
+    await f.locator('#saveDraft').click();
+    await expect.poll(async () => (await state()).draft.chapters[0].lines.at(-1)?.text).toBe('工作室混音验收。');
+    await row.click();
+    await row.evaluate((e: HTMLTextAreaElement) => {
+        e.setSelectionRange(0, 3);
+        e.dispatchEvent(new Event('select', { bubbles: true }));
+        e.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     });
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: '使用这次录音' }).click();
-
-    await expect(auditionLine).toHaveValue('工作室混音验收。');
-
-    // A valid local mono PCM file is decoded by Chromium and uploaded through the private studio endpoint.
+    await f.locator('#generateLine').click();
+    await expect
+        .poll(async () => (await state()).draft.editor?.history?.[0]?.[1]?.length ?? 0, { timeout: 60000 })
+        .toBeGreaterThan(0);
+    await f.locator('#paragraphSettings').click();
+    await f.getByRole('button', { name: /查看 .* 次生成/ }).click();
+    await f.getByRole('button', { name: '恢复此版' }).click();
+    await expect(row).toHaveValue('工作室混音验收。');
     const wav = Buffer.alloc(44 + 16000);
     wav.write('RIFF');
     wav.writeUInt32LE(wav.length - 8, 4);
@@ -63,72 +52,77 @@ test('studio draft, immutable mixes, chapter regeneration and publication rollba
     wav.write('data', 36);
     wav.writeUInt32LE(16000, 40);
     for (let i = 0; i < 8000; i++) wav.writeInt16LE(Math.round(1000 * Math.sin(i / 6)), 44 + i * 2);
-    await page.locator('input[type=file]').setInputFiles({ name: 'bell.wav', mimeType: 'audio/wav', buffer: wav });
-    await expect(page.getByText('音效 · bell.wav')).toBeVisible();
-    await page.getByRole('button', { name: '生成版本', exact: true }).click();
+    await f.locator('#addTrack').click();
+    await f.locator('#modal input[type=file]').setInputFiles({ name: 'bell.wav', mimeType: 'audio/wav', buffer: wav });
+    await expect(f.locator('.audio-region.sfx')).toContainText('bell.wav');
+    await f.locator('#generate').click();
+    await f.getByRole('button', { name: '生成项目', exact: true }).click();
     await expect.poll(async () => (await state()).jobs[0].status, { timeout: 60000 }).toBe('completed');
     const first = (await state()).versions[0];
     expect(first.status).toBe('ready');
-    expect(
-        (await request.get(server.replace('/api', '') + '/media/audio/' + first.id + '/chapter/1.mp3')).status(),
-    ).toBe(404);
-    await page.getByRole('button', { name: '发布管理' }).click();
-    await page.getByRole('button', { name: '试听版本' }).first().click();
-    await expect(page.locator('audio')).toHaveAttribute('src', /media\/audio-studio/);
-    const mediaPath = await page.locator('audio').getAttribute('src');
-    const firstAudio = await (await request.get('http://127.0.0.1:8091' + mediaPath)).body();
-    expect(firstAudio.length).toBeGreaterThan(100);
-    const archive = await request.get('http://127.0.0.1:8091/media/audio-studio/' + first.id + '/book.zip');
-    expect((await archive.body()).subarray(0, 2).toString()).toBe('PK');
-    await page.getByRole('button', { name: '设为已发布' }).first().click();
+    const publicPath = base + '/media/audio/' + first.id + '/chapter/1.mp3';
+    expect((await request.get(publicPath)).status()).toBe(404);
+    await f.locator('#tab-releases').click();
+    await f.getByRole('button', { name: '设为已发布' }).click();
+    await f.getByRole('button', { name: '确认发布' }).click();
     await expect.poll(async () => (await state()).versions[0].status).toBe('published');
-    // A cancelled newer edition must leave the last complete chapter baseline selectable.
-    const control = 'http://127.0.0.1:8091/_test/offline';
-    await request.post(control, { data: { hold: true } });
+    const detail = async (id: number) => (await request.get(base + '/api/audio/' + id + '/studio-version')).json();
+    const old = await detail(first.id);
+    await f.locator('#tab-editor').click();
+    await row.fill('生成后继续编辑本段。');
+    await f.locator('#saveDraft').click();
+    await expect.poll(async () => (await state()).draft.chapters[0].lines.at(-1).text).toBe('生成后继续编辑本段。');
+    const oldAudio = await (await request.get(base + old.chapters[0].url)).body();
+    const oldOther = await (await request.get(base + old.chapters[1].url)).body();
+    expect(await (await request.get(publicPath)).body()).toEqual(oldAudio);
+    expect((await (await request.get(base + old.download_url)).body()).subarray(0, 2).toString()).toBe('PK');
+    await request.post(base + '/_test/offline', { data: { hold: true } });
     try {
-        const generation = await (
-            await request.post(project + '/versions', { data: { revision: (await state()).revision } })
+        const g = await (
+            await request.post(root + '/versions', { data: { revision: (await state()).revision } })
         ).json();
-        expect(generation.err).toBe('ok');
+        expect(g.err).toBe('ok');
         await expect.poll(async () => (await state()).jobs[0].status, { timeout: 45000 }).toBe('generating');
-        await request.patch(server + '/audio-job/' + generation.job.id, { data: { action: 'cancel' } });
+        expect(
+            (await (await request.patch(base + '/api/audio-job/' + g.job.id, { data: { action: 'cancel' } })).json())
+                .err,
+        ).toBe('ok');
         await expect.poll(async () => (await state()).jobs[0].status, { timeout: 45000 }).toBe('cancelled');
     } finally {
-        await request.post(control, { data: { hold: false } });
+        await request.post(base + '/_test/offline', { data: { hold: false } });
     }
     await page.reload();
-    const visibleLines = page.locator('.utterance textarea');
-    await visibleLines.last().fill('  这是新版本的台词。　');
-    await page.getByRole('button', { name: '重新生成当前章' }).click();
-    await expect.poll(async () => (await state()).versions.length, { timeout: 15000 }).toBe(3);
+    await row.fill('  这是新版本的台词。　');
+    await f.locator('#generate').click();
+    await f.locator('#batchScope').selectOption('1');
+    await f.getByRole('button', { name: '生成当前章节', exact: true }).click();
+    await expect.poll(async () => (await state()).versions.length, { timeout: 20000 }).toBe(3);
     await expect.poll(async () => (await state()).jobs[0].status, { timeout: 60000 }).toBe('completed');
-    const second = (await state()).versions[0];
-    expect(second.chapter_count).toBe(first.chapter_count);
-    expect(second.revision_of_edition_id).toBe(first.id);
-    const prior = await (await request.get(server + '/audio/' + first.id + '/studio-version')).json();
-    expect(prior.snapshot.chapters[0].lines.at(-1).text).toBe('工作室混音验收。');
-    await page.getByRole('button', { name: '发布管理' }).click();
-    await page.getByRole('button', { name: '设为已发布' }).first().click();
+    const latest = (await state()).versions[0];
+    expect(latest.revision_of_edition_id).toBe(first.id);
+    const second = await detail(latest.id);
+    expect(second.snapshot.chapters[0].lines.at(-1).text).toBe('这是新版本的台词。');
+    expect((await detail(first.id)).snapshot.chapters[0].lines.at(-1).text).toBe('工作室混音验收。');
+    expect(await (await request.get(base + second.chapters[1].url)).body()).toEqual(oldOther);
+    await f.locator('#tab-releases').click();
+    await f.getByRole('button', { name: '设为已发布' }).click();
+    await f.getByRole('button', { name: '确认发布' }).click();
     await expect.poll(async () => (await state()).versions[0].status).toBe('published');
-    await page.getByRole('button', { name: '设为已发布' }).last().click();
+    await f.locator('#release-' + first.revision_number).click();
+    await f.getByRole('button', { name: '设为已发布' }).click();
+    await f.getByRole('button', { name: '确认发布' }).click();
     await expect
-        .poll(async () => (await state()).versions.find((v: any) => v.id === first.id).status)
+        .poll(async () => (await state()).versions.find((v: { id: number }) => v.id === first.id).status)
         .toBe('published');
-    expect((await state()).draft.chapters[0].lines.at(-1).text).toBe('这是新版本的台词。');
-    const publicMix = await request.get('http://127.0.0.1:8091/media/audio/' + first.id + '/chapter/1.mp3');
-    expect(await publicMix.body()).toEqual(firstAudio);
+    expect(await (await request.get(publicPath)).body()).toEqual(oldAudio);
     await page.goto('/audio-studio');
-    await page.getByRole('link', { name: new RegExp(saved.draft.title) }).click();
-    await expect(page.locator('.utterance textarea').last()).toHaveValue('这是新版本的台词。');
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const devtools = await page.context().newCDPSession(page);
-    const layout = await devtools.send('Page.getLayoutMetrics');
-    expect(layout.cssLayoutViewport.clientWidth).toBe(1440);
-    await devtools.detach();
-    await page.screenshot({ path: test.info().outputPath('desktop.png') });
+    await f.getByRole('button', { name: new RegExp(second.snapshot.title) }).click();
+    await expect(row).toHaveValue('这是新版本的台词。');
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole('button', { name: '生成版本', exact: true })).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+    await expect(f.locator('#generate')).toBeVisible();
+    expect(await page.locator('html').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await f.locator('#generate').click();
+    await expect(f.locator('#batchScope')).toBeVisible();
 });
 
 test('quick studio cancellation retains the draft and retries into an unpublished edition', async ({

@@ -1,6 +1,7 @@
 """Production audiobook studio, scoped to the original book's production permissions."""
 
 import asyncio
+import base64
 import datetime
 import json
 import os
@@ -22,7 +23,14 @@ from webserver.handlers.audiobook import (
     can_produce_audiobook,
 )
 from webserver.handlers.base import BaseHandler, auth, js
-from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob, AudiobookStudio
+from webserver.models import (
+    AudiobookChapter,
+    AudiobookEdition,
+    AudiobookJob,
+    AudiobookStudio,
+    AudiobookStudioProject,
+    studio_project_query,
+)
 from webserver.services import audiobook_studio as studio
 from webserver.services.audiobook import (
     ACTIVE_JOB_STATUSES,
@@ -53,19 +61,47 @@ class StudioList(BaseHandler):
     @js
     @auth
     def get(self):
-        projects = self.session.query(AudiobookStudio.book_id, AudiobookStudio.title).order_by(AudiobookStudio.book_id.desc())
-        published = {n for (n,) in self.session.query(AudiobookEdition.book_id).filter_by(status="published")}
-        return {
-            "err": "ok",
-            "projects": [
-                {"book_id": b, "title": title, "published": b in published}
-                for b, title in projects
-                if can_produce_audiobook(self, b) and self.get_book(b, raise_exception=False)
-            ],
-        }
+        projects = [(book, title, None) for book, title in self.session.query(AudiobookStudio.book_id, AudiobookStudio.title)]
+        projects.extend(
+            self.session.query(
+                AudiobookStudioProject.book_id, AudiobookStudioProject.title, AudiobookStudioProject.project_key
+            )
+        )
+        editions = self.session.query(AudiobookEdition.book_id, AudiobookEdition.status, AudiobookEdition.config)
+        stats = {}
+        for book_id, status, config in editions:
+            if (config or {}).get("studio") and status in {"ready", "historical", "partial", "published"}:
+                book_stats = stats.setdefault((book_id, config.get("studio_project")), {"versions": 0, "published_version": 0})
+                book_stats["versions"] += 1
+                if status == "published":
+                    book_stats["published_version"] = int(config.get("revision_number", 1))
+        cards = []
+        for book_id, title, key in projects:
+            if not can_produce_audiobook(self, book_id):
+                continue
+            book = self.get_book(book_id, raise_exception=False)
+            if book:
+                project = studio_project_query(self.session, book_id, key).first()
+                draft = project.draft or {}
+                query = f"?revision={project.revision}" + (f"&project={key}" if key else "")
+                counts = stats.get((book_id, key), {"versions": 0, "published_version": 0})
+                cards.append(
+                    {
+                        "book_id": book_id,
+                        "project_key": key,
+                        "title": title,
+                        "book_title": book["title"],
+                        "author": draft.get("author") or "、".join(book.get("authors") or []),
+                        "saved_at": (draft.get("editor") or {}).get("savedAt") or 0,
+                        "cover": public_url(f"/media/audio-studio/{book_id}/cover") + query if draft.get("cover") else "",
+                        "published": bool(counts["published_version"]),
+                        **counts,
+                    }
+                )
+        return {"err": "ok", "projects": cards}
 
 
-def latest_full_edition(session, book_id):
+def latest_full_edition(session, book_id, key=None):
     editions = (
         session.query(AudiobookEdition)
         .join(AudiobookJob, AudiobookJob.edition_id == AudiobookEdition.id)
@@ -77,22 +113,29 @@ def latest_full_edition(session, book_id):
         )
         .order_by(AudiobookEdition.id.desc())
     )
-    return next((edition for edition in editions if (edition.config or {}).get("studio")), None)
+    return next(
+        (
+            edition
+            for edition in editions
+            if (edition.config or {}).get("studio") and edition.config.get("studio_project") == key
+        ),
+        None,
+    )
 
 
 class StudioProjectHandler(BaseHandler):
     def project(self, book_id):
         if can_produce_audiobook(self, book_id) and self.get_book(book_id, raise_exception=False):
-            return self.session.get(AudiobookStudio, int(book_id))
+            return studio_project_query(self.session, book_id, self.get_argument("project", None)).first()
         return None
 
     def lock_revision(self, project, revision):
         if type(revision) is not int:
             return False
         return (
-            self.session.query(AudiobookStudio)
-            .filter_by(book_id=project.book_id, revision=revision)
-            .update({AudiobookStudio.revision: AudiobookStudio.revision + 1}, synchronize_session="fetch")
+            studio_project_query(self.session, project.book_id, getattr(project, "project_key", None))
+            .filter_by(revision=revision)
+            .update({type(project).revision: type(project).revision + 1}, synchronize_session="fetch")
             == 1
         )
 
@@ -110,10 +153,19 @@ class StudioDetail(StudioProjectHandler):
             "err": "ok",
             "revision": project.revision,
             "title": project.title,
-            "jobs": [_job_dict(j) for j in jobs if (j.config or {}).get("studio")],
-            "versions": [_edition_dict(e) for e in versions if (e.config or {}).get("studio")],
+            "jobs": [
+                _job_dict(j)
+                for j in jobs
+                if (j.config or {}).get("studio") and j.config.get("studio_project") == getattr(project, "project_key", None)
+            ],
+            "versions": [
+                _edition_dict(e)
+                for e in versions
+                if (e.config or {}).get("studio") and e.config.get("studio_project") == getattr(project, "project_key", None)
+            ],
             "can_publish": self.is_admin(),
-            "can_regenerate_chapter": latest_full_edition(self.session, book_id) is not None,
+            "can_regenerate_chapter": latest_full_edition(self.session, book_id, getattr(project, "project_key", None))
+            is not None,
         }
         if self.get_argument("status", "") != "1":
             result["draft"] = project.draft
@@ -210,12 +262,18 @@ class StudioGenerate(StudioProjectHandler):
             job = self.session.get(AudiobookJob, project.latest_job_id)
             if job.status in ACTIVE_JOB_STATUSES and job.status != "awaiting_review":
                 return {"err": "state.conflict", "msg": "请等待当前生成任务完成"}
+            engine = body.get("engine", job.config["engine"])
+            if engine not in ("edgetts", "qwen3tts"):
+                return {"err": "state.invalid", "msg": "语音引擎无效"}
             prior = self.session.get(AudiobookEdition, job.edition_id)
             number = body.get("chapter_number")
+            baseline = None
             if number is not None:
-                prior = latest_full_edition(self.session, book_id)
-                if type(number) is not int or prior is None or job.status == "awaiting_review":
-                    return {"err": "state.invalid", "msg": "单章生成需要一个完整的基准版本"}
+                if type(number) is not int or not 1 <= number <= len(project.draft["chapters"]):
+                    return {"err": "state.invalid", "msg": "所选的章节不存在"}
+                baseline = latest_full_edition(self.session, book_id, getattr(project, "project_key", None))
+                if baseline is not None:
+                    prior = baseline
             if job.status == "awaiting_review":
                 edition = prior
                 AudiobookScheduler._write_worker_job(
@@ -223,7 +281,14 @@ class StudioGenerate(StudioProjectHandler):
                 )
             else:
                 versions = self.session.query(AudiobookEdition.config).filter_by(book_id=int(book_id))
-                version = max(int((config or {}).get("revision_number", 1)) for (config,) in versions) + 1
+                version = (
+                    max(
+                        int((config or {}).get("revision_number", 1))
+                        for (config,) in versions
+                        if (config or {}).get("studio_project") == getattr(project, "project_key", None)
+                    )
+                    + 1
+                )
                 config = {**job.config, "revision_number": version, "revision_of_edition_id": prior.id}
                 edition = AudiobookEdition(book_id=int(book_id), created_by=self.user_id(), engine=prior.engine, config=config)
                 self.session.add(edition)
@@ -237,15 +302,22 @@ class StudioGenerate(StudioProjectHandler):
                     config=config,
                     config_hash=stable_json_hash([edition.id, project.revision]),
                     data={"plan": create_audiobook_job_plan("advanced")},
-                    chapter_selection="" if number is not None else job.chapter_selection,
+                    chapter_selection="",
                 )
                 self.session.add(job)
                 self.session.flush()
+            job.config = {**job.config, "engine": engine}
+            edition.engine = engine
+            edition.config = {**edition.config, "engine": engine}
             directory = storage.edition_dir(edition.id) / f"draft-{project.revision}"
             cleanup = cleanup or directory
-            script = studio.write_snapshot(project.draft, directory)
+            frozen = project.draft
+            if number is not None and baseline is None:
+                frozen = {**frozen, "chapters": [frozen["chapters"][number - 1]]}
+                job.chapter_selection = str(number)
+            script = studio.write_snapshot(frozen, directory)
             edition.script_path = storage.relative(script)
-            if number is not None:
+            if baseline is not None:
                 edition.manifest_path = copy_baseline(storage, prior, storage.edition_dir(edition.id), project.draft, number)
                 job.data = {
                     **job.data,
@@ -303,8 +375,25 @@ class StudioTakes(StudioProjectHandler):
         if not row or not CONF.get("AUDIOBOOK_ENABLED", True):
             return {"err": "state.invalid", "msg": "段落不可生成"}
         body = _json_body(self)
+        audition = body.get("preview")
         if project.revision != body.get("revision"):
             return {"err": "revision.conflict", "msg": "草稿已更新，请重新载入"}
+        if audition is not None:
+            if not isinstance(audition, dict):
+                return {"err": "params.invalid", "msg": "试听参数无效"}
+            try:
+                phrase = studio._field(audition["text"], 5000)
+                voice = studio._field(audition.get("voice", ""), 128, empty=True)
+                engine = audition["engine"]
+                if (
+                    engine not in ("edgetts", "qwen3tts")
+                    or not studio.SPEAKABLE_RE.search(phrase)
+                    or any(c in voice for c in "|[]")
+                ):
+                    raise ValueError()
+            except (KeyError, ValueError):
+                return {"err": "params.invalid", "msg": "试听文本、音色或模型无效"}
+            row = {**row, "text": phrase, "tag": "旁白"}
         text = body.get("selection") or row["text"]
         if len(row["text"]) > 5000:
             return {"err": "params.invalid", "msg": "单段试听最多支持 5000 字，请先拆分段落"}
@@ -313,8 +402,11 @@ class StudioTakes(StudioProjectHandler):
         if book_id in _auditions or len(_auditions) >= max(1, int(CONF.get("AUDIOBOOK_WORKERS", 1))):
             return {"err": "state.conflict", "msg": "正在生成试听，请稍后再试"}
         job = self.session.get(AudiobookJob, project.latest_job_id)
-        engine = job.config["engine"]
+        engine = audition["engine"] if audition is not None else job.config["engine"]
         draft = project.draft
+        if audition is not None:
+            narrator = next(r for r in draft["characters"] if r["name"] == "旁白")
+            draft = {**draft, "characters": [{**narrator, "voice_overrides": {engine: voice} if voice else {}}]}
         assets = asset_dir(book_id)
         if shutil.disk_usage(AudiobookStorage().root).free < float(CONF.get("AUDIOBOOK_MIN_FREE_GB", 5)) * 1024**3:
             return {"err": "audiobook.disk_low", "msg": "可用磁盘空间不足"}
@@ -374,8 +466,11 @@ class StudioTakes(StudioProjectHandler):
                     "text": row["text"],
                     "selection": text if len(chapters) == 2 else "",
                     "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                    "url": public_url(f"/media/audio-studio/{book_id}/asset/{preview}.wav"),
+                    "url": public_url(f"/media/audio-studio/{book_id}/asset/{preview}.wav")
+                    + (f"?project={project.project_key}" if getattr(project, "project_key", None) else ""),
                 }
+                if audition is not None:
+                    return {"err": "ok", "take": take}
                 history = assets.parent / "takes" / line_id
                 history.mkdir(parents=True, exist_ok=True)
                 tmp = path / "take.json"
@@ -386,6 +481,18 @@ class StudioTakes(StudioProjectHandler):
             return {"err": "voicebook.unavailable", "msg": str(exc) or "试听超时"}
         finally:
             _auditions.discard(book_id)
+
+
+class StudioCover(StudioProjectHandler):
+    def get(self, book_id):
+        project = self.project(book_id)
+        cover = (project.draft or {}).get("cover") if project else None
+        if not cover:
+            raise HTTPError(404)
+        kind, encoded = cover.split(";base64,", 1)
+        self.set_header("Content-Type", kind.removeprefix("data:"))
+        self.set_header("Cache-Control", "private, no-cache")
+        self.finish(base64.b64decode(encoded))
 
 
 class StudioAssetAudio(StudioProjectHandler):
@@ -484,6 +591,7 @@ def routes():
         (r"/media/audio-studio/([0-9]+)/asset/([a-f0-9]{64})\.wav", StudioAssetAudio),
         (r"/media/audio-studio/([0-9]+)/book\.zip", StudioExport),
         (r"/api/audio-studios", StudioList),
+        (r"/media/audio-studio/([0-9]+)/cover", StudioCover),
         (r"/api/book/([0-9]+)/audio-studio", StudioDetail),
         (r"/api/book/([0-9]+)/audio-studio/assets", StudioAssets),
         (r"/api/book/([0-9]+)/audio-studio/versions", StudioGenerate),

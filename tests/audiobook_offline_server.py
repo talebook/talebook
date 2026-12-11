@@ -67,7 +67,12 @@ def serve():
         storage.ensure()
         scheduler = audiobook.AudiobookScheduler()
         scheduler.storage = storage
-        scheduler._source_path = lambda _job, _directory: source
+        reference_id, reference_path = None, None
+        if os.environ.get("TALEBOOK_STUDIO_REFERENCE"):
+            from tests.audiobook_studio_reference import import_reference
+
+            reference_id, reference_path = import_reference(Path(directory), test_main._app.settings["legacy"])
+        scheduler._source_path = lambda job, _directory: reference_path if job.book_id == reference_id else source
         scheduler._last_maintenance = time.monotonic()
         stop = threading.Event()
         state = {"hold": False, "events": {}, "calls": {}}
@@ -183,7 +188,9 @@ def serve():
                 payload = io.BytesIO()
                 with wave.open(payload, "wb") as audio:
                     audio.setparams((1, 2, 24000, 0, "NONE", ""))
-                    audio.writeframes(b"".join(struct.pack("<h", int(2300 * math.sin(i / 8))) for i in range(6000 + len(text) * 20)))
+                    audio.writeframes(
+                        b"".join(struct.pack("<h", int(2300 * math.sin(i / 8))) for i in range(6000 + len(text) * 20))
+                    )
                 self.set_header("Content-Type", "audio/wav")
                 self.write(payload.getvalue())
 

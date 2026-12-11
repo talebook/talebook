@@ -273,13 +273,8 @@ dialog{width:min(440px,calc(100vw - 28px));max-height:85dvh;overflow:auto;border
   </ul>
   <p>开发评审补充三项回归。段落保存统一去除首尾空白；旧快照比较采用同一规则。单章生成查找最近成功且完整的工作室版本，保留中途取消的执行记录。MySQL 和 MariaDB 采用 LONGTEXT 存储草稿，并原位扩容旧 TEXT 列，沿用已有 JSON 序列化格式。</p>
   <h3>本地界面审查</h3>
-  <p>按 interface-review 的 full 模式审查相对 master 的设计和产品变更。检查创建向导、工作室项目列表、编辑器、执行记录、发布管理，以及书籍详情、有声书架、旧任务页、单书有声页和读者播放页。沿用 Nuxt、Vuetify 和站点主题；二进制样音、截图和生成文件不作代码审查。</p>
-  <ul>
-    <li>可访问性与布局。修复初版时间轴在 900 像素高桌面上不可见、当前发言人仅靠颜色区分，以及留白按钮缺少段号和秒数。复核焦点轮廓、锁定状态、折叠章栏、三轨位置和 390 像素页面宽度。</li>
-    <li>文案与排版。区分保存草稿、生成候选版和发布，保留公开播放入口；标题、选区及任务状态具备不同的标签。时间轴明确标记为预估时长。可回听的成品采用实际音频时长。</li>
-    <li>配色与控件。更换未注册的图标。三条轨道同时提供名称与颜色。保留站点的主题控件和现有播放器。Chrome DevTools MCP 实测项目列表、1440 × 900 浅色编辑器；Playwright 复核中文界面、候选试听、发布切换及窄屏。深色与读屏器未作人工验收。</li>
-  </ul>
-  <p>结论为 Approve，已复核的交付界面没有待修复的问题。当前交付范围为四步制作流程。音效库和音乐库显示待开发；录音、变声及去背景音工具仍为交互稿探索。</p>
+  <p>工作室直接采用本稿的字体、样式表、图标、控件和编辑手势。复核项目首页、制作向导、角色、正文、时间轴、执行记录与发布管理。使用固定提交的交接 Demo 和连接实际后端的生产构建，各自通过 Chromium 完成相同操作并截图。</p>
+  <p>桌面对照采用 1440 × 900，窄屏采用 390 × 844。目录、弹窗、悬停与选中状态，候选版本、发布和回滚详见 <code>document/screenshots/audiobook-studio/README.md</code>。真实任务的时间、角色与供应端返回的时长取自各自数据源。</p>
   <h3>现有实现与联调</h3>
   <p>先读 <code>spec/有声书.md</code> 。创建入口见 <code>app/pages/audios/create.vue</code> 与 <code>app/pages/book/[bid]/audios.vue</code> ，任务查询和进度展示见 <code>app/components/AudioJobsPage.vue</code> 与 <code>app/components/AudiobookGenerationProgress.vue</code> 。</p>
   <p><code>webserver/handlers/audiobook.py</code> 注册按书创建任务、任务工作区、确认与修订接口。<code>webserver/services/audiobook.py</code> 的 <code>read_script_workspace</code>、<code>save_script_chapter</code> 和 <code>save_script_roles</code> 是核对现有剧本格式和修订冲突的入口。剧本中的空白标记、音效和音乐代码块需要与生产解析、旧稿读写和混音输出一同验收。</p>

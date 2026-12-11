@@ -1,0 +1,5314 @@
+'use strict';
+import {
+    api,
+    navigate,
+    projectId,
+    projectKey,
+    initialScreen,
+    assetUrl,
+    readProjects,
+    getBook,
+    selectBook,
+    realVoices,
+} from './api.js';
+import { toEditor, toDocument } from './document.js';
+const copy = (value) => JSON.parse(JSON.stringify(value));
+let remote = null,
+    source = null,
+    bookName = '',
+    revision = null,
+    hasDraft = false;
+let roleNames = ['旁白'],
+    profiles = [],
+    voiceNames = [],
+    voiceOptions = [],
+    voices = [];
+let chapterNames = [],
+    chapterOrder = [],
+    originalTitles = [],
+    releasedOrder = [],
+    releasedTitles = [];
+let assets = {},
+    sources = [],
+    baseCharacters = [],
+    saveTask = Promise.resolve();
+let saveTimer,
+    savePending = false,
+    lastSaved = '',
+    conflict = false;
+const editionCache = new Map();
+const previewStudio = true,
+    storageSuffix = ':' + projectId + ':' + (projectKey || 'default');
+const defaultMetadata = { title: '', author: '', summary: '', cover: '' };
+// Each role keeps its row tint and its text color when a different voice is selected.
+const roleColors = [
+    ['#ffffff', '#606060'],
+    ['#faebff', '#8e3cab'],
+    ['#ebfff8', '#216555'],
+    ['#ffebfc', '#943967'],
+    ['#f3ffeb', '#46632e'],
+    ['#fdffeb', '#745c1a'],
+    ['#ebfbff', '#28647a'],
+    ['#f8ebff', '#664795'],
+    ['#ebebff', '#4d5297'],
+    ['#ffebeb', '#93483c'],
+];
+
+let metadata = { ...defaultMetadata },
+    savedAt = null;
+let roleScope = 'chapter',
+    roleQuery = '',
+    detailRole = null;
+let selectedRoleClips = new Set();
+let markdownMode = false,
+    rawDirty = false,
+    rawBackup = null;
+
+function titleLine(type, text) {
+    return {
+        id: crypto.randomUUID().replaceAll('-', ''),
+        heading: type,
+        kind: 1,
+        role: 0,
+        text,
+        autoText: text,
+        overrides: { kind: true },
+    };
+}
+let draft = [],
+    published = [];
+const models = ['Edge TTS', 'Qwen3 TTS'],
+    paragraphKinds = ['正文', '标题 1', '标题 2'];
+const initialSettings = { volume: 1, fadeIn: 0, fadeOut: 0, kind: 0, role: 0, model: 0 };
+let projectSettings = { ...initialSettings };
+function paragraphDefaults() {
+    const { role, ...settings } = projectSettings;
+    return settings;
+}
+
+let chapter = 1,
+    selected = 2,
+    cast = 1,
+    panel = 'roles',
+    version = 0;
+let generating = null;
+let rate = 1,
+    playback = null,
+    playToken = 0,
+    toastTimer;
+const byId = (id) => document.getElementById(id);
+const audio = new Audio();
+const dialog = byId('modal');
+
+const ns = 'http://www.w3.org/2000/svg';
+function icon(name) {
+    const svg = document.createElementNS(ns, 'svg'),
+        use = document.createElementNS(ns, 'use');
+    svg.setAttribute('class', 'icon');
+    svg.setAttribute('aria-hidden', 'true');
+    use.setAttribute('href', '#i-' + name);
+    svg.append(use);
+    return svg;
+}
+function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+}
+function button(label, cls, action, symbol) {
+    const b = el('button', cls);
+    if (symbol) b.append(icon(symbol));
+    b.append(label);
+    b.onclick = action;
+    return b;
+}
+function formatTime(s) {
+    const seconds = Math.floor(s);
+    return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
+function currentLines() {
+    return draft[chapter];
+}
+function ordinal(n, order = chapterOrder) {
+    const place = order.indexOf(n) + 1;
+    return '第' + (['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'][place] || place) + '章';
+}
+const RATE = 24000;
+
+const decoder = new OfflineAudioContext(2, 1, RATE);
+const mediaNames = new Map([
+    ['sfx', 'harbor-bell.wav'],
+    ['music', 'night-voyage.wav'],
+    ['boom', 'boom.mp3'],
+]);
+const decoded = new Map(),
+    speechCache = new Map(),
+    files = new Map(),
+    takes = new Map(),
+    exportsLog = [];
+let mix = [],
+    releasedMix = [];
+let undoStack = [],
+    redoStack = [],
+    nextId = 1,
+    caret = 0,
+    selectionEnd = 0,
+    zoomScale = 60,
+    cursor = 0;
+let playingNode = null,
+    liveContext = null,
+    animation = 0,
+    chosenTake = new Map(),
+    ready = new Set();
+let currentLayout = [],
+    spanSeconds = 0;
+
+function memo(map, key, factory) {
+    if (!map.has(key))
+        map.set(
+            key,
+            Promise.resolve()
+                .then(factory)
+                .catch((e) => {
+                    map.delete(key);
+                    throw e;
+                }),
+        );
+    return map.get(key);
+}
+function blank(seconds, channels = 1) {
+    return decoder.createBuffer(channels, Math.max(1, Math.ceil(seconds * RATE)), RATE);
+}
+function lineVoice(l, vm) {
+    return l.lockedVoice ?? l.voice ?? vm[l.role];
+}
+function signature(l, vm) {
+    return JSON.stringify([
+        l.text,
+        lineVoice(l, vm),
+        l.breaks || [],
+        l.cuts || [],
+        l.stability ?? 50,
+        l.tagState || '',
+        l.model ?? 0,
+        l.recording || '',
+        !!l.clean,
+        l.volume ?? 1,
+        l.roleVolume ?? 1,
+        l.fadeIn || 0,
+        l.fadeOut || 0,
+    ]);
+}
+function regionId(c, l) {
+    return c + '/' + l.id;
+}
+function isReady(c, l, vm) {
+    return ready.has(regionId(c, l) + '/' + signature(l, vm));
+}
+let speechQueue = Promise.resolve();
+function sourceSpeech(text, voice, _chapter, model = projectSettings.model) {
+    const engine = model === 1 ? 'qwen3tts' : 'edgetts';
+    const id = voiceOptions[voice]?.[engine] || '';
+    return memo(speechCache, JSON.stringify([text, engine, id]), () => {
+        const task = speechQueue.then(async () => {
+            const row = remote.draft.opening;
+            const res = await api('/book/' + projectId + '/audio-studio/line/' + row.id + '/takes', 'POST', {
+                revision,
+                preview: { text, voice: id, engine },
+            });
+            return decodeUrl(assetUrl(projectId, res.take.asset));
+        });
+        speechQueue = task.catch(() => {});
+        return task;
+    });
+}
+async function decodeUrl(url) {
+    return memo(decoded, url, async () => {
+        const response = await fetch(url, { credentials: 'same-origin' });
+        if (!response.ok) throw Error('音频无法读取');
+        return decoder.decodeAudioData(await response.arrayBuffer());
+    });
+}
+function shapeDelivery(buf, stability) {
+    if (stability === 50) return buf;
+    const out = blank(buf.duration),
+        src = buf.getChannelData(0),
+        dst = out.getChannelData(0);
+    // The offline preview approximates delivery variation with a small, continuous timing shift.
+    const depth = ((50 - stability) / 50) * (RATE * 0.007);
+    for (let i = 0; i < src.length; i++) {
+        const pos = Math.min(src.length - 1, Math.max(0, i + depth * Math.sin((2 * Math.PI * i) / (RATE * 0.71))));
+        const k = Math.floor(pos),
+            f = pos - k;
+        dst[i] = src[k] * (1 - f) + (src[k + 1] ?? src[k]) * f;
+    }
+    return out;
+}
+function joinBuffers(parts, stereo = false) {
+    const frames = parts.reduce((a, b) => a + b.length, 0),
+        out = decoder.createBuffer(stereo ? 2 : 1, Math.max(1, frames), RATE);
+    for (let ch = 0; ch < out.numberOfChannels; ch++) {
+        let p = 0;
+        for (const b of parts) {
+            out.getChannelData(ch).set(b.getChannelData(Math.min(ch, b.numberOfChannels - 1)), p);
+            p += b.length;
+        }
+    }
+    return out;
+}
+const knownDurations = new Map();
+async function spoken(l, vm, c) {
+    if (!l.text.trim()) throw Error('请先填写空白段落。');
+    const key = signature(l, vm);
+    const buffer = await memo(speechCache, key, async () => {
+        if (l.clean) {
+            const input = await spoken({ ...l, clean: false }, vm, c),
+                context = new OfflineAudioContext(input.numberOfChannels, input.length, input.sampleRate);
+            const source = context.createBufferSource(),
+                filter = context.createBiquadFilter();
+            filter.type = 'highpass';
+            filter.frequency.value = 125;
+            source.buffer = input;
+            source.connect(filter).connect(context.destination);
+            source.start();
+            return context.startRendering();
+        }
+        if (l.recording) {
+            const audio = files.get(l.recording);
+            if (!audio) throw Error('本段的录音素材未能读取。');
+            return audio;
+        }
+        const chunks = [];
+        let pos = 0;
+        const boundaries = [
+            ...(l.breaks || []),
+            ...(l.cuts || []).filter((at) => at > 0 && at < l.text.length).map((at) => ({ at, seconds: 0 })),
+        ];
+        for (const br of boundaries.sort((a, b) => a.at - b.at)) {
+            if (br.at > pos) chunks.push(await sourceSpeech(l.text.slice(pos, br.at), lineVoice(l, vm), c, l.model));
+            if (br.seconds) chunks.push(blank(br.seconds));
+            pos = br.at;
+        }
+        if (pos < l.text.length) chunks.push(await sourceSpeech(l.text.slice(pos), lineVoice(l, vm), c, l.model));
+        return shapeDelivery(chunks.length === 1 ? chunks[0] : joinBuffers(chunks), l.stability ?? 50);
+    });
+    knownDurations.set(key, buffer.duration);
+    return buffer;
+}
+function estimate(l, vm, c) {
+    if (l.recording && files.has(l.recording)) return files.get(l.recording).duration;
+    const key = signature(l, vm);
+    if (knownDurations.has(key)) return knownDurations.get(key);
+    return Math.max(0.35, l.text.length * 0.235) + (l.breaks || []).reduce((n, b) => n + b.seconds, 0);
+}
+function positions(lines, vm, c) {
+    let t = 0;
+    return lines.map((l) => {
+        t += l.gap || 0;
+        const start = t,
+            duration = estimate(l, vm, c);
+        t += duration;
+        return { start, duration, end: t };
+    });
+}
+function capture() {
+    return {
+        projectSettings: { ...projectSettings },
+        draft: copy(draft),
+        voices: [...voices],
+        mix: copy(mix),
+        chapter,
+        selected,
+        chapterNames: [...chapterNames],
+        chapterOrder: [...chapterOrder],
+        roleNames: [...roleNames],
+        profiles: copy(profiles),
+    };
+}
+function remember() {
+    undoStack.push(capture());
+    if (undoStack.length > 60) undoStack.shift();
+    redoStack = [];
+    syncUndo();
+}
+function syncUndo() {
+    byId('undo').disabled = !undoStack.length;
+    byId('redo').disabled = !redoStack.length;
+}
+function undoMove(from, to) {
+    if (!from.length || generating) return;
+    to.push(capture());
+    const state = from.pop();
+    projectSettings = state.projectSettings;
+    draft = state.draft;
+    voices = state.voices;
+    mix = state.mix;
+    chapterNames = state.chapterNames;
+    chapterOrder = state.chapterOrder;
+    roleNames = state.roleNames;
+    profiles = state.profiles;
+    clearRoleRoute();
+    goTo(state.chapter, state.selected);
+    syncUndo();
+    checkpoint();
+}
+function demoAsset(type) {
+    if (files.has(type)) return files.get(type);
+    const music = type === 'music',
+        buf = blank(music ? 8 : 2.4),
+        data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+        const t = i / RATE;
+        if (music) {
+            const beat = Math.floor(t),
+                local = t - beat,
+                hz = [220, 261.63, 329.63, 392, 293.66, 261.63, 246.94, 196][beat % 8];
+            data[i] =
+                0.3 *
+                Math.min(1, local * 30) *
+                Math.exp(-local * 3.8) *
+                (Math.sin(2 * Math.PI * hz * t) + 0.25 * Math.sin(4 * Math.PI * hz * t));
+        } else
+            data[i] =
+                0.38 *
+                Math.min(1, t * 70) *
+                Math.exp(-2.5 * t) *
+                (Math.sin(2 * Math.PI * 497 * t) + 0.36 * Math.sin(2 * Math.PI * 991 * t));
+    }
+    files.set(type, buf);
+    return buf;
+}
+function snapshotTake(c, l, vm, buffer) {
+    const id = regionId(c, l),
+        sig = signature(l, vm);
+    const arr = takes.get(id) || [];
+    const item = { n: (arr.at(-1)?.n || 0) + 1, when: new Date(), line: copy(l), voice: lineVoice(l, vm), sig, buffer };
+    arr.push(item);
+    takes.set(id, arr);
+    chosenTake.set(id, item);
+    ready.add(id + '/' + sig);
+    const upload = uploadBuffer(buffer)
+        .then((asset) => {
+            item.asset = asset;
+            checkpoint();
+        })
+        .catch((e) => sayStatus(e.message))
+        .finally(() => pendingAuditions.delete(item));
+    pendingAuditions.set(item, upload);
+    return item;
+}
+async function prepareLines(lines, vm, c) {
+    for (const l of lines) {
+        const buf = await spoken(l, vm, c);
+        if (!isReady(c, l, vm)) snapshotTake(c, l, vm, buf);
+    }
+}
+async function renderAudio(lines, vm, c, settings) {
+    const speech = await Promise.all(lines.map((l) => spoken(l, vm, c))),
+        pos = positions(lines, vm, c);
+    const ends = settings.tracks.map((t) => t.start + t.length);
+    const end = Math.max(0.01, pos.at(-1)?.end || 0, ...ends);
+    const offline = new OfflineAudioContext(2, Math.ceil(end * RATE), RATE);
+    function add(buffer, start, vol, offset = 0, length = buffer.duration, fadeIn = 0, fadeOut = 0) {
+        const node = offline.createBufferSource(),
+            gain = offline.createGain();
+        node.buffer = buffer;
+        gain.gain.setValueAtTime(fadeIn ? 0 : vol, start);
+        const attack = Math.min(fadeIn, length),
+            release = Math.min(fadeOut, length - attack);
+        if (attack) gain.gain.linearRampToValueAtTime(vol, start + attack);
+        if (release) {
+            gain.gain.setValueAtTime(vol, start + length - release);
+            gain.gain.linearRampToValueAtTime(0, start + length);
+        }
+        node.connect(gain).connect(offline.destination);
+        node.start(start, offset, Math.min(length, buffer.duration - offset));
+    }
+    if (!settings.muted)
+        speech.forEach((b, i) =>
+            add(
+                b,
+                pos[i].start,
+                settings.volume * (lines[i].volume ?? 1) * (lines[i].roleVolume ?? 1),
+                0,
+                b.duration,
+                lines[i].fadeIn || 0,
+                lines[i].fadeOut || 0,
+            ),
+        );
+    for (const t of settings.tracks) if (!t.muted) add(files.get(t.asset), t.start, t.volume, t.offset, t.length);
+    const out = await offline.startRendering();
+    let peak = 1;
+    for (let ch = 0; ch < out.numberOfChannels; ch++) {
+        const data = out.getChannelData(ch);
+        for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]));
+    }
+    if (peak > 1)
+        for (let ch = 0; ch < out.numberOfChannels; ch++) {
+            const data = out.getChannelData(ch);
+            for (let i = 0; i < data.length; i++) data[i] /= peak;
+        }
+    return { out, pos };
+}
+function stopAudio(redraw = true) {
+    const sample = playback?.sampleButton;
+    if (sample) {
+        sample.setAttribute('aria-pressed', 'false');
+        sample.setAttribute('aria-label', '试听当前角色');
+        sample.replaceChildren(icon('play'), '试听');
+    }
+    ++playToken;
+    cancelAnimationFrame(animation);
+    if (playingNode) {
+        playingNode.onended = null;
+        try {
+            playingNode.stop();
+        } catch {}
+        playingNode.disconnect();
+        playingNode = null;
+    }
+    audio.pause();
+    audio.onended = null;
+    audio.onerror = null;
+    playback = null;
+    if (redraw && screenName === 'studio') updateCursor();
+    document
+        .querySelectorAll(
+            '.listen-rows button,.compare-controls button,#releasesDesk [aria-pressed]:not(.edition-item)',
+        )
+        .forEach((b) => b.setAttribute('aria-pressed', 'false'));
+}
+function unlockAudio() {
+    liveContext ??= new AudioContext();
+    return liveContext.resume();
+}
+async function sound(buffer, offset, onTick, finish, token, level = 1) {
+    if (token !== playToken) return;
+    await unlockAudio();
+    if (token !== playToken) return;
+    const node = liveContext.createBufferSource();
+    node.buffer = buffer;
+    const speed = playback?.kind === 'draft' ? rate : 1;
+    node.playbackRate.value = speed;
+    const gain = liveContext.createGain();
+    gain.gain.value = level;
+    node.connect(gain).connect(liveContext.destination);
+    playingNode = node;
+    offset = Math.max(0, Math.min(offset, Math.max(0, buffer.duration - 0.002)));
+    const started = liveContext.currentTime;
+    node.onended = () => {
+        if (token === playToken) {
+            stopAudio();
+            finish?.();
+        }
+    };
+    node.start(0, offset);
+    function frame() {
+        if (token !== playToken) return;
+        onTick?.(Math.min(buffer.duration, offset + (liveContext.currentTime - started) * speed));
+        animation = requestAnimationFrame(frame);
+    }
+    frame();
+}
+async function playBook(lines, vm, c, start, kind, editionMix) {
+    stopAudio();
+    const token = playToken;
+    playback = { kind };
+    byId('audioMsg').textContent = '';
+
+    try {
+        await unlockAudio();
+        const settings = editionMix || releasedMix[c];
+        const snapshot = copy(lines),
+            map = [...vm];
+        const rendered = await renderAudio(snapshot, map, c, copy(settings));
+        if (token !== playToken) return;
+        const offset = rendered.pos[start]?.start || 0;
+        await sound(rendered.out, offset, null, null, token);
+    } catch (e) {
+        if (token === playToken) {
+            stopAudio();
+            sayStatus(e.message);
+        }
+    }
+}
+async function voiceSample(v) {
+    const option = voiceOptions[v];
+    if (option?.sample) return decodeUrl(option.sample);
+    const example = currentLines()?.find((l) => lineVoice(l, voices) === v)?.text || '你好，欢迎收听有声书。';
+    return sourceSpeech(example, v, chapter, projectSettings.model);
+}
+function playSample(v) {
+    stopAudio();
+    voiceSample(v)
+        .then((b) => listenBuffer(b))
+        .catch((e) => sayStatus(e.message));
+}
+let lookAhead = true,
+    stopAfterParagraph = false;
+function playbackOptions() {
+    const body = modal('播放设置');
+    for (const [label, value, update] of [
+        ['提前生成', lookAhead, (v) => (lookAhead = v)],
+        ['段落后暂停', stopAfterParagraph, (v) => (stopAfterParagraph = v)],
+    ]) {
+        const row = el('label', 'check-option'),
+            check = el('input');
+        check.type = 'checkbox';
+        check.checked = value;
+        check.onchange = () => update(check.checked);
+        row.append(check, label);
+        body.append(row);
+    }
+    action('完成', closeModal, true);
+}
+async function playDraft() {
+    stopAudio(false);
+    const requested = playToken,
+        c = chapter,
+        lines = copy(draft[c]),
+        vm = [...voices],
+        layers = copy(mix[c]);
+    const initialLayout = positions(lines, vm, c);
+    let i = initialLayout.findIndex((p) => p.end > cursor);
+    let at = cursor;
+    if (i === -1) i = lines.length;
+    try {
+        await unlockAudio();
+        if (requested !== playToken) return;
+        playback = { kind: 'draft' };
+        let session = playToken;
+        if (lookAhead) {
+            const from = i,
+                to = stopAfterParagraph ? i + 1 : lines.length;
+            for (const l of lines.slice(from, to)) {
+                const buffer = await spoken(l, vm, c);
+                if (session !== playToken) return;
+                if (!isReady(c, l, vm)) snapshotTake(c, l, vm, buffer);
+            }
+        }
+        if (session !== playToken) return;
+        renderTrack();
+        renderEditorStatus();
+        renderPanel();
+        async function part(index) {
+            session = playToken;
+            playback = { kind: 'draft' };
+            try {
+                const line = lines[index];
+                if (line) {
+                    const buffer = await spoken(line, vm, c);
+                    if (session !== playToken) return;
+                    if (!isReady(c, line, vm)) snapshotTake(c, line, vm, buffer);
+                }
+                const layout = positions(lines, vm, c),
+                    start = index === 0 ? 0 : layout[index - 1].end;
+                const end = line ? layout[index].end : Math.max(start, ...layers.tracks.map((t) => t.start + t.length));
+                if (end - at <= 0.001) {
+                    if (line && index + 1 < lines.length) {
+                        at = end;
+                        return part(index + 1);
+                    }
+                    stopAudio();
+                    return;
+                }
+                const clips = [];
+                for (const t of layers.tracks) {
+                    const left = Math.max(start, t.start),
+                        right = Math.min(end, t.start + t.length);
+                    if (right > left)
+                        clips.push({
+                            ...t,
+                            start: left - start,
+                            offset: t.offset + (left - t.start),
+                            length: right - left,
+                        });
+                }
+                const { out } = await renderAudio(line ? [line] : [], vm, c, { ...layers, tracks: clips });
+                if (session !== playToken) return;
+                if (line) {
+                    selected = index;
+                    cast = line.role;
+                    paintSelection();
+                    renderPanel();
+                    renderTrack();
+                }
+                await sound(
+                    out,
+                    Math.max(0, at - start),
+                    (t) => {
+                        cursor = start + t;
+                        updateCursor();
+                    },
+                    () => {
+                        at = end;
+                        cursor = end;
+                        if (stopAfterParagraph || !line) {
+                            updateCursor();
+                            return;
+                        }
+                        if (index + 1 < lines.length || layers.tracks.some((t) => t.start + t.length > end + 0.002)) {
+                            part(index + 1);
+                            return;
+                        }
+                        cursor = 0;
+                        updateCursor();
+                    },
+                    session,
+                );
+            } catch (err) {
+                if (session === playToken) {
+                    stopAudio();
+                    sayStatus(err.message);
+                }
+            }
+        }
+        part(i);
+    } catch (e) {
+        stopAudio();
+        sayStatus(e.message);
+    }
+}
+
+function pcm16(f) {
+    return Math.max(-32768, Math.min(32767, Math.round(f * 32767)));
+}
+async function encodeFile(buffer, format) {
+    const n = buffer.length,
+        ch = buffer.numberOfChannels,
+        l = buffer.getChannelData(0),
+        r = buffer.getChannelData(ch - 1);
+    if (format === 'mp3') {
+        const encoder = new lamejs.Mp3Encoder(2, RATE, 96),
+            parts = [];
+        for (let i = 0; i < n; i += 1152) {
+            const a = Int16Array.from(l.subarray(i, i + 1152), pcm16),
+                b = Int16Array.from(r.subarray(i, i + 1152), pcm16);
+            const chunk = encoder.encodeBuffer(a, b);
+            if (chunk.length) parts.push(Uint8Array.from(chunk));
+            if (i % (1152 * 32) === 0) await new Promise((done) => setTimeout(done, 0));
+        }
+        parts.push(Uint8Array.from(encoder.flush()));
+        return new Blob(parts, { type: 'audio/mpeg' });
+    }
+    const bytes = new ArrayBuffer(44 + n * 4),
+        view = new DataView(bytes),
+        byte = new Uint8Array(bytes);
+    function tag(i, s) {
+        for (let j = 0; j < s.length; j++) byte[i + j] = s.charCodeAt(j);
+    }
+    tag(0, 'RIFF');
+    view.setUint32(4, 36 + n * 4, true);
+    tag(8, 'WAVE');
+    tag(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 2, true);
+    view.setUint32(24, RATE, true);
+    view.setUint32(28, RATE * 4, true);
+    view.setUint16(32, 4, true);
+    view.setUint16(34, 16, true);
+    tag(36, 'data');
+    view.setUint32(40, n * 4, true);
+    for (let i = 0; i < n; i++) {
+        view.setInt16(44 + i * 4, pcm16(l[i]), true);
+        view.setInt16(46 + i * 4, pcm16(r[i]), true);
+    }
+    return new Blob([bytes], { type: 'audio/wav' });
+}
+async function zipFiles(entries) {
+    const headers = [],
+        directory = [];
+    let offset = 0,
+        centralSize = 0;
+    const crcTable = Uint32Array.from({ length: 256 }, (_, v) => {
+        for (let i = 0; i < 8; i++) v = (v >>> 1) ^ (v & 1 ? 0xedb88320 : 0);
+        return v;
+    });
+    for (const entry of entries) {
+        const data = new Uint8Array(await entry.blob.arrayBuffer()),
+            name = new TextEncoder().encode(entry.name);
+        let crc = 0xffffffff;
+        for (const b of data) crc = crcTable[(crc ^ b) & 255] ^ (crc >>> 8);
+        crc ^= 0xffffffff;
+        function header(central) {
+            const base = central ? 46 : 30,
+                b = new Uint8Array(base + name.length),
+                v = new DataView(b.buffer),
+                delta = central ? 2 : 0;
+            v.setUint32(0, central ? 0x02014b50 : 0x04034b50, true);
+            if (central) v.setUint16(4, 20, true);
+            v.setUint16(4 + delta, 20, true);
+            v.setUint16(6 + delta, 2048, true);
+            v.setUint16(12 + delta, 33, true);
+            v.setUint32(14 + delta, crc, true);
+            v.setUint32(18 + delta, data.length, true);
+            v.setUint32(22 + delta, data.length, true);
+            v.setUint16(26 + delta, name.length, true);
+            if (central) v.setUint32(42, offset, true);
+            b.set(name, base);
+            return b;
+        }
+        const local = header(false),
+            central = header(true);
+        headers.push(local, data);
+        directory.push(central);
+        centralSize += central.length;
+        offset += local.length + data.length;
+    }
+    const end = new Uint8Array(22),
+        v = new DataView(end.buffer);
+    v.setUint32(0, 0x06054b50, true);
+    v.setUint16(8, entries.length, true);
+    v.setUint16(10, entries.length, true);
+    v.setUint32(12, centralSize, true);
+    v.setUint32(16, offset, true);
+    return new Blob([...headers, ...directory, end], { type: 'application/zip' });
+}
+
+function sayStatus(message) {
+    if (dialog.open) {
+        byId('audioMsg').textContent = message;
+        return;
+    }
+    clearTimeout(toastTimer);
+    byId('toast').textContent = message;
+    toastTimer = setTimeout(() => (byId('toast').textContent = ''), 4200);
+}
+function dirtyChapters() {
+    return chapterOrder.filter(
+        (c) =>
+            JSON.stringify(draft[c].map(audioFields)) !== JSON.stringify((published[c] || []).map(audioFields)) ||
+            JSON.stringify(mix[c]) !== JSON.stringify(releasedMix[c]),
+    );
+}
+function audioFields(l) {
+    return [
+        l.role,
+        l.text,
+        l.gap || 0,
+        l.breaks || [],
+        l.lockedVoice ?? l.voice ?? null,
+        l.volume ?? 1,
+        l.fadeIn || 0,
+        l.fadeOut || 0,
+        l.cuts || [],
+        l.roleVolume ?? 1,
+        l.stability ?? 50,
+        l.specialTag || '',
+        l.tagState || '',
+        l.kind ?? 0,
+        l.model ?? 0,
+        l.recording || '',
+        !!l.clean,
+        l.overrides || {},
+    ];
+}
+function showPanel(name) {
+    if (name !== 'roles' && detailRole !== null) clearRoleRoute();
+    panel = name;
+    document.querySelectorAll('[data-panel]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.panel === name);
+        b.setAttribute('aria-pressed', String(b.dataset.panel === name));
+    });
+    renderPanel();
+}
+function focusLine(i) {
+    const field = byId('script').querySelectorAll('textarea')[i];
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: 'nearest' });
+}
+function goTo(c, i = 0, focus = false) {
+    selectedRoleClips.clear();
+    stopAudio(false);
+    if (c !== chapter) {
+        clearRoleRoute();
+        roleQuery = '';
+    }
+    chapter = c;
+    selected = Math.min(Math.max(0, i), draft[c].length - 1);
+    cast = currentLines()[selected].role;
+    caret = 0;
+    selectionEnd = 0;
+    cursor = positions(currentLines(), voices, c)[selected]?.start || 0;
+    render();
+    byId('main').scrollTop = 0;
+    if (focus) focusLine(selected);
+}
+function refreshDraft() {
+    stopAudio(false);
+    checkpoint();
+    byId('saveStatus').textContent = '未保存';
+    updateHeader();
+    renderChapters();
+    renderPanel();
+    renderTrack();
+    renderEditorStatus();
+    syncSource();
+}
+function renderChapters() {
+    const list = byId('chapterList');
+    list.className = 'chapter-list';
+    list.replaceChildren();
+    const dirty = dirtyChapters();
+    for (const c of chapterOrder) {
+        const row = el('div', 'chapter-row');
+        row.dataset.chapter = c;
+        const handle = button('', 'chapter-grip', () => {}, 'grip');
+        handle.title = '拖动排序，或用上下方向键移动';
+        handle.setAttribute('aria-label', '移动章节 ' + chapterNames[c]);
+        const jump = button(chapterNames[c], 'chapter-name', () => goTo(c));
+        jump.setAttribute('aria-current', String(chapter === c));
+        jump.title = chapterNames[c];
+        const more = button('', 'chapter-more', () => chapterMenu(c, more), 'dots');
+        more.setAttribute('aria-label', chapterNames[c] + ' 的章节操作');
+        more.setAttribute('aria-haspopup', 'menu');
+        row.append(handle, jump);
+        if (c === chapter) {
+            const tick = el('span', 'tickmark');
+            tick.append(icon('check'));
+            row.append(tick);
+        } else if (dirty.includes(c)) jump.title += ' · 已修改';
+        row.append(more);
+        list.append(row);
+        handle.onkeydown = (e) => {
+            if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+            e.preventDefault();
+            const target = chapterOrder.indexOf(c) + (e.key === 'ArrowUp' ? -1 : 1);
+            if (target >= 0 && target < chapterOrder.length) {
+                moveChapter(c, target);
+                list.querySelector('[data-chapter="' + c + '"] .chapter-grip').focus();
+            }
+        };
+        let slot = null,
+            originY;
+        handle.onpointerdown = (e) => {
+            if (e.button !== 0) return;
+            originY = e.clientY;
+            slot = null;
+            handle.setPointerCapture(e.pointerId);
+        };
+        handle.onpointermove = (e) => {
+            if (!handle.hasPointerCapture(e.pointerId) || Math.abs(e.clientY - originY) < 3) return;
+            const others = [...list.children].filter((n) => n !== row);
+            const next = others.find((n) => {
+                const r = n.getBoundingClientRect();
+                return e.clientY < r.top + r.height / 2;
+            });
+            slot = next ? others.indexOf(next) : others.length;
+            row.classList.add('moving');
+            for (const n of list.children) n.classList.remove('drop-before', 'drop-after');
+            if (next) next.classList.add('drop-before');
+            else others.at(-1)?.classList.add('drop-after');
+            const rect = byId('chapterNav').getBoundingClientRect();
+            if (e.clientY < rect.top + 30) byId('chapterNav').scrollBy(0, -12);
+            if (e.clientY > rect.bottom - 30) byId('chapterNav').scrollBy(0, 12);
+        };
+        handle.onpointerup = (e) => {
+            if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+            if (slot !== null && slot !== chapterOrder.indexOf(c)) moveChapter(c, slot);
+            else renderChapters();
+        };
+        handle.onpointercancel = renderChapters;
+    }
+}
+function syncSpokenTitles(previousFirst) {
+    const first = chapterOrder[0];
+    if (previousFirst !== first) {
+        const lines = draft[previousFirst],
+            index = lines.findIndex((l) => l.heading === 'book');
+        if (index >= 0) draft[first].unshift(lines.splice(index, 1)[0]);
+    }
+    for (const c of chapterOrder) {
+        const title = draft[c].find((l) => l.heading === 'chapter');
+        if (!title) continue;
+        const updated = ordinal(c) + '　' + chapterNames[c];
+        if (!title.locked && title.text === title.autoText && updated !== title.text) updateLineText(title, updated);
+        title.autoText = updated;
+    }
+}
+function moveChapter(c, target) {
+    const from = chapterOrder.indexOf(c);
+    if (from === target || from < 0 || target < 0 || target >= chapterOrder.length) return;
+    const previousFirst = chapterOrder[0],
+        line = currentLines()[selected];
+    remember();
+    chapterOrder.splice(from, 1);
+    chapterOrder.splice(target, 0, c);
+    syncSpokenTitles(previousFirst);
+    goTo(chapter, currentLines().indexOf(line));
+    refreshDraft();
+    sayStatus('已移至第 ' + (target + 1) + ' 章');
+}
+function chapterMenu(c, anchor) {
+    const menu = byId('chapterMenu');
+    if (menu.matches(':popover-open')) menu.hidePopover();
+    menu.replaceChildren();
+    function item(label, run, disabled = false) {
+        const b = button(label, '', () => {
+            menu.hidePopover();
+            run();
+        });
+        b.setAttribute('role', 'menuitem');
+        b.disabled = disabled;
+        menu.append(b);
+    }
+    const i = chapterOrder.indexOf(c);
+    item('重命名', () => chapterTitleForm(c));
+    item('上移', () => moveChapter(c, i - 1), i === 0);
+    item('下移', () => moveChapter(c, i + 1), i === chapterOrder.length - 1);
+    item(
+        '移除',
+        () => {
+            const b = modal('移除「' + chapterNames[c] + '」？');
+            b.append(el('p', null, '将此章移出有声书。可用撤销恢复正文和音轨。'));
+            action('取消', closeModal);
+            action(
+                '移除章节',
+                () => {
+                    const previousFirst = chapterOrder[0],
+                        line = currentLines()[selected];
+                    remember();
+                    chapterOrder.splice(i, 1);
+                    syncSpokenTitles(previousFirst);
+                    closeModal();
+                    goTo(
+                        chapter === c ? chapterOrder[Math.min(i, chapterOrder.length - 1)] : chapter,
+                        chapter === c ? 0 : currentLines().indexOf(line),
+                    );
+                    refreshDraft();
+                },
+                true,
+            );
+        },
+        chapterOrder.length === 1,
+    );
+    const r = anchor.getBoundingClientRect();
+    menu.style.left = Math.max(4, r.right - 148) + 'px';
+    menu.showPopover();
+    menu.style.top = Math.min(r.bottom + 3, innerHeight - menu.offsetHeight - 6) + 'px';
+    menu.querySelector('button').focus();
+}
+function chapterTitleForm(c = null) {
+    const b = modal(c === null ? '添加章节' : '重命名章节'),
+        label = el('label', 'config-row', '章节名称'),
+        input = el('input');
+    input.required = true;
+    input.maxLength = 100;
+    input.value = c === null ? '' : chapterNames[c];
+    label.append(input);
+    b.append(label);
+    action('取消', closeModal);
+    const apply = action(
+        c === null ? '添加' : '保存',
+        () => {
+            const name = input.value.trim();
+            if (!name) {
+                input.setCustomValidity('请输入章节名称');
+                input.reportValidity();
+                return;
+            }
+            remember();
+            let target = c;
+            if (c === null) {
+                target = chapterNames.length;
+                chapterNames.push(name);
+                chapterOrder.splice(chapterOrder.indexOf(chapter) + 1, 0, target);
+                draft[target] = [
+                    titleLine('chapter', ordinal(target) + '　' + name),
+                    {
+                        id: crypto.randomUUID().replaceAll('-', ''),
+                        role: projectSettings.role,
+                        defaultRole: true,
+                        text: '',
+                        ...paragraphDefaults(),
+                        ...deliveryFor(projectSettings.role),
+                    },
+                ];
+                mix[target] = { volume: 1, muted: false, tracks: [] };
+            } else chapterNames[c] = name;
+            syncSpokenTitles(chapterOrder[0]);
+            closeModal();
+            goTo(c === null ? target : chapter, c === null ? 1 : selected);
+            refreshDraft();
+            if (c === null && !markdownMode) focusLine(1);
+        },
+        true,
+    );
+    input.oninput = () => input.setCustomValidity('');
+    input.onkeydown = (e) => {
+        if (e.key === 'Enter' && !e.isComposing) apply.click();
+    };
+    input.focus();
+    input.select();
+}
+function deliveryFor(r) {
+    return { roleVolume: profiles[r].volume, stability: profiles[r].stability };
+}
+function rolePalette(r) {
+    return roleColors[r === 0 ? 0 : 1 + ((r - 1) % (roleColors.length - 1))];
+}
+const nameCharacters = new Intl.Segmenter('zh', { granularity: 'grapheme' });
+function roleAvatar(r) {
+    const characters = Array.from(nameCharacters.segment(roleNames[r]), (part) => part.segment);
+    const face = el('span', 'role-avatar', characters.slice(0, 2).join(''));
+    face.style.setProperty('--role-ink', rolePalette(r)[1]);
+    face.setAttribute('aria-hidden', 'true');
+    return face;
+}
+function showOpeningLink() {
+    const first = chapterOrder[0],
+        line = draft[first].find((l) => l.heading === 'book');
+    byId('openingLink').hidden = chapter === first || !line;
+    if (!line || chapter === first) return;
+    byId('openingText').textContent = line.text;
+    byId('openingMarker').replaceChildren(roleAvatar(line.role));
+    byId('openingMarker').title = '开篇书名 · ' + scriptTag(line);
+    byId('openingText').onclick = byId('openingMarker').onclick = () => {
+        clearRoleRoute();
+        showPanel('roles');
+        goTo(first, draft[first].indexOf(line), true);
+    };
+}
+function activeRoleNames() {
+    return roleNames.map((name, r) => (profiles[r]?.removed ? null : name));
+}
+function roleCounts() {
+    const counts = roleNames.map(() => 0),
+        present = new Set([0]);
+    for (const c of roleScope === 'chapter' ? [chapter] : chapterOrder) {
+        for (const l of draft[c]) {
+            present.add(l.role);
+            counts[l.role] += (l.text.match(/[\p{L}\p{N}]/gu) || []).length;
+        }
+    }
+    return { counts, present, total: counts.reduce((a, b) => a + b, 0) };
+}
+function roleRoute() {
+    const match = location.hash.match(/^#(?:studio|editor)\/roles\/(\d+)$/);
+    return match && activeRoleNames()[Number(match[1])] != null ? Number(match[1]) : null;
+}
+function restoreRoleRoute() {
+    detailRole = roleRoute();
+    parent.postMessage({ type: 'studio-hash', hash: location.hash }, location.origin);
+    if (history.state?.roleScope) {
+        roleScope = history.state.roleScope;
+        roleQuery = history.state.roleQuery || '';
+    }
+    showPanel('roles');
+    byId('sidebar').scrollTop = 0;
+}
+function openRole(r) {
+    const base = previewStudio ? '#studio' : '#editor',
+        state = { roleScope, roleQuery };
+    history.replaceState(state, '', base);
+    history.pushState({ ...state, fromRoles: true }, '', base + '/roles/' + r);
+    parent.postMessage({ type: 'studio-hash', hash: location.hash }, location.origin);
+    detailRole = r;
+    renderPanel();
+    byId('sidebar').scrollTop = 0;
+    byId('roleBack').focus({ preventScroll: true });
+}
+function backToRoles() {
+    if (history.state?.fromRoles) {
+        history.back();
+        return;
+    }
+    history.replaceState({ roleScope, roleQuery }, '', previewStudio ? '#studio' : '#editor');
+    restoreRoleRoute();
+}
+function clearRoleRoute() {
+    detailRole = null;
+    if (roleRoute() !== null) history.replaceState({ roleScope, roleQuery }, '', previewStudio ? '#studio' : '#editor');
+}
+window.addEventListener('popstate', () => {
+    if (location.hash === '#design') {
+        detail();
+        help();
+        return;
+    }
+    if (/(?:#|\/)workshop$/.test(location.hash)) {
+        openWorkshop(false);
+        return;
+    }
+    if (location.hash === '#book' || location.hash.endsWith('/book') || !location.hash) {
+        detail();
+        return;
+    }
+    if (screenName !== 'studio') openStudio();
+    restoreRoleRoute();
+});
+function setSpeaker(line, r) {
+    line.role = r;
+    delete line.defaultRole;
+    delete line.specialTag;
+    delete line.tagState;
+    delete line.voice;
+    if (line.overrides) delete line.overrides.voice;
+    Object.assign(line, deliveryFor(r));
+}
+function rawRoleTarget() {
+    const field = byId('sourceText'),
+        prefix = field.value.slice(0, field.selectionStart),
+        at = prefix.lastIndexOf('\n') + 1;
+    const before = field.value.slice(0, at).split('\n');
+    if (before.some((s) => s.trimStart().startsWith(fence))) return null;
+    const text = field.value.slice(at).split('\n')[0],
+        tag = text.match(/^\[[^\]]+\]\s+/u);
+    if (!tag || !scriptRow.test(text)) return null;
+    return { index: before.filter((s) => scriptRow.test(s)).length, bodyStart: at + tag[0].length };
+}
+function assignRole(r) {
+    const raw = markdownMode ? rawRoleTarget() : null;
+    if (markdownMode && (!raw || rawDirty)) {
+        sayStatus('请把光标放在已应用的正文行中');
+        return;
+    }
+    const i = raw ? raw.index : selected,
+        lines = currentLines(),
+        line = lines[i];
+    const targets = selectedRoleClips.size ? lines.filter((l) => selectedRoleClips.has(l.id)) : [line];
+    const unlocked = targets.filter((l) => !l.locked),
+        changed = unlocked.filter((l) => l.role !== r || l.specialTag);
+    if (!changed.length) {
+        sayStatus(unlocked.length ? '所选段落已使用该角色' : '所选段落已锁定');
+        return;
+    }
+    const field = markdownMode ? byId('sourceText') : byId('script').children[i].querySelector('textarea');
+    const focused = document.activeElement === field,
+        from = field.selectionStart,
+        to = field.selectionEnd;
+    const delta = raw ? roleNames[r].length - scriptTag(line).length : 0;
+    selected = i;
+    editSettings(() => {
+        for (const item of changed) setSpeaker(item, r);
+        cast = lines[i].role;
+    });
+    if (markdownMode || focused) {
+        const after = markdownMode ? byId('sourceText') : byId('script').children[i].querySelector('textarea');
+        if (focused) after.focus({ preventScroll: true });
+        after.setSelectionRange(
+            from + (raw && from >= raw.bodyStart ? delta : 0),
+            to + (raw && to >= raw.bodyStart ? delta : 0),
+        );
+    } else {
+        byId('panelBody')
+            .querySelector('[data-assign="' + r + '"]')
+            ?.focus({ preventScroll: true });
+    }
+    const locked = targets.length - unlocked.length;
+    sayStatus(
+        '已将 ' + changed.length + ' 个片段分配给' + roleNames[r] + (locked ? '，跳过 ' + locked + ' 个锁定片段' : ''),
+    );
+}
+function addRole() {
+    const body = modal('添加角色'),
+        name = el('input'),
+        wrap = el('label', 'field');
+    name.maxLength = 48;
+    name.required = true;
+    wrap.append(el('span', null, '角色名称'), name);
+    body.append(wrap);
+    name.oninput = () => name.setCustomValidity('');
+    action('取消', closeModal);
+    action(
+        '添加',
+        () => {
+            const n = name.value.trim();
+            if (!n || activeRoleNames().includes(n) || ['?', '音'].includes(n) || /[@|\]\r\n]/.test(n)) {
+                name.setCustomValidity('请使用唯一且可写入剧本标签的角色名称');
+                name.reportValidity();
+                return;
+            }
+            remember();
+            const r = roleNames.length;
+            roleNames.push(n);
+            voices.push(0);
+            profiles.push({ description: '', volume: 1, stability: 50 });
+            closeModal();
+            roleScope = 'all';
+            roleQuery = '';
+            refreshDraft();
+            openRole(r);
+        },
+        true,
+    );
+    name.focus();
+}
+function removeRole(r) {
+    if (!r) return;
+    const lines = draft.flat().filter((l) => l.role === r);
+    const body = modal('移除角色「' + roleNames[r] + '」？');
+    if (lines.some((l) => l.locked)) {
+        body.append(el('p', null, '此角色有已锁定的段落，请先解锁再移除。'));
+        action('返回', closeModal, true);
+        return;
+    }
+    body.append(
+        el(
+            'p',
+            null,
+            lines.length
+                ? '全书 ' + lines.length + ' 个片段将改由旁白朗读。可用撤销恢复。'
+                : '这个角色没有片段。可用撤销恢复。',
+        ),
+    );
+    action('取消', closeModal);
+    action(
+        '移除角色',
+        () => {
+            closeModal();
+            editSettings(() => {
+                for (const l of lines) setSpeaker(l, 0);
+                profiles[r].removed = true;
+                if (projectSettings.role === r) projectSettings.role = 0;
+                selectedRoleClips.clear();
+                cast = currentLines()[selected].role;
+            });
+            sayStatus('已移除角色「' + roleNames[r] + '」');
+        },
+        true,
+    );
+}
+function roleMenu(r, anchor) {
+    const menu = byId('roleMenu');
+    if (menu.matches(':popover-open')) menu.hidePopover();
+    menu.replaceChildren();
+    anchor.setAttribute('aria-expanded', 'true');
+    const matches = currentLines().filter((l) => l.role === r && !l.specialTag);
+    function item(label, run, disabled = false) {
+        const b = button(label, '', () => {
+            menu.hidePopover();
+            run();
+        });
+        b.setAttribute('role', 'menuitem');
+        b.disabled = disabled;
+        menu.append(b);
+        return b;
+    }
+    item(
+        '选择所有片段',
+        () => {
+            if (markdownMode) setEditorMode(false);
+            selectLine(currentLines().indexOf(matches[0]));
+            selectedRoleClips = new Set(matches.map((l) => l.id));
+            paintSelection();
+            renderTrack();
+            renderPanel();
+            byId('script').children[selected].scrollIntoView({ block: 'nearest' });
+            sayStatus('已选择本章' + roleNames[r] + '的 ' + matches.length + ' 个片段');
+        },
+        !matches.length,
+    ).title = '选择当前章节中该角色的所有片段';
+    item(
+        '设为默认',
+        () => {
+            changeProject('role', r);
+            sayStatus('新段落默认使用' + roleNames[r]);
+        },
+        projectSettings.role === r,
+    );
+    const remove = item('移除角色', () => removeRole(r), r === 0);
+    remove.className = 'remove-role';
+    remove.prepend(icon('trash'));
+    if (!r) remove.title = '旁白是全书固定角色';
+    menu.ontoggle = () => anchor.setAttribute('aria-expanded', String(menu.matches(':popover-open')));
+    menu.onkeydown = (e) => {
+        const buttons = [...menu.querySelectorAll('button:not(:disabled)')],
+            i = buttons.indexOf(document.activeElement);
+        if (['ArrowDown', 'ArrowUp'].includes(e.key) && buttons.length) {
+            e.preventDefault();
+            buttons[(i + buttons.length + (e.key === 'ArrowDown' ? 1 : -1)) % buttons.length].focus();
+        }
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            menu.hidePopover();
+            anchor.focus();
+        }
+    };
+    const rect = anchor.getBoundingClientRect();
+    menu.showPopover();
+    menu.style.left = Math.max(4, rect.right - menu.offsetWidth) + 'px';
+    menu.style.top = Math.min(rect.bottom + 3, innerHeight - menu.offsetHeight - 5) + 'px';
+    menu.querySelector('button:not(:disabled)')?.focus();
+}
+function currentSpeaker() {
+    const index = markdownMode ? (rawDirty ? null : rawRoleTarget()?.index) : selected;
+    const line = index == null ? null : currentLines()[index];
+    return line && !line.specialTag ? line.role : null;
+}
+function syncSpeakerCheck() {
+    const speaker = currentSpeaker();
+    document
+        .querySelectorAll('[data-assign]')
+        .forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.assign) === speaker)));
+}
+byId('sourceText').addEventListener('selectionchange', syncSpeakerCheck);
+function roleList(box) {
+    const { counts, present, total } = roleCounts();
+    const ids = roleNames
+        .map((_, r) => r)
+        .filter((r) => !profiles[r].removed && (roleScope === 'all' || present.has(r)))
+        .sort((a, b) => (a === 0 ? -1 : b === 0 ? 1 : counts[b] - counts[a] || a - b));
+    const title = el('div', 'pane-title', '角色');
+    const add = button('', 'icon-btn', addRole, 'plus');
+    add.setAttribute('aria-label', '添加角色');
+    title.append(add);
+    box.append(title);
+    const section = el('section', 'panel-section role-section'),
+        tabs = el('div', 'role-tabs');
+    tabs.setAttribute('role', 'group');
+    tabs.setAttribute('aria-label', '角色范围');
+    for (const [scope, label] of [
+        ['chapter', '当前章节'],
+        ['all', '全部角色'],
+    ]) {
+        const b = button(label, '', () => {
+            roleScope = scope;
+            roleQuery = '';
+            renderPanel();
+        });
+        b.setAttribute('aria-pressed', String(roleScope === scope));
+        tabs.append(b);
+    }
+    const search = el('input', 'role-search');
+    search.type = 'search';
+    search.placeholder = '搜索角色…';
+    search.setAttribute('aria-label', '搜索角色');
+    search.value = roleQuery;
+    const list = el('div', 'cast-rows');
+    list.setAttribute('aria-label', '角色列表');
+    function draw() {
+        list.replaceChildren();
+        for (const r of ids.filter((r) =>
+            roleNames[r].toLocaleLowerCase().includes(roleQuery.trim().toLocaleLowerCase()),
+        )) {
+            const row = el('div', 'cast-row'),
+                name = roleNames[r];
+            const assign = button('', 'cast-assign', () => assignRole(r));
+            assign.dataset.assign = r;
+            assign.setAttribute('aria-pressed', String(currentSpeaker() === r));
+            assign.setAttribute('aria-label', '分配角色 ' + name);
+            assign.title = '将所选片段分配给' + name;
+            assign.onmousedown = (e) => {
+                if (e.button === 0) e.preventDefault();
+            };
+            row.style.setProperty('--role-color', rolePalette(r)[0]);
+            const body = el('span', 'cast-summary'),
+                top = el('span', 'cast-name'),
+                pct = total ? (100 * counts[r]) / total : 0;
+            top.append(el('strong', null, roleNames[r]));
+            if (!r) top.append(el('small', 'default-role', '固定'));
+            if (r === projectSettings.role) top.append(el('small', 'default-role', '默认'));
+            top.append(el('small', 'share-value', Number(pct.toFixed(1)) + '%'));
+            const meter = el('span', 'share-meter'),
+                fill = el('i');
+            fill.style.width = pct + '%';
+            meter.append(fill);
+            meter.setAttribute('role', 'meter');
+            meter.setAttribute('aria-label', roleNames[r] + '的发言字数占比');
+            meter.setAttribute('aria-valuemin', '0');
+            meter.setAttribute('aria-valuemax', '100');
+            meter.setAttribute('aria-valuenow', pct.toFixed(1));
+            const tone = el('small', 'cast-tone', '由 ' + voiceNames[voices[r]] + ' 配音');
+            assign.setAttribute('aria-description', tone.textContent + '，发言占比 ' + Number(pct.toFixed(1)) + '%');
+            body.append(top, tone);
+            assign.append(roleAvatar(r), body);
+            const controls = el('div', 'cast-actions'),
+                settings = button('', '', () => openRole(r), 'tune');
+            settings.setAttribute('aria-label', name + '的角色设置');
+            settings.title = '角色设置';
+            const more = button('', '', () => roleMenu(r, more), 'dots');
+            more.setAttribute('aria-label', name + '的更多操作');
+            more.setAttribute('aria-haspopup', 'menu');
+            more.setAttribute('aria-expanded', 'false');
+            more.title = '更多操作';
+            controls.append(settings, more);
+            row.append(meter, assign, controls);
+            list.append(row);
+        }
+        if (!list.children.length) list.append(el('p', 'remain', '没有匹配的角色'));
+    }
+    search.oninput = () => {
+        roleQuery = search.value;
+        draw();
+    };
+    section.append(tabs);
+    section.append(search);
+    if (selectedRoleClips.size) {
+        const selection = el('div', 'cast-selection', '本章已选 ' + selectedRoleClips.size + ' 个片段');
+        selection.append(button('取消选择', '', () => selectLine(selected, false)));
+        section.append(selection);
+    }
+    section.append(
+        list,
+        el('small', 'share-caption', '发言占比按' + (roleScope === 'all' ? '全书' : '本章') + '台词字数统计'),
+    );
+    box.append(section);
+    draw();
+}
+function roleDetail(box, r) {
+    const p = profiles[r],
+        title = el('nav', 'pane-title role-crumb'),
+        back = button('角色', '', backToRoles),
+        current = el('span', null, roleNames[r]);
+    back.id = 'roleBack';
+    title.setAttribute('aria-label', '角色配置导航');
+    current.setAttribute('aria-current', 'page');
+    title.append(back, icon('right'), current);
+    box.append(title);
+    const form = el('form', 'role-form');
+    form.setAttribute('aria-label', '角色配置');
+    function field(label, control) {
+        const item = el('label', 'role-field');
+        item.append(el('span', null, label), control);
+        form.append(item);
+    }
+    const name = el('input');
+    name.value = roleNames[r];
+    name.required = true;
+    name.maxLength = 48;
+    name.readOnly = r === 0;
+    field('名称', name);
+    if (!r) name.title = '旁白是全书固定角色';
+    const desc = el('textarea');
+    desc.setAttribute('aria-label', '描述');
+    desc.rows = 2;
+    desc.maxLength = 1000;
+    desc.value = p.description;
+    field('描述', desc);
+    const suggest = button('', 'suggest-voice', () => pickVoice(true), 'spark');
+    suggest.type = 'button';
+    suggest.title = '按描述推荐音色';
+    suggest.setAttribute('aria-label', suggest.title);
+    desc.parentElement.append(suggest);
+    let voice = voices[r];
+    const voiceGroup = el('section', 'role-field'),
+        voiceBox = el('div', 'voice-group');
+    const card = button('', 'voice-choice', () => pickVoice(false)),
+        face = el('i', 'voice-face'),
+        stamp = el('span', 'voice-stamp'),
+        chosen = el('strong');
+    card.type = 'button';
+    card.setAttribute('aria-label', '选择角色音色');
+    card.setAttribute('aria-haspopup', 'dialog');
+    stamp.append(chosen, el('small', null, '当前选中的音色'));
+    card.append(face, stamp, icon('right'));
+    function updateVoice() {
+        chosen.textContent = voiceNames[voice];
+        face.dataset.voice = voice;
+    }
+    updateVoice();
+    const remix = button('创建新音色或重混现有音色', 'voice-remix', null, 'spark');
+    remix.disabled = true;
+    remix.title = '需要连接音色服务';
+    const sample = button('试听', 'audition-role', () => audition(voice, sample), 'play');
+    sample.type = 'button';
+    sample.setAttribute('aria-label', '试听当前角色');
+    sample.setAttribute('aria-pressed', 'false');
+    const sampleRow = el('div', 'role-sample');
+    sampleRow.append(card, sample);
+    voiceBox.append(sampleRow, remix);
+    voiceGroup.append(el('h3', null, '音色'), voiceBox);
+    form.append(el('h2', 'role-edit-heading', '编辑语音'), voiceGroup);
+    const volWrap = el('div', 'role-field'),
+        pair = el('div', 'range-pair'),
+        volBox = el('span', 'volume-box'),
+        number = el('input');
+    function slider(label, value, max) {
+        const control = el('input', 'role-slider');
+        control.type = 'range';
+        control.min = 0;
+        control.max = max;
+        control.value = value;
+        control.setAttribute('aria-label', label);
+        return control;
+    }
+    function paint(control) {
+        control.style.setProperty('--fill', (control.value / control.max) * 100 + '%');
+    }
+    const volume = slider('音色音量', Math.round(p.volume * 100), 200);
+    number.type = 'number';
+    number.min = 0;
+    number.max = 200;
+    number.value = volume.value;
+    number.setAttribute('aria-label', '音色音量百分比');
+    volBox.append(number, el('span', null, '%'));
+    pair.append(volume, volBox);
+    volWrap.append(el('h3', null, '音色音量'), pair);
+    form.append(volWrap);
+    const settings = el('section', 'role-field'),
+        controls = el('div', 'generation-controls');
+    settings.append(el('h3', null, '生成设置'), controls);
+    form.append(settings);
+    function addSetting(label, value, low, high, disabled) {
+        const group = el('div', 'setting'),
+            ends = el('div', 'range-ends'),
+            range = slider(label, value, 100);
+        range.disabled = disabled;
+        ends.append(el('span', null, low), el('span', null, high));
+        group.append(el('strong', null, label), ends, range);
+        if (disabled) {
+            group.classList.add('unavailable');
+            group.title = '需要使用克隆音色';
+        }
+        controls.append(group);
+        paint(range);
+        return range;
+    }
+    const stability = addSetting('稳定性', p.stability, '创意', '稳健', false);
+    addSetting('克隆强度', 0, '低', '高', true);
+    paint(volume);
+    volume.oninput = () => {
+        number.value = volume.value;
+        paint(volume);
+    };
+    number.oninput = () => {
+        if (number.value !== '' && number.validity.valid) {
+            volume.value = number.value;
+            paint(volume);
+        }
+    };
+    number.onchange = () => {
+        if (!number.value || !number.validity.valid) number.value = volume.value;
+    };
+    stability.oninput = () => paint(stability);
+    async function audition(id, control) {
+        const wasPlaying = control && playback?.sampleButton === control;
+        stopAudio();
+        if (wasPlaying) return;
+        const token = playToken;
+        playback = { kind: 'sample', sampleButton: control };
+        if (control) {
+            control.setAttribute('aria-pressed', 'true');
+            control.replaceChildren(icon('stop'), '停止');
+            control.setAttribute('aria-label', '停止角色试听');
+        }
+        try {
+            await unlockAudio();
+            const b = await voiceSample(id);
+            if (playToken === token)
+                await sound(shapeDelivery(b, +stability.value), 0, null, null, token, +volume.value / 100);
+        } catch (e) {
+            if (playToken === token) {
+                stopAudio();
+                sayStatus(e.message);
+            }
+        }
+    }
+    function pickVoice(suggested) {
+        const body = modal(suggested ? '按描述选择音色' : '选择角色音色'),
+            ordered = [0, 1, 2];
+        if (suggested) {
+            const best = /女|姑娘|少女/.test(desc.value) ? 1 : /老人|老者|低沉/.test(desc.value) ? 2 : 0;
+            ordered.splice(ordered.indexOf(best), 1);
+            ordered.unshift(best);
+        }
+        for (const id of ordered) {
+            const item = el('div', 'picker-row'),
+                orb = el('span', 'voice-face');
+            orb.dataset.voice = id;
+            const pick = button('', 'choose-voice', async () => {
+                voice = id;
+                await commit();
+                updateVoice();
+                closeModal();
+                card.focus();
+            });
+            pick.setAttribute('aria-pressed', String(id === voice));
+            pick.append(orb, el('span', null, voiceNames[id]));
+            if (id === voice) pick.append(icon('check'));
+            const listen = button('', 'icon-btn', () => audition(id), 'play');
+            listen.setAttribute('aria-label', '试听' + voiceNames[id]);
+            item.append(pick, listen);
+            body.append(item);
+        }
+    }
+    function commit() {
+        const n = r === 0 ? '旁白' : name.value.trim();
+        if (
+            !n ||
+            activeRoleNames().some((x, i) => i !== r && x === n) ||
+            ['?', '音'].includes(n) ||
+            /[@|\]\r\n]/.test(n)
+        ) {
+            name.setCustomValidity('请使用唯一且可写入剧本标签的角色名称');
+            name.reportValidity();
+            return;
+        }
+        const updated = {
+            description: desc.value.trim(),
+            volume: Number(volume.value) / 100,
+            stability: Number(stability.value),
+        };
+        const voiceChanged = voice !== voices[r],
+            changedDelivery = profiles[r].stability !== updated.stability || profiles[r].volume !== updated.volume;
+        if (n === roleNames[r] && updated.description === profiles[r].description && !voiceChanged && !changedDelivery)
+            return;
+        remember();
+        roleNames[r] = n;
+        current.textContent = n;
+        profiles[r] = updated;
+        voices[r] = voice;
+        if (voiceChanged || changedDelivery)
+            for (const l of draft.flat())
+                if (l.role === r && !l.locked) {
+                    if (voiceChanged && !l.overrides?.voice) delete l.voice;
+                    Object.assign(l, deliveryFor(r));
+                }
+        updateHeader();
+        renderChapters();
+        renderLines();
+        renderTrack();
+        syncSource();
+        return flushDraft().catch((e) => sayStatus(e.message));
+    }
+    name.oninput = () => name.setCustomValidity('');
+    form.onchange = commit;
+    form.onsubmit = (e) => {
+        e.preventDefault();
+        commit();
+    };
+    box.append(form);
+}
+function editSettings(change) {
+    remember();
+    change();
+    refreshDraft();
+    renderLines();
+}
+function changeProject(key, value) {
+    if (projectSettings[key] === value) return;
+    editSettings(() => {
+        const previous = projectSettings[key];
+        projectSettings[key] = value;
+        if (key === 'role') return;
+        for (const line of draft.flat()) {
+            if (line.locked || line.overrides?.[key]) continue;
+            if ((line[key] ?? initialSettings[key]) === previous) line[key] = value;
+        }
+    });
+}
+function settingsSelect(title, options, value, change, id) {
+    const wrap = el('label', 'studio-select'),
+        select = el('select');
+    options.forEach((name, i) => {
+        if (name != null) select.add(new Option(name, i));
+    });
+    if (id) select.id = id;
+    select.value = value;
+    select.setAttribute('aria-label', title);
+    select.onchange = () => change(Number(select.value));
+    wrap.append(el('span', null, title), select);
+    return wrap;
+}
+function settingsSwitch(title, checked, change) {
+    const label = el('label', 'studio-switch'),
+        input = el('input');
+    input.type = 'checkbox';
+    input.checked = checked;
+    input.onchange = () => change(input.checked);
+    label.append(input, el('span', null, title));
+    return label;
+}
+function playbackSettings(host, settings, change) {
+    const group = el('section', 'settings-group');
+    group.append(el('h3', null, '播放'));
+    for (const [key, title, max, unit] of [
+        ['volume', '音量', 200, '%'],
+        ['fadeIn', '淡入', 10, 's'],
+        ['fadeOut', '淡出', 10, 's'],
+    ]) {
+        const factor = key === 'volume' ? 100 : 1,
+            row = el('div', 'play-setting'),
+            meter = el('input', 'role-slider'),
+            num = el('input'),
+            valueBox = el('label', 'setting-value');
+        const value = (settings[key] ?? initialSettings[key]) * factor;
+        function paint(v) {
+            meter.value = v;
+            num.value = Number(Number(v).toFixed(2));
+            meter.style.setProperty('--fill', (100 * v) / max + '%');
+        }
+        meter.type = 'range';
+        num.type = 'number';
+        meter.min = num.min = 0;
+        meter.max = num.max = max;
+        meter.step = num.step = key === 'volume' ? '1' : '0.1';
+        meter.setAttribute('aria-label', title);
+        num.setAttribute('aria-label', title + '数值');
+        paint(value);
+        meter.oninput = () => paint(meter.value);
+        meter.onchange = () => change(key, Number(meter.value) / factor);
+        num.onchange = () => {
+            if (num.value !== '' && num.reportValidity()) change(key, Number(num.value) / factor);
+            else paint(value);
+        };
+        const glyph =
+            key === 'volume'
+                ? button('', 'gain-button', () => change(key, value === 0 ? 1 : 0), value === 0 ? 'mute' : 'speaker')
+                : el('span', 'fade-glyph', key === 'fadeIn' ? '▂▄▆' : '▆▄▂');
+        if (key === 'volume') glyph.setAttribute('aria-label', value === 0 ? '取消静音' : '静音');
+        valueBox.append(num, el('span', null, unit));
+        row.append(el('span', null, title), glyph, meter, valueBox);
+        group.append(row);
+    }
+    host.append(group);
+}
+function projectPanel(box) {
+    box.append(el('div', 'pane-title', '项目设置'));
+    const body = el('div', 'inspector-body');
+    box.append(body);
+    playbackSettings(body, projectSettings, changeProject);
+    body.append(
+        settingsSelect('默认段落类型', paragraphKinds, projectSettings.kind, (v) => changeProject('kind', v)),
+        settingsSelect('新段落默认角色', activeRoleNames(), projectSettings.role, (v) => changeProject('role', v)),
+        settingsSelect('项目语音模型', models, projectSettings.model, (v) => changeProject('model', v)),
+        el(
+            'p',
+            'inspector-note',
+            '项目设置用于各章。已分配的说话人和单段覆盖优先。模型选择会记入生成历史，试听使用所选语音模型。',
+        ),
+    );
+}
+function segmentLabel(lines, index) {
+    const type = lines[index].heading;
+    if (type) return type === 'book' ? '书名' : '章名';
+    return '第' + lines.slice(0, index + 1).filter((l) => !l.heading).length + '段';
+}
+function paragraphPanel(box) {
+    const l = currentLines()[selected],
+        body = el('div', 'inspector-body'),
+        title = el('div', 'pane-title', '编辑当前段落');
+    title.append(el('span', null, segmentLabel(currentLines(), selected)));
+    box.append(title, body);
+    const fields = el('fieldset', 'paragraph-fields');
+    fields.disabled = !!l.locked;
+    body.append(fields);
+    const set = (key, value) =>
+        editSettings(() => {
+            (l.overrides ??= {})[key] = true;
+            l[key] = value;
+        });
+    playbackSettings(fields, l, set);
+    fields.append(settingsSelect('段落类型', paragraphKinds, l.kind || 0, (v) => set('kind', v)));
+    const options = [...activeRoleNames(), '? · 待确认', '音 · 拟声'],
+        value = l.specialTag ? roleNames.length + (l.specialTag === '音' ? 1 : 0) : l.role;
+    fields.append(
+        settingsSelect(
+            '说话人',
+            options,
+            value,
+            (v) =>
+                editSettings(() => {
+                    setSpeaker(l, v < roleNames.length ? v : 0);
+                    if (v >= roleNames.length) l.specialTag = v === roleNames.length ? '?' : '音';
+                    cast = l.role;
+                }),
+            'speaker',
+        ),
+    );
+    fields.append(
+        settingsSwitch('覆盖音色设置', l.voice != null, (enabled) =>
+            editSettings(() => {
+                if (enabled) {
+                    (l.overrides ??= {}).voice = true;
+                    l.voice = voices[l.role];
+                } else {
+                    delete l.voice;
+                    if (l.overrides) delete l.overrides.voice;
+                }
+            }),
+        ),
+    );
+    if (l.voice != null) fields.append(settingsSelect('段落音色', voiceNames, l.voice, (v) => set('voice', v)));
+    fields.append(
+        el('h3', null, '语音模型'),
+        el('div', 'model-summary', '项目默认 · ' + models[projectSettings.model]),
+        settingsSwitch('为此段落覆盖模型', !!l.overrides?.model, (enabled) =>
+            editSettings(() => {
+                (l.overrides ??= {}).model = enabled;
+                l.model = projectSettings.model;
+            }),
+        ),
+    );
+    if (l.overrides?.model) fields.append(settingsSelect('段落语音模型', models, l.model, (v) => set('model', v)));
+    if (Object.values(l.overrides || {}).some(Boolean))
+        fields.append(
+            button('恢复继承设置', 'btn', () =>
+                editSettings(() => {
+                    for (const k of ['volume', 'fadeIn', 'fadeOut', 'kind', 'model']) l[k] = projectSettings[k];
+                    delete l.voice;
+                    delete l.overrides;
+                }),
+            ),
+        );
+    const history = el('section', 'settings-group'),
+        items = takes.get(regionId(chapter, l)) || [];
+    history.append(el('h3', null, '生成历史'));
+    if (items.length)
+        history.append(button('查看 ' + items.length + ' 次生成', 'btn wide', () => takeDialog(chapter, l), 'history'));
+    else {
+        const empty = el('div', 'history-empty');
+        empty.append(el('strong', null, '未找到生成内容'), el('small', null, '片段尚未生成。'));
+        history.append(empty);
+    }
+    body.append(history);
+}
+const studioTools = [
+    ['优化文本', '整理标点与空格，校对朗读文本', 'tools', '#e76e24'],
+    ['去除背景音', '试听并减弱录音中的低频噪声', 'sound', '#9255d5'],
+    ['使用变声器', '用不同音色试读当前段落', 'cast', '#4679d3'],
+    ['用你的音色直接说话', '录制或导入自己的朗读', 'mic', '#339868'],
+];
+function toolsPanel(box) {
+    box.append(el('div', 'pane-title', '工具'));
+    const body = el('div', 'inspector-body'),
+        list = el('div', 'tools-list');
+    const l = currentLines()[selected];
+    body.append(el('small', 'tool-note', segmentLabel(currentLines(), selected) + ' · ' + scriptTag(l)), list);
+    studioTools.forEach(([title, desc, symbol, color], i) => {
+        const item = button('', 'tool-row', () => openTool(i, l)),
+            badge = el('span', 'tool-icon'),
+            label = el('span', 'tool-copy');
+        badge.style.setProperty('--tool-color', color);
+        badge.append(icon(symbol));
+        label.append(el('strong', null, title), el('small', null, desc));
+        item.append(badge, label);
+        item.disabled = !!l.locked;
+        if (l.locked) item.title = '先解锁当前段落';
+        list.append(item);
+    });
+    box.append(body);
+}
+function openTool(i, l) {
+    const body = modal(studioTools[i][0]),
+        c = chapter;
+    const context = el('p', 'tool-note', segmentLabel(currentLines(), selected) + ' · ' + scriptTag(l));
+    body.append(context);
+    function apply(label, change) {
+        return action(
+            label,
+            () => {
+                closeModal();
+                editSettings(change);
+            },
+            true,
+        );
+    }
+    function listen(label, line) {
+        return button(
+            label,
+            'btn',
+            async (e) => {
+                const control = e.currentTarget;
+                try {
+                    await unlockAudio();
+                    const audio = await spoken(line, voices, c);
+                    if (dialog.open && control.isConnected) listenBuffer(audio);
+                } catch (error) {
+                    sayStatus(error.message);
+                }
+            },
+            'play',
+        );
+    }
+    if (i === 0) {
+        const text = el('textarea', 'tool-text');
+        text.setAttribute('aria-label', '优化后的文本');
+        text.value = l.text
+            .trim()
+            .replace(/[ \t]+/g, ' ')
+            .replace(/ *([，。！？；：、]) */g, '$1');
+        body.append(el('p', 'remain', '已在本地整理标点与空格，可继续修改。'), text);
+        const save = apply('应用到段落', () => updateLineText(l, text.value.trim()));
+        text.oninput = () => (save.disabled = !text.value.trim());
+        save.disabled = !text.value.trim();
+        return;
+    }
+    if (i === 1) {
+        body.append(
+            el('p', 'remain', '离线预览可减弱低频杂音。人声分离需要在线模型。'),
+            listen('试听原音', { ...l, clean: false }),
+            listen('试听处理后', { ...l, clean: true }),
+        );
+        apply(l.clean ? '恢复原音' : '应用降噪', () => {
+            if (l.clean) delete l.clean;
+            else l.clean = true;
+        });
+        return;
+    }
+    if (i === 2) {
+        let voice = lineVoice(l, voices);
+        const select = makeSelect('目标音色', voiceNames, voice, (v) => (voice = v), 'toolVoice');
+        body.append(el('p', 'remain', '按本段文字试听所选音色，应用后仅覆盖本段。'), select);
+        const preview = button(
+            '试听',
+            'btn',
+            async () => {
+                try {
+                    await unlockAudio();
+                    const audio = await spoken({ ...l, recording: null, voice }, voices, c);
+                    if (dialog.open && preview.isConnected) listenBuffer(audio);
+                } catch (e) {
+                    sayStatus(e.message);
+                }
+            },
+            'play',
+        );
+        body.append(preview);
+        apply('应用音色', () => {
+            delete l.recording;
+            (l.overrides ??= {}).voice = true;
+            l.voice = voice;
+        });
+        return;
+    }
+    recordingTool(body, l, apply);
+}
+function recordingTool(body, l, apply) {
+    const input = el('input'),
+        player = el('audio', 'export-audio'),
+        status = el('p', 'tool-note');
+    input.type = 'file';
+    input.accept = 'audio/*';
+    input.hidden = true;
+    player.controls = true;
+    player.hidden = true;
+    let recorder,
+        stream,
+        file,
+        url,
+        active = true;
+    function stopMic() {
+        stream?.getTracks().forEach((track) => track.stop());
+        stream = null;
+    }
+    function use(value) {
+        if (!active) return;
+        file = value;
+        if (url) URL.revokeObjectURL(url);
+        url = URL.createObjectURL(file);
+        player.src = url;
+        player.hidden = false;
+        save.disabled = false;
+        status.textContent = file.name;
+    }
+    const record = button(
+        '开始录音',
+        'btn',
+        async () => {
+            if (recorder?.state === 'recording') {
+                recorder.stop();
+                return;
+            }
+            record.disabled = true;
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                if (!active) {
+                    stopMic();
+                    return;
+                }
+                recorder = new MediaRecorder(stream);
+                const chunks = [];
+                recorder.ondataavailable = (e) => {
+                    if (e.data.size) chunks.push(e.data);
+                };
+                recorder.onstop = () => {
+                    stopMic();
+                    if (!active) return;
+                    record.textContent = '重新录音';
+                    const type = recorder.mimeType;
+                    use(new File(chunks, '段落录音.' + (type.includes('mp4') ? 'm4a' : 'webm'), { type }));
+                };
+                recorder.start();
+                record.textContent = '停止录音';
+                status.textContent = '录音中';
+                save.disabled = true;
+                player.pause();
+            } catch {
+                stopMic();
+                status.textContent = '麦克风不可用，可导入本地录音。';
+            } finally {
+                record.disabled = false;
+            }
+        },
+        'mic',
+    );
+    input.onchange = () => {
+        if (input.files[0]) use(input.files[0]);
+    };
+    const upload = button('导入录音', 'btn', () => {
+        if (recorder?.state !== 'recording') input.click();
+    });
+    body.append(el('p', 'remain', '试听后可将录音用于当前段落。'), record, upload, input, status, player);
+    const save = action(
+        '使用这段录音',
+        async () => {
+            save.disabled = true;
+            try {
+                const { key } = await importMedia(file);
+                if (!active) return;
+                closeModal();
+                editSettings(() => {
+                    l.recording = key;
+                    delete l.clean;
+                });
+            } catch {
+                status.textContent = '无法读取音频，请选择可播放的录音文件。';
+                save.disabled = false;
+            }
+        },
+        true,
+    );
+    save.disabled = true;
+    if (l.recording) apply('恢复文字配音', () => delete l.recording);
+    dialog.addEventListener(
+        'close',
+        () => {
+            active = false;
+            if (recorder?.state === 'recording') recorder.stop();
+            stopMic();
+            player.pause();
+            if (url) URL.revokeObjectURL(url);
+        },
+        { once: true },
+    );
+}
+function renderPanel() {
+    if (playback?.sampleButton) stopAudio(false);
+    if (byId('roleMenu').matches(':popover-open')) byId('roleMenu').hidePopover();
+    const box = byId('panelBody');
+    box.replaceChildren();
+    if (panel === 'cover') {
+        coverPanel(box);
+        return;
+    }
+    if (panel === 'project') {
+        projectPanel(box);
+        return;
+    }
+    if (panel === 'paragraph') {
+        paragraphPanel(box);
+        return;
+    }
+    if (panel === 'tools') {
+        toolsPanel(box);
+        return;
+    }
+    if (panel === 'roles') {
+        if (detailRole === null) roleList(box);
+        else roleDetail(box, detailRole);
+        return;
+    }
+    const title = el('div', 'pane-title', panel === 'sfx' ? '音效库' : '音乐库');
+    title.append(el('span', null, '待开发'));
+    const section = el('section', 'panel-section');
+    section.append(
+        el(
+            'p',
+            'remain',
+            '可在时间轴添加' + (panel === 'sfx' ? '音效轨' : '音乐轨') + '，导入本地音频或使用示例素材。',
+        ),
+    );
+    box.append(title, section);
+}
+function clipSelected(i) {
+    return selectedRoleClips.size ? selectedRoleClips.has(currentLines()[i]?.id) : i === selected;
+}
+function paintSelection() {
+    [...byId('script').children].forEach((r, i) => r.classList.toggle('selected', clipSelected(i)));
+    renderEditorStatus();
+}
+function selectLine(i, follow = true) {
+    if (follow) {
+        stopAudio(false);
+        cursor = positions(currentLines(), voices, chapter)[i].start;
+    }
+    selectedRoleClips.clear();
+    selected = i;
+    cast = currentLines()[i].role;
+    caret = 0;
+    selectionEnd = 0;
+    paintSelection();
+    renderPanel();
+    renderTrack();
+}
+function updateLineText(line, newText) {
+    const old = line.text,
+        marks = line.breaks || [];
+    let p = 0,
+        s = 0;
+    while (p < old.length && p < newText.length && old[p] === newText[p]) p++;
+    while (s < old.length - p && s < newText.length - p && old[old.length - 1 - s] === newText[newText.length - 1 - s])
+        s++;
+    line.breaks = marks
+        .filter((b) => b.at <= p || b.at >= old.length - s)
+        .map((b) => ({ ...b, at: b.at <= p ? b.at : b.at + newText.length - old.length }));
+    delete line.cuts;
+    delete line.recording;
+    line.text = newText;
+}
+function autosize(field) {
+    field.style.height = '0px';
+    field.style.height = field.scrollHeight + 'px';
+}
+function renderLines() {
+    const box = byId('script');
+    box.replaceChildren();
+    showOpeningLink();
+    let dialogue = 0;
+    currentLines().forEach((l, i) => {
+        const heading = l.heading === 'book' ? '书名' : l.heading === 'chapter' ? '章名' : null;
+        const label = heading || '第' + ++dialogue + '段';
+        const row = el('section', 'line');
+        if (heading) row.dataset.heading = l.heading;
+        row.classList.toggle('selected', clipSelected(i));
+        row.dataset.kind = l.kind || 0;
+        const [wash, ink] = rolePalette(l.specialTag ? 0 : l.role);
+        row.style.setProperty('--speaker-ink', ink);
+        row.style.setProperty('--speaker-wash', l.role && !l.specialTag ? wash : 'transparent');
+        row.style.setProperty(
+            '--speaker-active',
+            l.role && !l.specialTag ? 'color-mix(in srgb,' + ink + ' 16%, ' + wash + ')' : '#e4e4e4',
+        );
+
+        const role = button('', 'marker', () => {
+            selectLine(i);
+            if (l.specialTag || l.locked) {
+                showPanel('paragraph');
+                return;
+            }
+            if (heading) {
+                clearRoleRoute();
+                showPanel('roles');
+                focusLine(i);
+                return;
+            }
+            showPanel('roles');
+            openRole(l.role);
+        });
+        role.append(l.specialTag || roleAvatar(l.role));
+        if (!l.specialTag && Array.from(nameCharacters.segment(roleNames[l.role])).length > 2)
+            role.firstElementChild.append('…');
+        role.title = l.specialTag || l.locked ? '编辑当前段落' : '编辑角色 ' + scriptTag(l);
+        role.setAttribute('aria-label', label + '说话人 ' + scriptTag(l));
+        if (heading) role.title = '选择' + heading + '的配音角色';
+        if (l.locked) role.title = '已锁定 · ' + scriptTag(l);
+        const gap = el('button', 'gap-handle');
+        gap.append(el('span', 'gap-label'));
+        gap.setAttribute('role', 'separator');
+        gap.setAttribute('aria-orientation', 'horizontal');
+        gap.setAttribute('aria-label', label + '前的间隔');
+        gap.setAttribute('aria-valuemin', '0');
+        gap.setAttribute('aria-valuemax', String(maxGapSeconds));
+        gap.setAttribute('aria-description', '上下拖动调整，方向键微调，Home 清零');
+        bindGap(gap, l);
+        paintGap(row, gap, l.gap || 0);
+        const field = el('textarea');
+        field.rows = 1;
+        field.spellcheck = false;
+        field.readOnly = !!l.locked;
+        field.value = l.text;
+        field.setAttribute('aria-label', heading ? heading + '朗读文本' : label + '对白');
+        const textBox = el(heading ? (l.heading === 'book' ? 'h1' : 'h2') : 'div', 'line-copy'),
+            inkLayer = el('div', 'line-ink'),
+            highlight = el('span', null, l.text);
+        inkLayer.setAttribute('aria-hidden', 'true');
+        inkLayer.append(highlight);
+        textBox.append(inkLayer, field);
+        if (heading) textBox.setAttribute('aria-label', l.text);
+        let recorded = false;
+        field.onfocus = () => {
+            recorded = false;
+            selectLine(i);
+            if (heading && panel !== 'paragraph') {
+                clearRoleRoute();
+                showPanel('roles');
+                return;
+            }
+            if (panel !== 'paragraph' && !(panel === 'roles' && detailRole === null)) showPanel('paragraph');
+        };
+        const rememberCaret = () => {
+            if (i === selected) {
+                caret = field.selectionStart;
+                selectionEnd = field.selectionEnd;
+                renderEditorStatus();
+            }
+        };
+        field.onselect = rememberCaret;
+        field.onkeyup = rememberCaret;
+        field.onclick = rememberCaret;
+        field.oninput = () => {
+            if (!recorded) {
+                remember();
+                recorded = true;
+            }
+            updateLineText(l, field.value);
+            highlight.textContent = field.value;
+            if (heading) textBox.setAttribute('aria-label', field.value);
+            caret = field.selectionStart;
+            selectionEnd = field.selectionEnd;
+            autosize(field);
+            refreshDraft();
+        };
+        field.onkeydown = (e) => {
+            if (e.isComposing || l.locked) return;
+            if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+                e.preventDefault();
+                remember();
+                const pos = field.selectionStart,
+                    end = field.selectionEnd,
+                    all = l.breaks || [];
+                const role = end === l.text.length ? projectSettings.role : l.role;
+                const next = {
+                    id: crypto.randomUUID().replaceAll('-', ''),
+                    role,
+                    defaultRole: end === l.text.length,
+                    ...paragraphDefaults(),
+                    ...deliveryFor(role),
+                    text: l.text.slice(end),
+                    breaks: all.filter((b) => b.at > end).map((b) => ({ ...b, at: b.at - end })),
+                };
+                if (!next.defaultRole) {
+                    if (l.specialTag) next.specialTag = l.specialTag;
+                    if (l.tagState) next.tagState = l.tagState;
+                }
+                delete l.recording;
+                l.text = l.text.slice(0, pos);
+                l.breaks = all.filter((b) => b.at <= pos);
+                currentLines().splice(i + 1, 0, next);
+                refreshDraft();
+                goTo(chapter, i + 1, true);
+            } else if (
+                e.key === 'Backspace' &&
+                !field.selectionStart &&
+                !field.selectionEnd &&
+                i > 0 &&
+                !currentLines()[i - 1].locked
+            ) {
+                e.preventDefault();
+                remember();
+                const prev = currentLines()[i - 1],
+                    pos = prev.text.length;
+                prev.text += l.text;
+                prev.breaks = [
+                    ...(prev.breaks || []),
+                    ...(l.gap ? [{ at: pos, seconds: l.gap }] : []),
+                    ...(l.breaks || []).map((b) => ({ ...b, at: b.at + pos })),
+                ];
+                currentLines().splice(i, 1);
+                selected = i - 1;
+                refreshDraft();
+                goTo(chapter, i - 1, true);
+                byId('script').children[i - 1].querySelector('textarea').setSelectionRange(pos, pos);
+            }
+        };
+        row.append(role, gap, textBox);
+        (l.breaks || []).forEach((br, k) => {
+            const b = button('停顿 ' + br.seconds + ' s', 'break-chip', () => {
+                selectLine(i);
+                breakDialog(k);
+            });
+            b.title = '位于第 ' + br.at + ' 字后';
+            row.append(b);
+        });
+        box.append(row);
+        autosize(field);
+    });
+    renderEditorStatus();
+}
+function renderEditorStatus() {
+    const l = currentLines()[selected];
+    if (!l) return;
+    const done = isReady(chapter, l, voices),
+        range = selectionEnd > caret;
+    byId('generateLine').lastElementChild.textContent = selectedRoleClips.size
+        ? '生成 ' + selectedRoleClips.size + ' 个片段'
+        : range
+          ? '生成选区'
+          : done
+            ? '重新生成'
+            : '生成';
+    byId('generateLine').disabled = selectedRoleClips.size
+        ? currentLines().every((line) => !selectedRoleClips.has(line.id) || line.locked)
+        : !!l.locked;
+    byId('insertBreak').disabled = !!l.locked;
+    byId('lockLine').setAttribute('aria-pressed', String(!!l.locked));
+    byId('lockLine').title = l.locked ? '解锁段落' : '锁定段落';
+    [...byId('script').children].forEach((r, i) => {
+        const line = currentLines()[i];
+        if (line) r.classList.toggle('generated', isReady(chapter, line, voices));
+    });
+}
+function updateHeader() {
+    byId('timelineGrip').setAttribute('aria-valuenow', String(byId('trackDrawer').clientHeight));
+    byId('timelineGrip').setAttribute('aria-valuemax', String(Math.floor(innerHeight * 0.56)));
+    byId('generate').textContent = generating ? '生成中…' : '生成版本';
+    byId('chapterJump').querySelector('strong').textContent = metadata.title || bookName;
+    byId('edition').textContent = '编辑草稿';
+    syncUndo();
+}
+function render() {
+    updateHeader();
+    byId('crumbTitle').textContent = chapterNames[chapter];
+    showPanel(panel);
+    renderChapters();
+    renderLines();
+    renderTrack();
+    syncSource();
+}
+function fieldNumber(label, value, min, max, step) {
+    const wrap = el('label', 'config-row'),
+        txt = el('span', null, label),
+        input = el('input');
+    input.type = 'number';
+    input.min = min;
+    if (max != null) input.max = max;
+    input.step = step;
+    input.value = value;
+    wrap.append(txt, input);
+    return { wrap, input };
+}
+const gapPixelsPerSecond = 16;
+const maxGapSeconds = Math.floor((0xffffffff / RATE) * 1000) / 1000;
+function paintGap(row, b, seconds) {
+    row.style.setProperty('--gap-space', seconds * gapPixelsPerSecond + 'px');
+    b.classList.toggle('has-gap', seconds > 0);
+    b.firstElementChild.textContent = seconds ? '间隔 ' + seconds + '秒' : '拖动添加间隔';
+    b.setAttribute('aria-valuenow', String(seconds));
+    b.setAttribute('aria-valuetext', seconds + ' 秒');
+}
+function bindGap(b, line) {
+    let originY, original;
+    const draw = () => paintGap(b.parentElement, b, line.gap || 0);
+    const clamp = (value) => Math.min(maxGapSeconds, Math.max(0, Math.round(value * 10) / 10));
+    b.onpointerdown = (e) => {
+        if (e.button !== 0 || !e.isPrimary) return;
+        e.preventDefault();
+        originY = e.clientY;
+        original = line.gap;
+        b.setPointerCapture(e.pointerId);
+    };
+    b.onpointermove = (e) => {
+        if (!b.hasPointerCapture(e.pointerId)) return;
+        const dy = e.clientY - originY;
+        if (!b.classList.contains('dragging') && Math.abs(dy) < 3) return;
+        // The handle sits halfway between paragraphs, so it travels half the added space.
+        const seconds = clamp((original || 0) + (dy * 2) / gapPixelsPerSecond);
+        if (seconds === (line.gap || 0)) return;
+        if (!b.classList.contains('dragging')) stopAudio(false);
+        line.gap = seconds;
+        b.classList.add('dragging');
+        draw();
+        renderTrack();
+    };
+    function finish(commit) {
+        if (!b.classList.contains('dragging')) return;
+        const seconds = line.gap;
+        line.gap = original;
+        b.classList.remove('dragging');
+        if (commit && seconds !== (original || 0)) {
+            remember();
+            line.gap = seconds;
+            refreshDraft();
+        } else renderTrack();
+        draw();
+    }
+    b.onpointerup = (e) => {
+        if (b.hasPointerCapture(e.pointerId)) {
+            finish(true);
+            b.releasePointerCapture(e.pointerId);
+        }
+    };
+    b.onlostpointercapture = () => finish(false);
+    b.onkeydown = (e) => {
+        const start = line.gap || 0;
+        if (!['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) return;
+        e.preventDefault();
+        const seconds = e.key === 'Home' ? 0 : clamp(start + (e.key === 'ArrowDown' ? 0.1 : -0.1));
+        if (seconds === start) return;
+        remember();
+        line.gap = seconds;
+        draw();
+        refreshDraft();
+    };
+}
+function breakDialog(k = null) {
+    const l = currentLines()[selected];
+    if (l.locked) return;
+    const at = k === null ? caret : l.breaks[k].at,
+        body = modal('段内停顿');
+    body.append(el('p', null, '在第 ' + at + ' 字后插入停顿。'));
+    const n = fieldNumber('停顿时长（秒）', k === null ? 1 : l.breaks[k].seconds, 0.1, 3, 0.1);
+    body.append(n.wrap);
+    if (k !== null)
+        action('移除', () => {
+            remember();
+            l.breaks.splice(k, 1);
+            closeModal();
+            refreshDraft();
+            renderLines();
+        });
+    action(
+        '应用',
+        () => {
+            if (!n.input.value || !n.input.reportValidity()) return;
+            remember();
+            l.breaks ??= [];
+            const br = { at, seconds: Number(n.input.value) };
+            if (k === null) l.breaks.push(br);
+            else l.breaks[k] = br;
+            closeModal();
+            refreshDraft();
+            renderLines();
+        },
+        true,
+    );
+}
+function downloadLink(name, blob) {
+    const a = el('a', 'btn download', '下载 ' + name.split('.').pop().toUpperCase());
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.addEventListener('click', () => sayStatus('已请求下载 ' + name));
+    return a;
+}
+function listenBuffer(buffer, level = 1) {
+    stopAudio();
+    const token = playToken;
+    playback = { kind: 'take' };
+    sound(buffer, 0, null, null, token, level).catch((e) => sayStatus(e.message));
+}
+function takeDialog(c, l) {
+    const body = modal('段落生成历史'),
+        arr = takes.get(regionId(c, l)) || [];
+    for (const item of [...arr].reverse()) {
+        const card = el('div', 'history-entry'),
+            buttons = el('div', 'small-actions');
+        card.append(
+            el('strong', null, '第 ' + item.n + ' 次生成'),
+            el(
+                'small',
+                null,
+                item.when.toLocaleTimeString() +
+                    ' · ' +
+                    roleNames[item.line.role] +
+                    ' · ' +
+                    models[item.line.model || 0] +
+                    ' · ' +
+                    item.buffer.duration.toFixed(1) +
+                    ' 秒' +
+                    (item.range ? ' · 选区生成' : ''),
+            ),
+            el('p', null, item.line.text),
+        );
+        buttons.append(
+            button('试听', 'btn', () => listenBuffer(item.buffer), 'play'),
+            button('下载', 'btn', async () => {
+                const link = downloadLink('段落-' + item.n + '.wav', await encodeFile(item.buffer, 'wav'));
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+            }),
+        );
+        const restore = button('恢复此版', 'btn', () => {
+            remember();
+            const restored = copy(item.line);
+            if (profiles[restored.role]?.removed) setSpeaker(restored, 0);
+            restored.voice = item.voice;
+            restored.gap = l.gap;
+            Object.keys(l).forEach((k) => delete l[k]);
+            Object.assign(l, restored);
+            if (item.asset) {
+                l.processedAsset = item.asset;
+                l.processedSignature = signature(l, voices);
+            }
+            chosenTake.set(regionId(c, l), item);
+            ready.add(regionId(c, l) + '/' + signature(l, voices));
+            closeModal();
+            refreshDraft();
+            renderLines();
+        });
+        restore.disabled = !!l.locked;
+        buttons.append(restore);
+        if (chosenTake.get(regionId(c, l)) !== item) {
+            buttons.append(
+                button('移除', 'btn', () => {
+                    const note = modal('移除第 ' + item.n + ' 次生成？');
+                    note.append(el('p', null, '这条录音将从段落生成历史中移除。'));
+                    action('返回', () => takeDialog(c, l));
+                    action(
+                        '移除记录',
+                        () => {
+                            arr.splice(arr.indexOf(item), 1);
+                            if (!arr.some((t) => t.sig === item.sig)) ready.delete(regionId(c, l) + '/' + item.sig);
+                            checkpoint();
+                            renderPanel();
+                            renderTrack();
+                            takeDialog(c, l);
+                        },
+                        true,
+                    );
+                }),
+            );
+        }
+        card.append(buttons);
+        body.append(card);
+    }
+}
+async function generateSelected() {
+    const l = currentLines()[selected],
+        c = chapter,
+        label = segmentLabel(currentLines(), selected);
+    if (!l.text.trim()) {
+        sayStatus('请先填写这段对白。');
+        return;
+    }
+    try {
+        if (selectedRoleClips.size) {
+            const items = copy(currentLines().filter((line) => selectedRoleClips.has(line.id) && !line.locked)),
+                vm = [...voices];
+            for (const line of items) snapshotTake(c, line, vm, await spoken(line, vm, c));
+            renderPanel();
+            renderTrack();
+            renderEditorStatus();
+            sayStatus('已生成 ' + items.length + ' 个片段');
+            return;
+        }
+        if (selectionEnd > caret) {
+            const start = caret,
+                end = selectionEnd,
+                vm = [...voices],
+                snap = copy(l);
+            snap.cuts = [...new Set([...(l.cuts || []), start, end])]
+                .filter((n) => n > 0 && n < l.text.length)
+                .sort((a, b) => a - b);
+            const fragment = {
+                role: l.role,
+                stability: l.stability,
+                model: l.model,
+                clean: l.clean,
+                text: l.text.slice(start, end),
+                voice: lineVoice(l, vm),
+                breaks: (l.breaks || [])
+                    .filter((b) => b.at > start && b.at < end)
+                    .map((b) => ({ ...b, at: b.at - start })),
+            };
+            const [whole, part] = await Promise.all([spoken(snap, vm, c), spoken(fragment, vm, c)]);
+            if (screenName !== 'studio' || chapter !== c || currentLines()[selected] !== l || l.text !== snap.text)
+                return;
+            remember();
+            l.cuts = snap.cuts;
+            const take = snapshotTake(c, l, vm, whole);
+            take.range = [start, end];
+            refreshDraft();
+            listenBuffer(part, l.roleVolume ?? 1);
+            sayStatus('选区已生成，完整段落已保存到生成历史。');
+            return;
+        }
+        const snapshot = copy(l),
+            vm = [...voices],
+            b = await spoken(snapshot, vm, c);
+        snapshotTake(c, snapshot, vm, b);
+        if (screenName === 'studio') {
+            renderPanel();
+            renderTrack();
+            renderEditorStatus();
+        }
+        listenBuffer(b, l.roleVolume ?? 1);
+        sayStatus('已生成' + label);
+    } catch (e) {
+        sayStatus(e.message);
+    }
+}
+
+function makeSelect(label, options, value, action, id) {
+    const wrap = el('div', 'field'),
+        lbl = el('label', null, label),
+        select = el('select');
+    select.id = id;
+    lbl.htmlFor = id;
+    options.forEach((s, i) => select.add(new Option(s, String(i))));
+    select.value = String(value);
+    select.onchange = () => action(Number(select.value));
+    wrap.append(lbl, select);
+    return wrap;
+}
+function updateCursor() {
+    const head = byId('playhead'),
+        grid = byId('trackGrid');
+    if (!grid) return;
+    const offset = parseFloat(getComputedStyle(document.querySelector('.timeline')).getPropertyValue('--label')) || 126;
+    head.style.left = offset + cursor * zoomScale + 'px';
+    head.firstElementChild.textContent = formatTime(cursor);
+    byId('clock').textContent = formatTime(cursor) + ' / ' + formatTime(spanSeconds);
+    byId('play').replaceChildren(icon(playback?.kind === 'draft' ? 'stop' : 'play'));
+    byId('play').setAttribute('aria-label', playback?.kind === 'draft' ? '停止混音试听' : '从播放头试听多轨混音');
+}
+function drawWave(clip, buf, peaks) {
+    const wave = el('span', 'wave');
+    if (!peaks) {
+        const d = buf.getChannelData(0);
+        peaks = Array.from({ length: 50 }, (_, i) => {
+            const start = Math.floor((i * d.length) / 50),
+                end = Math.floor(((i + 1) * d.length) / 50);
+            let max = 0;
+            for (let j = start; j < end; j += Math.max(1, Math.floor((end - start) / 35)))
+                max = Math.max(max, Math.abs(d[j]));
+            return Math.max(1, Math.sqrt(max) * 18);
+        });
+    }
+    for (const p of peaks) {
+        const bar = el('i');
+        bar.style.height = Math.min(18, p) + 'px';
+        wave.append(bar);
+    }
+    clip.append(wave);
+}
+function bindNarrationDrag(button, line, index) {
+    let originX,
+        oldGap,
+        dragging = false;
+    button.onpointerdown = (e) => {
+        if (e.button !== 0) return;
+        originX = e.clientX;
+        oldGap = line.gap || 0;
+        dragging = false;
+        button.setPointerCapture(e.pointerId);
+    };
+    button.onpointermove = (e) => {
+        if (!button.hasPointerCapture(e.pointerId)) return;
+        const delta = e.clientX - originX;
+        if (!dragging && Math.abs(delta) < 4) return;
+        if (!dragging) {
+            remember();
+            stopAudio(false);
+            dragging = true;
+        }
+        line.gap = Math.max(0, Math.round((oldGap + delta / zoomScale) * 10) / 10);
+        const row = byId('script').children[index];
+        paintGap(row, row.querySelector('.gap-handle'), line.gap);
+        const pos = positions(currentLines(), voices, chapter),
+            nodes = button.parentElement.children;
+        for (let i = index; i < pos.length; i++) nodes[i].style.left = pos[i].start * zoomScale + 'px';
+    };
+    button.onpointerup = (e) => {
+        button.releasePointerCapture(e.pointerId);
+        if (dragging) {
+            refreshDraft();
+            renderLines();
+        }
+    };
+    button.onpointercancel = () => {
+        if (dragging) {
+            line.gap = oldGap;
+            refreshDraft();
+            renderLines();
+        }
+    };
+    button.onclick = () => {
+        if (!dragging) {
+            selectLine(index);
+            focusLine(index);
+        }
+        dragging = false;
+    };
+    button.title = line.text + ' · 拖动调整段前间隔';
+}
+function renderTrack() {
+    if (screenName !== 'studio') return;
+    const lines = currentLines(),
+        cfg = mix[chapter],
+        grid = byId('trackGrid'),
+        container = byId('trackDrawer');
+    currentLayout = positions(lines, voices, chapter);
+    spanSeconds = Math.max(currentLayout.at(-1)?.end || 0, ...cfg.tracks.map((t) => t.start + t.length));
+    const width = Math.max(container.clientWidth - 126, Math.ceil((spanSeconds + 2) * zoomScale));
+    grid.style.width = 126 + width + 'px';
+    grid.style.setProperty('--sec', zoomScale + 'px');
+    const ruler = byId('timeRuler');
+    ruler.className = 'ruler-row';
+    ruler.replaceChildren();
+    const s = el('div', 'ruler-scale');
+    for (let t = 0; t <= width / zoomScale; t += 5) {
+        const b = el('span', null, formatTime(t));
+        b.style.left = t * zoomScale + 'px';
+        s.append(b);
+    }
+    s.onclick = (e) => {
+        stopAudio(false);
+        cursor = Math.min(spanSeconds, Math.max(0, (e.clientX - s.getBoundingClientRect().left) / zoomScale));
+        const i = currentLayout.findLastIndex((v) => v.start <= cursor);
+        selectLine(Math.max(0, i), false);
+        updateCursor();
+    };
+    ruler.append(el('div', 'lane-label', '时间'), s);
+    const rows = byId('lanes');
+    rows.replaceChildren();
+    function lane(name, t, main) {
+        const row = el('div', 'track-row' + (main ? ' main-lane' : '')),
+            label = el('div', 'lane-label'),
+            area = el('div', 'lane');
+        const settings = button(
+            name,
+            '',
+            () => editTrack(t, main),
+            main ? 'sound' : t.type === 'music' ? 'music' : 'spark',
+        );
+        settings.title = '设置' + name;
+        const mute = button(
+            '',
+            'icon-btn',
+            () => {
+                remember();
+                t.muted = !t.muted;
+                invalidateMix();
+            },
+            t.muted ? 'mute' : 'speaker',
+        );
+        mute.setAttribute('aria-label', (t.muted ? '取消静音 ' : '静音 ') + name);
+        mute.setAttribute('aria-pressed', String(t.muted));
+        label.append(settings, mute);
+        row.append(label, area);
+        rows.append(row);
+        return area;
+    }
+    function region(area, start, length, label, cls) {
+        const b = el('button', 'audio-region ' + cls);
+        b.style.left = start * zoomScale + 'px';
+        b.style.width = Math.max(4, length * zoomScale - 1) + 'px';
+        b.title = label;
+        b.setAttribute('aria-label', label);
+        b.append(el('span', 'caption', label));
+        area.append(b);
+        return b;
+    }
+    const main = lane('有声书', cfg, true);
+    lines.forEach((line, i) => {
+        const p = currentLayout[i],
+            done = isReady(chapter, line, voices);
+        const b = region(
+            main,
+            p.start,
+            p.duration,
+            line.text,
+            (done ? '' : 'pending') + (clipSelected(i) ? ' active' : ''),
+        );
+        b.setAttribute('aria-disabled', String(cfg.muted));
+        if (done) {
+            const t = (takes.get(regionId(chapter, line)) || []).findLast((t) => t.sig === signature(line, voices));
+            if (t) drawWave(b, t.buffer);
+        }
+        bindNarrationDrag(b, line, i);
+    });
+    for (const t of cfg.tracks) {
+        const area = lane(t.name, t, false),
+            b = region(area, t.start, t.length, t.label, t.type);
+        b.setAttribute('aria-disabled', String(t.muted));
+        drawWave(b, files.get(t.asset));
+        trackDrag(b, t);
+    }
+    byId('prev').disabled = selected === 0;
+    byId('next').disabled = selected === lines.length - 1;
+    updateCursor();
+}
+function invalidateMix() {
+    stopAudio(false);
+    refreshDraft();
+}
+function trackDrag(b, t) {
+    let from,
+        origin,
+        drag = false;
+    b.title = t.label + ' · 拖动定位，点击设置';
+    b.onpointerdown = (e) => {
+        if (e.button !== 0) return;
+        from = e.clientX;
+        origin = t.start;
+        drag = false;
+        b.setPointerCapture(e.pointerId);
+    };
+    b.onpointermove = (e) => {
+        if (!b.hasPointerCapture(e.pointerId)) return;
+        const dx = e.clientX - from;
+        if (!drag && Math.abs(dx) < 4) return;
+        if (!drag) {
+            remember();
+            stopAudio(false);
+            drag = true;
+        }
+        t.start = Math.max(0, Math.round((origin + dx / zoomScale) * 10) / 10);
+        b.style.left = t.start * zoomScale + 'px';
+        b.classList.add('dragging');
+    };
+    b.onpointerup = (e) => {
+        b.releasePointerCapture(e.pointerId);
+        if (drag) invalidateMix();
+    };
+    b.onpointercancel = () => {
+        if (drag) {
+            t.start = origin;
+            invalidateMix();
+        }
+    };
+    b.onclick = () => {
+        if (!drag) editTrack(t, false);
+        drag = false;
+    };
+    b.onkeydown = (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            remember();
+            t.start = Math.max(
+                0,
+                Math.round((t.start + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 0.1)) * 10) / 10,
+            );
+            invalidateMix();
+        }
+    };
+}
+function uniqueMediaName(name) {
+    const names = new Set(mediaNames.values()),
+        dot = name.lastIndexOf('.');
+    const stem = dot > 0 ? name.slice(0, dot) : name,
+        extension = dot > 0 ? name.slice(dot) : '';
+    let alias = name;
+    for (let n = 2; names.has(alias); n++) alias = stem + ' (' + n + ')' + extension;
+    return alias;
+}
+async function importMedia(file) {
+    const buffer = await decoder.decodeAudioData(await file.arrayBuffer());
+    const key = 'file-' + crypto.randomUUID(),
+        name = uniqueMediaName(file.name);
+    assets[name] = await uploadBuffer(buffer);
+    mediaNames.set(key, name);
+    files.set(key, buffer);
+    return { key, buffer };
+}
+function addTrack() {
+    const body = modal('添加音轨'),
+        type = makeSelect('类型', ['音效轨', '音乐轨'], 0, () => setDefaults(), 'trackType'),
+        choice = el('div', 'chooser');
+    const input = el('input');
+    input.type = 'file';
+    input.accept = 'audio/*';
+    input.hidden = true;
+    function append(asset, buf, label) {
+        const kind = byId('trackType').value === '0' ? 'sfx' : 'music',
+            root = kind === 'sfx' ? '音效' : '音乐',
+            id = nextId++;
+        remember();
+        files.set(asset, buf);
+        const n = mix[chapter].tracks.filter((t) => t.type === kind).length + 1;
+        mix[chapter].tracks.push({
+            id,
+            type: kind,
+            name: root + ' ' + n,
+            asset,
+            label,
+            start: Math.round(cursor * 10) / 10,
+            offset: 0,
+            length: buf.duration,
+            volume: kind === 'music' ? 0.22 : 0.45,
+            muted: false,
+        });
+        closeModal();
+        invalidateMix();
+    }
+    const demo = button(
+        '',
+        'btn',
+        async () => {
+            const key = byId('trackType').value === '0' ? 'sfx' : 'music';
+            try {
+                const buf = demoAsset(key);
+                assets[mediaNames.get(key)] = await uploadBuffer(buf);
+                append(key, buf, key === 'sfx' ? '港口钟声' : '夜航旋律');
+            } catch (e) {
+                sayStatus(e.message);
+            }
+        },
+        'plus',
+    );
+    function setDefaults() {
+        demo.replaceChildren(
+            icon('plus'),
+            byId('trackType').value === '0' ? '使用示例 · 港口钟声' : '使用示例 · 夜航旋律',
+        );
+    }
+    input.onchange = async () => {
+        const f = input.files[0];
+        if (!f) return;
+        try {
+            const { key, buffer } = await importMedia(f);
+            if (dialog.open && byId('trackType')) append(key, buffer, f.name);
+        } catch {
+            sayStatus('不能解码这个音频，请选一个可播放的音频文件。');
+        }
+    };
+    choice.append(
+        demo,
+        button('导入本地音频…', 'btn', () => input.click(), 'music'),
+        input,
+    );
+    body.append(type, el('p', 'remain', '新片段从播放头开始，可以在时间轴上拖动。'), choice);
+    setDefaults();
+}
+function editTrack(t, main) {
+    const body = modal(main ? '有声书主音轨' : t.name + ' · ' + t.label);
+    const gain = fieldNumber('音量（%）', Math.round(t.volume * 100), 0, 150, 1);
+    body.append(gain.wrap);
+    let start, trim, len;
+    if (!main) {
+        start = fieldNumber('时间轴起点（秒）', t.start.toFixed(2), 0, null, 'any');
+        trim = fieldNumber('素材起点（秒）', t.offset.toFixed(3), 0, files.get(t.asset).duration, 'any');
+        len = fieldNumber('片段时长（秒）', t.length, 0.01, files.get(t.asset).duration, 'any');
+        body.append(start.wrap, trim.wrap, len.wrap);
+        action('移除轨道', () => {
+            remember();
+            mix[chapter].tracks = mix[chapter].tracks.filter((v) => v.id !== t.id);
+            closeModal();
+            invalidateMix();
+        });
+        action('复制轨道', () => {
+            remember();
+            mix[chapter].tracks.push({ ...t, id: nextId++, name: t.name + ' 副本', start: t.start + t.length });
+            closeModal();
+            invalidateMix();
+        });
+    }
+    action(
+        '应用',
+        () => {
+            if ([gain, start, trim, len].filter(Boolean).some((v) => !v.input.value || !v.input.reportValidity()))
+                return;
+            if (!main && Number(trim.input.value) + Number(len.input.value) > files.get(t.asset).duration + 0.001) {
+                sayStatus('素材起点和时长之和超出了音频长度。');
+                return;
+            }
+            remember();
+            t.volume = Number(gain.input.value) / 100;
+            if (!main) {
+                t.start = Number(start.input.value);
+                t.offset = Number(trim.input.value);
+                t.length = Math.min(Number(len.input.value), files.get(t.asset).duration - t.offset);
+            }
+            closeModal();
+            invalidateMix();
+        },
+        true,
+    );
+}
+
+function modal(title) {
+    stopAudio();
+    byId('dialogTitle').textContent = title;
+    byId('dialogBody').replaceChildren();
+    byId('audioMsg').textContent = '';
+    byId('dialogActions').replaceChildren();
+    if (!dialog.open) dialog.showModal();
+    return byId('dialogBody');
+}
+function action(label, callback, primary = false) {
+    const b = button(label, primary ? 'btn primary' : 'btn', callback);
+    byId('dialogActions').append(b);
+    return b;
+}
+function closeModal() {
+    stopAudio();
+    dialog.close();
+}
+function coverArt(meta, cls = 'mini-art') {
+    const art = el('span', cls);
+    art.setAttribute('role', 'img');
+    art.setAttribute('aria-label', meta.title + '封面');
+    if (meta.cover) art.style.backgroundImage = 'url("' + meta.cover + '")';
+    return art;
+}
+function coverPanel(box) {
+    box.append(el('div', 'pane-title', '封面'));
+    const form = el('div', 'cover-form'),
+        stage = el('div', 'cover-stage'),
+        controls = el('div', 'cover-buttons');
+    stage.append(coverArt(metadata));
+    const upload = el('input');
+    upload.type = 'file';
+    upload.accept = 'image/png,image/jpeg,image/webp';
+    upload.hidden = true;
+    upload.setAttribute('aria-label', '选择封面文件');
+    controls.append(
+        button('更换封面', 'btn', () => upload.click()),
+        upload,
+    );
+    if (metadata.cover)
+        controls.append(
+            button('恢复原封面', 'btn', () => {
+                metadata.cover = '';
+                markDraft();
+                renderPanel();
+            }),
+        );
+    upload.onchange = async () => {
+        const file = upload.files[0];
+        if (!file) return;
+        try {
+            const bitmap = await createImageBitmap(file),
+                scale = Math.min(1, 720 / Math.max(bitmap.width, bitmap.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+            canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            bitmap.close();
+            if (!form.isConnected || generating) return;
+            metadata.cover = canvas.toDataURL('image/jpeg', 0.88);
+            markDraft();
+            renderPanel();
+        } catch {
+            sayStatus('无法读取这张图片，请选择 PNG、JPEG 或 WebP 封面。');
+        }
+    };
+    form.append(stage, controls);
+    for (const [key, label] of [
+        ['title', '有声书名称'],
+        ['author', '作者'],
+        ['summary', '简介'],
+    ]) {
+        const wrap = el('label', null, label),
+            field = el(key === 'summary' ? 'textarea' : 'input');
+        field.value = metadata[key];
+        field.maxLength = key === 'summary' ? 3000 : 100;
+        field.required = key === 'title';
+        field.oninput = () => {
+            metadata[key] = field.value;
+            markDraft();
+            byId('chapterJump').querySelector('strong').textContent = metadata.title || bookName;
+        };
+        wrap.append(field);
+        form.append(wrap);
+    }
+    box.append(form);
+}
+function markDraft() {
+    byId('saveStatus').textContent = '未保存';
+    checkpoint();
+}
+async function saveDraft() {
+    if (!metadata.title.trim()) {
+        studioView('editor');
+        showPanel('cover');
+        byId('panelBody').querySelector('input[required]').focus();
+        sayStatus('请填写有声书名称');
+        return;
+    }
+    if (rawDirty && !applySource()) return;
+    const previous = savedAt;
+    savedAt = Date.now();
+    try {
+        await flushDraft(true);
+    } catch (e) {
+        savedAt = previous;
+        sayStatus(e.message);
+        return;
+    }
+    byId('saveStatus').textContent = '草稿已保存';
+    sayStatus('草稿已保存');
+}
+function studioMenu() {
+    const menu = byId('studioMenu'),
+        anchor = byId('backToBook');
+    if (menu.matches(':popover-open')) {
+        menu.hidePopover();
+        return;
+    }
+    menu.replaceChildren();
+    const item = (label, run) => {
+        const b = button(label, '', () => {
+            menu.hidePopover();
+            run();
+        });
+        b.setAttribute('role', 'menuitem');
+        menu.append(b);
+    };
+    item('返回有声书工作室', () => openWorkshop());
+    item('返回书籍详情', () => {
+        history.pushState(null, '', '#studio/book');
+        detail();
+    });
+    menu.append(el('hr'));
+    item('项目设置', () => {
+        studioView('editor');
+        showPanel('project');
+    });
+    item('版本历史', () => studioView('releases', true));
+    item('导出音频', () => outputPanel());
+    menu.append(el('hr'));
+    item('快捷键', () => {
+        const d = modal('快捷键');
+        d.append(
+            el('p', null, '⌘ / Ctrl + S　保存草稿'),
+            el('p', null, '⌘ / Ctrl + Z　撤销'),
+            el('p', null, '空格　播放或暂停'),
+        );
+        action('关闭', closeModal, true);
+    });
+    item('使用说明', help);
+    const r = anchor.getBoundingClientRect();
+    menu.style.left = r.left + 'px';
+    menu.style.top = r.bottom + 5 + 'px';
+    menu.showPopover();
+    menu.querySelector('button').focus();
+    menu.ontoggle = () => anchor.setAttribute('aria-expanded', String(menu.matches(':popover-open')));
+    menu.onkeydown = (e) => {
+        const items = [...menu.querySelectorAll('button')],
+            i = items.indexOf(document.activeElement);
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            items[(i + items.length + (e.key === 'ArrowDown' ? 1 : -1)) % items.length].focus();
+        }
+    };
+}
+function enterProject(id) {
+    navigate('/audio-studio/' + id);
+}
+async function openWorkshop(push = true) {
+    if (initialScreen !== 'workshop') {
+        await flushDraft();
+        navigate('/audio-studio');
+        return;
+    }
+    const body = entryPage('workshop');
+    document.title = '有声书工作室 · Talebook';
+    const top = el('div', 'shelf-title');
+    top.append(el('h1', null, '有声书工作室'), button('创建新项目', 'btn primary', newProject, 'plus'));
+    const toolbar = el('div', 'shelf-search'),
+        searchBox = el('div', 'search-box'),
+        search = el('input');
+    search.type = 'search';
+    search.placeholder = '搜索项目、书名或作者';
+    search.setAttribute('aria-label', '搜索项目');
+    searchBox.append(icon('search'), search);
+    toolbar.append(searchBox);
+    let grid = true;
+    const layoutButtons = ['网格视图', '列表视图'].map((label, i) => {
+        const b = button(
+            '',
+            'icon-btn',
+            () => {
+                grid = i === 0;
+                draw();
+            },
+            i ? 'list' : 'grid',
+        );
+        b.setAttribute('aria-label', label);
+        b.title = label;
+        toolbar.append(b);
+        return b;
+    });
+    const filters = el('div', 'shelf-filters'),
+        filter = el('select'),
+        count = el('span', 'shelf-count');
+    filter.setAttribute('aria-label', '发布状态');
+    for (const [value, label] of [
+        ['all', '全部'],
+        ['draft', '未发布'],
+        ['published', '已发布'],
+    ])
+        filter.add(new Option(label, value));
+    const field = el('label', null, '发布状态');
+    field.append(filter);
+    filters.append(field, count);
+    const list = el('section', 'shelf-grid');
+    list.setAttribute('aria-label', '项目列表');
+    body.append(top, toolbar, filters, list);
+    const cards = await readProjects();
+    function draw() {
+        list.replaceChildren();
+        list.classList.toggle('is-list', !grid);
+        layoutButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(grid === (i === 0))));
+        const q = search.value.trim().toLocaleLowerCase();
+        const visible = cards.filter(
+            (c) =>
+                (filter.value === 'all' || (filter.value === 'published') === !!c.published) &&
+                [c.title, c.author, c.bookTitle].some((t) => (t || '').toLocaleLowerCase().includes(q)),
+        );
+        count.textContent = visible.length + ' 个项目';
+        for (const c of visible.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))) {
+            const b = button('', 'shelf-item', () => enterProject(c.id)),
+                art = el('span', 'shelf-art'),
+                copy = el('span', 'shelf-copy');
+            art.append(coverArt(c));
+            copy.append(
+                el('strong', 'shelf-name', c.title || bookName),
+                el(
+                    'small',
+                    'shelf-byline',
+                    (c.author || '作者未填') +
+                        ' · ' +
+                        (c.published ? '已发布 v' + c.published : '未发布') +
+                        ' · ' +
+                        c.versions +
+                        ' 个版本',
+                ),
+            );
+            b.append(art, copy);
+            list.append(b);
+        }
+        if (!visible.length)
+            list.append(el('p', 'shelf-empty', cards.length ? '没有符合条件的项目' : '还没有有声书项目。'));
+    }
+    search.oninput = filter.onchange = draw;
+    draw();
+}
+async function newProject() {
+    const body = modal('创建有声书项目');
+    try {
+        await selectBook(body, { el, icon, coverArt, action, closeModal, sayStatus });
+    } catch (e) {
+        sayStatus(e.message);
+    }
+}
+const jobRuns = [],
+    releaseHistory = [];
+let studioTab = 'editor',
+    viewedRelease = null;
+const tabs = [...document.querySelectorAll('.studio-tabs [role=tab]')];
+function studioView(tab, focus = false) {
+    if (tab !== studioTab) stopAudio();
+    studioTab = tab;
+    for (const b of tabs) {
+        const active = b.id === 'tab-' + tab;
+        b.setAttribute('aria-selected', String(active));
+        b.tabIndex = active ? 0 : -1;
+        if (focus && active) b.focus();
+    }
+    byId('jobsPage').hidden = tab !== 'jobs';
+    byId('releasesPage').hidden = tab !== 'releases';
+    if (tab === 'jobs') drawJobs();
+    else if (tab === 'releases') drawReleases();
+    else if (screenName === 'studio') {
+        document.querySelectorAll('#script textarea').forEach(autosize);
+        renderTrack();
+    }
+}
+tabs.forEach((b, i) => {
+    b.onclick = () => studioView(b.id.slice(4));
+    b.onkeydown = (e) => {
+        const next = { ArrowRight: (i + 1) % 3, ArrowLeft: (i + 2) % 3, Home: 0, End: 2 }[e.key];
+        if (next !== undefined) {
+            e.preventDefault();
+            studioView(tabs[next].id.slice(4), true);
+        }
+    };
+});
+function deskCard(parent, heading) {
+    const card = el('section', 'desk-card');
+    card.append(el('h2', null, heading));
+    parent.append(card);
+    return card;
+}
+function localTime(time) {
+    return time ? new Date(time).toLocaleString('zh-CN', { hour12: false }) : '早期记录';
+}
+function jobCounts(job) {
+    return job.rows.reduce(
+        (n, row) => ({
+            chapters: n.chapters + Number(row.done === row.total),
+            done: n.done + row.done,
+            total: n.total + row.total,
+        }),
+        { chapters: 0, done: 0, total: 0 },
+    );
+}
+function updateJobCard(job) {
+    const card = byId('job-' + job.id);
+    if (!card) return;
+    const n = jobCounts(job);
+    card.querySelector('[data-count]').textContent =
+        '章节 ' +
+        n.chapters +
+        ' / ' +
+        job.rows.length +
+        '　·　音频分段 ' +
+        n.done +
+        ' / ' +
+        n.total +
+        '　·　缓存命中 ' +
+        job.cached;
+    const bar = card.querySelector('progress');
+    bar.max = n.total || 1;
+    bar.value = n.done;
+    const labels = card.querySelectorAll('[data-chapter-count]');
+    job.rows.forEach((row, i) => {
+        const label = labels[i];
+        if (label)
+            label.textContent =
+                (row.done === row.total
+                    ? '已完成'
+                    : job.status === '生成中' && i === n.chapters
+                      ? '生成中'
+                      : '待生成') +
+                '　' +
+                row.done +
+                ' / ' +
+                row.total +
+                ' 段';
+    });
+}
+function drawJobs() {
+    const desk = byId('jobsDesk');
+    desk.replaceChildren(el('h1', null, '执行记录'));
+    if (!jobRuns.length) {
+        const card = deskCard(desk, '尚无音频生成任务');
+        card.append(
+            el('p', null, '当前剧本共 ' + chapterOrder.length + ' 章。发起生成后，可在这里查看每章已完成的语音分段。'),
+            button('选择生成范围', 'btn', generate),
+        );
+        return;
+    }
+    for (const job of [...jobRuns].reverse()) {
+        const card = deskCard(
+            desk,
+            '任务 #' +
+                job.id +
+                ' · ' +
+                job.scope +
+                ' · ' +
+                job.status +
+                (job.targetVersion ? ' · v' + job.targetVersion : ''),
+        );
+        card.id = 'job-' + job.id;
+        const engine = el(
+            'p',
+            null,
+            job.mode +
+                ' · ' +
+                job.engine +
+                ' · ' +
+                localTime(job.at) +
+                (job.finished ? ' 至 ' + localTime(job.finished) : ''),
+        );
+        const count = el('p');
+        count.dataset.count = '';
+        const bar = el('progress');
+        bar.setAttribute('aria-label', '已生成音频分段');
+        const details = el('details');
+        details.open = job === jobRuns.at(-1);
+        details.append(el('summary', null, '逐章生成明细'));
+        for (const row of job.rows) {
+            const item = el('div', 'desk-chapter'),
+                amount = el('span');
+            amount.dataset.chapterCount = '';
+            item.append(el('span', null, row.place + '　' + row.name), amount);
+            details.append(item);
+        }
+        card.append(engine, count, bar, details);
+        updateJobCard(job);
+        if (job.error) card.append(el('p', null, job.error));
+        if (['生成中', '排队中', '识别中'].includes(job.status) && !job.cancelRequested)
+            card.append(button('取消任务', 'btn', () => jobAction(job, 'cancel')));
+        if (job.version)
+            card.append(
+                button('查看版本 v' + job.version, 'btn', () => {
+                    viewedRelease = job.version;
+                    studioView('releases', true);
+                }),
+            );
+        else if (
+            ['失败', '已中断'].includes(job.status) &&
+            !generating &&
+            (job.whole || chapterOrder.includes(job.chapter))
+        ) {
+            card.append(button('按当前草稿重试', 'btn', () => jobAction(job, 'retry')));
+        }
+    }
+}
+function nextVersion() {
+    return Math.max(0, ...releaseHistory.map((v) => v.version), ...jobRuns.map((j) => j.targetVersion || 0)) + 1;
+}
+function editionVoices(edition, c) {
+    return edition.chapterVoices?.[c] || edition.voices;
+}
+function editionRoles(edition, c) {
+    return edition.chapterRoles?.[c] || JSON.parse(edition.cast)[0];
+}
+function selectPublished(edition) {
+    if (!remote.can_publish) return;
+    const body = modal('将 v' + edition.version + ' 设为已发布？');
+    body.append(
+        el(
+            'p',
+            null,
+            '书库将提供此版本的 ' +
+                edition.order.length +
+                ' 章音频。' +
+                (edition.statusAtServer === 'partial' ? '此版本仅包含已生成的章节。' : '') +
+                (version ? '当前发布的是 v' + version + '。' : ''),
+        ),
+    );
+    action('取消', closeModal);
+    const submit = action(
+        '确认发布',
+        async () => {
+            submit.disabled = true;
+            try {
+                await api('/audio/' + edition.id, 'PATCH', {
+                    action: edition.statusAtServer === 'historical' ? 'rollback' : 'publish',
+                    allow_partial: edition.statusAtServer === 'partial',
+                });
+                await syncServer();
+                closeModal();
+                drawReleases();
+            } catch (e) {
+                sayStatus(e.message);
+                submit.disabled = false;
+            }
+        },
+        true,
+    );
+}
+function compareEdition(edition) {
+    const baseline = releaseHistory.find((v) => v.version === version);
+    if (!baseline) return;
+    const body = modal('对比已发布 v' + version + ' 与 v' + edition.version),
+        controls = el('div', 'compare-controls');
+    let c = edition.order[0];
+    body.append(
+        makeSelect(
+            '试听章节',
+            edition.order.map((k) => edition.titles[k]),
+            0,
+            (n) => {
+                stopAudio();
+                c = edition.order[n];
+                draw();
+            },
+            'compareChapter',
+        ),
+        controls,
+    );
+    function draw() {
+        controls.replaceChildren();
+        for (const e of [baseline, edition]) {
+            const b = button(
+                '试听 v' + e.version,
+                'btn',
+                () => {
+                    if (b.getAttribute('aria-pressed') === 'true') {
+                        stopAudio();
+                        return;
+                    }
+                    playVersion(e, c);
+                    b.setAttribute('aria-pressed', 'true');
+                },
+                'play',
+            );
+            b.setAttribute('aria-pressed', 'false');
+            b.disabled = !e.order.includes(c);
+            controls.append(b);
+        }
+    }
+    draw();
+    action('关闭', closeModal);
+}
+function drawReleases() {
+    const desk = byId('releasesDesk');
+    desk.replaceChildren(el('h1', null, '发布管理'));
+    const history = deskCard(desk, '版本历史');
+    history.append(el('p', null, version ? '书库当前提供 v' + version + '。' : '尚未选择已发布版本。'));
+    const edition = releaseHistory.find((v) => v.version === viewedRelease) || releaseHistory.at(-1);
+    const records = [
+        ...releaseHistory,
+        ...jobRuns
+            .filter((j) => j.targetVersion && !releaseHistory.some((v) => v.version === j.targetVersion))
+            .map((j) => ({ version: j.targetVersion, status: j.status, at: j.at })),
+    ].sort((a, b) => b.version - a.version);
+    for (const item of records) {
+        const title = 'v' + item.version + ' · ' + (item.status || (item.version === version ? '已发布' : '未发布'));
+        const b = button('', 'edition-item', () => {
+            if (item.status) {
+                studioView('jobs', true);
+                byId('job-' + jobRuns.find((j) => j.targetVersion === item.version).id)?.scrollIntoView({
+                    block: 'nearest',
+                });
+                return;
+            }
+            stopAudio();
+            viewedRelease = item.version;
+            drawReleases();
+            byId('release-' + item.version).focus();
+        });
+        b.id = 'release-' + item.version;
+        b.append(el('span', null, title + '　' + (item.reason || '执行记录')), el('small', null, localTime(item.at)));
+        b.setAttribute('aria-pressed', String(edition === item));
+        history.append(b);
+    }
+    if (!edition) {
+        if (!records.length)
+            history.append(
+                el('p', null, '生成草稿后，可在这里试听版本并发布。'),
+                button('选择生成范围', 'btn', generate),
+            );
+        return;
+    }
+    const card = deskCard(desk, 'v' + edition.version + ' · 版本详情'),
+        meta = edition.metadata || defaultMetadata,
+        info = el('div', 'version-meta'),
+        text = el('div');
+    text.append(el('strong', null, meta.title), el('small', null, meta.author), el('p', null, meta.summary));
+    info.append(coverArt(meta), text);
+    card.append(
+        info,
+        el(
+            'p',
+            null,
+            edition.order.length +
+                ' 章 · ' +
+                edition.order.reduce((n, c) => n + edition.lines[c].length, 0) +
+                ' 个语音分段' +
+                (edition.jobId ? ' · 执行记录 #' + edition.jobId : ''),
+        ),
+    );
+    if (edition.version !== version && remote.can_publish) {
+        const buttons = el('div', 'cover-buttons');
+        buttons.append(button('设为已发布', 'btn primary', () => selectPublished(edition)));
+        if (version) buttons.append(button('对比已发布版本', 'btn', () => compareEdition(edition)));
+        card.append(buttons);
+    }
+    for (const [i, c] of edition.order.entries()) {
+        const details = el('details');
+        details.append(el('summary', null, i + 1 + '　' + edition.titles[c]));
+        const listen = button(
+            '试听本章',
+            'btn',
+            () => {
+                if (playback?.kind === 'edition' && listen.getAttribute('aria-pressed') === 'true') {
+                    stopAudio();
+                    return;
+                }
+                playVersion(edition, c);
+                listen.setAttribute('aria-pressed', 'true');
+            },
+            'play',
+        );
+        listen.setAttribute('aria-pressed', 'false');
+        details.append(listen);
+        const names = editionRoles(edition, c);
+        for (const line of edition.lines[c])
+            details.append(
+                el('p', null, '[' + (line.specialTag || names[line.role]) + (line.tagState || '') + '] ' + line.text),
+            );
+        card.append(details);
+    }
+}
+
+function help() {
+    const body = modal('有声书工作台 · 使用说明');
+    body.append(
+        el('h3', null, '剧本编辑'),
+        el(
+            'p',
+            null,
+            '选择正文或标题后点击左侧角色分配配音。拖动段前间隔或底部片段调整时间。可视化与原始 Markdown 共用同一份剧本。',
+        ),
+        el('h3', null, '生成与发布'),
+        el('p', null, '保存草稿后可生成整本或当前章节。执行记录显示进度，发布管理提供候选试听、对比和发布。'),
+    );
+    action('关闭', closeModal, true);
+}
+function selectedScope(c, whole) {
+    return whole ? [...chapterOrder] : [c];
+}
+function pendingInfo(chapters) {
+    const counts = roleNames.map(() => 0);
+    for (const c of chapters) for (const l of draft[c]) if (!isReady(c, l, voices)) counts[l.role]++;
+    const total = counts.reduce((a, b) => a + b, 0),
+        p = el('div', 'edition-box');
+    p.append(el('strong', null, '待生成 ' + total + ' 个段落'));
+    if (total)
+        p.append(el('p', 'remain', counts.flatMap((n, r) => (n ? [roleNames[r] + ' ' + n + ' 段'] : [])).join('　')));
+    else p.append(el('p', 'remain', '可直接使用已生成的人声。'));
+    return p;
+}
+function setEditing(lock) {
+    byId('openingLink').inert = lock;
+    byId('script').inert = lock;
+    byId('sidebar').inert = lock;
+    byId('chapterNav').inert = lock;
+    document.querySelector('.rail').inert = lock;
+    document.querySelector('.timeline').inert = lock;
+    document.querySelector('.editbar').inert = lock;
+    byId('rawEditor').inert = lock;
+    for (const id of ['backToBook', 'chapterJump', 'export', 'saveDraft']) byId(id).disabled = lock;
+}
+function validateText(chapters) {
+    for (const c of chapters) {
+        const i = draft[c].findIndex((l) => !l.text.trim());
+        if (i !== -1) throw Error(ordinal(c) + '的' + segmentLabel(draft[c], i) + '为空，请先填写朗读文本。');
+    }
+}
+async function runGeneration(c, whole) {
+    if (generating) return;
+    validateText(selectedScope(c, whole));
+    if (rawDirty && !applySource()) return;
+    await flushDraft(true);
+    await materialize(c, whole);
+    await flushDraft(true);
+    const created = await api('/book/' + projectId + '/audio-studio/versions', 'POST', {
+        revision,
+        engine: projectSettings.model === 1 ? 'qwen3tts' : 'edgetts',
+        ...(whole ? {} : { chapter_number: chapterOrder.indexOf(c) + 1 }),
+    });
+    revision = created.revision;
+    if (dialog.open) closeModal();
+    await syncServer();
+    studioView('jobs', true);
+}
+function generate() {
+    if (generating) {
+        studioView('jobs', true);
+        return;
+    }
+    const body = modal('生成版本 v' + nextVersion()),
+        info = el('div');
+    const def = releaseHistory.length && dirtyChapters().length === 1 && dirtyChapters()[0] === chapter ? 1 : 0;
+    const scope = makeSelect(
+        '生成范围',
+        ['完整项目', '当前章节 · ' + chapterNames[chapter]],
+        def,
+        update,
+        'batchScope',
+    );
+    const note = el('p', 'remain');
+    body.append(scope, info, note);
+    const go = action(
+        '生成项目',
+        async () => {
+            try {
+                await runGeneration(chapter, byId('batchScope').value === '0');
+            } catch (e) {
+                sayStatus(e.message);
+            }
+        },
+        true,
+    );
+    function update() {
+        const whole = byId('batchScope').value === '0';
+        info.replaceChildren(pendingInfo(selectedScope(chapter, whole)));
+        note.textContent = whole
+            ? '保存整本草稿的音频快照，生成后可在发布管理中选择发布。'
+            : releaseHistory.length
+              ? '生成本章，其余章节沿用上一生成版本的音频。'
+              : '首个版本将只包含当前章节。';
+        go.textContent = whole ? '生成项目' : '生成当前章节';
+    }
+    update();
+}
+let exportBusy = false;
+function outputPanel(tab = '导出') {
+    const body = modal('作品输出'),
+        tabs = el('div', 'tabs');
+    tabs.setAttribute('role', 'tablist');
+    for (const t of ['导出', '导出记录']) {
+        const b = button(t, '', () => outputPanel(t));
+        b.setAttribute('role', 'tab');
+        b.setAttribute('aria-selected', String(t === tab));
+        tabs.append(b);
+    }
+    body.append(tabs);
+    if (tab === '导出记录') {
+        if (!exportsLog.length) {
+            body.append(el('p', 'remain', exportBusy ? '正在合成，完成后可以在这里下载。' : '暂无导出记录。'));
+            return;
+        }
+        for (const run of [...exportsLog].reverse()) {
+            const card = el('div', 'history-entry');
+            card.append(
+                el('strong', null, run.name),
+                el(
+                    'small',
+                    null,
+                    run.when.toLocaleTimeString() +
+                        ' · ' +
+                        run.seconds.toFixed(1) +
+                        ' 秒 · ' +
+                        Math.ceil(run.blob.size / 1024) +
+                        ' KB',
+                ),
+            );
+            if (run.blob.type.startsWith('audio/')) {
+                const player = el('audio', 'export-audio');
+                player.controls = true;
+                player.preload = 'none';
+                player.src = run.url;
+                card.append(player);
+            }
+            const a = el('a', 'btn download', '下载 ' + run.name.split('.').pop().toUpperCase());
+            a.href = run.url;
+            a.download = run.name;
+            card.append(a);
+            body.append(card);
+        }
+        return;
+    }
+    const scope = makeSelect('导出范围', ['完整项目', '当前章节 · ' + chapterNames[chapter]], 0, update, 'exportScope');
+    const structure = makeSelect('文件结构', ['单个文件', '章节 ZIP'], 0, update, 'exportStructure');
+    const format = makeSelect('音频格式', ['MP3', 'WAV'], 0, () => {}, 'exportFormat'),
+        info = el('div');
+    body.append(scope, el('small', null, '媒体类型 · 音频'), structure, format, info);
+    const go = action(
+        '生成并导出',
+        async () => {
+            if (exportBusy) return;
+            const whole = byId('exportScope').value === '0',
+                zip = whole && byId('exportStructure').value === '1',
+                fmt = byId('exportFormat').value === '0' ? 'mp3' : 'wav';
+            const c = chapter,
+                chapters = selectedScope(c, whole),
+                ls = copy(draft),
+                vm = [...voices],
+                layers = copy(mix);
+            try {
+                validateText(chapters);
+            } catch (e) {
+                sayStatus(e.message);
+                return;
+            }
+            exportBusy = true;
+            go.disabled = true;
+            go.textContent = '正在合成…';
+            for (const field of [scope, structure, format]) field.querySelector('select').disabled = true;
+            try {
+                const buffers = [],
+                    parts = [];
+                let seconds = 0;
+                for (const k of chapters) {
+                    await prepareLines(ls[k], vm, k);
+                    const { out } = await renderAudio(ls[k], vm, k, layers[k]);
+                    seconds += out.duration;
+                    if (zip)
+                        parts.push({
+                            name: ordinal(k) + '-' + chapterNames[k].replace(/[\\/:*?"<>|]/g, '_') + '.' + fmt,
+                            blob: await encodeFile(out, fmt),
+                        });
+                    else buffers.push(out);
+                }
+                const blob = zip
+                    ? await zipFiles(parts)
+                    : await encodeFile(buffers.length === 1 ? buffers[0] : joinBuffers(buffers, true), fmt);
+                const name =
+                    (metadata.title || bookName) +
+                    '-' +
+                    (whole ? '全书' : chapterNames[c]) +
+                    '-' +
+                    (exportsLog.length + 1) +
+                    '.' +
+                    (zip ? 'zip' : fmt);
+                const entry = { name, blob, seconds, when: new Date() };
+                exportsLog.push({ ...entry, url: URL.createObjectURL(blob) });
+                putExport(entry).catch((e) => sayStatus(e.message));
+                if (dialog.open && go.isConnected) outputPanel('导出记录');
+                else sayStatus('合成完成，可在导出历史中下载。');
+                renderTrack();
+                renderEditorStatus();
+                renderPanel();
+            } catch (e) {
+                sayStatus(e.message);
+                if (dialog.open && go.isConnected) action('重新设置', () => outputPanel(), true);
+            } finally {
+                exportBusy = false;
+                if (studioTab === 'releases') drawReleases();
+            }
+        },
+        true,
+    );
+    function update() {
+        const whole = byId('exportScope').value === '0';
+        structure.querySelector('select').disabled = !whole;
+        const chapters = selectedScope(chapter, whole),
+            tracks = chapters.reduce((n, k) => n + mix[k].tracks.length, 0);
+        info.replaceChildren(
+            pendingInfo(chapters),
+            el('p', 'remain', '混音包含有声书主音轨和 ' + tracks + ' 条附加音轨。静音轨不参与合成。'),
+        );
+    }
+    update();
+    go.disabled = exportBusy;
+}
+function refreshSelection() {
+    const field = byId('script').children[selected]?.querySelector('textarea');
+    if (!field) return;
+    caret = field.selectionStart;
+    selectionEnd = field.selectionEnd;
+}
+byId('generateLine').onpointerdown = (e) => e.preventDefault();
+byId('generateLine').onclick = () => {
+    refreshSelection();
+    generateSelected();
+};
+byId('lockLine').onclick = () => {
+    remember();
+    const l = currentLines()[selected];
+    if (l.locked) {
+        delete l.locked;
+        delete l.lockedVoice;
+    } else {
+        l.lockedVoice = lineVoice(l, voices);
+        l.locked = true;
+    }
+    refreshDraft();
+    renderLines();
+};
+byId('insertBreak').onpointerdown = (e) => e.preventDefault();
+byId('insertBreak').onclick = () => {
+    refreshSelection();
+    breakDialog();
+};
+byId('generate').onclick = generate;
+byId('export').onclick = () => outputPanel();
+byId('help').onclick = help;
+byId('closeDialog').onclick = closeModal;
+dialog.addEventListener('cancel', () => stopAudio());
+dialog.addEventListener('close', () => {
+    if (!dialog.open) {
+        byId('dialogBody').className = '';
+        if (location.hash === '#design') history.replaceState(null, '', previewStudio ? '#studio/book' : '#book');
+    }
+});
+function scriptTag(line) {
+    return (line.specialTag || roleNames[line.role]) + (line.tagState || '');
+}
+function scriptText(line) {
+    return line.text.replace(/\r/g, '').replace(/\n/g, ' ').trim();
+}
+const fence = '```';
+function cueStamp(seconds) {
+    const ms = Math.round(seconds * 1000),
+        time = Math.floor(ms / 1000);
+    const fraction = String(ms % 1000)
+        .padStart(3, '0')
+        .replace(/0+$/, '');
+    return (
+        String(Math.floor(time / 60)).padStart(2, '0') +
+        ':' +
+        String(time % 60).padStart(2, '0') +
+        (fraction ? '.' + fraction : '')
+    );
+}
+function cueField(value) {
+    return value.replace(/[\\)\]\r\n]/g, (c) => (c === '\r' ? '\\r' : c === '\n' ? '\\n' : '\\' + c));
+}
+function encodeTracks(tracks) {
+    const blocks = [];
+    let kind;
+    for (const t of tracks) {
+        if (t.type !== kind) {
+            kind = t.type;
+            blocks.push([fence + (kind === 'music' ? '音乐' : '音效')]);
+        }
+        blocks
+            .at(-1)
+            .push('[' + cueStamp(t.start) + '] (' + cueField(t.label) + ')[' + cueField(mediaNames.get(t.asset)) + ']');
+    }
+    return blocks.map((lines) => lines.concat(fence).join('\n')).join('\n\n');
+}
+function withGap(text, seconds) {
+    return seconds ? '[#空白 ' + seconds + 's]\n' + text : text;
+}
+function encodeChapter(c) {
+    const body = draft[c].map((line) => withGap('[' + scriptTag(line) + '] ' + scriptText(line), line.gap)).join('\n');
+    return [body, encodeTracks(mix[c].tracks)].filter(Boolean).join('\n\n');
+}
+function readCues(source) {
+    const body = [],
+        cues = [],
+        assets = new Map([...mediaNames].map(([key, name]) => [name, key]));
+    let type = '',
+        atEnd = false;
+    const unescape = (value) => value.replace(/\\(.)/g, (_, v) => (v === 'n' ? '\n' : v === 'r' ? '\r' : v));
+    for (const [i, raw] of source.replace(/\r\n?/g, '\n').split('\n').entries()) {
+        const value = raw.trim(),
+            where = '第 ' + (i + 1) + ' 行';
+        if (type && value === fence) {
+            type = '';
+            continue;
+        }
+        if (!type && (value === fence + '音效' || value === fence + '音乐')) {
+            type = value === fence + '音效' ? 'sfx' : 'music';
+            atEnd = true;
+            continue;
+        }
+        if (!atEnd) {
+            body.push(raw);
+            continue;
+        }
+        if (!value) continue;
+        if (!type) throw Error(where + '需要使用音效或音乐代码块，正文应放在代码块之前。');
+        const m = value.match(/^\[(\d+):([0-5]\d(?:\.\d{1,3})?)\]\s+\(((?:\\.|[^)\\])+)\)\[((?:\\.|[^\]\\])+)\]$/u);
+        if (!m) throw Error(where + '应写成 [00:11] (爆炸音)[boom.mp3]。');
+        const start = Number(m[1]) * 60 + Number(m[2]),
+            label = unescape(m[3]),
+            file = unescape(m[4]),
+            asset = assets.get(file);
+        if (!Number.isSafeInteger(Math.round(start * 1000))) throw Error(where + '的起点超出范围。');
+        if (!asset) throw Object.assign(Error(where + '找不到音频文件「' + file + '」，请导入同名文件。'), { file });
+        cues.push({ type, start, label, asset });
+    }
+    if (type) throw Error('末尾的音轨代码块缺少结束标记 ' + fence + '。');
+    return { body: body.join('\n'), cues };
+}
+function applyCues(cues, old, next) {
+    const remaining = new Set(old),
+        matches = new Map();
+    // Reserve exact matches before matching moved or renamed copies of the same sound.
+    for (const fields of [
+        ['type', 'asset', 'label', 'start'],
+        ['type', 'asset', 'label'],
+        ['type', 'asset'],
+        ['type', 'label'],
+    ]) {
+        for (const cue of cues) {
+            if (matches.has(cue)) continue;
+            const match = Array.from(remaining).find((t) =>
+                fields.every((k) => (k === 'start' ? cueStamp(t.start) === cueStamp(cue.start) : t[k] === cue[k])),
+            );
+            if (match) {
+                matches.set(cue, match);
+                remaining.delete(match);
+            }
+        }
+    }
+    const usedNames = new Set([...matches.values()].map((t) => t.name));
+    const tracks = cues.map((cue) => {
+        const previous = matches.get(cue);
+        if (previous?.asset === cue.asset)
+            return {
+                ...previous,
+                ...cue,
+                start: cueStamp(previous.start) === cueStamp(cue.start) ? previous.start : cue.start,
+            };
+        const music = cue.type === 'music',
+            root = music ? '音乐 ' : '音效 ';
+        let name = previous?.name;
+        if (!name) {
+            let n = 1;
+            while (usedNames.has(root + n)) n++;
+            name = root + n;
+            usedNames.add(name);
+        }
+        return {
+            ...cue,
+            id: previous?.id ?? next++,
+            name,
+            offset: 0,
+            length: files.get(cue.asset).duration,
+            volume: previous?.volume ?? (music ? 0.22 : 0.45),
+            muted: previous?.muted ?? false,
+        };
+    });
+    return { tracks, next };
+}
+// The text editor has no IDs. Match unchanged lines first so their pauses, locks and takes follow them.
+function previousParagraphs(rows, old) {
+    const matches = Array(rows.length).fill(-1),
+        used = new Set();
+    function matchKeys(oldKey, newKey) {
+        const groups = new Map();
+        old.forEach((line, i) => {
+            if (used.has(i)) return;
+            const key = oldKey(line);
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(i);
+        });
+        for (const queue of groups.values()) queue.reverse();
+        rows.forEach((row, i) => {
+            if (matches[i] !== -1) return;
+            const j = groups.get(newKey(row))?.pop();
+            if (j !== undefined) {
+                matches[i] = j;
+                used.add(j);
+            }
+        });
+    }
+    matchKeys(
+        (l) => JSON.stringify([scriptTag(l), scriptText(l)]),
+        (r) => JSON.stringify([r.tag, r.text]),
+    );
+    matchKeys(scriptText, (r) => r.text);
+    // Within a same-sized edit between two anchors, retain the paragraph when its text was revised.
+    for (let i = 0; i < rows.length;) {
+        if (matches[i] !== -1) {
+            i++;
+            continue;
+        }
+        const start = i;
+        while (i < rows.length && matches[i] === -1) i++;
+        const left = start ? matches[start - 1] + 1 : 0,
+            right = i < rows.length ? matches[i] : old.length;
+        if (right - left !== i - start) continue;
+        for (let k = start; k < i; k++) {
+            const j = left + k - start;
+            if (!used.has(j)) {
+                matches[k] = j;
+                used.add(j);
+            }
+        }
+    }
+    return matches;
+}
+const scriptRow = /^\[([^\]]+)\]\s+(.+)$/u;
+const gapTag = /^\[#空白(?:\s|\]$)/u;
+function decodeChapter(source, c) {
+    const rows = [],
+        missing = new Set(),
+        activeNames = activeRoleNames();
+    let gapMs = 0,
+        gapRow = 0;
+    source
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .forEach((raw, i) => {
+            const value = raw.trim();
+            if (!value) return;
+            if (gapTag.test(value)) {
+                const time = value.match(/^\[#空白\s+(\d+(?:\.\d{1,3})?)s\]$/u);
+                if (!time)
+                    throw Error('第 ' + (i + 1) + ' 行的间隔应单独写成 [#空白 1.5s]，时长用非负秒数，最多三位小数。');
+                gapMs += Math.round(Number(time[1]) * 1000);
+                gapRow = i + 1;
+                if ((gapMs * RATE) / 1000 > 0xffffffff) throw Error('第 ' + gapRow + ' 行的间隔超出音频可表示的时长。');
+                return;
+            }
+            const match = value.match(scriptRow);
+            if (!match) throw Error('第 ' + (i + 1) + ' 行需要写成 [角色] 正文，标签后留一个空格。');
+            const tag = match[1].trim(),
+                cut = tag.indexOf('@'),
+                name = cut < 0 ? tag : tag.slice(0, cut),
+                suffix = cut < 0 ? '' : tag.slice(cut);
+            if (!name || name.includes('|')) throw Error('第 ' + (i + 1) + ' 行的角色名无效。');
+            const special = name === '?' || name === '音';
+            if (!special && !activeNames.includes(name)) missing.add(name);
+            rows.push({ tag, name, suffix, special, text: match[2].trim(), gap: gapMs / 1000, number: i + 1 });
+            gapMs = 0;
+            gapRow = 0;
+        });
+    if (gapRow) throw Error('第 ' + gapRow + ' 行的间隔后需要一段正文。');
+    if (!rows.length) throw Error('本章至少需要一行 [角色] 正文。');
+    const names = [...activeNames, ...missing],
+        old = draft[c],
+        matches = previousParagraphs(rows, old);
+    let next = nextId;
+    const lines = rows.map((r, i) => {
+        const prev = old[matches[i]],
+            role = r.special ? 0 : names.indexOf(r.name);
+        if (prev?.locked && (r.tag !== scriptTag(prev) || r.text !== scriptText(prev)))
+            throw Error('第 ' + r.number + ' 行已锁定，请先在可视化中解锁。');
+        const l = prev
+            ? copy(prev)
+            : { id: crypto.randomUUID().replaceAll('-', ''), role, text: r.text, ...paragraphDefaults() };
+        if (r.gap) l.gap = r.gap;
+        else delete l.gap;
+        if (!prev || l.role !== role || l.specialTag !== (r.special ? r.name : undefined)) {
+            l.role = role;
+            delete l.defaultRole;
+            delete l.voice;
+            Object.assign(l, profiles[role] ? deliveryFor(role) : { roleVolume: 1, stability: 50 });
+        }
+        if (r.special) l.specialTag = r.name;
+        else delete l.specialTag;
+        if (r.suffix) l.tagState = r.suffix;
+        else delete l.tagState;
+        if (prev && r.text !== scriptText(prev)) updateLineText(l, r.text);
+        return l;
+    });
+    const kept = new Set(matches);
+    if (old.some((l, i) => l.locked && !kept.has(i))) throw Error('请先在可视化中解锁要移除的段落。');
+    return { lines, next, missing: [...missing], firstMissing: rows.find((r) => missing.has(r.name))?.number };
+}
+const rawKey = 'talebook-studio-markdown' + storageSuffix;
+function keepRaw(value) {
+    rawBackup = value;
+    // A reload can precede the pending IndexedDB transaction. Keep the open tab's editor text synchronously.
+    try {
+        sessionStorage.setItem(rawKey, JSON.stringify(value));
+    } catch {
+        storageIssue();
+    }
+}
+function restoreRaw() {
+    try {
+        const text = sessionStorage.getItem(rawKey);
+        if (text !== null) rawBackup = JSON.parse(text);
+    } catch {
+        storageIssue();
+    }
+    if (rawBackup && !chapterOrder.includes(rawBackup.chapter)) keepRaw(null);
+    if (rawBackup && /^# .+\n+## 有声书(?:\n|$)/.test(rawBackup.text.replaceAll('\r', ''))) {
+        try {
+            sessionStorage.setItem(rawKey + '-legacy', JSON.stringify(rawBackup));
+        } catch {
+            storageIssue();
+            return;
+        }
+        keepRaw(null);
+    }
+    if (rawBackup && !rawBackup.format) {
+        const tracks = encodeTracks(mix[rawBackup.chapter].tracks);
+        keepRaw({ ...rawBackup, format: 2, text: tracks ? rawBackup.text + '\n\n' + tracks : rawBackup.text });
+    }
+    if (rawBackup?.format === 2) {
+        const old = draft[rawBackup.chapter],
+            lines = rawBackup.text.split('\n'),
+            rows = [];
+        // Older drafts kept gaps only on the visual paragraphs. Preserve even unfinished source edits.
+        if (old.some((l) => l.gap)) {
+            let explicit = false;
+            for (const [index, line] of lines.entries()) {
+                const value = line.trim();
+                if (value.startsWith(fence)) break;
+                if (gapTag.test(value)) {
+                    explicit = true;
+                    continue;
+                }
+                const match = value.match(scriptRow);
+                if (match) {
+                    rows.push({ index, tag: match[1].trim(), text: match[2].trim(), explicit });
+                    explicit = false;
+                }
+            }
+            previousParagraphs(rows, old).forEach((j, i) => {
+                const { index, explicit } = rows[i];
+                if (!explicit) lines[index] = withGap(lines[index], old[j]?.gap);
+            });
+        }
+        keepRaw({ ...rawBackup, format: 3, text: lines.join('\n') });
+    }
+}
+function setSourceDirty(changed) {
+    rawDirty = changed;
+    const frozen = changed || !!generating;
+    for (const element of [
+        byId('sidebar'),
+        byId('chapterNav'),
+        document.querySelector('.rail'),
+        document.querySelector('.timeline'),
+        byId('generate'),
+        byId('export'),
+        document.querySelector('.app-tools'),
+        byId('chapterJump'),
+    ])
+        element.inert = frozen;
+    byId('applySource').disabled = !changed;
+    byId('resetSource').disabled = !changed;
+}
+function syncSource() {
+    if (!markdownMode || rawDirty) return;
+    byId('rawChapterTitle').textContent = ordinal(chapter) + '　' + chapterNames[chapter];
+    byId('sourceText').value = encodeChapter(chapter);
+    byId('sourceError').textContent = '';
+    byId('addSourceRoles').hidden = true;
+    setSourceDirty(false);
+    byId('importReference').hidden = true;
+    try {
+        const old = JSON.parse(sessionStorage.getItem(rawKey + '-legacy') || 'null');
+        byId('legacyRaw').hidden = old?.chapter !== chapter;
+        if (old?.chapter === chapter) byId('legacyText').value = old.text;
+    } catch {
+        byId('legacyRaw').hidden = true;
+    }
+}
+function applySource(addMissing = false) {
+    if (!rawDirty) return true;
+    const field = byId('sourceText');
+    try {
+        const { body, cues } = readCues(field.value);
+        const result = decodeChapter(body, chapter),
+            id = currentLines()[selected]?.id;
+        const mixEdit = applyCues(cues, mix[chapter].tracks, result.next);
+        if (result.missing.length && addMissing !== true) {
+            byId('addSourceRoles').hidden = false;
+            throw Error('第 ' + result.firstMissing + ' 行引用了角色表中尚未定义的角色：' + result.missing.join('、'));
+        }
+        remember();
+        for (const name of result.missing) {
+            roleNames.push(name);
+            voices.push(0);
+            profiles.push({ description: '', volume: 1, stability: 50 });
+        }
+        draft[chapter] = result.lines;
+        mix[chapter].tracks = mixEdit.tracks;
+        nextId = mixEdit.next;
+        selected = Math.max(
+            0,
+            result.lines.findIndex((l) => l.id === id),
+        );
+        cast = currentLines()[selected].role;
+        setSourceDirty(false);
+        keepRaw(null);
+        refreshDraft();
+        render();
+        checkpoint();
+        sayStatus('本章剧本已应用');
+        return true;
+    } catch (e) {
+        byId('sourceError').textContent = e.message;
+        const importer = byId('importReference');
+        importer.hidden = !e.file;
+        importer.dataset.file = e.file || '';
+        field.focus();
+        return false;
+    }
+}
+function setEditorMode(raw) {
+    if (!raw && !applySource()) return;
+    selectedRoleClips.clear();
+    markdownMode = raw;
+    stopAudio();
+    document.querySelector('.paper').hidden = raw;
+    byId('rawEditor').hidden = !raw;
+    byId('visualTools').hidden = raw;
+    byId('modeVisual').setAttribute('aria-pressed', String(!raw));
+    byId('modeMarkdown').setAttribute('aria-pressed', String(raw));
+    if (raw) {
+        syncSource();
+        byId('sourceText').focus();
+    } else {
+        renderLines();
+        byId('modeVisual').focus();
+    }
+    syncSpeakerCheck();
+}
+byId('modeVisual').onclick = () => setEditorMode(false);
+byId('modeMarkdown').onclick = () => setEditorMode(true);
+byId('addSourceRoles').onclick = () => applySource(true);
+byId('applySource').onclick = () => applySource();
+byId('resetSource').onclick = () => {
+    keepRaw(null);
+    setSourceDirty(false);
+    syncSource();
+    checkpoint();
+};
+byId('importReference').onclick = () => byId('referenceFile').click();
+byId('referenceFile').onchange = async (e) => {
+    const file = e.target.files[0],
+        expected = byId('importReference').dataset.file;
+    e.target.value = '';
+    if (!file) return;
+    if (file.name !== expected) {
+        byId('sourceError').textContent = '请选择引用的文件「' + expected + '」。';
+        return;
+    }
+    try {
+        await importMedia(file);
+        applySource();
+    } catch {
+        byId('sourceError').textContent = '不能解码这个音频，请选择可播放的文件。';
+    }
+};
+byId('sourceText').oninput = (e) => {
+    byId('importReference').hidden = true;
+    byId('addSourceRoles').hidden = true;
+    const edited = e.target.value !== encodeChapter(chapter);
+    setSourceDirty(edited);
+    syncSpeakerCheck();
+    keepRaw(edited ? { chapter, text: e.target.value, format: 4 } : null);
+    byId('sourceError').textContent = '';
+    checkpoint();
+};
+byId('sourceText').onkeydown = (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault();
+        applySource();
+    }
+};
+
+byId('paragraphSettings').onclick = () => showPanel('paragraph');
+byId('newChapter').onclick = () => chapterTitleForm();
+byId('navMenu').onclick = (e) => chapterMenu(chapter, e.currentTarget);
+const resizeGrip = byId('timelineGrip'),
+    drawer = byId('trackDrawer');
+function drawerHeight(h) {
+    drawer.hidden = false;
+    const max = Math.max(
+        70,
+        Math.min(
+            Math.floor(innerHeight * 0.56),
+            byId('trackGrid').offsetHeight + drawer.offsetHeight - drawer.clientHeight,
+        ),
+    );
+    const value = Math.max(70, Math.min(max, Math.round(h)));
+    drawer.style.setProperty('--track-limit', value + 'px');
+    resizeGrip.setAttribute('aria-valuenow', value);
+    resizeGrip.setAttribute('aria-valuemax', max);
+}
+let resizeY, resizeH;
+resizeGrip.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    resizeY = e.clientY;
+    resizeH = drawer.offsetHeight;
+    resizeGrip.setPointerCapture(e.pointerId);
+};
+resizeGrip.onpointermove = (e) => {
+    if (resizeGrip.hasPointerCapture(e.pointerId)) drawerHeight(resizeH + resizeY - e.clientY);
+};
+resizeGrip.onkeydown = (e) => {
+    if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
+        e.preventDefault();
+        drawerHeight(drawer.offsetHeight + (e.key === 'ArrowUp' ? 16 : -16));
+    }
+};
+const chapterPref = 'talebook-studio-chapters' + storageSuffix;
+function setChaptersOpen(open) {
+    byId('chapterNav').hidden = !open;
+    byId('openChapters').hidden = open;
+    for (const id of ['chapterJump', 'openChapters', 'closeChapters'])
+        byId(id).setAttribute('aria-expanded', String(open));
+    if (!markdownMode) byId('script').querySelectorAll('textarea').forEach(autosize);
+}
+function toggleChapters(open) {
+    setChaptersOpen(open);
+    try {
+        localStorage.setItem(chapterPref, open ? 'open' : 'closed');
+    } catch {}
+    if (open) byId('chapterList').querySelector('[aria-current=true]')?.focus({ preventScroll: true });
+    else byId('openChapters').focus({ preventScroll: true });
+}
+try {
+    setChaptersOpen(localStorage.getItem(chapterPref) !== 'closed');
+} catch {
+    setChaptersOpen(true);
+}
+byId('openChapters').onclick = () => toggleChapters(true);
+byId('chapterJump').onclick = () => {
+    if (studioTab !== 'editor') studioView('editor', true);
+    toggleChapters(true);
+};
+byId('closeChapters').onclick = () => toggleChapters(false);
+byId('undo').onclick = () => undoMove(undoStack, redoStack);
+byId('redo').onclick = () => undoMove(redoStack, undoStack);
+document
+    .querySelectorAll('[data-panel]')
+    .forEach(
+        (b) =>
+            (b.onclick = () =>
+                b.dataset.panel === 'roles' && detailRole !== null ? backToRoles() : showPanel(b.dataset.panel)),
+    );
+document.querySelectorAll('[data-symbol]').forEach((n) => n.append(icon(n.dataset.symbol)));
+byId('play').onclick = () => {
+    if (playback?.kind === 'draft') stopAudio();
+    else {
+        if (cursor >= spanSeconds - 0.01) cursor = 0;
+        playDraft();
+    }
+};
+byId('prev').onclick = () => {
+    selectLine(selected - 1);
+    focusLine(selected);
+};
+byId('next').onclick = () => {
+    selectLine(selected + 1);
+    focusLine(selected);
+};
+byId('playOptions').onclick = playbackOptions;
+byId('speed').onclick = () => {
+    stopAudio();
+    const rates = [1, 1.25, 1.5, 0.75];
+    rate = rates[(rates.indexOf(rate) + 1) % rates.length];
+    byId('speed').textContent = (rate === 1 ? '1.0' : rate) + '×';
+};
+byId('addTrack').onclick = addTrack;
+byId('zoom').oninput = (e) => {
+    zoomScale = +e.target.value;
+    renderTrack();
+};
+for (const [id, delta] of [
+    ['zoomIn', 12],
+    ['zoomOut', -12],
+])
+    byId(id).onclick = () => {
+        const z = byId('zoom');
+        z.value = zoomScale + delta;
+        zoomScale = +z.value;
+        renderTrack();
+    };
+byId('collapse').onclick = () => {
+    const a = byId('trackDrawer');
+    a.hidden = !a.hidden;
+    byId('collapse').setAttribute('aria-label', a.hidden ? '展开时间轴' : '收起时间轴');
+    if (!a.hidden) renderTrack();
+};
+document.addEventListener('keydown', (e) => {
+    if (
+        screenName !== 'studio' ||
+        studioTab !== 'editor' ||
+        dialog.open ||
+        generating ||
+        e.target.closest('#rawEditor,.role-form,.role-search')
+    )
+        return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        e.shiftKey ? byId('redo').click() : byId('undo').click();
+    }
+    if (e.code === 'Space' && !e.repeat && !['TEXTAREA', 'INPUT', 'SELECT', 'BUTTON', 'A'].includes(e.target.tagName)) {
+        e.preventDefault();
+        byId('play').click();
+    }
+});
+window.addEventListener('resize', () => {
+    if (screenName === 'studio') {
+        document.querySelectorAll('#script textarea').forEach(autosize);
+        renderTrack();
+    }
+});
+
+let screenName = 'detail',
+    firstPhase = 'new',
+    creationMode = 'advanced';
+function entryPage(screen, wizard = false) {
+    stopAudio();
+    screenName = screen;
+    byId('entry').dataset.screen = screen;
+    byId('entry').hidden = false;
+    document.querySelector('.shell').hidden = true;
+    const body = byId('entryBody');
+    body.replaceChildren();
+    body.classList.toggle('wizard', wizard);
+    window.scrollTo(0, 0);
+    return body;
+}
+function stepBar(labels, active) {
+    const nav = el('div', 'steps');
+    labels.forEach((label, i) => {
+        if (i) nav.append(icon('right'));
+        const span = el('span', i === active ? 'now' : '');
+        span.append(el('b', null, i + 1), label);
+        nav.append(span);
+    });
+    return nav;
+}
+function sourceBook() {
+    const row = el('div', 'source-book'),
+        text = el('div');
+    text.append(
+        el('strong', null, bookName),
+        el(
+            'small',
+            null,
+            [
+                metadata.author,
+                (source?.available_formats || source?.files?.map((f) => f.format) || []).join(' / '),
+                originalTitles.length ? '原书 ' + originalTitles.length + ' 章' : '',
+            ]
+                .filter(Boolean)
+                .join(' · '),
+        ),
+    );
+    row.append(coverArt(metadata), text, icon('check'));
+    return row;
+}
+function openText(c) {
+    if (!draft[c]) {
+        navigate('/book/' + projectId);
+        return;
+    }
+    const body = modal(ordinal(c) + ' · ' + chapterNames[c]);
+    (draft[c] || []).filter((line) => !line.heading).forEach((line) => body.append(el('p', null, line.text)));
+    action('返回书籍详情', closeModal, true);
+}
+function detail() {
+    if (screenName === 'studio') clearRoleRoute();
+    const body = entryPage('detail'),
+        crumb = el('div', 'trail');
+    crumb.append('我的书库', icon('right'), '书籍详情');
+    body.append(crumb);
+    const hero = el('section', 'detail-hero'),
+        about = el('div');
+    const plain = new DOMParser().parseFromString(source?.comments || metadata.summary || '', 'text/html').body
+        .textContent;
+    const desc = el('p', 'summary', plain),
+        specs = el('div', 'specs');
+    for (const item of [
+        '作者　' + metadata.author,
+        '格式　' + (source?.available_formats || source?.files?.map((f) => f.format) || []).join(' / '),
+        chapterOrder.length ? '章节　' + chapterOrder.length : '',
+    ].filter(Boolean))
+        specs.append(el('span', null, item));
+    about.append(el('small', null, source?.tags?.[0] || ''), el('h1', null, bookName), specs, desc);
+    const actions = el('div', 'first-actions');
+    actions.append(button('阅读原文', 'btn', () => openText(0), 'book'));
+    if (version) actions.append(button('收听有声书', 'btn primary', listening, 'headphones'));
+    else
+        actions.append(
+            button(
+                firstPhase === 'new' || firstPhase === 'setup' ? '创建有声书' : '继续制作有声书',
+                'btn primary',
+                resumeFirst,
+                'headphones',
+            ),
+        );
+    about.append(actions);
+    const cover = el('div', 'book-art');
+    cover.setAttribute('role', 'img');
+    cover.setAttribute('aria-label', bookName + '封面');
+    if (source?.img) cover.style.backgroundImage = 'url(' + JSON.stringify(source.img) + ')';
+    hero.append(cover, about);
+    body.append(hero);
+    const below = el('div', 'detail-lower'),
+        contents = el('section'),
+        editions = el('section');
+    contents.append(el('h2', null, '目录'));
+    chapterOrder.forEach((i, n) => {
+        const b = button('', 'contents-row', () => openText(i));
+        b.append(el('span', 'num', String(n + 1).padStart(2, '0')), chapterNames[i], icon('right'));
+        contents.append(b);
+    });
+    editions.append(el('h2', null, '有声版本'));
+    const v = el('div', 'edition-box');
+    if (version) {
+        v.append(
+            el('strong', null, '已发布 · v' + version),
+            el('p', null, releasedOrder.length + ' 章 · 全书可听'),
+            button('编辑有声书', 'btn', () => openStudio(1, 0), 'tune'),
+        );
+    } else if (releaseHistory.length) {
+        v.append(
+            el('strong', null, '尚未发布'),
+            el('p', null, '已生成 ' + releaseHistory.length + ' 个版本。'),
+            button('选择发布版本', 'btn', () => {
+                openStudio();
+                studioView('releases', true);
+            }),
+        );
+    } else if (['inspecting', 'cast', 'script', 'generating'].includes(firstPhase)) {
+        v.append(
+            el('strong', null, '制作进行中'),
+            el(
+                'p',
+                null,
+                {
+                    inspecting: '正在识别角色。',
+                    cast: '角色已识别，等待确认音色。',
+                    script: '正在校对剧本。',
+                    generating: '正在生成全书。',
+                }[firstPhase],
+            ),
+        );
+    } else v.append(el('strong', null, '暂无有声版本'), el('p', null, '使用本书的 EPUB 原文，制作第一个有声版本。'));
+    editions.append(v);
+    below.append(contents, editions);
+    body.append(below);
+}
+
+function back(label, callback) {
+    return button(label, 'back', callback, 'right');
+}
+function setup() {
+    firstPhase = 'setup';
+    checkpoint();
+    const body = entryPage('setup', true);
+    body.append(back('书籍详情', detail), el('h1', null, '创建有声书'), sourceBook());
+    const form = el('fieldset', 'mode-options');
+    form.append(el('legend', null, '制作方式'));
+    const modes = [
+        ['advanced', '高级制作', '确认角色与音色，逐段校对后生成。'],
+        ['quick', '快速制作', '使用默认配音，直接生成整本。'],
+    ];
+    for (const [id, name, desc] of modes) {
+        const label = el('label', 'mode-option'),
+            radio = el('input');
+        radio.type = 'radio';
+        radio.name = 'mode';
+        radio.value = id;
+        radio.checked = creationMode === id;
+        radio.onchange = () => {
+            creationMode = id;
+            const submit = byId('createJob');
+            submit.textContent = id === 'advanced' ? '开始识别角色' : '开始生成整本';
+        };
+        label.append(radio, el('strong', null, name), el('small', null, desc));
+        form.append(label);
+    }
+    const foot = el('div', 'wizard-foot'),
+        submit = button(creationMode === 'advanced' ? '开始识别角色' : '开始生成整本', 'btn primary', () => {
+            submit.disabled = true;
+            beginCreation().catch((e) => {
+                submit.disabled = false;
+                sayStatus(e.message);
+            });
+        });
+    submit.id = 'createJob';
+    foot.append(el('small', null, '生成后可在发布管理中选择对外可听的版本。'), submit);
+    body.append(form, foot);
+}
+function inspection() {
+    const body = entryPage('inspection', true);
+    body.append(
+        back('书籍详情', detail),
+        stepBar(['制作方式', '确认角色', '校对剧本'], 1),
+        el('h1', null, '正在识别角色'),
+        sourceBook(),
+    );
+    const card = el('div', 'job-progress'),
+        p = el('progress');
+    p.setAttribute('aria-label', '识别角色中');
+    card.append(el('p', 'intro', '正在按章节整理旁白与对白。'), p);
+    body.append(card);
+}
+function casting() {
+    firstPhase = 'cast';
+    checkpoint();
+    const body = entryPage('cast', true);
+    body.append(
+        back('修改制作方式', setup),
+        stepBar(['制作方式', '确认角色', '校对剧本'], 1),
+        el('h1', null, '确认角色与音色'),
+        el(
+            'p',
+            'intro',
+            '已从《' +
+                bookName +
+                '》的 ' +
+                chapterOrder.length +
+                ' 章中识别出 ' +
+                activeRoleNames().filter(Boolean).length +
+                ' 位角色。',
+        ),
+    );
+    const box = el('div', 'casting'),
+        list = el('div', 'cast-list'),
+        info = el('section', 'cast-detail');
+    box.append(list, info);
+    body.append(box);
+    function show(r) {
+        cast = r;
+        list.replaceChildren();
+        info.replaceChildren();
+        roleNames.forEach((name, i) => {
+            if (profiles[i].removed) return;
+            const b = button('', 'item', () => {
+                stopAudio();
+                show(i);
+            });
+            b.setAttribute('aria-current', String(i === r));
+            b.append(roleAvatar(i), name);
+            list.append(b);
+        });
+        info.append(
+            el('h2', null, roleNames[r]),
+            makeSelect(
+                '全书音色',
+                voiceNames,
+                voices[r],
+                (v) => {
+                    voices[r] = v;
+                    checkpoint();
+                    stopAudio();
+                },
+                'firstVoice',
+            ),
+        );
+        info.append(
+            button('试听音色样例', 'btn', () => playSample(voices[r]), 'play'),
+            el('p', null, '这个音色用于该角色在全书中的所有段落。'),
+            el('h3', 'section-label', '书中对白'),
+        );
+        let count = 0;
+        for (const [n, lines] of draft.entries()) {
+            const line = lines.find((l) => l.role === r);
+            if (!line) continue;
+            const quote = el('div', 'quote');
+            quote.append(el('small', null, ordinal(n) + ' · ' + chapterNames[n]), el('span', null, line.text));
+            info.append(quote);
+            if (++count === 2) break;
+        }
+    }
+    show(Math.min(cast, roleNames.length - 1));
+    const foot = el('div', 'wizard-foot');
+    foot.append(
+        back('返回书籍详情', detail),
+        button(
+            '继续校对剧本',
+            'btn primary',
+            () => {
+                firstPhase = 'script';
+                checkpoint();
+                openStudio(chapterOrder[0], 0);
+                flushDraft(true).catch((e) => sayStatus(e.message));
+            },
+            'right',
+        ),
+    );
+    body.append(foot);
+}
+function openStudio(c = chapter, i = selected) {
+    if (!/^#(?:studio|editor)(?:$|\/roles\/)/.test(location.hash))
+        history.replaceState(null, '', previewStudio ? '#studio' : '#editor');
+    if (rawBackup && chapterOrder.includes(rawBackup.chapter)) c = rawBackup.chapter;
+    if (!chapterOrder.includes(c)) c = chapterOrder[0];
+    document.title = (metadata.title || bookName) + ' · 有声书工作室';
+    parent.postMessage({ type: 'studio-title', title: document.title }, location.origin);
+    screenName = 'studio';
+    byId('entry').hidden = true;
+    document.querySelector('.shell').hidden = false;
+    studioView('editor');
+    roleScope = 'chapter';
+    roleQuery = '';
+    detailRole = null;
+    goTo(c, i);
+    if (rawBackup) {
+        setEditorMode(true);
+        byId('sourceText').value = rawBackup.text;
+        setSourceDirty(true);
+    }
+    if (!version) byId('edition').textContent = '首次制作 · 全书';
+}
+function resumeFirst() {
+    if (firstPhase === 'inspecting') {
+        inspection();
+        return;
+    }
+    if (firstPhase === 'cast') {
+        casting();
+        return;
+    }
+    if (['script', 'done'].includes(firstPhase)) {
+        openStudio();
+        return;
+    }
+    if (firstPhase === 'generating') {
+        openStudio();
+        studioView('jobs', true);
+        return;
+    }
+    setup();
+}
+
+function listening(first = false) {
+    const body = entryPage('listen', true);
+    const edition = releaseHistory.find((e) => e.version === version),
+        meta = edition?.metadata || defaultMetadata;
+    body.append(
+        back('书籍详情', detail),
+        el('h1', null, '收听有声书'),
+        el('p', 'intro', '《' + meta.title + '》 · 已发布 v' + version + ' · ' + releasedOrder.length + ' 章'),
+        coverArt(meta),
+        el('p', null, meta.author),
+        el('p', null, meta.summary),
+    );
+    const list = el('div', 'listen-rows');
+    releasedOrder.forEach((c, index) => {
+        const name = releasedTitles[c];
+        const b = button('', 'item', () => {
+            const wasPlaying = b.getAttribute('aria-pressed') === 'true' && playback?.kind === 'listen';
+            stopAudio();
+            if (wasPlaying) return;
+            playVersion(edition, c, 'listen');
+            if (playback) b.setAttribute('aria-pressed', 'true');
+        });
+        b.setAttribute('aria-pressed', 'false');
+        b.setAttribute('aria-label', '播放或停止' + ordinal(c, releasedOrder) + name);
+        b.append(el('span', 'num', String(index + 1).padStart(2, '0')), el('strong', null, name), icon('play'));
+        list.append(b);
+    });
+    body.append(list);
+    const foot = el('div', 'wizard-foot');
+    foot.append(
+        back('返回书籍详情', detail),
+        button('编辑有声书', 'btn', () => openStudio(1, 0), 'tune'),
+    );
+    body.append(foot);
+}
+
+let pendingAuditions = new Map(),
+    pollTimer,
+    exportStore;
+const baseApi = () => '/book/' + projectId + '/audio-studio';
+const statusNames = {
+    pending: '排队中',
+    queued: '排队中',
+    inspecting: '识别中',
+    awaiting_review: '待校对',
+    generating: '生成中',
+    completed: '已完成',
+    failed: '失败',
+    cancelled: '已中断',
+    cancelling: '正在取消',
+    paused: '已暂停',
+};
+const isWorking = (j) => j && ['pending', 'queued', 'inspecting', 'generating', 'cancelling'].includes(j.status);
+const engineForJob = () => remote?.jobs?.[0]?.config?.engine || 'edgetts';
+function showError(error) {
+    const body = modal('有声书工作室');
+    body.append(el('p', null, error.message || '无法打开工作室。'));
+    action('返回工作室', () => navigate('/audio-studio'));
+    action('重新载入', () => location.reload(), true);
+}
+function storageIssue() {
+    sayStatus('浏览器无法暂存当前操作。');
+}
+async function uploadBuffer(buffer) {
+    return (await api(baseApi() + '/assets', 'POST', await encodeFile(buffer, 'wav'))).asset;
+}
+function historyState() {
+    return Array.from(takes, ([key, items]) => [
+        key,
+        items.filter((item) => item.asset).map(({ buffer, when, ...item }) => ({ ...item, when: +when })),
+    ]);
+}
+function serialize() {
+    return toDocument(remote.draft, {
+        names: roleNames,
+        profiles,
+        characters: baseCharacters,
+        voices,
+        voiceOptions,
+        settings: projectSettings,
+        meta: metadata,
+        assets,
+        order: chapterOrder,
+        titles: chapterNames,
+        lines: draft,
+        mixes: mix,
+        sources,
+        mediaNames,
+        history: historyState(),
+        savedAt,
+        engine: projectSettings.model === 1 ? 'qwen3tts' : 'edgetts',
+        phase: firstPhase,
+        signature,
+    });
+}
+function checkpoint() {
+    if (!hasDraft || conflict) return;
+    savePending = true;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => flushDraft().catch((e) => sayStatus(e.message)), 650);
+}
+async function persist() {
+    if (pendingAuditions.size) await Promise.all([...pendingAuditions.values()]);
+    if (!hasDraft || conflict) {
+        if (conflict) throw Error('草稿已被另一窗口修改，请保留当前修改后重新载入。');
+        return;
+    }
+    for (const k of chapterOrder)
+        for (const track of mix[k].tracks) {
+            const name = mediaNames.get(track.asset) || track.asset;
+            if (!assets[name] && files.has(track.asset)) assets[name] = await uploadBuffer(files.get(track.asset));
+        }
+    const doc = serialize(),
+        fingerprint = JSON.stringify(doc);
+    if (fingerprint !== lastSaved) {
+        try {
+            const result = await api(baseApi(), 'PATCH', { revision, draft: doc });
+            revision = result.revision;
+            lastSaved = fingerprint;
+        } catch (error) {
+            if (error.code === 'revision.conflict') conflict = true;
+            byId('saveStatus').textContent = '未保存';
+            throw error;
+        }
+    }
+    savePending = JSON.stringify(serialize()) !== lastSaved;
+    if (!savePending) byId('saveStatus').textContent = '草稿已保存';
+}
+function flushDraft() {
+    clearTimeout(saveTimer);
+    saveTask = saveTask.catch(() => {}).then(persist);
+    return saveTask;
+}
+async function materialize(c, whole) {
+    const vm = [...voices];
+    for (const k of selectedScope(c, whole))
+        for (const row of draft[k]) {
+            const needs =
+                row.recording ||
+                row.clean ||
+                row.breaks?.length ||
+                row.cuts?.length ||
+                row.voice != null ||
+                row.lockedVoice != null ||
+                (row.model != null && row.model !== projectSettings.model) ||
+                (row.stability ?? 50) !== 50 ||
+                (row.volume ?? 1) !== 1 ||
+                (row.roleVolume ?? 1) !== 1 ||
+                row.fadeIn ||
+                row.fadeOut;
+            const sig = signature(row, vm);
+            if (!needs || (row.processedAsset && row.processedSignature === sig)) continue;
+            let b = await spoken(row, vm, k);
+            const volume = (row.volume ?? 1) * (row.roleVolume ?? 1);
+            if (volume !== 1 || row.fadeIn || row.fadeOut) {
+                const offline = new OfflineAudioContext(b.numberOfChannels, b.length, b.sampleRate);
+                const node = offline.createBufferSource(),
+                    gain = offline.createGain();
+                node.buffer = b;
+                node.connect(gain).connect(offline.destination);
+                const attack = Math.min(row.fadeIn || 0, b.duration),
+                    release = Math.min(row.fadeOut || 0, b.duration - attack);
+                gain.gain.setValueAtTime(attack ? 0 : volume, 0);
+                if (attack) gain.gain.linearRampToValueAtTime(volume, attack);
+                if (release) {
+                    gain.gain.setValueAtTime(volume, b.duration - release);
+                    gain.gain.linearRampToValueAtTime(0, b.duration);
+                }
+                node.start();
+                b = await offline.startRendering();
+            }
+            row.processedAsset = await uploadBuffer(b);
+            row.processedSignature = sig;
+        }
+}
+function setBook(book) {
+    source = book;
+    bookName = book?.title || remote?.title || '';
+    metadata.title = bookName;
+    metadata.author = book?.author || book?.authors?.join?.('、') || '';
+    originalTitles = [];
+    Object.assign(defaultMetadata, metadata);
+}
+function installDraft(doc) {
+    const e = toEditor(doc);
+    savedAt = e.settings.savedAt || null;
+    roleNames = e.names;
+    profiles = e.profiles;
+    baseCharacters = e.characters;
+    chapterOrder = e.order;
+    chapterNames = e.titles;
+    originalTitles = [...chapterNames];
+    sources = e.sources;
+    draft = e.lines;
+    mix = e.mixes;
+    assets = { ...doc.assets };
+    metadata = e.metadata;
+    Object.assign(defaultMetadata, metadata);
+    const engine = engineForJob();
+    if (e.settings.voiceOptions?.length) voiceOptions = e.settings.voiceOptions;
+    for (const r of doc.characters)
+        for (const [key, id] of Object.entries(r.voice_overrides || {})) {
+            if (id && !voiceOptions.some((o) => o[key] === id)) voiceOptions.push({ name: id, [key]: id });
+        }
+    voiceNames = voiceOptions.map((v) => v.name);
+    voices =
+        e.settings.voices ||
+        roleNames.map((name, i) => {
+            const id = baseCharacters[i]?.voice_overrides?.[engine];
+            const match = id ? voiceOptions.findIndex((v) => v[engine] === id) : -1;
+            return match >= 0 ? match : Math.min(i, 2);
+        });
+    projectSettings = { ...initialSettings, model: engine === 'qwen3tts' ? 1 : 0, ...e.settings.settings };
+    releasedOrder = [...chapterOrder];
+    releasedTitles = [...chapterNames];
+    published = copy(draft);
+    releasedMix = copy(mix);
+
+    chapter = chapterOrder[0];
+    selected = 0;
+    cast = Math.min(roleNames.length - 1, 1);
+    const ids = mix.filter(Boolean).flatMap((m) => m?.tracks.map((t) => Number(t.id) || 0) || []);
+    nextId = Math.max(0, ...ids) + 1;
+    for (const name of Object.keys(assets)) mediaNames.set(name, name);
+    return e;
+}
+async function restoreAssets(e) {
+    demoAsset('sfx');
+    demoAsset('music');
+    files.set('boom', await decodeUrl(new URL('./boom.mp3', location.href).href));
+    const needed = new Set([
+        ...mix.flatMap((m) => m?.tracks.map((t) => t.asset) || []),
+        ...draft.flatMap((rows) => (rows || []).map((l) => l.recording).filter(Boolean)),
+    ]);
+    await Promise.all(
+        [...needed].map(async (name) => {
+            if (assets[name]) files.set(name, await decodeUrl(assetUrl(projectId, assets[name])));
+        }),
+    );
+    for (const [key, items] of e.settings.history || []) {
+        const records = [];
+        for (const item of items) {
+            const buffer = await decodeUrl(assetUrl(projectId, item.asset));
+            const record = { ...item, buffer, when: new Date(item.when) };
+            records.push(record);
+            ready.add(key + '/' + record.sig);
+            if (
+                record.sig ===
+                signature(draft[Number(key.split('/')[0])]?.find((l) => key.endsWith('/' + l.id)) || {}, voices)
+            )
+                chosenTake.set(key, record);
+        }
+        takes.set(key, records);
+    }
+}
+async function setupVoices() {
+    const list = await realVoices().catch(() => []);
+    const defaults = [
+        ['沉静 · 男声', 'zh-CN-YunyangNeural', 'Ryan'],
+        ['清亮 · 女声', 'zh-CN-XiaoxiaoNeural', 'Vivian'],
+        ['低沉 · 男声', 'zh-CN-YunjianNeural', 'Dylan'],
+    ];
+    voiceOptions = defaults.map(([name, edgetts, qwen3tts]) => ({
+        name,
+        edgetts,
+        qwen3tts,
+        sample: list.find((v) => v.voice_id === edgetts)?.preview_url,
+    }));
+    for (const v of list)
+        if (!voiceOptions.some((o) => o[v.engine] === v.voice_id))
+            voiceOptions.push({ name: v.name || v.voice_id, [v.engine]: v.voice_id, sample: v.preview_url });
+}
+function makeRemoteEdition(v, detail) {
+    const e = toEditor(detail.snapshot);
+    return {
+        id: v.id,
+        version: v.revision_number,
+        jobId: remote.jobs.find((j) => j.edition_id === v.id)?.id,
+        reason: selectedChapter(remote.jobs.find((j) => j.edition_id === v.id)) ? '单章生成' : '整本生成',
+        statusAtServer: v.status,
+        at: v.updated_at,
+        order: e.order,
+        titles: e.titles,
+        lines: e.lines,
+        mix: e.mixes,
+        voices: e.settings.voices || voices,
+        cast: JSON.stringify([e.names, e.profiles]),
+        metadata: e.metadata,
+        settings: e.settings.settings || {},
+        files: detail.chapters,
+        download: detail.download_url,
+    };
+}
+function selectedChapter(job) {
+    return Number(job?.data?.revision?.chapter_number || job?.chapter_selection) || null;
+}
+async function syncServer(state) {
+    state = state || (await api(baseApi() + '?status=1'));
+    if (!state.draft && remote) state.draft = remote.draft;
+    remote = state;
+    const versions = state.versions
+        .filter((v) => ['ready', 'published', 'historical', 'partial'].includes(v.status))
+        .reverse();
+    const entries = await Promise.all(
+        versions.map(async (v) => {
+            if (!editionCache.has(v.id)) editionCache.set(v.id, await api('/audio/' + v.id + '/studio-version'));
+            return makeRemoteEdition(v, editionCache.get(v.id));
+        }),
+    );
+    releaseHistory.splice(0, releaseHistory.length, ...entries);
+    const active = entries.find((e) => e.statusAtServer === 'published');
+    version = active?.version || 0;
+    if (active) {
+        published = active.lines;
+        releasedMix = active.mix;
+        releasedOrder = active.order;
+        releasedTitles = active.titles;
+    }
+    const jobs = [...state.jobs].reverse().map((j) => {
+        const v = state.versions.find((v) => v.id === j.edition_id),
+            g = j.generation?.snapshot || j.data?.generation || {},
+            details = j.plan?.chapters || [];
+        const rows =
+            Array.isArray(details) && details.length
+                ? details.map((r, i) => ({
+                      chapter: i,
+                      place: r.number || i + 1,
+                      name: r.title || chapterNames[chapterOrder[i]],
+                      done: r.completed_segments ?? r.completed ?? 0,
+                      total: r.total_segments ?? r.total ?? 0,
+                  }))
+                : chapterOrder.map((k, i) => ({
+                      chapter: k,
+                      place: i + 1,
+                      name: chapterNames[k],
+                      total: draft[k].length,
+                      done: j.status === 'completed' ? draft[k].length : 0,
+                  }));
+        return {
+            id: j.id,
+            at: j.created_at,
+            finished: isWorking(j) ? null : j.updated_at,
+            status: statusNames[j.status] || j.status,
+            cancelRequested: j.cancel_requested,
+            version: j.status === 'completed' ? v?.revision_number : null,
+            targetVersion: j.status === 'awaiting_review' ? null : v?.revision_number,
+            whole: !selectedChapter(j),
+            chapter: chapterOrder[(selectedChapter(j) || 1) - 1],
+            scope: selectedChapter(j) ? '单章' : '整本',
+            rows,
+            cached: g.cache_hits || 0,
+            error: j.error_message,
+            mode: j.mode === 'quick' ? '快速制作' : '高级制作',
+            engine: j.config?.engine === 'qwen3tts' ? 'Qwen3 TTS' : 'Edge TTS',
+        };
+    });
+    jobRuns.splice(0, jobRuns.length, ...jobs);
+    generating = isWorking(state.jobs[0]) ? { jobId: state.jobs[0].id } : null;
+    if (hasDraft) setEditing(!!generating);
+    if (screenName === 'studio') {
+        updateHeader();
+        if (studioTab === 'jobs') drawJobs();
+        if (studioTab === 'releases') drawReleases();
+    }
+    clearTimeout(pollTimer);
+    if (generating) schedulePoll();
+}
+function schedulePoll() {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(async () => {
+        try {
+            const state = await api(baseApi() + (hasDraft ? '?status=1' : ''));
+            if (!hasDraft && state.draft) {
+                await showProject(state, true);
+                return;
+            }
+            await syncServer(state);
+            if (!hasDraft && !generating && state.jobs[0]?.status === 'failed')
+                showError(Error(state.jobs[0].error_message || '角色识别失败'));
+        } catch (e) {
+            sayStatus(e.message);
+            schedulePoll();
+        }
+    }, 900);
+}
+async function jobAction(job, action) {
+    try {
+        await api('/audio-job/' + job.id, 'PATCH', { action });
+        await syncServer();
+    } catch (e) {
+        sayStatus(e.message);
+    }
+}
+function playVersion(edition, c, kind = 'edition') {
+    if (!edition) return;
+    stopAudio(false);
+    const file = edition.files[edition.order.indexOf(c)];
+    if (!file) return;
+    playback = { kind };
+    audio.src = file.url;
+    audio.onended = () => stopAudio();
+    audio.play().catch((e) => sayStatus(e.message));
+}
+async function beginCreation() {
+    await api('/book/' + projectId + '/audio-jobs', 'POST', {
+        mode: creationMode,
+        studio: true,
+        engine: projectSettings.model === 1 ? 'qwen3tts' : 'edgetts',
+    });
+    firstPhase = 'inspecting';
+    inspection();
+    await showProject(await api(baseApi()), true);
+}
+async function showProject(state, fromCreate) {
+    revision = state.revision;
+    remote = state;
+    creationMode = state.jobs[0]?.mode || 'advanced';
+    if (state.draft) {
+        const e = installDraft(state.draft);
+        hasDraft = true;
+        await restoreAssets(e);
+        await syncServer(state);
+        restoreRaw();
+        firstPhase = e.settings.phase || (fromCreate && creationMode === 'advanced' ? 'cast' : 'script');
+        lastSaved = JSON.stringify(serialize());
+        if (firstPhase === 'cast' && state.jobs[0]?.status === 'awaiting_review') {
+            casting();
+            return;
+        }
+        if (!chapterOrder.length) throw Error('没有可编辑的章节');
+        openStudio(chapter, selected);
+        restoreRoleRoute();
+        if (generating || (creationMode === 'quick' && !releaseHistory.length)) studioView('jobs');
+    } else {
+        await syncServer(state);
+        if (generating) {
+            firstPhase = 'inspecting';
+            inspection();
+            return;
+        }
+        showError(Error(state.jobs[0]?.error_message || '制作任务尚无可编辑的剧本'));
+    }
+}
+async function putExport(entry) {
+    const db = await exportDatabase();
+    await new Promise((done, fail) => {
+        const tx = db.transaction('files', 'readwrite');
+        tx.objectStore('files').put({ ...entry, book: projectId }, [projectId, entry.name]);
+        tx.oncomplete = done;
+        tx.onerror = () => fail(tx.error);
+    });
+}
+function exportDatabase() {
+    if (!exportStore)
+        exportStore = new Promise((done, fail) => {
+            const op = indexedDB.open('talebook-studio-export-' + storageSuffix, 1);
+            op.onupgradeneeded = () => op.result.createObjectStore('files');
+            op.onsuccess = () => done(op.result);
+            op.onerror = () => fail(op.error);
+        });
+    return exportStore;
+}
+async function initStudio() {
+    if (initialScreen === 'workshop') {
+        await openWorkshop(false);
+        if (new URLSearchParams(location.search).has('create')) await newProject();
+        return;
+    }
+    if (!projectId) throw Error('缺少书籍编号');
+    setBook(await getBook(projectId));
+    await setupVoices();
+    let state;
+    try {
+        state = await api(baseApi());
+    } catch (e) {
+        if (e.code !== 'not_found' || initialScreen !== 'setup') throw e;
+    }
+    if (state) await showProject(state, initialScreen === 'setup');
+    else setup();
+    if (location.hash.endsWith('/book')) detail();
+    if (state?.draft) {
+        try {
+            const db = await exportDatabase();
+            const entries = await new Promise((done, fail) => {
+                const op = db.transaction('files').objectStore('files').getAll();
+                op.onsuccess = () => done(op.result);
+                op.onerror = () => fail(op.error);
+            });
+            for (const entry of entries.filter((e) => e.book === projectId))
+                exportsLog.push({ ...entry, url: URL.createObjectURL(entry.blob) });
+        } catch {
+            /* Browser storage is optional for downloaded exports. */
+        }
+    }
+}
+window.addEventListener('pagehide', () => {
+    clearTimeout(pollTimer);
+    clearTimeout(saveTimer);
+    stopAudio(false);
+});
+window.addEventListener('beforeunload', (event) => {
+    if (savePending || rawDirty) {
+        event.preventDefault();
+        event.returnValue = '';
+    }
+});
+
+byId('backToBook').onclick = studioMenu;
+byId('entryHelp').onclick = help;
+byId('entryWorkshop').onclick = () => openWorkshop().catch((e) => sayStatus(e.message));
+byId('saveDraft').onclick = saveDraft;
+document.addEventListener('keydown', (e) => {
+    if (
+        screenName === 'studio' &&
+        studioTab === 'editor' &&
+        !dialog.open &&
+        !generating &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === 's'
+    ) {
+        e.preventDefault();
+        saveDraft();
+    }
+});
+
+initStudio().catch(showError);

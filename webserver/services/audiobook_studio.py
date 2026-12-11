@@ -143,6 +143,8 @@ def validate(draft, directory):
                 line_ids.add(row["id"])
                 if type(row.get("locked", False)) is not bool:
                     raise ValueError("段落锁定状态无效")
+                if row.get("rendered_asset") and not asset_path(directory, row["rendered_asset"]).is_file():
+                    raise ValueError("处理过的段落音频不存在")
                 take = row.get("take")
                 if take is not None and (
                     not isinstance(take, dict)
@@ -157,11 +159,17 @@ def validate(draft, directory):
                 row["tag"] = tag
                 if type(row["gap"]) not in (int, float) or not 0 <= row["gap"] <= 60:
                     raise ValueError("段前留白应为 0 至 60 秒")
+            mix = chapter.get("mix", {})
+            if not 0 <= mix.get("volume", 1) <= 1.5 or type(mix.get("muted", False)) is not bool:
+                raise ValueError("主音轨音量无效")
             for track in chapter["tracks"]:
+                clip = track.get("editor", {})
+                if not 0 <= clip.get("offset", 0) <= 600 or not 0 < clip.get("length", 1) <= 600:
+                    raise ValueError("素材裁剪位置无效")
                 _field(track["label"], 255)
                 if track["kind"] not in ("音效", "音乐") or track["file"] not in draft["assets"]:
                     raise ValueError("音轨类型或素材无效")
-                if not 0 <= track["start"] <= 14400 or not 0 <= track["gain"] <= 1:
+                if not 0 <= track["start"] <= 14400 or not 0 <= track["gain"] <= 1.5:
                     raise ValueError("音轨起点或音量超出范围")
     except (KeyError, TypeError, AttributeError, OSError, OverflowError) as exc:
         raise ValueError("草稿格式无效") from exc
@@ -278,8 +286,36 @@ def _write_narration(source, target, segments, rows, check, assets, draft, engin
                 shift += round(gap * 1000)
             segment["start_ms"] = start + shift
             take = row.get("take")
-            if take and take["voice_key"] == voice_key(draft, row, engine):
-                with wave.open(str(asset_path(assets, take["asset"]))) as replacement:
+            replacement_asset = row.get("rendered_asset")
+            if not replacement_asset and take and take["voice_key"] == voice_key(draft, row, engine):
+                replacement_asset = take["asset"]
+            if replacement_asset:
+                path = asset_path(assets, replacement_asset)
+                with wave.open(str(path)) as imported:
+                    if imported.getparams()[:3] != audio.getparams()[:3]:
+                        converted = target.parent / "segment.wav"
+                        subprocess.run(
+                            [
+                                "ffmpeg",
+                                "-nostdin",
+                                "-loglevel",
+                                "error",
+                                "-y",
+                                "-i",
+                                str(path),
+                                "-ac",
+                                str(audio.getnchannels()),
+                                "-ar",
+                                str(rate),
+                                "-c:a",
+                                "pcm_s16le",
+                                str(converted),
+                            ],
+                            check=True,
+                            timeout=90,
+                        )
+                        path = converted
+                with wave.open(str(path)) as replacement:
                     if replacement.getparams()[:3] != audio.getparams()[:3]:
                         raise ValueError("历史录音格式与主音轨不一致")
                     out.writeframesraw(replacement.readframes(replacement.getnframes()))
@@ -322,18 +358,31 @@ def render_mix(draft, output, assets, control):
             duration = _write_narration(source, narration, segments, rows, check, assets, draft, manifest["engine"])
             inputs = ["-i", str(narration)]
             filters = []
+            master = chapter.get("mix", {})
+            master_gain = 0 if master.get("muted") else master.get("volume", 1)
             mix_inputs = "[0:a]"
+            if master_gain != 1:
+                filters.append(f"[0:a]volume={float(master_gain)}[voice]")
+                mix_inputs = "[voice]"
             for i, track in enumerate(chapter["tracks"], 1):
                 asset = asset_path(assets, draft["assets"][track["file"]])
                 inputs.extend(["-i", str(asset)])
                 delay = round(track["start"] * 1000)
                 with wave.open(str(asset)) as audio:
-                    duration = max(duration, delay + round(audio.getnframes() * 1000 / audio.getframerate()))
-                filters.append(f"[{i}:a]volume={float(track['gain'])},adelay={delay}:all=1[t{i}]")
+                    source_duration = audio.getnframes() / audio.getframerate()
+                clip = track.get("editor", {})
+                offset = float(clip.get("offset", 0))
+                length = min(float(clip.get("length", source_duration)), source_duration - offset)
+                if length <= 0:
+                    raise ValueError("音轨起点超出素材时长")
+                duration = max(duration, delay + round(length * 1000))
+                filters.append(
+                    f"[{i}:a]atrim=start={offset}:duration={length},asetpts=PTS-STARTPTS,volume={float(track['gain'])},adelay={delay}:all=1[t{i}]"
+                )
                 mix_inputs += f"[t{i}]"
             args = []
             if filters:
-                filters.append(f"{mix_inputs}amix=inputs={len(filters) + 1}:normalize=0,alimiter=latency=1[m]")
+                filters.append(f"{mix_inputs}amix=inputs={len(chapter['tracks']) + 1}:normalize=0,alimiter=latency=1[m]")
                 args = ["-filter_complex", ";".join(filters), "-map", "[m]"]
             tmp_audio = Path(stage) / "out.mp3"
             with subprocess.Popen(

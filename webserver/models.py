@@ -885,14 +885,28 @@ class OnlineBookMeta(Base, SQLAlchemyMixin):
         }
 
 
-class AudiobookStudio(Base, SQLAlchemyMixin):
-    __tablename__ = "audiobook_studios"
-
-    book_id = Column(Integer, primary_key=True, autoincrement=False)
+class StudioDraftFields:
     revision = Column(Integer, nullable=False, default=0)
     draft = Column(JSONType(impl=Text().with_variant(LONGTEXT(), "mysql", "mariadb")))
     latest_job_id = Column(Integer, nullable=False)
     title = Column(String(512), nullable=False)
+
+
+class AudiobookStudio(StudioDraftFields, Base, SQLAlchemyMixin):
+    __tablename__ = "audiobook_studios"
+    book_id = Column(Integer, primary_key=True, autoincrement=False)
+
+
+class AudiobookStudioProject(StudioDraftFields, Base, SQLAlchemyMixin):
+    __tablename__ = "audiobook_studio_projects"
+    project_key = Column(String(32), primary_key=True)
+    book_id = Column(Integer, nullable=False, index=True)
+
+
+def studio_project_query(session, book_id, project_key=None):
+    if project_key:
+        return session.query(AudiobookStudioProject).filter_by(book_id=int(book_id), project_key=project_key)
+    return session.query(AudiobookStudio).filter_by(book_id=int(book_id))
 
 
 class AudiobookEdition(Base, SQLAlchemyMixin):

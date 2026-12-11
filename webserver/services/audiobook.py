@@ -22,7 +22,7 @@ from sqlalchemy.orm import object_session
 
 from webserver import loader
 from webserver.i18n import _
-from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob, AudiobookStudio
+from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob, studio_project_query
 from webserver.services import audiobook_studio
 from webserver.services.convert import ConvertService
 
@@ -1217,12 +1217,18 @@ class AudiobookScheduler:
                 job = self._owned_job(session, job_id, identity)
                 conditions = self._worker_write_conditions(session, job)
                 edition = session.get(AudiobookEdition, job.edition_id)
-                project = session.get(AudiobookStudio, job.book_id) if (job.config or {}).get("studio") else None
+                project = (
+                    studio_project_query(session, job.book_id, job.config.get("studio_project")).first()
+                    if (job.config or {}).get("studio")
+                    else None
+                )
                 job.data = {**job.data, "inspected": True}
                 edition.script_path = self.storage.relative(script)
                 self._apply_generation_defaults(script, job, edition)
                 if project is not None:
                     project.draft = audiobook_studio.import_script(script, self.book_db.cover(job.book_id, index_is_id=True))
+                    if job.config.get("studio_title"):
+                        project.draft["title"] = job.config["studio_title"]
                     project.revision += 1
                     project.title = project.draft["title"]
                     if job.mode == "quick":
