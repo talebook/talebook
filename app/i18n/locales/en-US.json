@@ -1108,6 +1108,7 @@
         "trashCalibreSize": "Calibre Trash Size",
         "trashUploadSize": "Upload Temp Directory Size",
         "trashUnknown": "Unknown",
+        "mainPageRequireLogin": "Require sign-in to access the library homepage",
         "mainPageRandomCount": "Recommended Books Count (0 to hide)",
         "mainPageRecentCount": "New Books Count",
         "defaultPageSize": "Book List Page Size",

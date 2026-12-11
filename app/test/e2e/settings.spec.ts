@@ -45,6 +45,23 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await expect(page.locator('.settings-nav-item.active')).toHaveText('基础信息');
     });
 
+    test('保存书库主页登录限制', async ({ page }) => {
+        await page.goto('/admin/settings/general');
+        await expect(page.locator('.loading-page')).toBeHidden();
+
+        const restriction = page.getByRole('checkbox', { name: '书库主页仅限登录后访问' });
+        await expect(restriction).not.toBeChecked();
+        await restriction.check();
+        const saved = page.waitForResponse(response =>
+            response.url().endsWith('/api/admin/settings') && response.request().method() === 'POST'
+        );
+        await page.getByRole('button', { name: '保存配置' }).click();
+        expect(await (await saved).json()).toMatchObject({ err: 'ok' });
+
+        await page.reload();
+        await expect(restriction).toBeChecked();
+    });
+
     test('有声书版本设置展示默认备份保留数', async ({ page }) => {
         await page.goto('/admin/settings');
         await expect(page.locator('.loading-page')).toBeHidden();

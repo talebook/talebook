@@ -149,6 +149,9 @@ class Index(BaseHandler):
 
     @js
     def get(self):
+        if CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False) and not self.current_user:
+            return {"err": "user.need_login", "msg": _("请先登录")}
+
         # 从配置中获取首页设置，如果未设置则使用默认值
         setting_random_count = CONF.get("MAIN_PAGE_RANDOM_COUNT", 12)
         setting_recent_count = CONF.get("MAIN_PAGE_RECENT_COUNT", 12)
