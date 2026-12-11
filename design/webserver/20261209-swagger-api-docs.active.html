@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="description" content="记录 Talebook Swagger API 文档的覆盖范围、访问方式与验证计划。" />
     <link rel="icon" href="data:," />
-    <title>用 Swagger 浏览 Talebook API · WIP</title>
+    <title>用 Swagger 浏览 Talebook API · ACTIVE</title>
     <style>
       :root {
         color-scheme: light;
@@ -50,7 +50,7 @@
       .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
       .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
       .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
-      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
       .chip.superseded { color: var(--red); background: var(--red-soft); }
 
       .content-grid { display: block; }
@@ -108,7 +108,7 @@
         <h1>用 Swagger 浏览 Talebook API</h1>
         <p class="sub">为当前全部 Talebook API 提供可核对的 OpenAPI 文档。</p>
         <div class="chips" aria-label="方案元信息">
-          <span class="chip wip">WIP</span>
+          <span class="chip active">ACTIVE</span>
           <span class="chip">创建于 2026-12-09</span>
           <span class="chip">所属模块 webserver</span>
           <span class="chip">需求来源 本次对话</span>
@@ -138,7 +138,7 @@
           <ol>
             <li>开发镜像的 Nginx 将 <code>/docs/api</code> 相对跳转到 <code>/docs/api/</code> ，从同一个静态目录提供原版 Swagger UI 和 <code>definition.yaml</code> 。使用相对地址加载资源和解析服务根路径，兼容公开子路径。</li>
             <li>以此前逐项核对过的路由、方法、权限、请求、响应和分组为基础，直接维护单份 <code>conf/swagger/definition.yaml</code> 。官方客户端使用的书籍文件 HEAD、已确认的弃用操作和替代入口都写在这一份定义中。</li>
-            <li>开发镜像安装官方 <code>swagger-ui-dist@5.36.0</code> ，直接提供随包发布的 HTML、样式、脚本和图标。<code>conf/swagger/swagger-initializer.js</code> 设置同目录的定义文件、原版默认布局、折叠分组、筛选、深链接和只读浏览，并关闭外部规范校验。页面的间距、字体和交互样式由官方资产决定。</li>
+            <li>开发镜像安装官方 <code>swagger-ui-dist@5.36.0</code> ，直接提供随包发布的 HTML、样式、脚本和图标。<code>conf/swagger/swagger-initializer.js</code> 设置同目录的定义文件、原版默认布局、折叠分组、筛选、深链接和只读浏览，并关闭外部规范校验。保留官方布局和组件。在现有页面样式中补足浅色 HTTP 方法标签、版本标记、定义链接和授权按钮的文字对比度，并恢复弃用操作整体的不透明度。</li>
             <li>在 <code>document/</code> 提供启动、访问和更新说明。</li>
             <li>Swagger 分组使用 <code>user - captcha | 验证码</code> 的格式。角色标识使用 <code>user</code> 或 <code>admin</code> ，主题由英文标识和中文说明组成。右侧目录按角色归组，只呈现中文角色名称和主题。OPDS 订阅源与导入在右侧目录显示为「订阅源与导入」。</li>
             <li>按接口用途复查全部操作。管理端分开系统管理、账号、书库维护、OPDS 导入和版本升级。用户端将个人书架列表、已读状态和阅读统计集中归到「书架（包含阅读状态）」，将阅读进度和同一阅读流程使用的同步接口归入「书籍阅读」。</li>
@@ -206,7 +206,8 @@
             <li>新增「书籍阅读」组后，定向测试 95 项通过。OpenAPI 校验通过，逐项对照确认 265 个操作的变更只涉及分组。Chrome 在真实开发实例验证中文目录可跳转并展开全部 13 个阅读操作。</li>
             <li><code>readstate</code> 的查询和更新归入「书架（包含阅读状态）」。13 项 Swagger 测试通过，Chrome 验证中文目录、正文标题和两个方法均已更新。</li>
             <li>核对 <code>ScanMark</code> 的实际注册、仓库引用和 <code>git log -L</code> 后，撤下由推断添加的弃用标记。14 项 Swagger 测试通过。Chrome 验证该操作显示实际成功示例。</li>
-            <li>界面审查仍有一项 HIGH。官方 5.36.0 弃用操作的 HTTP 方法标签使用白字及浅灰底，实测原始颜色对比约 1.19:1，低于控制文本要求。按本次请求保留官方详情样式，方案保留 WIP，开发预览可用。</li>
+            <li>原版 5.36.0 弃用标签原始对比度约 1.19:1。调整现有 CSS 后，真实浏览器测得弃用标签 15.09:1，常见 GET 和 POST 标签分别为 7.77:1 和 8.84:1，定义链接为 8.79:1，授权按钮为 7.12:1，两种版本标记均高于 4.5:1。筛选框边框对比度为 4:1。</li>
+            <li>复审使用 <code>interface-review full</code> 。以 <code>git merge-base origin/master HEAD</code> 得到的 <code>42d2b8c5</code> 为基线，覆盖四个已提交变更及本次未提交修改，检查 <code>git diff origin/master</code> 和未跟踪的截图。截图为二进制证据，官方发布包按实际渲染检查。范围包括页面层级和中文分组、筛选、操作详情、定义和导航链接、开发文档。Chrome DevTools 验证 1440px 粘性目录及键盘焦点环，320px 下 24 个目录项可通过折叠目录访问，页面无水平溢出。在官方原组件上复测弃用操作，保留可读的划线标记和 HTTP 方法。复审无剩余 HIGH 或 MEDIUM 问题。</li>
           </ul>
           <p>从零构建开发镜像时 Debian 镜像下载过慢，完整重建未验证。本次以缓存的开发镜像验证最终 Tornado、Nginx、官方资源和导航。</p>
         </section>

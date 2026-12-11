@@ -62,6 +62,34 @@
   scroll-margin-block-start: 0.75rem;
 }
 
+/* Keep stock Swagger text readable on its light backgrounds. */
+.swagger-ui .opblock.opblock-deprecated {
+  opacity: 1;
+}
+
+.swagger-ui .opblock:is(.opblock-deprecated, .opblock-delete, .opblock-get, .opblock-patch, .opblock-post, .opblock-put) .opblock-summary-method,
+.swagger-ui .info .title small pre {
+  color: #111720;
+  text-shadow: none;
+}
+
+.swagger-ui .info .link {
+  color: #214978;
+}
+
+.swagger-ui .btn.authorize {
+  border-color: #176447;
+  color: #176447;
+}
+
+.swagger-ui .btn.authorize svg {
+  fill: currentColor;
+}
+
+.swagger-ui .filter .operation-filter-input {
+  border-color: #748092;
+}
+
 @media (min-width: 56rem) {
   .api-docs-layout {
     display: grid;
