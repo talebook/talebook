@@ -1277,13 +1277,6 @@ paths:
       required: true
       schema:
         type: integer
-    - name: project
-      in: query
-      required: false
-      description: 命名工作室项目标识，省略时读写默认项目。
-      schema:
-        type: string
-        pattern: '^[0-9a-f]{32}$'
     get:
       tags:
       - user - audiobook | 有声书
@@ -1325,12 +1318,15 @@ paths:
                   can_publish:
                     type: boolean
       parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
       - name: status
         in: query
         description: 1 表示仅获取执行与发布状态。
         schema:
           type: string
     patch:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
       tags:
       - user - audiobook | 有声书
       summary: 按修订号保存草稿；冲突返回 revision.conflict
@@ -1371,14 +1367,9 @@ paths:
       required: true
       schema:
         type: integer
-    - name: project
-      in: query
-      required: false
-      description: 命名工作室项目标识，省略时读写默认项目。
-      schema:
-        type: string
-        pattern: '^[0-9a-f]{32}$'
     post:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
       tags:
       - user - audiobook | 有声书
       summary: 导入 16 位 PCM WAV，最多 10 分钟、32 MB
@@ -1415,14 +1406,9 @@ paths:
       required: true
       schema:
         type: integer
-    - name: project
-      in: query
-      required: false
-      description: 命名工作室项目标识，省略时读写默认项目。
-      schema:
-        type: string
-        pattern: '^[0-9a-f]{32}$'
     post:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
       tags:
       - user - audiobook | 有声书
       summary: 冻结草稿并生成独立候选版本
@@ -1574,14 +1560,9 @@ paths:
       required: true
       schema:
         type: string
-    - name: project
-      in: query
-      required: false
-      description: 命名工作室项目标识，省略时读写默认项目。
-      schema:
-        type: string
-        pattern: '^[0-9a-f]{32}$'
     get:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
       tags:
       - user - audiobook | 有声书
       summary: 当前段落的试听历史
@@ -1607,6 +1588,8 @@ paths:
                     items:
                       $ref: '#/components/schemas/AudiobookStudioTake'
     post:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
       tags:
       - user - audiobook | 有声书
       summary: 根据已保存的角色与语速合成一段或选区试听
@@ -1654,14 +1637,9 @@ paths:
       in: path
       required: true
       schema: {type: integer}
-    - name: project
-      in: query
-      required: false
-      description: 命名工作室项目标识，省略时读写默认项目。
-      schema:
-        type: string
-        pattern: '^[0-9a-f]{32}$'
     get:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
       tags:
       - user - audiobook | 有声书
       summary: 读取制作项目的自定义封面
@@ -1689,14 +1667,9 @@ paths:
       required: true
       schema:
         type: string
-    - name: project
-      in: query
-      required: false
-      description: 命名工作室项目标识，省略时读写默认项目。
-      schema:
-        type: string
-        pattern: '^[0-9a-f]{32}$'
     get:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
       tags:
       - user - audiobook | 有声书
       summary: 试听项目的录音或导入素材
@@ -1718,6 +1691,8 @@ paths:
         '404':
           description: 版本不可用或没有制作权限
     head:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
       tags:
       - user - audiobook | 有声书
       summary: 试听项目的录音或导入素材
@@ -21578,6 +21553,15 @@ paths:
       tags:
       - user - theme | 主题
 components:
+  parameters:
+    AudiobookStudioProject:
+      name: project
+      in: query
+      required: false
+      description: 命名工作室项目标识，省略时读写默认项目。
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{32}$'
   schemas:
     AudiobookStudioLine:
       type: object
