@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { builtinThemeNames } from '../../utils/builtin-theme-overlay';
 
 const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
 
@@ -25,6 +26,33 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
             return await bar.evaluate(el => Math.round(el.getBoundingClientRect().top));
         }, { timeout: 3000 }).toBeLessThanOrEqual(104);
     });
+
+    for (const theme of ['default', ...builtinThemeNames]) {
+        for (const mode of ['light', 'dark']) {
+            test(`系统设置说明栏使用页签背景（${theme}/${mode}）`, async ({ baseURL, context, page, request }) => {
+                if (theme !== 'default') {
+                    const response = await request.post(`${mockApi}/api/themes/activate`, { data: { name: theme } });
+                    expect(await response.json()).toMatchObject({ err: 'ok' });
+                }
+                await context.addCookies([{ name: 'theme', value: mode, url: baseURL }]);
+
+                await page.goto('/admin/settings/general');
+                const bar = page.locator('.settings-titlebar');
+                await expect(bar.getByText('管理当前 Talebook 实例的全局设置。', { exact: true })).toBeVisible({ timeout: 20_000 });
+                if (theme === 'default') {
+                    await expect(page.locator('.v-application')).toHaveClass(new RegExp(`v-theme--${mode}\\b`));
+                } else {
+                    await expect(page.locator('body')).toHaveClass(new RegExp(`tb-current-builtin-theme-${theme}\\b`));
+                    await expect(page.locator('body')).toHaveClass(new RegExp(`tb-current-builtin-theme-mode-${mode}\\b`));
+                }
+
+                const tabs = page.locator('.route-tab-shell__nav');
+                const background = await tabs.evaluate(el => getComputedStyle(el).backgroundColor);
+                expect(background).toMatch(/^rgb\(/);
+                await expect(bar).toHaveCSS('background-color', background);
+            });
+        }
+    }
 
     test('左侧分组导航与全部分类渲染', async ({ page }) => {
         await page.goto('/admin/settings');
