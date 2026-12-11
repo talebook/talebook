@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>页头站点标题溢出修复 · ACTIVE</title>
+    <style>
+      body { margin: 0; color: #1f2937; background: #f6f7fb; font: 1rem/1.65 system-ui, sans-serif; }
+      main { max-width: 48rem; margin: auto; padding: 2rem 1rem; }
+      section { margin-block: 1rem; padding: 1rem 1.25rem; border-radius: .75rem; background: #fff; }
+      h2 { margin-block: 0 .5rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>页头站点标题溢出修复</h1>
+      <p>2026-12-11 · app · ACTIVE · TB-614</p>
+      <section>
+        <h2>原始诉求</h2>
+        <p>浏览器窗口变窄时，配置的长站点标题会覆盖搜索框。以同一个长标题验证窄窗口和常规桌面宽度的搜索交互。</p>
+      </section>
+      <section>
+        <h2>目标与方案</h2>
+        <p>默认页头和内置主题把桌面搜索框放在工具栏中央。标题与菜单按钮共享搜索框左侧的可用宽度，空间不足时以省略号显示标题，悬停可见全名。移动端的标题使用工具栏剩余空间，搜索仍由按钮展开。</p>
+        <p>站点标题沿用现有配置。显示规则写入 <code>spec/系统设置.md</code>。</p>
+      </section>
+      <section>
+        <h2>测试结果</h2>
+        <p>使用生产构建、模拟 API 和 Edge 运行 Playwright，10 项通过。默认页头及五种内置主题均用同一个长标题验证了 640 px、1440 px 下的省略号、搜索区域边界、点击和键入。390 px 下验证了展开搜索与键入。</p>
+        <p><code>npm run build</code> 和 <code>npm run lint</code> 通过。对 AppHeader、BuiltinThemeHeader 和 HeaderSearch 执行 <code>npx vitest run --maxWorkers=1</code>，28 项通过。组件测试启动时输出 Vuetify i18n 初始化异常，测试断言均完成。</p>
+      </section>
+    </main>
+  </body>
+</html>
