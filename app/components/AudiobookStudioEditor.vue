@@ -20,6 +20,7 @@
                 <button
                     type="button"
                     :aria-pressed="selected?.tag.split('@')[0] === role.name"
+                    :disabled="selected?.locked"
                     @click="assign(role.name)"
                 >
                     <span class="avatar">{{ role.name.slice(0, 2) }}</span>
@@ -45,6 +46,16 @@
         <section class="paper">
             <div class="paper-head">
                 <h2>{{ chapter.title }}</h2>
+                <v-btn
+                    v-if="!raw && selected"
+                    icon="mdi-lock-outline"
+                    variant="text"
+                    size="small"
+                    :aria-pressed="!!selected.locked"
+                    :aria-label="t(selected.locked ? 'studio.unlock' : 'studio.lock')"
+                    :title="t(selected.locked ? 'studio.unlock' : 'studio.lock')"
+                    @click="selected.locked = !selected.locked"
+                />
                 <v-btn
                     v-if="!raw && selected"
                     variant="text"
@@ -108,6 +119,7 @@
                             <textarea
                                 :id="'studio-line-' + row.id"
                                 v-model="row.text"
+                                :readonly="row.locked"
                                 rows="2"
                                 :aria-label="t('studio.line') + ' ' + (i + 1)"
                                 @select="selectRange($event, i)"
@@ -120,6 +132,7 @@
                             size="x-small"
                             variant="text"
                             :aria-label="t('studio.remove')"
+                            :disabled="row.locked"
                             @click="removeLine(row)"
                         />
                     </div>
@@ -127,7 +140,7 @@
                 <v-btn
                     variant="text"
                     prepend-icon="mdi-plus"
-                    @click="chapter.lines.push(newLine()); current = rows.length - 1"
+                    @click="chapter.lines.push(newLine('', doc.default_role)); current = rows.length - 1"
                 >
                     {{ t('studio.addLine') }}
                 </v-btn>
@@ -194,6 +207,20 @@
         <section class="timeline">
             <div class="paper-head">
                 <h2>{{ t('studio.timeline') }}</h2>
+                <v-btn
+                    size="small"
+                    variant="text"
+                    disabled
+                >
+                    {{ t('studio.fxLibrary') }}
+                </v-btn>
+                <v-btn
+                    size="small"
+                    variant="text"
+                    disabled
+                >
+                    {{ t('studio.musicLibrary') }}
+                </v-btn>
                 <v-select
                     v-model="trackKind"
                     :items="trackKinds"
@@ -322,7 +349,7 @@
                         :key="take.created_at"
                         class="take"
                     >
-                        <p>{{ take.tag }} · {{ take.text }}</p>
+                        <p>{{ take.tag }} · {{ take.selection || take.text }}</p>
                         <time>{{ new Date(take.created_at).toLocaleString() }}</time>
                         <audio
                             controls
@@ -332,6 +359,7 @@
                         <v-btn
                             variant="text"
                             size="small"
+                            :disabled="selected?.locked"
                             @click="restoreTake(take)"
                         >
                             {{ t('studio.restoreTake') }}
@@ -354,6 +382,12 @@
                 :title="roleSettings.name"
             >
                 <v-card-text>
+                    <v-checkbox
+                        :model-value="(doc.default_role || '旁白') === roleSettings.name"
+                        :label="t('studio.defaultRole')"
+                        hide-details
+                        @update:model-value="setDefaultRole"
+                    />
                     <v-text-field
                         v-model="roleSettings.voice_description"
                         :label="t('studio.description')"
@@ -548,6 +582,9 @@ const preview = computed(
             (v) => v.engine === props.engine && v.voice_id === roleSettings.value?.voice_overrides[props.engine],
         )?.preview_url,
 );
+function setDefaultRole(checked: boolean | null) {
+    if (roleSettings.value) doc.value.default_role = checked ? roleSettings.value.name : '旁白';
+}
 function setVoice(voice: string | null) {
     if (!roleSettings.value) return;
     if (voice) roleSettings.value.voice_overrides[props.engine] = voice;
@@ -576,7 +613,8 @@ function flush() {
         syncSource();
         return true;
     } catch (e) {
-        emit('error', t('studio.invalidLine', { n: (e as Error).message }));
+        const message = (e as Error).message;
+        emit('error', message === 'locked' ? t('studio.lockedSource') : t('studio.invalidLine', { n: message }));
         return false;
     }
 }
@@ -664,7 +702,7 @@ const trackKinds = computed(() => [
 async function upload(event: Event) {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
-    if (!file || !flush()) return;
+    if (!file) return;
     const target = chapter.value;
     uploading.value = true;
     try {
@@ -674,9 +712,17 @@ async function upload(event: Event) {
         let name = file.name;
         for (let suffix = 2; doc.value.assets[name] && doc.value.assets[name] !== result.asset; suffix++)
             name = suffix + '-' + file.name;
+        const newAsset = !Object.hasOwn(doc.value.assets, name);
         doc.value.assets[name] = result.asset;
-        target.tracks.push({ kind: trackKind.value, file: name, label: file.name, start: 0, gain: 1, duration });
-        syncSource();
+        // Resolve references a user has already typed before adding a default clip.
+        if (target === chapter.value && raw.value && !flush()) return;
+        const attached = newAsset ? target.tracks.filter((track) => track.file === name) : [];
+        if (attached.length) {
+            for (const track of attached) track.duration = duration;
+        } else {
+            target.tracks.push({ kind: trackKind.value, file: name, label: file.name, start: 0, gain: 1, duration });
+        }
+        if (target === chapter.value) syncSource();
     } catch {
         emit('error', t('studio.uploadError'));
     } finally {

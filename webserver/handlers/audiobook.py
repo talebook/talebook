@@ -208,6 +208,14 @@ def can_produce_audiobook(handler, book_id):
     )
 
 
+def can_manage_job(handler, job):
+    if not job:
+        return False
+    if (job.config or {}).get("studio"):
+        return can_produce_audiobook(handler, job.book_id) and handler.get_book(job.book_id, raise_exception=False) is not None
+    return handler.is_admin() or job.creator_id == handler.user_id()
+
+
 def _generation_capability(handler, book):
     enabled = bool(CONF.get("AUDIOBOOK_ENABLED", True))
     is_comic = book.get("media_type") == "comic"
@@ -623,6 +631,7 @@ class AudiobookJobs(BaseHandler):
         if status:
             query = query.filter(AudiobookJob.status == status)
         jobs = query.order_by(AudiobookJob.create_time.desc()).limit(200).all()
+        jobs = [job for job in jobs if can_manage_job(self, job)]
         edition_ids = {job.edition_id for job in jobs}
         editions = {
             edition.id: edition
@@ -654,7 +663,7 @@ class AudiobookJobAction(BaseHandler):
     @auth
     def patch(self, job_id):
         job = self.session.get(AudiobookJob, int(job_id))
-        if not job or (not self.is_admin() and job.creator_id != self.user_id()):
+        if not can_manage_job(self, job):
             return {"err": "not_found", "msg": _("任务不存在")}
         try:
             body = _json_body(self)
@@ -716,7 +725,7 @@ class AudiobookWorkspace(BaseHandler):
 
     def _job(self, job_id):
         job = self.session.get(AudiobookJob, int(job_id))
-        if not job or (not self.is_admin() and job.creator_id != self.user_id()):
+        if not can_manage_job(self, job):
             return None, None, None
         edition = self.session.get(AudiobookEdition, job.edition_id)
         path = AudiobookStorage().resolve(edition.script_path, must_exist=True) if edition.script_path else None
@@ -777,7 +786,7 @@ class AudiobookConfirm(BaseHandler):
     @auth
     def post(self, job_id):
         job = self.session.get(AudiobookJob, int(job_id))
-        if not job or (not self.is_admin() and job.creator_id != self.user_id()):
+        if not can_manage_job(self, job):
             return {"err": "not_found", "msg": _("任务不存在")}
         if job.status != "awaiting_review" or (job.config or {}).get("studio"):
             return {"err": "state.invalid", "msg": _("任务当前不在审查阶段")}

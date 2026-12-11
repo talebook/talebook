@@ -1,5 +1,11 @@
 {
   "studio": {
+    "fxLibrary": "Sound library (planned)",
+    "musicLibrary": "Music library (planned)",
+    "lock": "Lock current line",
+    "unlock": "Unlock current line",
+    "defaultRole": "Default voice for new lines",
+    "lockedSource": "Unlock the line before editing or removing it.",
     "estimated": "Est. duration",
     "addRole": "Add character",
     "invalidRole": "Use a unique valid character name.",

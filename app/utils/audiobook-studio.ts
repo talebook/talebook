@@ -1,5 +1,6 @@
 export interface StudioTake {
     applied_voice_key?: string;
+    selection?: string;
     asset: string;
     voice_key: string;
     tag: string;
@@ -8,6 +9,7 @@ export interface StudioTake {
     created_at: string;
 }
 export interface StudioLine {
+    locked?: boolean;
     id: string;
     locator?: Record<string, unknown>;
     source_text?: string;
@@ -40,6 +42,7 @@ export interface StudioRole {
     voice_description: string;
 }
 export interface StudioDraft {
+    default_role?: string;
     title: string;
     author: string;
     description: string;
@@ -165,10 +168,12 @@ export function applyMarkdown(draft: StudioDraft, index: number, source: string)
     matches.forEach((match) => {
         if (match) used.add(match.id);
     });
+    if (old.some((row) => row.locked && !used.has(row.id))) throw new Error('locked');
     rows.forEach((row, i) => {
         const prior = matches[i] || (old[i] && !used.has(old[i].id) ? old[i] : null);
         if (prior) {
             row.id = prior.id;
+            if (prior.locked) row.locked = true;
             used.add(prior.id);
             if (matches[i] && prior.take) row.take = prior.take;
             if (prior.locator && prior.source_text === row.text) {

@@ -5,6 +5,14 @@ test('studio draft, immutable mixes, chapter regeneration and publication rollba
     const project = server + '/book/1/audio-studio';
     const state = async () => (await request.get(project)).json();
     await request.post('http://127.0.0.1:8091/_test/offline', { data: { hold: false } });
+    // Warm Nuxt's dev client before entering the wizard, as in the legacy workflow suite.
+    await page.goto('/');
+    try {
+        await expect(page.locator('.v-main')).toBeVisible({ timeout: 10000 });
+    } catch {
+        await page.reload();
+        await expect(page.locator('.v-main')).toBeVisible({ timeout: 45000 });
+    }
     await page.goto('/audios/create?studio=1&book=1');
     await page.getByRole('button', { name: '高级模式', exact: true }).click();
     await page.getByRole('combobox', { name: '语音引擎' }).focus();
@@ -27,14 +35,18 @@ test('studio draft, immutable mixes, chapter regeneration and publication rollba
     const conflict = await request.patch(project, { data: { revision: initial.revision, draft: initial.draft } });
     expect((await conflict.json()).err).toBe('revision.conflict');
 
-    await page.locator('.utterance textarea').last().focus();
+    const auditionLine = page.locator('.utterance textarea').last();
+    await auditionLine.focus();
+    await auditionLine.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(0, 3));
     await page.getByRole('button', { name: '段落试听与历史' }).click();
-    await page.getByRole('button', { name: '生成段落试听' }).click();
+    await page.getByRole('button', { name: '生成选区试听' }).click();
     await expect(page.getByRole('dialog').locator('audio')).toHaveAttribute('src', /asset\/.*wav/, {
         timeout: 45000,
     });
     page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: '使用这次录音' }).click();
+
+    await expect(auditionLine).toHaveValue('工作室混音验收。');
 
     // A valid local mono PCM file is decoded by Chromium and uploaded through the private studio endpoint.
     const wav = Buffer.alloc(44 + 16000);

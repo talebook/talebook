@@ -33,6 +33,14 @@ describe('studio Markdown', () => {
         applyMarkdown(doc, 0, source);
         expect(doc).toEqual(original);
     });
+    it('protects locked text in source mode while allowing changes to its preceding pause', () => {
+        const doc = draft();
+        doc.chapters[0].lines[0].locked = true;
+        const source = chapterMarkdown(doc, 0);
+        expect(() => applyMarkdown(doc, 0, source.replace('正文', '已修改'))).toThrow('locked');
+        applyMarkdown(doc, 0, source.replace('1.5s', '2s'));
+        expect(doc.chapters[0].lines[0]).toMatchObject({ text: '正文', gap: 2, locked: true });
+    });
     it('leaves the entire draft intact when a role or imported cue is unknown', () => {
         const doc = draft();
         const original = structuredClone(doc);

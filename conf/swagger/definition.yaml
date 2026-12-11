@@ -21480,6 +21480,8 @@ components:
     AudiobookStudioLine:
       type: object
       properties:
+        locked:
+          type: boolean
         tag:
           type: string
         text:
@@ -21505,6 +21507,8 @@ components:
     AudiobookStudioDraft:
       type: object
       properties:
+        default_role:
+          type: string
         title:
           type: string
         author:
@@ -21601,6 +21605,9 @@ components:
           type: string
         tag:
           type: string
+        selection:
+          type: string
+          description: 非空时试听地址播放选区，恢复使用完整段落的录音和台词。
         text:
           type: string
         created_at:

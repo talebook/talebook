@@ -288,14 +288,15 @@ class StudioTakes(StudioProjectHandler):
         if project.revision != body.get("revision"):
             return {"err": "revision.conflict", "msg": "草稿已更新，请重新载入"}
         text = body.get("selection") or row["text"]
-        if not isinstance(text, str) or not text.strip() or text not in row["text"] or len(text) > 5000:
+        if len(row["text"]) > 5000:
+            return {"err": "params.invalid", "msg": "单段试听最多支持 5000 字，请先拆分段落"}
+        if not isinstance(text, str) or not studio.SPEAKABLE_RE.search(text) or text not in row["text"]:
             return {"err": "params.invalid", "msg": "请选择本段中最多 5000 字的文本"}
         if book_id in _auditions or len(_auditions) >= max(1, int(CONF.get("AUDIOBOOK_WORKERS", 1))):
             return {"err": "state.conflict", "msg": "正在生成试听，请稍后再试"}
         job = self.session.get(AudiobookJob, project.latest_job_id)
         engine = job.config["engine"]
         draft = project.draft
-        row = {**row, "text": text}
         assets = asset_dir(book_id)
         if shutil.disk_usage(AudiobookStorage().root).free < float(CONF.get("AUDIOBOOK_MIN_FREE_GB", 5)) * 1024**3:
             return {"err": "audiobook.disk_low", "msg": "可用磁盘空间不足"}
@@ -313,10 +314,13 @@ class StudioTakes(StudioProjectHandler):
                 )
 
                 path = Path(directory)
+                chapters = [ScriptChapter(1, "试听", [ScriptSegment(row["tag"], row["text"])])]
+                if text != row["text"]:
+                    chapters.append(ScriptChapter(2, "选区", [ScriptSegment(row["tag"], text)]))
                 script = VoicebookScript(
                     "试听",
                     characters=[ScriptCharacter(**r) for r in draft["characters"]],
-                    chapters=[ScriptChapter(1, "试听", [ScriptSegment(row["tag"], text)])],
+                    chapters=chapters,
                     protagonist_voices=draft.get("protagonist_voices", {}),
                 )
                 write_voicebook_script(script, path / "take.script")
@@ -344,13 +348,15 @@ class StudioTakes(StudioProjectHandler):
                 if not self.project(book_id):
                     return {"err": "not_found", "msg": "项目不存在"}
                 digest = studio.store_audio(assets, studio.extract_take(path))
+                preview = studio.store_audio(assets, studio.extract_take(path, 2)) if len(chapters) == 2 else digest
                 take = {
                     "asset": digest,
                     "voice_key": studio.voice_key(draft, row, engine),
                     "tag": row["tag"],
-                    "text": text,
+                    "text": row["text"],
+                    "selection": text if len(chapters) == 2 else "",
                     "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                    "url": public_url(f"/media/audio-studio/{book_id}/asset/{digest}.wav"),
+                    "url": public_url(f"/media/audio-studio/{book_id}/asset/{preview}.wav"),
                 }
                 history = assets.parent / "takes" / line_id
                 history.mkdir(parents=True, exist_ok=True)

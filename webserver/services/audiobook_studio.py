@@ -104,6 +104,8 @@ def validate(draft, directory):
         names = {role.name for role in roles}
         if "旁白" not in names or len(names) != len(roles):
             raise ValueError("角色表需要包含旁白且姓名不能重复")
+        if draft.get("default_role", "旁白") not in names:
+            raise ValueError("默认角色不存在")
         for role in roles:
             for value in (
                 role.name,
@@ -139,6 +141,8 @@ def validate(draft, directory):
                 if not re.fullmatch(r"[a-f0-9]{32}", row["id"]) or row["id"] in line_ids:
                     raise ValueError("段落标识无效或重复")
                 line_ids.add(row["id"])
+                if type(row.get("locked", False)) is not bool:
+                    raise ValueError("段落锁定状态无效")
                 take = row.get("take")
                 if take is not None and (
                     not isinstance(take, dict)
@@ -174,11 +178,11 @@ def voice_key(draft, row, engine):
     ).hexdigest()
 
 
-def extract_take(output):
-    timeline = json.loads((output / "timelines/0001.json").read_text(encoding="utf-8"))
+def extract_take(output, number=1):
+    timeline = json.loads((output / "timelines" / f"{number:04d}.json").read_text(encoding="utf-8"))
     (segment,) = timeline["segments"]
     payload = io.BytesIO()
-    with wave.open(str(output / ".voicebook/chapter-0001.wav")) as source, wave.open(payload, "wb") as target:
+    with wave.open(str(output / ".voicebook" / f"chapter-{number:04d}.wav")) as source, wave.open(payload, "wb") as target:
         rate = source.getframerate()
         start = round(segment["start_ms"] * rate / 1000)
         source.setpos(start)

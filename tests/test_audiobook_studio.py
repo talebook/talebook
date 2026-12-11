@@ -128,10 +128,21 @@ class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
             )
             assert response["err"] == "ok"
             assert self.json("/api/book/1/audio-studio")["err"] == "ok"
+            session = test_main.get_db()
+            job = session.get(models.AudiobookJob, response["job"]["id"])
+            job.creator_id = 2
+            session.commit()
             self.user.return_value = 2
             try:
                 assert self.json("/api/book/1/audio-studio")["err"] == "not_found"
                 assert self.json("/api/audio-studios")["projects"] == []
+                assert self.json("/api/audio-jobs")["jobs"] == []
+                assert (
+                    self.json(
+                        f"/api/audio-job/{response['job']['id']}", method="PATCH", body=json.dumps({"action": "cancel"})
+                    )["err"]
+                    == "not_found"
+                )
                 assert self.json("/api/book/1/audio-studio/assets", method="POST", body=wav([1] * 10))["err"] == "not_found"
                 assert self.fetch(f"/media/audio-studio/{response['job']['edition_id']}/chapter/1.mp3").code == 404
                 self.user.return_value = None

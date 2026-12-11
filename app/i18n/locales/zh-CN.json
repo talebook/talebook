@@ -1,5 +1,11 @@
 {
   "studio": {
+    "fxLibrary": "音效库（待开发）",
+    "musicLibrary": "音乐库（待开发）",
+    "lock": "锁定当前段落",
+    "unlock": "解锁当前段落",
+    "defaultRole": "新段落默认使用此角色",
+    "lockedSource": "请先解锁段落，再修改或删除它。",
     "estimated": "预估时长",
     "addRole": "添加角色",
     "invalidRole": "角色名称无效或已存在。",
