@@ -1,4 +1,51 @@
-import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+
+async function expectDemoLayout(page: Page) {
+    const design = readFileSync(
+        new URL('../../../design/app/20261211-audiobook-studio-demo.active.html', import.meta.url),
+        'utf8',
+    );
+    const reference = await page.context().newPage();
+    const viewport = { width: 1440, height: 900 };
+    try {
+        await page.setViewportSize(viewport);
+        await reference.setViewportSize(viewport);
+        await reference.route('**/studio-design-reference', (route) =>
+            route.fulfill({ contentType: 'text/html', body: design }),
+        );
+        await reference.goto(new URL('/studio-design-reference#studio', page.url()).href);
+        await expect(reference.getByRole('heading', { name: /灯塔来信/ })).toBeVisible();
+        // A newly inspected chapter and the first demo chapter both have only the voice track.
+        await reference.getByRole('button', { name: '雾起', exact: true }).click();
+        await expect(reference.locator('.audio-region.sfx, .audio-region.music')).toHaveCount(0);
+        const geometry = async (shell: HTMLElement) => {
+            await shell.ownerDocument.fonts.ready;
+            return ['header', '.rail', '#sidebar', '.editbar', '#main', '#chapterNav', '.timeline'].map((selector) => {
+                const node = shell.querySelector(selector)!;
+                const { x, y, width, height } = node.getBoundingClientRect();
+                const style = getComputedStyle(node);
+                return {
+                    selector,
+                    x,
+                    y,
+                    width,
+                    height,
+                    font: style.fontFamily,
+                    size: style.fontSize,
+                    color: style.color,
+                    background: style.backgroundColor,
+                };
+            });
+        };
+        const expected = await reference.locator('.shell').evaluate(geometry);
+        const actual = page.frameLocator('iframe.studio-document').locator('.shell');
+        await expect(actual).toBeVisible();
+        expect(await actual.evaluate(geometry)).toEqual(expected);
+    } finally {
+        await reference.close();
+    }
+}
 
 test('design workflow persists a mix, auditions a selection, reuses an immutable chapter and rolls back publication', async ({
     page,
@@ -13,6 +60,7 @@ test('design workflow persists a mix, auditions a selection, reuses an immutable
     await f.getByRole('radio', { name: /高级制作/ }).check();
     await f.getByRole('button', { name: '开始识别角色' }).click();
     await f.getByRole('button', { name: '继续校对剧本' }).click({ timeout: 45000 });
+    await test.step('compare the live editor shell against the original design', () => expectDemoLayout(page));
     await f.locator('[data-panel="project"]').click();
     await f.getByLabel('项目语音模型').selectOption({ label: 'Qwen3 TTS' });
     await f.locator('#modeMarkdown').click();

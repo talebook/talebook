@@ -86,15 +86,43 @@ export async function selectBook(body, { el, icon, coverArt, action, closeModal,
     card.style.textAlign = 'left';
     body.append(card, wrap, field);
     wrap.hidden = true;
+    const sourceDetails = new Map();
+    function details(id) {
+        if (!sourceDetails.has(id)) {
+            sourceDetails.set(
+                id,
+                Promise.all([getBook(id), api('/book/' + id + '/audio-studio?status=1').catch(() => null)])
+                    .then(([book, project]) => {
+                        const formats = book.available_formats || book.files?.map((f) => f.format) || [];
+                        const count = project?.jobs?.find(
+                            (job) => !job.chapter_selection && !job.data?.revision && job.plan?.chapters?.length,
+                        )?.plan.chapters.length;
+                        return { book, formats, count };
+                    })
+                    .catch((error) => {
+                        sourceDetails.delete(id);
+                        throw error;
+                    }),
+            );
+        }
+        return sourceDetails.get(id);
+    }
     function describe() {
         const book = eligible.find((b) => String(b.id) === select.value);
         name.value = book?.title || '';
-        const caption = el('div');
-        caption.append(
-            el('strong', null, name.value || '选择原书'),
-            el('small', null, book?.author || book?.authors?.join('、') || ''),
-        );
+        const caption = el('div'),
+            author = book?.author || book?.authors?.join('、') || '',
+            byline = el('small', null, author);
+        caption.append(el('strong', null, name.value || '选择原书'), byline);
         card.replaceChildren(coverArt({ title: name.value, cover: book?.cover_url || '' }), caption, icon('check'));
+        if (book)
+            details(book.id)
+                .then(({ formats, count }) => {
+                    byline.textContent = [author, formats.join(' / '), count ? '原书 ' + count + ' 章' : '']
+                        .filter(Boolean)
+                        .join(' · ');
+                })
+                .catch(() => {});
     }
     const fill = () => {
         select.replaceChildren();
@@ -125,7 +153,7 @@ export async function selectBook(body, { el, icon, coverArt, action, closeModal,
                 return;
             }
             try {
-                const book = await getBook(select.value);
+                const { book } = await details(Number(select.value));
                 if (
                     !(book.available_formats || book.files?.map((f) => f.format) || []).some((f) =>
                         ['EPUB', 'TXT'].includes(String(f).toUpperCase()),

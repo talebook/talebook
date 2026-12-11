@@ -19,7 +19,7 @@
 <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 13v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="12" width="4" height="8" rx="2"/><rect x="17" y="12" width="4" height="8" rx="2"/></symbol>
 <symbol id="i-tools" viewBox="0 0 24 24"><path d="m5 19 10-10 3 3L8 22zM3 6l1-3 1 3 3 1-3 1-1 3-1-3-2-1zM17 4l1-3 1 3 3 1-3 1-1 3-1-3-3-1z"/></symbol><symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol><symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5 3 10l5 5M4 10h10a6 6 0 0 1 0 12"/></symbol><symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 5 5 5-5 5m4-5H10a6 6 0 0 0 0 12"/></symbol><symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 2 2.4 6.7L21 11l-6.6 2.3L12 20l-2.4-6.7L3 11l6.6-2.3z"/></symbol><symbol id="i-music" viewBox="0 0 24 24"><path d="M9 17V5l11-2v12M9 8l11-2M9 17c0 4-7 5-7 1 0-3 7-4 7-1zm11-2c0 4-7 5-7 1 0-3 7-4 7-1z"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8 11V7a4 4 0 0 1 8 0v4m-4 4v2"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><path d="M5 10a8 8 0 1 0 10-6M9 10v5m4-5v5m6-13v6m-3-3h6"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 13-3l2 3M4 16l2 3a8 8 0 0 0 13-3"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol><symbol id="i-dock" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 16h8"/></symbol><symbol id="i-history" viewBox="0 0 24 24"><path d="M3 5v6h6M4 10a8 8 0 1 1 1 7m7-11v6l4 2"/></symbol><symbol id="i-speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a7 7 0 0 1 0 8m3-11a11 11 0 0 1 0 14"/></symbol><symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0 6 6m0-6-6 6"/></symbol><symbol id="i-grip" viewBox="0 0 12 18"><g fill="currentColor" stroke="none"><circle cx="3" cy="4" r="1.4"/><circle cx="9" cy="4" r="1.4"/><circle cx="3" cy="9" r="1.4"/><circle cx="9" cy="9" r="1.4"/><circle cx="3" cy="14" r="1.4"/><circle cx="9" cy="14" r="1.4"/></g></symbol><symbol id="i-dots" viewBox="0 0 20 20"><g fill="currentColor" stroke="none"><circle cx="4" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="16" cy="10" r="1.4"/></g></symbol><symbol id="i-cover" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.4"/><path d="m4 18 5-5 3 3 4-6 5 7"/></symbol><symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M12 4v16M4 12h16"/></symbol><symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol></defs></svg>
 <section id="entry" class="entry">
-<div class="lib-top"><div class="brand"><span class="mark" data-symbol="book"></span><strong>Talebook</strong><span class="appname">我的书库</span></div><div class="row"><button class="btn" id="entryWorkshop">有声书工作室</button><button class="btn" id="entryHelp">使用说明</button></div></div>
+<div class="lib-top"><div class="brand"><span class="mark" data-symbol="book"></span><strong>Talebook</strong><span class="appname">我的书库</span></div><div class="row"><button class="btn" id="entryWorkshop">有声书工作室</button><button class="btn" id="entryHelp">演示说明</button></div></div>
 <main id="entryBody" class="entry-body"></main>
 </section>
 <div class="shell" hidden>
@@ -58,5 +58,22 @@
 <div class="toast" id="toast" role="status"></div>
 <dialog id="modal" aria-labelledby="dialogTitle"><div class="dialog-head"><span>Talebook · 有声书工作室</span><button class="icon-btn" id="closeDialog" aria-label="关闭" data-symbol="x"></button></div><h2 id="dialogTitle"></h2><div id="dialogBody"></div><p class="audio-msg" id="audioMsg" role="status"></p><div class="dialog-actions" id="dialogActions"></div></dialog>
 
+<template id="studio-handoff">
+<section aria-label="开发交接">
+  <h3>开发交接</h3>
+  <p>本稿用于实现 Talebook 的 PC 有声书工作室。用《雾港来信》四章样稿走通创建、编辑、生成、发布和收听。工作室按项目隔离草稿与历史，首页默认展示全部项目，可按发布状态筛选。</p>
+  <h3>实现顺序与验收</h3>
+  <ol>
+    <li><strong>创建与恢复。</strong> 从书籍详情进入快速或高级制作。高级制作在选角后进入剧本。重复进入已有项目可继续上次草稿，工作室首页也可进入同一项目。</li>
+    <li><strong>剧本与混音。</strong> 以段落、说话人、间隔和时间位置为同一份编辑数据。修改标题配音、段落角色、段前留白或附加轨后，切换 Markdown 和可视化应得到相同结果。音效库与音乐库保留待开发入口，时间轴可以导入本地音频。</li>
+    <li><strong>生成与记录。</strong> 保存写入草稿。生成时预留版本号并记录章节范围，执行记录可从任务定位到产出的版本。失败或取消保留草稿与已发布版本。段落生成历史用于审听和恢复片段。</li>
+    <li><strong>发布与导出。</strong> 版本保存其剧本、角色、混音、封面和简介。将任一完整版本设为已发布后，书籍详情的收听入口随之切换。恢复旧版后可继续编辑当前草稿。导出听感应与所选范围的混音一致。</li>
+  </ol>
+  <h3>现有实现与联调</h3>
+  <p>先读 <code>spec/有声书.md</code> 。创建入口见 <code>app/pages/audios/create.vue</code> 与 <code>app/pages/book/[bid]/audios.vue</code> ，任务查询和进度展示见 <code>app/components/AudioJobsPage.vue</code> 与 <code>app/components/AudiobookGenerationProgress.vue</code> 。</p>
+  <p><code>webserver/handlers/audiobook.py</code> 注册按书创建任务、任务工作区、确认与修订接口。<code>webserver/services/audiobook.py</code> 的 <code>read_script_workspace</code>、<code>save_script_chapter</code> 和 <code>save_script_roles</code> 是核对现有剧本格式和修订冲突的入口。剧本中的空白标记、音效和音乐代码块需要与生产解析、旧稿读写和混音输出一同验收。</p>
+  <p>交互稿使用浏览器存储和内嵌音频。生产验收需连接真实书库与 TTS，以同一本书检查修改权限、长任务中断与重试、单章重新生成、读者收听权限，以及切换已发布版本后下载和播放的内容。</p>
+</section>
+</template>
 <script src="./mp3-encoder.js"></script>
 <script type="module" src="./studio.js"></script></body></html>

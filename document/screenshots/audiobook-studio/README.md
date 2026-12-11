@@ -1,6 +1,6 @@
 # 有声书工作室界面对照
 
-34 个状态，68 张原尺寸截图。同一 Chromium 浏览器、中文界面、1× 像素密度。桌面为 1440 × 900，窄屏为 390 × 844。原稿和正式页面分别操作并抓取完整视口。点击缩略图可打开原尺寸 PNG。
+36 个状态，72 张原尺寸截图。同一 Chromium 浏览器、中文界面、1× 像素密度。桌面为 1440 × 900，窄屏为 390 × 844。原稿和正式页面分别操作并抓取完整视口。点击缩略图可打开原尺寸 PNG。
 
 正式页面连接 Talebook、Calibre、Voicebook 与 FFmpeg。截图环境使用固定 WAV 代替外部语音供应端。音频时长、任务编号和时间、可用音色、角色识别结果及项目数取自实际数据。
 
@@ -64,4 +64,11 @@
 | **版本对比**<br>修改第二章并生成 v2，打开 v1 与 v2 的试听对比。 | [![版本对比 · demo](comparison/31-compare-demo.png)](comparison/31-compare-demo.png) | [![版本对比 · live](comparison/31-compare-live.png)](comparison/31-compare-live.png) |
 | **回滚确认**<br>发布 v2 后选择历史 v1，打开切回旧版的确认框。 | [![回滚确认 · demo](comparison/32-rollback-demo.png)](comparison/32-rollback-demo.png) | [![回滚确认 · live](comparison/32-rollback-live.png)](comparison/32-rollback-live.png) |
 | **回滚完成**<br>核对 v1 恢复为已发布，v2 仍在历史中。 | [![回滚完成 · demo](comparison/33-restored-demo.png)](comparison/33-restored-demo.png) | [![回滚完成 · live](comparison/33-restored-live.png)](comparison/33-restored-live.png) |
+
+## 工作室说明与项目创建
+
+| 操作 | #1152 Demo | 正式页面 |
+| --- | --- | --- |
+| **演示说明**<br>从编辑器打开原始交接说明，查看可折叠的对照记录。 | [![演示说明 · demo](comparison/35-guide-demo.png)](comparison/35-guide-demo.png) | [![演示说明 · live](comparison/35-guide-live.png)](comparison/35-guide-live.png) |
+| **创建新项目**<br>在工作室首页为同一本原书新建独立项目。 | [![创建新项目 · demo](comparison/36-new-project-demo.png)](comparison/36-new-project-demo.png) | [![创建新项目 · live](comparison/36-new-project-live.png)](comparison/36-new-project-live.png) |
 
