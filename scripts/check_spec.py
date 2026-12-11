@@ -116,6 +116,7 @@ def concretize(token):
     token = token.split("?", 1)[0]
     token = token.replace("\\|", "|")
     token = re.sub(r"\(([^)]*)\)", lambda m: m.group(1).split("|")[0], token)
+    token = token.replace("<uuid_hex>", "a" * 32).replace("<sha256>", "a" * 64)
     token = re.sub(r"<[^>]*>", "1", token)
     return token
 

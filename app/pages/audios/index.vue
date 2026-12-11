@@ -23,6 +23,14 @@
             <div class="hero-actions">
                 <v-btn
                     v-if="store.user.is_login"
+                    to="/audio-studio"
+                    variant="outlined"
+                    prepend-icon="mdi-book-music-outline"
+                >
+                    {{ t('studio.name') }}
+                </v-btn>
+                <v-btn
+                    v-if="store.user.is_login"
                     color="amber-lighten-2"
                     variant="flat"
                     prepend-icon="mdi-plus"

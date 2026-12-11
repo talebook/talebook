@@ -23,6 +23,7 @@ from xml.sax.saxutils import escape
 import tornado.escape
 import tornado.web
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 
 from webserver import loader, utils
 from webserver.base_path import public_url
@@ -36,6 +37,7 @@ from webserver.models import (
     AudiobookJob,
     AudiobookPlaybackSession,
     AudiobookProgress,
+    AudiobookStudio,
     Item,
     PodcastAccessLog,
     PodcastSubscription,
@@ -99,6 +101,10 @@ def _edition_dict(edition, chapters=None):
         "published_at": edition.published_at.isoformat() if edition.published_at else None,
     }
     if chapters is not None:
+        if config.get("studio") and edition.status == "published" and edition.script_path:
+            metadata = AudiobookStorage().resolve(edition.script_path).parent / "studio-metadata.json"
+            if metadata.is_file():
+                data["metadata"] = json.loads(metadata.read_text(encoding="utf-8"))
         data["chapters"] = [_chapter_dict(chapter) for chapter in chapters]
     return data
 
@@ -194,16 +200,19 @@ def _supports_audiobook_source(book):
     return bool(formats.intersection({"EPUB", "TXT"}))
 
 
+def can_produce_audiobook(handler, book_id):
+    return handler.is_admin() or bool(
+        handler.current_user
+        and CONF.get("AUDIOBOOK_OWNER_GENERATE", False)
+        and handler.is_book_owner(int(book_id), handler.user_id())
+    )
+
+
 def _generation_capability(handler, book):
     enabled = bool(CONF.get("AUDIOBOOK_ENABLED", True))
     is_comic = book.get("media_type") == "comic"
     compatible = _supports_audiobook_source(book)
-    owner_allowed = bool(
-        handler.current_user
-        and CONF.get("AUDIOBOOK_OWNER_GENERATE", False)
-        and handler.is_book_owner(int(book["id"]), handler.user_id())
-    )
-    permitted = handler.is_admin() or owner_allowed
+    permitted = can_produce_audiobook(handler, book["id"])
     storage = AudiobookStorage()
     try:
         storage.ensure()
@@ -334,11 +343,14 @@ class AudiobookDetail(BaseHandler):
         if book.get("media_type") == "comic":
             return {"err": "media_type.not_supported", "msg": _("漫画不支持生成有声书")}
         query = self.session.query(AudiobookEdition).filter(AudiobookEdition.book_id == int(book_id))
+        can_edit_studio = can_produce_audiobook(self, book_id)
         if not (self.is_admin() or (self.current_user and self.is_book_owner(int(book_id), self.user_id()))):
             query = query.filter(AudiobookEdition.status == "published")
         editions = query.order_by(AudiobookEdition.create_time.desc()).all()
         edition_values = []
         for edition in editions:
+            if (edition.config or {}).get("studio") and edition.status != "published" and not can_edit_studio:
+                continue
             chapters = (
                 self.session.query(AudiobookChapter)
                 .filter(AudiobookChapter.edition_id == edition.id)
@@ -352,6 +364,9 @@ class AudiobookDetail(BaseHandler):
             "editions": edition_values,
             "generation": _generation_capability(self, book),
             "backup_retention": _backup_retention(),
+            "studio": bool(
+                can_edit_studio and self.session.query(AudiobookStudio.book_id).filter_by(book_id=int(book_id)).first()
+            ),
         }
 
     @js
@@ -445,14 +460,17 @@ class AudiobookDetail(BaseHandler):
             )
         if job_ids:
             self.session.query(AudiobookJob).filter(AudiobookJob.id.in_(job_ids)).delete(synchronize_session=False)
+        self.session.query(AudiobookStudio).filter_by(book_id=book_id).delete()
         if edition_ids:
             self.session.query(AudiobookEdition).filter(AudiobookEdition.id.in_(edition_ids)).delete(synchronize_session=False)
         self.session.commit()
 
         cleanup_failures = 0
-        for directory in [storage.job_dir(job_id) for job_id in job_ids] + [
-            storage.edition_dir(edition_id) for edition_id in edition_ids
-        ]:
+        for directory in (
+            [storage.resolve(f"studios/{book_id}")]
+            + [storage.job_dir(job_id) for job_id in job_ids]
+            + [storage.edition_dir(edition_id) for edition_id in edition_ids]
+        ):
             try:
                 if directory.is_dir():
                     shutil.rmtree(directory)
@@ -513,6 +531,16 @@ class AudiobookJobCreate(BaseHandler):
             return {"err": "params.invalid", "msg": _("主角音色设置无效")}
         if any(len(str(key)) > 200 or len(str(value)) > 500 for key, value in protagonist_voices.items()):
             return {"err": "params.invalid", "msg": _("主角音色设置无效")}
+        studio = body.get("studio") is True
+        if studio:
+            project = self.session.get(AudiobookStudio, int(book_id))
+            if project:
+                return {
+                    "err": "ok",
+                    "studio": True,
+                    "deduplicated": True,
+                    "job": _job_dict(self.session.get(AudiobookJob, project.latest_job_id)),
+                }
         chapters = str(body.get("chapters", "")).strip()
         config = {
             "engine": engine,
@@ -520,6 +548,10 @@ class AudiobookJobCreate(BaseHandler):
             "quality": quality,
             "protagonist_voices": protagonist_voices,
         }
+        if studio:
+            config["studio"] = True
+            versions = self.session.query(AudiobookEdition.config).filter_by(book_id=int(book_id))
+            config["revision_number"] = max((int((row[0] or {}).get("revision_number", 1)) for row in versions), default=0) + 1
         config_hash = stable_json_hash({"book_id": int(book_id), "mode": mode, "chapters": chapters, **config})
         duplicate = (
             self.session.query(AudiobookJob)
@@ -560,6 +592,21 @@ class AudiobookJobCreate(BaseHandler):
             update_time=now,
         )
         self.session.add(job)
+        if studio:
+            self.session.flush()
+            self.session.add(AudiobookStudio(book_id=int(book_id), latest_job_id=job.id, title=book["title"]))
+            try:
+                self.session.flush()
+            except IntegrityError:
+                self.session.rollback()
+                project = self.session.get(AudiobookStudio, int(book_id))
+                if not project:
+                    raise
+                return {
+                    "err": "ok",
+                    "deduplicated": True,
+                    "job": _job_dict(self.session.get(AudiobookJob, project.latest_job_id)),
+                }
         self.session.commit()
         AudiobookScheduler().wake()
         return {"err": "ok", "job": _job_dict(job), "deduplicated": False}
@@ -631,6 +678,14 @@ class AudiobookJobAction(BaseHandler):
         elif action == "retry":
             if job.status not in {"failed", "cancelled"}:
                 return {"err": "state.invalid", "msg": _("只有失败或已取消任务可以重试")}
+            if (job.config or {}).get("studio"):
+                current = (
+                    self.session.query(AudiobookStudio)
+                    .filter_by(book_id=job.book_id, latest_job_id=job.id)
+                    .update({AudiobookStudio.revision: AudiobookStudio.revision}, synchronize_session=False)
+                )
+                if not current:
+                    return {"err": "state.invalid", "msg": _("请从当前工作室版本重试")}
             if not reset_for_retry(storage, job):
                 return {"err": "state.invalid", "msg": _("任务状态已改变，请刷新后重试")}
         elif action == "priority" and self.is_admin():
@@ -670,7 +725,7 @@ class AudiobookWorkspace(BaseHandler):
     @staticmethod
     def _workspace(job, path):
         workspace = read_script_workspace(path)
-        workspace["editable"] = job.status == "awaiting_review"
+        workspace["editable"] = job.status == "awaiting_review" and not (job.config or {}).get("studio")
         workspace["normalization"] = (job.data or {}).get("normalization") or {}
         workspace["revision_info"] = (job.data or {}).get("revision") or {}
         return workspace
@@ -689,7 +744,7 @@ class AudiobookWorkspace(BaseHandler):
         job, edition, path = self._job(job_id)
         if not job or not path:
             return {"err": "not_found", "msg": _("审查脚本不存在")}
-        if job.status != "awaiting_review":
+        if job.status != "awaiting_review" or (job.config or {}).get("studio"):
             return {"err": "state.invalid", "msg": _("任务当前不在审查阶段")}
         body = _json_body(self)
         if not self._reserve_review(job):
@@ -724,7 +779,7 @@ class AudiobookConfirm(BaseHandler):
         job = self.session.get(AudiobookJob, int(job_id))
         if not job or (not self.is_admin() and job.creator_id != self.user_id()):
             return {"err": "not_found", "msg": _("任务不存在")}
-        if job.status != "awaiting_review":
+        if job.status != "awaiting_review" or (job.config or {}).get("studio"):
             return {"err": "state.invalid", "msg": _("任务当前不在审查阶段")}
         try:
             body = _json_body(self)
@@ -787,6 +842,8 @@ class AudiobookRevisionCreate(BaseHandler):
         source = self.session.get(AudiobookEdition, int(edition_id))
         if not source:
             return {"err": "not_found", "msg": _("有声版本不存在")}
+        if (source.config or {}).get("studio"):
+            return {"err": "state.invalid", "msg": _("请在有声书工作室生成新版本")}
         if source.status not in {"published", "ready", "historical"} or not source.script_path or not source.manifest_path:
             return {"err": "state.invalid", "msg": _("只有已生成且保留剧本的版本可以创建修订版")}
         active = (
@@ -887,6 +944,10 @@ class AudiobookBackupCleanup(BaseHandler):
         job_directories = []
         freed_bytes = 0
         for edition in historical[retention:]:
+            project = self.session.get(AudiobookStudio, edition.book_id)
+            if project and self.session.get(AudiobookJob, project.latest_job_id).edition_id == edition.id:
+                skipped.append(edition.id)
+                continue
             jobs = self.session.query(AudiobookJob).filter(AudiobookJob.edition_id == edition.id).all()
             if any(job.status in ACTIVE_JOB_STATUSES for job in jobs):
                 skipped.append(edition.id)
@@ -931,6 +992,11 @@ class AudiobookEditionAction(BaseHandler):
         body = _json_body(self)
         action = body.get("action")
         if action in {"publish", "rollback"}:
+            # Serialize all edition switches for this book, including concurrent rollbacks.
+            self.session.query(AudiobookEdition).filter_by(book_id=edition.book_id).update(
+                {AudiobookEdition.update_time: AudiobookEdition.update_time}, synchronize_session=False
+            )
+            self.session.refresh(edition)
             if action == "rollback" and edition.status != "historical":
                 return {"err": "state.invalid", "msg": _("只有历史版本可以回滚")}
             if action == "publish" and edition.status not in {"ready", "partial", "historical", "published"}:
@@ -956,6 +1022,9 @@ class AudiobookEditionAction(BaseHandler):
         elif action == "delete":
             if edition.status == "published":
                 return {"err": "state.invalid", "msg": _("当前发布版本不能直接删除")}
+            project = self.session.get(AudiobookStudio, edition.book_id)
+            if project and self.session.get(AudiobookJob, project.latest_job_id).edition_id == edition.id:
+                return {"err": "state.invalid", "msg": _("当前工作室的制作版本不能单独删除")}
             jobs = self.session.query(AudiobookJob).filter(AudiobookJob.edition_id == edition.id).all()
             if any(job.status in ACTIVE_JOB_STATUSES for job in jobs):
                 return {"err": "state.invalid", "msg": _("进行中的制作版本不能删除，请先取消任务")}
@@ -1034,7 +1103,7 @@ class AudiobookTimeline(BaseHandler):
         return {"err": "ok", "timeline": payload}
 
 
-def _range(handler, path, content_type="audio/mpeg"):
+def _range(handler, path, content_type="audio/mpeg", cache_control="private, max-age=31536000, immutable"):
     size = path.stat().st_size
     start, end = 0, size - 1
     status = 200
@@ -1067,7 +1136,7 @@ def _range(handler, path, content_type="audio/mpeg"):
     handler.set_header("Content-Type", content_type)
     handler.set_header("Accept-Ranges", "bytes")
     handler.set_header("Content-Length", str(length))
-    handler.set_header("Cache-Control", "private, max-age=31536000, immutable")
+    handler.set_header("Cache-Control", cache_control)
     if handler.request.method != "HEAD":
         with path.open("rb") as source:
             source.seek(start)

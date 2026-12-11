@@ -22,7 +22,8 @@ from sqlalchemy.orm import object_session
 
 from webserver import loader
 from webserver.i18n import _
-from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob
+from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob, AudiobookStudio
+from webserver.services import audiobook_studio
 from webserver.services.convert import ConvertService
 
 
@@ -1192,7 +1193,6 @@ class AudiobookScheduler:
             job_dir.mkdir(parents=True, exist_ok=True)
             edition_dir.mkdir(parents=True, exist_ok=True)
             script = edition_dir / "book.script"
-            source = self._source_path(job, job_dir)
             process = VoicebookProcess(self.storage)
             version = process.progress_version()
 
@@ -1205,6 +1205,7 @@ class AudiobookScheduler:
             if not job.data.get("inspected"):
                 identity = self._begin_invocation(job_id, version, "INSPECTING", identity)
                 session.expire_all()
+                source = self._source_path(job, job_dir)
                 args = ["inspect", str(source), "-o", str(script)]
                 if job.chapter_selection:
                     args.extend(("--chapters", job.chapter_selection))
@@ -1216,9 +1217,17 @@ class AudiobookScheduler:
                 job = self._owned_job(session, job_id, identity)
                 conditions = self._worker_write_conditions(session, job)
                 edition = session.get(AudiobookEdition, job.edition_id)
+                project = session.get(AudiobookStudio, job.book_id) if (job.config or {}).get("studio") else None
                 job.data = {**job.data, "inspected": True}
                 edition.script_path = self.storage.relative(script)
                 self._apply_generation_defaults(script, job, edition)
+                if project is not None:
+                    project.draft = audiobook_studio.import_script(script, self.book_db.cover(job.book_id, index_is_id=True))
+                    project.revision += 1
+                    project.title = project.draft["title"]
+                    if job.mode == "quick":
+                        script = audiobook_studio.write_snapshot(project.draft, edition_dir)
+                        edition.script_path = self.storage.relative(script)
                 workspace = read_script_workspace(script)
                 initialize_audiobook_job_plan(job, workspace)
                 job.progress = 0.0
@@ -1254,6 +1263,8 @@ class AudiobookScheduler:
             revision = (job.data or {}).get("revision") or {}
             output_dir = job_dir / "revision-output" if revision else edition_dir
             output_dir.mkdir(parents=True, exist_ok=True)
+            if (job.config or {}).get("studio"):
+                script = self.storage.resolve(edition.script_path, must_exist=True)
             args = ["generate", str(script), "-o", str(output_dir), "--engine", edition.engine]
             if revision:
                 if revision.get("scope") == "chapter":
@@ -1267,6 +1278,17 @@ class AudiobookScheduler:
                 return
             session.expire_all()
             job = self._owned_job(session, job_id, identity)
+            if (job.config or {}).get("studio"):
+                draft = json.loads((script.parent / "studio.json").read_text(encoding="utf-8"))
+
+                def check_mix():
+                    state = on_control()
+                    if not state["lease_owned"] or state["cancel_requested"]:
+                        raise AudiobookLeaseLost("混音已取消或租约已转移")
+
+                audiobook_studio.render_mix(
+                    draft, output_dir, self.storage.resolve(f"studios/{job.book_id}/assets"), check_mix
+                )
             if revision:
                 self._commit_revision_output(job, edition, output_dir)
             session.expire_all()
@@ -1705,7 +1727,7 @@ class AudiobookScheduler:
                 .first()
             )
             complete = bool(revision) or not bool(job.chapter_selection)
-            if complete and not existing:
+            if complete and not existing and not (job.config or {}).get("studio"):
                 edition.status = "published"
                 edition.published_at = utcnow()
             else:

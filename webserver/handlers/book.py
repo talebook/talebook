@@ -201,6 +201,11 @@ class BookDetail(BaseHandler):
             return {"err": "book.not_found", "msg": _("书籍不存在")}
         book = self.get_book(book_id)
         book_info = utils.BookFormatter(self, book).format(with_files=True, with_perms=True)
+        from webserver.handlers.audiobook import _supports_audiobook_source, can_produce_audiobook
+
+        book_info["can_create_audiobook"] = bool(
+            CONF.get("AUDIOBOOK_ENABLED", True) and _supports_audiobook_source(book) and can_produce_audiobook(self, book_id)
+        )
         book_info["aliases"] = AliasService(self.session).get_book_aliases(book_id)
         reading_state = None
         user_id = self.user_id()

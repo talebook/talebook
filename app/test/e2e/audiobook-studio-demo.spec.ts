@@ -2,11 +2,12 @@ import { readdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
 const directory = new URL('../../../design/app/', import.meta.url);
+const browserDirectory = process.env.STUDIO_DEMO_BASE_URL || directory;
 const file = readdirSync(directory).find(name => /^20261211-audiobook-studio-demo\.(wip|active)\.html$/.test(name));
 if (!file) throw new Error('Missing audiobook studio demo');
 
 test.beforeEach(async ({ page }) => {
-    await page.goto(new URL(file + '#studio', directory).href);
+    await page.goto(new URL(file + '#studio', browserDirectory).href);
     await expect(page.getByRole('heading', { name: /第二章.*灯塔来信/ })).toBeVisible();
 });
 
@@ -470,7 +471,7 @@ test('casting, the role list and the manuscript use two-character avatars in mat
     await marker.click();
     await expect(page).toHaveURL(/#studio\/roles\/1$/);
     await expect(page.getByRole('form', { name: '角色配置' })).toBeVisible();
-    await page.goto(new URL(file!, directory).href);
+    await page.goto(new URL(file!, browserDirectory).href);
     await page.getByRole('button', { name: '创建有声书', exact: true }).click();
     await page.getByRole('radio', { name: /高级制作/ }).check();
     await page.getByRole('button', { name: '开始识别角色' }).click();
@@ -550,7 +551,7 @@ test('generation creates stable versions and publishing switches the reader with
 });
 
 test('quick creation from the book details opens its chapter job and published audiobook', async ({ page }) => {
-    await page.goto(new URL(file!, directory).href);
+    await page.goto(new URL(file!, browserDirectory).href);
     await page.getByRole('button', { name: '创建有声书', exact: true }).click();
     await page.getByRole('radio', { name: /快速制作/ }).check();
     await page.getByRole('button', { name: '开始生成整本' }).click();
@@ -708,7 +709,7 @@ test('a legacy published edition and pending candidate survive migration as dist
         });
         db.close();
     });
-    await page.goto(new URL(file + '?project=legacy#studio', directory).href);
+    await page.goto(new URL(file + '?project=legacy#studio', browserDirectory).href);
     await page.getByRole('tab', { name: '发布管理' }).click();
     await expect(page.locator('.edition-item')).toHaveCount(2);
     await expect(page.getByRole('button', { name: /v1 · 已发布/ })).toBeVisible();
@@ -720,7 +721,7 @@ test('a legacy published edition and pending candidate survive migration as dist
 
 test('the handoff link opens the design and returns to the creation entry', async ({ page }) => {
     await page.goto('about:blank');
-    await page.goto(new URL(file! + '#design', directory).href);
+    await page.goto(new URL(file! + '#design', browserDirectory).href);
     const design = page.getByRole('dialog');
     await expect(design.getByRole('heading', { name: '开发交接' })).toBeVisible();
     await expect(design.getByRole('heading', { name: '现有实现与联调' })).toBeVisible();

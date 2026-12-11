@@ -884,6 +884,16 @@ class OnlineBookMeta(Base, SQLAlchemyMixin):
         }
 
 
+class AudiobookStudio(Base, SQLAlchemyMixin):
+    __tablename__ = "audiobook_studios"
+
+    book_id = Column(Integer, primary_key=True, autoincrement=False)
+    revision = Column(Integer, nullable=False, default=0)
+    draft = Column(JSONType)
+    latest_job_id = Column(Integer, nullable=False)
+    title = Column(String(512), nullable=False)
+
+
 class AudiobookEdition(Base, SQLAlchemyMixin):
     __tablename__ = "audiobook_editions"
 

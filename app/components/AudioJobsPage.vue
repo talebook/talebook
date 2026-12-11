@@ -285,7 +285,7 @@
                         v-if="job.status === 'completed'"
                         color="primary"
                         variant="text"
-                        :to="`/audio/${job.edition_id}`"
+                        :to="job.config?.studio ? `/audio-studio/${job.book_id}` : `/audio/${job.edition_id}`"
                     >
                         {{ t('audiobook.viewAudiobook') }}
                     </v-btn>
@@ -700,6 +700,7 @@ onBeforeUnmount(() => {
 });
 
 async function openWorkspace(job: any) {
+    if (job.config?.studio) return navigateTo('/audio-studio/' + job.book_id);
     const response = await $backend(`/audio-job/${job.id}/workspace`);
     if (response.err !== 'ok') return $alert('error', response.msg);
     workspaceJob.value = response.job || job;
