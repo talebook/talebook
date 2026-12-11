@@ -1296,6 +1296,9 @@ paths:
                     type: array
                     items:
                       type: object
+                  can_regenerate_chapter:
+                    type: boolean
+                    description: 该书有可用作单章生成基准的完整工作室版本。
                   can_publish:
                     type: boolean
       parameters:

@@ -271,6 +271,7 @@ dialog{width:min(440px,calc(100vw - 28px));max-height:85dvh;overflow:auto;border
     <li>前端生产构建、组件测试和 ESLint 通过。Chromium 经 <code>playwright.audiobook-offline.config.ts</code> 验证旧入口、快速取消重试和高级制作。选区恢复保留整段台词，单章新版本保留其余章节，切回旧版后重新进入项目仍显示新的草稿。</li>
     <li>原交互稿通过 26 项 Playwright 用例。浏览器策略限制本地文件导航时，使用 <code>STUDIO_DEMO_BASE_URL</code> 从回环 HTTP 服务读取同一份 HTML。</li>
   </ul>
+  <p>开发评审补充三项回归。段落保存统一去除首尾空白；旧快照比较采用同一规则。单章生成查找最近成功且完整的工作室版本，保留中途取消的执行记录。MySQL 和 MariaDB 采用 LONGTEXT 存储草稿，并原位扩容旧 TEXT 列，沿用已有 JSON 序列化格式。</p>
   <h3>本地界面审查</h3>
   <p>按 interface-review 的 full 模式审查相对 master 的设计和产品变更。检查创建向导、工作室项目列表、编辑器、执行记录、发布管理，以及书籍详情、有声书架、旧任务页、单书有声页和读者播放页。沿用 Nuxt、Vuetify 和站点主题；二进制样音、截图和生成文件不作代码审查。</p>
   <ul>

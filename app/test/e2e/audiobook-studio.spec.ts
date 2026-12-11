@@ -82,14 +82,29 @@ test('studio draft, immutable mixes, chapter regeneration and publication rollba
     expect((await archive.body()).subarray(0, 2).toString()).toBe('PK');
     await page.getByRole('button', { name: '设为已发布' }).first().click();
     await expect.poll(async () => (await state()).versions[0].status).toBe('published');
-    await page.getByRole('button', { name: '剧本编辑' }).click();
+    // A cancelled newer edition must leave the last complete chapter baseline selectable.
+    const control = 'http://127.0.0.1:8091/_test/offline';
+    await request.post(control, { data: { hold: true } });
+    try {
+        const generation = await (
+            await request.post(project + '/versions', { data: { revision: (await state()).revision } })
+        ).json();
+        expect(generation.err).toBe('ok');
+        await expect.poll(async () => (await state()).jobs[0].status, { timeout: 45000 }).toBe('generating');
+        await request.patch(server + '/audio-job/' + generation.job.id, { data: { action: 'cancel' } });
+        await expect.poll(async () => (await state()).jobs[0].status, { timeout: 45000 }).toBe('cancelled');
+    } finally {
+        await request.post(control, { data: { hold: false } });
+    }
+    await page.reload();
     const visibleLines = page.locator('.utterance textarea');
-    await visibleLines.last().fill('这是新版本的台词。');
+    await visibleLines.last().fill('  这是新版本的台词。　');
     await page.getByRole('button', { name: '重新生成当前章' }).click();
-    await expect.poll(async () => (await state()).versions.length, { timeout: 15000 }).toBe(2);
+    await expect.poll(async () => (await state()).versions.length, { timeout: 15000 }).toBe(3);
     await expect.poll(async () => (await state()).jobs[0].status, { timeout: 60000 }).toBe('completed');
     const second = (await state()).versions[0];
     expect(second.chapter_count).toBe(first.chapter_count);
+    expect(second.revision_of_edition_id).toBe(first.id);
     const prior = await (await request.get(server + '/audio/' + first.id + '/studio-version')).json();
     expect(prior.snapshot.chapters[0].lines.at(-1).text).toBe('工作室混音验收。');
     await page.getByRole('button', { name: '发布管理' }).click();

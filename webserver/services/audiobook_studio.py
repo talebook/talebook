@@ -153,7 +153,8 @@ def validate(draft, directory):
                 tag = _field(row["tag"], 255)
                 if "]" in tag or tag.split("@", 1)[0] not in names | {"?", "音"}:
                     raise ValueError(f"未定义角色：{tag}")
-                _field(row["text"], 100000)
+                row["text"] = _field(row["text"], 100000)
+                row["tag"] = tag
                 if type(row["gap"]) not in (int, float) or not 0 <= row["gap"] <= 60:
                     raise ValueError("段前留白应为 0 至 60 秒")
             for track in chapter["tracks"]:
@@ -174,7 +175,7 @@ def chapter_rows(draft, index):
 def voice_key(draft, row, engine):
     role = next((r for r in draft["characters"] if r["name"] == row["tag"].split("@", 1)[0]), {})
     return hashlib.sha256(
-        json.dumps([row["text"], row["tag"], role, engine], ensure_ascii=False, sort_keys=True).encode()
+        json.dumps([row["text"].strip(), row["tag"].strip(), role, engine], ensure_ascii=False, sort_keys=True).encode()
     ).hexdigest()
 
 
@@ -310,7 +311,7 @@ def render_mix(draft, output, assets, control):
         source = output / ".voicebook" / f"chapter-{number:04d}.wav"
         timeline = json.loads((output / "timelines" / f"{number:04d}.json").read_text(encoding="utf-8"))
         segments = timeline["segments"]
-        if not rows or [s["text"] for s in segments] != [r["text"] for r in rows]:
+        if not rows or [s["text"] for s in segments] != [r["text"].strip() for r in rows]:
             raise ValueError("合成时间轴与剧本不一致")
         target = output / "studio-mix"
         target.mkdir(exist_ok=True)

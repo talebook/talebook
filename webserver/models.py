@@ -24,6 +24,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.mutable import Mutable
 from sqlalchemy.orm import declarative_base, object_session, relationship
@@ -889,7 +890,7 @@ class AudiobookStudio(Base, SQLAlchemyMixin):
 
     book_id = Column(Integer, primary_key=True, autoincrement=False)
     revision = Column(Integer, nullable=False, default=0)
-    draft = Column(JSONType)
+    draft = Column(JSONType(impl=Text().with_variant(LONGTEXT(), "mysql", "mariadb")))
     latest_job_id = Column(Integer, nullable=False)
     title = Column(String(512), nullable=False)
 
@@ -1400,4 +1401,7 @@ class PluginPermission(Base, SQLAlchemyMixin):
 
 
 def user_syncdb(engine):
+    from webserver.migrate_db import ensure_studio_draft_capacity
+
     Base.metadata.create_all(engine)
+    ensure_studio_draft_capacity(engine)

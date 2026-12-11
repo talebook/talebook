@@ -65,6 +65,21 @@ class StudioList(BaseHandler):
         }
 
 
+def latest_full_edition(session, book_id):
+    editions = (
+        session.query(AudiobookEdition)
+        .join(AudiobookJob, AudiobookJob.edition_id == AudiobookEdition.id)
+        .filter(
+            AudiobookEdition.book_id == int(book_id),
+            AudiobookEdition.status.in_(("published", "historical", "ready")),
+            AudiobookJob.status == "completed",
+            AudiobookJob.chapter_selection == "",
+        )
+        .order_by(AudiobookEdition.id.desc())
+    )
+    return next((edition for edition in editions if (edition.config or {}).get("studio")), None)
+
+
 class StudioProjectHandler(BaseHandler):
     def project(self, book_id):
         if can_produce_audiobook(self, book_id) and self.get_book(book_id, raise_exception=False):
@@ -98,6 +113,7 @@ class StudioDetail(StudioProjectHandler):
             "jobs": [_job_dict(j) for j in jobs if (j.config or {}).get("studio")],
             "versions": [_edition_dict(e) for e in versions if (e.config or {}).get("studio")],
             "can_publish": self.is_admin(),
+            "can_regenerate_chapter": latest_full_edition(self.session, book_id) is not None,
         }
         if self.get_argument("status", "") != "1":
             result["draft"] = project.draft
@@ -196,8 +212,10 @@ class StudioGenerate(StudioProjectHandler):
                 return {"err": "state.conflict", "msg": "请等待当前生成任务完成"}
             prior = self.session.get(AudiobookEdition, job.edition_id)
             number = body.get("chapter_number")
-            if number is not None and (type(number) is not int or prior.status not in {"published", "historical", "ready"}):
-                return {"err": "state.invalid", "msg": "单章生成需要一个完整的基准版本"}
+            if number is not None:
+                prior = latest_full_edition(self.session, book_id)
+                if type(number) is not int or prior is None or job.status == "awaiting_review":
+                    return {"err": "state.invalid", "msg": "单章生成需要一个完整的基准版本"}
             if job.status == "awaiting_review":
                 edition = prior
                 AudiobookScheduler._write_worker_job(
@@ -219,7 +237,7 @@ class StudioGenerate(StudioProjectHandler):
                     config=config,
                     config_hash=stable_json_hash([edition.id, project.revision]),
                     data={"plan": create_audiobook_job_plan("advanced")},
-                    chapter_selection=job.chapter_selection,
+                    chapter_selection="" if number is not None else job.chapter_selection,
                 )
                 self.session.add(job)
                 self.session.flush()

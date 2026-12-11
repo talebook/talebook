@@ -271,7 +271,7 @@ const active = ['queued', 'generating', 'inspecting', 'awaiting_review', 'finali
 const generating = computed(
     () => active.includes(jobs.value[0]?.status) && jobs.value[0]?.status !== 'awaiting_review',
 );
-const canRegenerate = computed(() => ['ready', 'published', 'historical'].includes(versions.value[0]?.status));
+const canRegenerate = ref(false);
 function accept(data: any) {
     if (data.err !== 'ok') throw new Error(data.msg || t('studio.failed'));
     return data;
@@ -288,6 +288,7 @@ async function refresh(full = false) {
         versions.value = data.versions;
         title.value = data.title;
         canPublish.value = data.can_publish;
+        canRegenerate.value = data.can_regenerate_chapter;
         if (data.draft && (full || !doc.value)) {
             doc.value = data.draft;
             saved.value = JSON.stringify(data.draft);
