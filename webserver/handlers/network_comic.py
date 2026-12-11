@@ -130,7 +130,7 @@ class OnlineComicImage(NetworkBaseHandler):
 class OnlineComicReader(NetworkBaseHandler):
     def get(self):
         if not self.current_user:
-            return self.redirect(public_url("/login"))
+            return self.redirect_to_login()
         if not self.current_user.is_active() or not self.current_user.can_read():
             raise tornado.web.HTTPError(403)
         source = self.get_source(self.get_argument("source_id", ""))

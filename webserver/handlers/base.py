@@ -14,6 +14,7 @@ from collections import defaultdict
 from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import func as sql_func
 from tornado import escape, web
+from tornado.httputil import url_concat
 
 from webserver import demo_mode, loader, utils
 from webserver.base_path import BASE_PATH, PublicPathMixin, public_url
@@ -116,6 +117,14 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
     _path_to_env = {}
     # 添加一个锁来保护数据库连接的访问
     _db_lock = threading.Lock()
+
+    def redirect_to_login(self, source_path=None):
+        login_url = self.get_login_url()
+        # A signed-in demo account can still be subject to guest permissions.
+        if not self.current_user:
+            source_path = self.request.uri if source_path is None else source_path
+            login_url = url_concat(login_url, {"redirect": BASE_PATH + source_path})
+        return self.redirect(login_url)
 
     def write_error(self, status_code, **kwargs):
         exc_info = kwargs.get("exc_info")

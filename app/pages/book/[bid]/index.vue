@@ -140,8 +140,9 @@
                                 <v-list-item
                                     v-for="file in book.files"
                                     :key="'file-'+file.format"
-                                    target="_blank"
-                                    :href="file.href"
+                                    :target="downloadNeedsLogin ? undefined : '_blank'"
+                                    :href="downloadNeedsLogin ? undefined : file.href"
+                                    :to="downloadNeedsLogin ? loginLocation(route.fullPath) : undefined"
                                 >
                                     <template #prepend>
                                         <v-avatar color="primary">
@@ -883,6 +884,7 @@
 
 <script setup>
 import { withBasePath } from '@/utils/base-path';
+import { loginLocation } from '@/utils/login-redirect';
 import { ref, computed, watch, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
@@ -964,6 +966,7 @@ watch(
 
 // Dialogs
 const dialog_download = ref(false);
+const downloadNeedsLogin = computed(() => !store.user.is_login && store.sys.allow?.download === false);
 const dialog_send_to_device = ref(false);
 const dialog_refer = ref(false);
 const dialog_convert = ref(false);
@@ -1599,7 +1602,7 @@ const applyReadingState = async (newState) => {
 
 const selectReadingOption = async (newState) => {
     if (!store.user.is_login) {
-        store.openLoginPrompt({ hint: t('book.readingStateLoginHint') });
+        await router.push(loginLocation(route.fullPath));
         return;
     }
     if (readingStateLoading.value || isReadingOptionSelected(newState)) {

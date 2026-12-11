@@ -48,46 +48,29 @@ describe('main store login prompt', () => {
         const store = useMainStore();
         store.setAlert({ type: 'error', msg: 'earlier', to: null });
 
-        store.openLoginPrompt({ hint: '登录后即可将书籍加入书架并设置阅读状态。' });
+        store.openLoginPrompt();
         store.setAlert({ type: 'error', msg: '请先登录', to: null });
 
-        expect(store.loginPrompt).toEqual({
-            show: true,
-            requiredPath: '',
-            hint: '登录后即可将书籍加入书架并设置阅读状态。',
-        });
+        expect(store.loginPrompt.show).toBe(true);
         expect(store.alert.show).toBe(false);
     });
 
-    it('keeps a route requirement when another caller reopens the prompt', () => {
+    it('closes the prompt without reloading the page when dismissed', () => {
         const store = useMainStore();
-
-        store.openLoginPrompt({ requiredPath: '/me/shelf' });
         store.openLoginPrompt();
 
-        expect(store.loginPrompt.requiredPath).toBe('/me/shelf');
-    });
-
-    it('keeps the login-only page hidden until navigation leaves it', () => {
-        const store = useMainStore();
-        store.openLoginPrompt({ requiredPath: '/me/shelf' });
-
         store.closeLoginPrompt();
-        expect(store.loginPrompt).toEqual({ show: false, requiredPath: '/me/shelf', hint: '' });
-
-        store.releaseLoginRequirement('/me/shelf');
-        expect(store.loginPrompt.requiredPath).toBe('/me/shelf');
-        store.releaseLoginRequirement('/');
-        expect(store.loginPrompt.requiredPath).toBe('');
+        expect(store.loginPrompt.show).toBe(false);
+        expect(store.authEpoch).toBe(0);
     });
 
     it('closes the prompt and advances the auth epoch after signing in', () => {
         const store = useMainStore();
-        store.openLoginPrompt({ requiredPath: '/me/shelf', hint: 'hint' });
+        store.openLoginPrompt();
 
         store.completeLogin();
 
-        expect(store.loginPrompt).toEqual({ show: false, requiredPath: '', hint: '' });
+        expect(store.loginPrompt.show).toBe(false);
         expect(store.authEpoch).toBe(1);
         store.setAlert({ type: 'error', msg: 'after login', to: null });
         expect(store.alert.show).toBe(true);

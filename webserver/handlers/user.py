@@ -56,9 +56,10 @@ class Done(BaseHandler):
         self.login_user(user)
         url = self.get_secure_cookie(COOKIE_REDIRECT)
         self.clear_cookie(COOKIE_REDIRECT)
-        if not url:
-            url = "/"
-        self.redirect(url)
+        redirect = self.get_query_argument("redirect", "")
+        if redirect.startswith("/") and not redirect.startswith("//") and not re.search(r"[\\\x00-\x1f\x7f]", redirect):
+            return self.redirect(redirect)
+        return self.redirect(url or "/")
 
 
 class UserUpdate(BaseHandler):

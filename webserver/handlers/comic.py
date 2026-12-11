@@ -116,7 +116,7 @@ class ComicHandlerMixin:
 class ComicReaderHandler(ComicHandlerMixin, BaseHandler):
     def get(self, book_id):
         if not self.current_user:
-            return self.redirect("/login")
+            return self.redirect_to_login()
         try:
             book, _archive_path, _archive_format = self.get_authorized_comic(book_id)
         except ComicArchiveError as error:

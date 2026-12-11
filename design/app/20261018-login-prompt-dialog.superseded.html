@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Talebook 内部方案模板：用于记录原始诉求、目标边界、实现方案、风险与测试结果。" />
     <link rel="icon" href="data:," />
-    <title>需要登录时就地弹出登录浮窗 · ACTIVE</title>
+    <title>需要登录时就地弹出登录浮窗 · SUPERSEDED</title>
     <style>
       :root {
         color-scheme: light;
@@ -187,7 +187,7 @@
         <h1>需要登录时就地弹出登录浮窗</h1>
         <p class="sub">游客访问需要登录的页面或操作时，不再跳转到登录页，而是在当前页面上叠加全页蒙版和登录浮窗；登录成功后当前页面原地重新加载内容。</p>
         <div class="chips" aria-label="方案元信息">
-          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip superseded">状态：SUPERSEDED</span>
           <span class="chip">创建日期：2026-10-18</span>
           <span class="chip">所属模块：app</span>
           <span class="chip">影响范围：app/ 登录入口、路由中间件、backend() 错误信封；spec/用户.md</span>
@@ -199,6 +199,7 @@
         <main id="main-content" class="main-column">
           <section id="request" class="card">
             <h2>1. 原始诉求</h2>
+            <p class="callout">必要登录的交互已由 <code>design/app/20261211-login-redirect.active.html</code> 接替。新的流程使用独立登录页保存来源地址，并保留页头主动登录的浮窗入口。</p>
             <div class="callout warn">“优化登录窗口的体验：任何页面需要登录时，应该是整个页面蒙版+弹出登录浮窗，登录完毕后当前页面直接加载内容或者刷新。”</div>
             <p>现状是任何需要登录的场景都跳转到独立的 <code>/login</code> 页面，读者离开了正在看的页面，登录后再靠 <code>next</code> 参数跳回（部分入口甚至没有带 <code>next</code>，登录后回到首页）。</p>
           </section>
@@ -306,7 +307,7 @@
         </main>
       </div>
 
-      <footer>Talebook internal design · app · ACTIVE · 2026-10-18</footer>
+      <footer>Talebook internal design · app · SUPERSEDED · 2026-10-18</footer>
     </div>
     <script>
       (() => {

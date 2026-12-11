@@ -6,28 +6,26 @@
         scrim="background"
         class="login-prompt"
         data-testid="login-prompt"
-        @keydown.esc="onCancel"
+        @keydown.esc="store.closeLoginPrompt"
         @after-leave="restoreFocus"
     >
         <LoginForm
             :key="store.authEpoch"
             cancellable
-            :hint="store.loginPrompt.hint"
             @success="onSuccess"
-            @cancel="onCancel"
+            @cancel="store.closeLoginPrompt"
         />
     </v-dialog>
 </template>
 
 <script setup>
 import { computed, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import { useMainStore } from '@/stores/main';
 import LoginForm from '~/components/LoginForm.vue';
 
 const store = useMainStore();
 const route = useRoute();
-const router = useRouter();
 
 // 独立登录页自身就是登录表单，不再叠加浮窗。
 const visible = computed(() => store.loginPrompt.show && route.path !== '/login');
@@ -54,18 +52,6 @@ const onSuccess = () => {
     store.completeLogin();
 };
 
-// 当前页面本身需要登录时，取消即离开该页面；登录浮窗随路由切换自动关闭。
-const onCancel = () => {
-    if (store.loginPrompt.requiredPath !== route.path) {
-        store.closeLoginPrompt();
-        return;
-    }
-    if (window.history.state?.back) {
-        router.back();
-    } else {
-        router.replace('/');
-    }
-};
 </script>
 
 <style>

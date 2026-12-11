@@ -307,6 +307,9 @@ class TestAppWithoutLogin(TestApp):
     def test_download(self):
         rsp = self.fetch("/api/book/1.epub", follow_redirects=False)
         self.assertEqual(rsp.code, 302)
+        location = urllib.parse.urlsplit(rsp.headers["Location"])
+        self.assertEqual(location.path, "/login")
+        self.assertEqual(urllib.parse.parse_qs(location.query), {"redirect": ["/book/1"]})
 
     def test_push(self):
         d = self.json("/api/book/1/mailto", method="POST", body=json.dumps({"email": "unittest@gmail.com"}))
@@ -515,6 +518,25 @@ class TestWithUserLogin(TestApp):
 
 
 class TestUser(TestWithUserLogin):
+    def test_social_login_completion_sets_session_and_returns_to_the_source(self):
+        user = get_db().get(models.Reader, 1)
+        source = "/me/shelf?tag=a%26b&tab=all#books"
+        with mock.patch("webserver.handlers.user.Done.update_userinfo", return_value=user):
+            response = self.fetch("/api/done/?" + urllib.parse.urlencode({"redirect": source}), follow_redirects=False)
+
+        self.assertEqual(response.code, 302)
+        self.assertEqual(response.headers["Location"], source)
+        self.assertTrue(any(cookie.startswith("lt=") for cookie in response.headers.get_list("Set-Cookie")))
+
+    def test_social_login_completion_falls_back_for_an_external_address(self):
+        user = get_db().get(models.Reader, 1)
+        query = urllib.parse.urlencode({"redirect": "https://example.invalid/"})
+        with mock.patch("webserver.handlers.user.Done.update_userinfo", return_value=user):
+            response = self.fetch("/api/done/?" + query, follow_redirects=False)
+
+        self.assertEqual(response.code, 302)
+        self.assertEqual(response.headers["Location"], "/")
+
     def test_userinfo(self):
         d = self.json("/api/user/info")
         self.assertEqual(d["err"], "ok")
