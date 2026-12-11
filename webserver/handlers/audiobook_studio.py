@@ -313,7 +313,7 @@ class StudioGenerate(StudioProjectHandler):
             cleanup = cleanup or directory
             frozen = project.draft
             if number is not None and baseline is None:
-                frozen = {**frozen, "chapters": [frozen["chapters"][number - 1]]}
+                frozen = {**frozen, "include_opening": number == 1, "chapters": [frozen["chapters"][number - 1]]}
                 job.chapter_selection = str(number)
             script = studio.write_snapshot(frozen, directory)
             edition.script_path = storage.relative(script)

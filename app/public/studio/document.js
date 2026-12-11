@@ -37,7 +37,7 @@ export function toEditor(doc) {
         titles[k] = c.title;
         sources[k] = { id: c.id, source_key: c.source_key, volume: c.volume || '' };
         lines[k] = [
-            ...(i === 0 ? [readLine(doc.opening, 'book')] : []),
+            ...(i === 0 && doc.include_opening !== false ? [readLine(doc.opening, 'book')] : []),
             readLine(c.heading, 'chapter'),
             ...c.lines.map((row) => readLine(row)),
         ];

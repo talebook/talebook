@@ -156,3 +156,46 @@ test('quick studio cancellation retains the draft and retries into an unpublishe
         await control(false);
     }
 });
+
+test('a named project can generate just the second chapter without changing the primary draft or its releases', async ({
+    request,
+}) => {
+    const book = 'http://127.0.0.1:8091/api/book/1';
+    const key = '405ec10aa7734b62b42471211e690024';
+    const url = book + '/audio-studio';
+    const query = '?project=' + key;
+    const state = async (suffix = '') => (await request.get(url + suffix)).json();
+    const primary = await state();
+    const created = await (
+        await request.post(book + '/audio-jobs', {
+            data: {
+                studio: true,
+                studio_project: key,
+                studio_title: '第二种读法',
+                mode: 'advanced',
+                engine: 'qwen3tts',
+            },
+        })
+    ).json();
+    expect(created.err).toBe('ok');
+    await expect.poll(async () => (await state(query)).jobs[0]?.status, { timeout: 45000 }).toBe('awaiting_review');
+    const named = await state(query);
+    expect(named.title).toBe('第二种读法');
+    expect(named.jobs[0].id).not.toBe(primary.jobs[0].id);
+    const result = await (
+        await request.post(url + '/versions' + query, { data: { revision: named.revision, chapter_number: 2 } })
+    ).json();
+    expect(result.err).toBe('ok');
+    await expect.poll(async () => (await state(query)).jobs[0]?.status, { timeout: 60000 }).toBe('completed');
+    const candidate = (await state(query)).versions[0];
+    expect(candidate.status).toBe('partial');
+    const detail = await (
+        await request.get('http://127.0.0.1:8091/api/audio/' + candidate.id + '/studio-version')
+    ).json();
+    expect(detail.chapters).toHaveLength(1);
+    expect(detail.snapshot.chapters[0].title).toBe(named.draft.chapters[1].title);
+    expect(detail.snapshot.include_opening).toBe(false);
+    const after = await state();
+    expect(after.draft).toEqual(primary.draft);
+    expect(after.versions).toEqual(primary.versions);
+});

@@ -86,6 +86,8 @@ def asset_path(directory, digest):
 
 def validate(draft, directory):
     try:
+        if draft.get("include_opening", True) is not True:
+            raise ValueError("完整草稿必须包含开篇书名")
         _field(draft["title"], 512)
         _field(draft["author"], 512, empty=True)
         if not isinstance(draft["description"], str) or len(draft["description"]) > 16000:
@@ -177,7 +179,10 @@ def validate(draft, directory):
 
 def chapter_rows(draft, index):
     chapter = draft["chapters"][index]
-    return ([draft["opening"]] if index == 0 else []) + [chapter["heading"], *chapter["lines"]]
+    return ([draft["opening"]] if index == 0 and draft.get("include_opening", True) else []) + [
+        chapter["heading"],
+        *chapter["lines"],
+    ]
 
 
 def voice_key(draft, row, engine):

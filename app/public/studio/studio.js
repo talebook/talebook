@@ -1120,7 +1120,10 @@ function backToRoles() {
 }
 function clearRoleRoute() {
     detailRole = null;
-    if (roleRoute() !== null) history.replaceState({ roleScope, roleQuery }, '', previewStudio ? '#studio' : '#editor');
+    if (roleRoute() !== null) {
+        history.replaceState({ roleScope, roleQuery }, '', previewStudio ? '#studio' : '#editor');
+        parent.postMessage({ type: 'studio-hash', hash: location.hash }, location.origin);
+    }
 }
 window.addEventListener('popstate', () => {
     if (location.hash === '#design') {
@@ -3407,7 +3410,7 @@ function drawJobs() {
         card.append(engine, count, bar, details);
         updateJobCard(job);
         if (job.error) card.append(el('p', null, job.error));
-        if (['生成中', '排队中', '识别中'].includes(job.status) && !job.cancelRequested)
+        if (['生成中', '排队中', '识别中', '正在整理成品'].includes(job.status) && !job.cancelRequested)
             card.append(button('取消任务', 'btn', () => jobAction(job, 'cancel')));
         if (job.version)
             card.append(
@@ -4571,7 +4574,12 @@ function detail() {
         v.append(
             el('strong', null, '已发布 · v' + version),
             el('p', null, releasedOrder.length + ' 章 · 全书可听'),
-            button('编辑有声书', 'btn', () => openStudio(1, 0), 'tune'),
+            button(
+                '编辑有声书',
+                'btn',
+                () => openStudio(chapterOrder.includes(chapter) ? chapter : chapterOrder[0], 0),
+                'tune',
+            ),
         );
     } else if (releaseHistory.length) {
         v.append(
@@ -4817,7 +4825,12 @@ function listening(first = false) {
     const foot = el('div', 'wizard-foot');
     foot.append(
         back('返回书籍详情', detail),
-        button('编辑有声书', 'btn', () => openStudio(1, 0), 'tune'),
+        button(
+            '编辑有声书',
+            'btn',
+            () => openStudio(chapterOrder.includes(chapter) ? chapter : chapterOrder[0], 0),
+            'tune',
+        ),
     );
     body.append(foot);
 }
@@ -4832,13 +4845,15 @@ const statusNames = {
     inspecting: '识别中',
     awaiting_review: '待校对',
     generating: '生成中',
+    finalizing: '正在整理成品',
     completed: '已完成',
     failed: '失败',
     cancelled: '已中断',
     cancelling: '正在取消',
     paused: '已暂停',
 };
-const isWorking = (j) => j && ['pending', 'queued', 'inspecting', 'generating', 'cancelling'].includes(j.status);
+const isWorking = (j) =>
+    j && ['pending', 'queued', 'inspecting', 'generating', 'finalizing', 'cancelling'].includes(j.status);
 const engineForJob = () => remote?.jobs?.[0]?.config?.engine || 'edgetts';
 function showError(error) {
     const body = modal('有声书工作室');

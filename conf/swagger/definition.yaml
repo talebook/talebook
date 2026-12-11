@@ -1250,6 +1250,22 @@ paths:
                       properties:
                         book_id:
                           type: integer
+                        project_key:
+                          type: string
+                          nullable: true
+                        book_title:
+                          type: string
+                        author:
+                          type: string
+                        saved_at:
+                          type: integer
+                          format: int64
+                        cover:
+                          type: string
+                        versions:
+                          type: integer
+                        published_version:
+                          type: integer
                         title:
                           type: string
                         published:
@@ -1261,6 +1277,13 @@ paths:
       required: true
       schema:
         type: integer
+    - name: project
+      in: query
+      required: false
+      description: 命名工作室项目标识，省略时读写默认项目。
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{32}$'
     get:
       tags:
       - user - audiobook | 有声书
@@ -1348,6 +1371,13 @@ paths:
       required: true
       schema:
         type: integer
+    - name: project
+      in: query
+      required: false
+      description: 命名工作室项目标识，省略时读写默认项目。
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{32}$'
     post:
       tags:
       - user - audiobook | 有声书
@@ -1385,6 +1415,13 @@ paths:
       required: true
       schema:
         type: integer
+    - name: project
+      in: query
+      required: false
+      description: 命名工作室项目标识，省略时读写默认项目。
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{32}$'
     post:
       tags:
       - user - audiobook | 有声书
@@ -1419,6 +1456,9 @@ paths:
               properties:
                 revision:
                   type: integer
+                engine:
+                  type: string
+                  enum: [edgetts, qwen3tts]
                 chapter_number:
                   type: integer
                   nullable: true
@@ -1534,6 +1574,13 @@ paths:
       required: true
       schema:
         type: string
+    - name: project
+      in: query
+      required: false
+      description: 命名工作室项目标识，省略时读写默认项目。
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{32}$'
     get:
       tags:
       - user - audiobook | 有声书
@@ -1591,8 +1638,45 @@ paths:
               properties:
                 revision:
                   type: integer
+                preview:
+                  type: object
+                  description: 编辑中的临时试听参数，返回本次生成的音频。
+                  required: [text, engine]
+                  properties:
+                    text: {type: string}
+                    engine: {type: string, enum: [edgetts, qwen3tts]}
+                    voice: {type: string}
                 selection:
                   type: string
+  /media/audio-studio/{book_id}/cover:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema: {type: integer}
+    - name: project
+      in: query
+      required: false
+      description: 命名工作室项目标识，省略时读写默认项目。
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{32}$'
+    get:
+      tags:
+      - user - audiobook | 有声书
+      summary: 读取制作项目的自定义封面
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 上传至该项目的封面图像
+          content:
+            image/png: {schema: {type: string, format: binary}}
+            image/jpeg: {schema: {type: string, format: binary}}
+        '404':
+          description: 项目没有自定义封面，或当前用户没有制作权限
   /media/audio-studio/{book_id}/asset/{digest}.wav:
     parameters:
     - name: book_id
@@ -1605,6 +1689,13 @@ paths:
       required: true
       schema:
         type: string
+    - name: project
+      in: query
+      required: false
+      description: 命名工作室项目标识，省略时读写默认项目。
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{32}$'
     get:
       tags:
       - user - audiobook | 有声书
@@ -1902,6 +1993,14 @@ paths:
             schema:
               type: object
               properties:
+                studio_project:
+                  type: string
+                  pattern: '^[0-9a-f]{32}$'
+                  description: 命名工作室项目标识。
+                studio_title:
+                  type: string
+                  maxLength: 512
+                  description: 新项目的名称。
                 studio:
                   type: boolean
                   default: false
