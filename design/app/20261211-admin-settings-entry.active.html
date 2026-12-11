@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>修复首次进入系统设置</title>
+  <style>
+    body { margin: 0; background: #f8fafc; color: #263244; font: 1rem/1.65 system-ui, sans-serif; }
+    main { max-width: 48rem; margin: 0 auto; padding: 1.5rem; }
+    header, section { margin-bottom: 1rem; padding: 1rem 1.25rem; border: 1px solid #d7dfeb; border-radius: 12px; background: #fff; }
+    h1, h2 { margin-top: 0; }
+    p:last-child { margin-bottom: 0; }
+    code { overflow-wrap: anywhere; }
+    @media print { header, section { break-inside: avoid; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>修复首次进入系统设置</h1>
+    <p>状态 ACTIVE · 创建日期 2026-12-11 · 所属模块 app · 需求来源 TB-612</p>
+  </header>
+  <section>
+    <h2>原始诉求</h2>
+    <p>首次点击设置入口时地址已切换，界面还停在原页面。进入其他管理功能后，再点设置才能进入。</p>
+  </section>
+  <section>
+    <h2>目标</h2>
+    <p>管理员在浏览器新会话中首次点击设置入口即可看到系统设置表单。兼容已有的 <code>/admin/settings</code> 链接。</p>
+  </section>
+  <section>
+    <h2>方案</h2>
+    <p>将 <code>/admin/settings</code> 到 <code>/admin/settings/general</code> 的跳转移到路由匹配阶段，让首次访问直接渲染系统设置。保留旧链接中的查询参数和锚点。</p>
+    <p>改动范围是前端路由和回归测试。<code>spec/系统设置.md</code> 中的产品规则适用于修复后的页面。</p>
+  </section>
+  <section>
+    <h2>测试结果</h2>
+    <p><code>npm run build</code> 和 <code>npm run lint</code> 通过。Lint 报告 573 条警告和 0 个错误。</p>
+    <p>Playwright 使用 Edge Chromium 的独立浏览器上下文，连接 Nuxt 生产构建和仓库 mock API。<code>admin.spec.ts</code> 全部用例和 <code>navigation-consolidation.spec.ts</code> 的管理设置标签用例共 9 项通过。页头和侧栏入口从首页首次点击均显示系统设置表单。旧链接保留查询参数和锚点，插件中心和主题管理标签可切换。</p>
+    <p>测试使用模拟管理员会话。Windows 上的开发服务器曾因沙箱目录读取受限返回 500，因此浏览器结果取自可正常运行的生产构建。</p>
+  </section>
+</main>
+</body>
+</html>
