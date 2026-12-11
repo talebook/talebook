@@ -203,6 +203,7 @@ settings = {
     'SHOW_NETWORK_LIBRARY': True,
 
     # 首页设置
+    'MAIN_PAGE_REQUIRE_LOGIN': False,
     'MAIN_PAGE_RANDOM_COUNT': 12,
     'MAIN_PAGE_RECENT_COUNT': 12,
     'DEFAULT_PAGE_SIZE': 60,

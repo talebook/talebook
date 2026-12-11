@@ -37,6 +37,7 @@ export const useMainStore = defineStore('main', () => {
     footer_extra_html: '',
     friends: [],
     show_network_library: true,
+    main_page_require_login: false,
     upload: {
       chunk_enabled: true,
       chunk_threshold: 8 * 1024 * 1024,

@@ -620,6 +620,7 @@ const cards = computed(() => [
             { icon: 'mdi-code-tags', key: 'FOOTER_EXTRA_HTML', label: t('admin.settings.label.footerExtraHtml'), type: 'textarea' },
             { icon: 'mdi-code-tags', key: 'SIDEBAR_EXTRA_HTML', label: t('admin.settings.label.sidebarExtraHtml'), type: 'textarea' },
             // 首页设置
+            { key: 'MAIN_PAGE_REQUIRE_LOGIN', label: t('admin.settings.label.mainPageRequireLogin'), type: 'checkbox' },
             { icon: 'mdi-shuffle', key: 'MAIN_PAGE_RANDOM_COUNT', label: t('admin.settings.label.mainPageRandomCount'), type: 'select',
                 items: [0, 12, 24, 48, 96, 192, 768].map((v) => ({ text: String(v), value: v }))
             },

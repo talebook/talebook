@@ -1010,6 +1010,7 @@
         "trashCalibreSize": "Размер корзины Calibre",
         "trashUploadSize": "Размер временного каталога загрузок",
         "trashUnknown": "Неизвестно",
+        "mainPageRequireLogin": "Требовать вход для доступа к главной странице библиотеки",
         "mainPageRandomCount": "Число случайных книг (0 — скрыть)",
         "mainPageRecentCount": "Число новых книг",
         "defaultPageSize": "Число книг на странице",

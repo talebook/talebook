@@ -1048,6 +1048,7 @@
         "trashCalibreSize": "Calibre 回收站占用空间",
         "trashUploadSize": "上传临时目录占用空间",
         "trashUnknown": "未知",
+        "mainPageRequireLogin": "书库主页仅限登录后访问",
         "mainPageRandomCount": "首页 - 推荐图书数量（为 0 时隐藏）",
         "mainPageRecentCount": "首页 - 新书推荐显示数量",
         "defaultPageSize": "书籍列表中分页大小",

@@ -128,6 +128,24 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
         finally:
             conf["SHOW_NETWORK_LIBRARY"] = previous_show_network_library
 
+    def test_settings_save_homepage_login_requirement(self):
+        conf = loader.get_settings()
+        key = "MAIN_PAGE_REQUIRE_LOGIN"
+        self.assertFalse(self.json("/api/admin/settings")["settings"][key])
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value=tmpdir),
+            mock.patch.dict(conf, nuxt_env_path=os.path.join(tmpdir, ".env")),
+        ):
+            for enabled in (True, False):
+                response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: enabled}))
+                self.assertEqual(response["err"], "ok")
+                self.assertIs(self.json("/api/admin/settings")["settings"][key], enabled)
+                saved = {}
+                with open(os.path.join(tmpdir, "auto.py"), encoding="utf-8") as file:
+                    exec(compile(file.read(), file.name, "exec"), saved)
+                self.assertIs(saved["settings"][key], enabled)
+
     def test_settings_save_download_filename_format(self):
         conf = loader.get_settings()
         key = "DOWNLOAD_FILENAME_FORMAT"
