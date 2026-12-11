@@ -4529,8 +4529,7 @@ function detail() {
     body.append(crumb);
     const hero = el('section', 'detail-hero'),
         about = el('div');
-    const plain = new DOMParser().parseFromString(source?.comments || metadata.summary || '', 'text/html').body
-        .textContent;
+    const plain = source?.summaryText || metadata.summary || '';
     const desc = el('p', 'summary', plain),
         specs = el('div', 'specs');
     for (const item of [

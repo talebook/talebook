@@ -11,6 +11,7 @@
 </template>
 <script setup lang="ts">
 import { withBasePath } from '@/utils/base-path';
+import { bookSummary } from '@/utils/book-summary';
 
 const { t, locale } = useI18n();
 const route = useRoute();
@@ -21,8 +22,15 @@ const ready = ref(false);
 const initialHash = ref('');
 function request(event: Event) {
     const { path, options, resolve, reject } = (event as CustomEvent).detail;
-    $backend(path, options).then(resolve, (error: unknown) =>
-        reject(error instanceof Error ? error : new Error(String(error))),
+    $backend(path, options).then(
+        (data) => {
+            if (data.book && /^\/book\/\d+\/audios$/.test(path)) {
+                resolve({ ...data, book: { ...data.book, summaryText: bookSummary(data.book.comments) } });
+            } else {
+                resolve(data);
+            }
+        },
+        (error: unknown) => reject(error instanceof Error ? error : new Error(String(error))),
     );
 }
 const source = computed(() => {
