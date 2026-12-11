@@ -285,7 +285,8 @@ class StudioGenerate(StudioProjectHandler):
                     max(
                         int((config or {}).get("revision_number", 1))
                         for (config,) in versions
-                        if (config or {}).get("studio_project") == getattr(project, "project_key", None)
+                        if (config or {}).get("studio")
+                        and config.get("studio_project") == getattr(project, "project_key", None)
                     )
                     + 1
                 )

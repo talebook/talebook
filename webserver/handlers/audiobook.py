@@ -579,7 +579,7 @@ class AudiobookJobCreate(BaseHandler):
                     (
                         int((row[0] or {}).get("revision_number", 1))
                         for row in versions
-                        if (row[0] or {}).get("studio_project") == project_key
+                        if (row[0] or {}).get("studio") and row[0].get("studio_project") == project_key
                     ),
                     default=0,
                 )
