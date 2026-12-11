@@ -45,6 +45,7 @@ export const useMainStore = defineStore('main', () => {
     },
   })
   const messages = ref<any[]>([])
+  let messagesRevision = 0
 
   // 登录浮窗：任何页面需要登录时，在当前页面上叠加全页蒙版和登录表单，而不是跳转登录页。
   // requiredPath 是本身需要登录的页面路径：停留在该页面时内容在登录前不渲染，取消时离开该页面；
@@ -135,10 +136,11 @@ export const useMainStore = defineStore('main', () => {
     return rsp
   }
 
-  async function loadMessages() {
+  async function loadMessages(options?: { silent?: boolean, signal?: AbortSignal }) {
     const { $backend } = useNuxtApp()
-    const rsp = await $backend('/user/messages')
-    if (rsp.err == 'ok') {
+    const revision = ++messagesRevision
+    const rsp = await $backend('/user/messages', { ...options, cache: 'no-store' })
+    if (revision === messagesRevision && rsp.err === 'ok') {
       messages.value = rsp.messages
     }
     return rsp
@@ -149,14 +151,16 @@ export const useMainStore = defineStore('main', () => {
     return userRsp
   }
 
-  async function hideMessage(idx: number, msgid: unknown) {
+  async function hideMessage(id: unknown) {
     const { $backend } = useNuxtApp()
     const rsp = await $backend('/user/messages', {
       method: 'POST',
-      body: JSON.stringify({ id: msgid }),
+      body: JSON.stringify({ id }),
     })
-    if (rsp.err == 'ok') {
-      messages.value.splice(idx, 1)
+    if (rsp.err === 'ok') {
+      // 读请求可能在确认之前取得了旧快照。
+      messagesRevision++
+      messages.value = messages.value.filter(message => message.id !== id)
     }
     return rsp
   }

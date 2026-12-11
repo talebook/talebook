@@ -95,6 +95,12 @@
 
             <template v-if="err == 'ok'">
                 <template v-if="store.user.is_login">
+                    <span
+                        class="d-sr-only"
+                        role="status"
+                    >
+                        {{ messages.length ? t('messages.unreadSiteNotifications', { count: messages.length }) : '' }}
+                    </span>
                     <v-menu
                         v-if="messages.length > 0"
                         offset-y
@@ -104,6 +110,7 @@
                         <template #activator="{ props }">
                             <v-btn
                                 v-bind="props"
+                                :aria-label="t('messages.siteNotifications')"
                                 icon
                             >
                                 <v-icon>mdi-bell</v-icon>
@@ -115,7 +122,7 @@
                             width="400"
                         >
                             <v-list-item
-                                v-for="(msg, idx) in messages"
+                                v-for="msg in messages"
                                 :key="msg.id"
                             >
                                 <template #prepend>
@@ -143,7 +150,7 @@
                                 <v-list-item-subtitle>{{ msg.create_time }}</v-list-item-subtitle>
 
                                 <template #append>
-                                    <v-btn @click.prevent="hidemsg(idx, msg.id)">
+                                    <v-btn @click.prevent="store.hideMessage(msg.id)">
                                         {{ t('messages.ok') }}
                                     </v-btn>
                                 </template>
@@ -522,10 +529,6 @@ function toggleMobileSearch(event) {
     btn_search.value = !btn_search.value;
     if (btn_search.value) nextTick(() => mobileSearch.value?.focus());
     else event.currentTarget?.focus();
-}
-
-function hidemsg(idx, msgid) {
-    store.hideMessage(idx, msgid);
 }
 
 function toggleTheme() {

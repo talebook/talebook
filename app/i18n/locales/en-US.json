@@ -561,6 +561,8 @@
     "addBooksFirst": "Please add books to the library first",
     "bookIndex": "Book Index",
     "ok": "OK",
+    "siteNotifications": "Notifications",
+    "unreadSiteNotifications": "Unread notifications ({count})",
     "pleaseLogin": "Please Login",
     "userCenter": "User Center",
     "readingHistory": "Reading History",
