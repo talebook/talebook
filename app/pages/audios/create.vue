@@ -298,7 +298,7 @@
                             color="primary"
                             variant="flat"
                             prepend-icon="mdi-progress-wrench"
-                            :to="`/audio-job/${selectedActiveJob.id}`"
+                            :to="selectedActiveJob.config?.studio ? `/audio-studio/${selectedBookId}` : `/audio-job/${selectedActiveJob.id}`"
                             data-testid="view-active-job-from-wizard"
                         >
                             {{ selectedActiveJob.status === 'awaiting_review' ? t('audiobook.continueScriptReview') : t('audiobook.viewProductionProgress') }}
@@ -487,6 +487,9 @@ async function loadBookDetail(bookId: number) {
         const response = await $backend(`/book/${bookId}/audios`);
         if (response.err === 'ok') {
             detailsByBookId[bookId] = response;
+            if (route.query.studio === '1' && response.studio && selectedBookId.value === bookId) {
+                await router.replace(`/audio-studio/${bookId}`);
+            }
         } else {
             $alert('error', response.msg || t('audiobook.loadFailed'));
         }
@@ -559,12 +562,12 @@ async function submitGeneration() {
     try {
         const response = await $backend(`/book/${selectedBook.value.id}/audio-jobs`, {
             method: 'POST',
-            body: JSON.stringify(generation),
+            body: JSON.stringify({ ...generation, studio: route.query.studio === '1' }),
         });
         if (response.err === 'ok') {
             $alert('success', response.deduplicated ? t('audiobook.jobAlreadyQueued') : t('audiobook.jobCreated'));
             await refreshJobs();
-            await router.push(`/audio-job/${response.job.id}`);
+            await router.push(route.query.studio === '1' ? `/audio-studio/${selectedBook.value.id}` : `/audio-job/${response.job.id}`);
         } else if (response.err === 'format.not_supported') {
             $alert('error', t('audiobook.unsupportedFormatDescription'));
         } else {

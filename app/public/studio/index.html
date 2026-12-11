@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>有声书工作室 · Talebook</title><link rel="stylesheet" href="./studio.css"></head><body>
+
+<svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M3 4.5c3-1 6-.6 9 1.5 3-2.1 6-2.5 9-1.5v14c-3-1-6-.6-9 1.5-3-2.1-6-2.5-9-1.5zM12 6v14"/></symbol>
+<symbol id="i-chapters" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h11"/></symbol>
+<symbol id="i-cast" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.3"/><path d="M2.5 20c.4-4.2 3-6 6.5-6s6 1.8 6.5 6M16 5c4 0 4 6 0 6m1 4c2.8.5 4.2 2 4.5 5"/></symbol>
+<symbol id="i-tune" viewBox="0 0 24 24"><path d="M3 7h7m5 0h6M3 17h11m5 0h2"/><circle cx="12.5" cy="7" r="2.5"/><circle cx="16.5" cy="17" r="2.5"/></symbol>
+<symbol id="i-sound" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-16v20m5-17v14m4-9v4"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.2"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="m5 5 11 7-11 7zM19 5v14"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path d="m19 5-11 7 11 7zM5 5v14"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-right" viewBox="0 0 24 24"><path d="m9 4 8 8-8 8"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 13v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="12" width="4" height="8" rx="2"/><rect x="17" y="12" width="4" height="8" rx="2"/></symbol>
+<symbol id="i-tools" viewBox="0 0 24 24"><path d="m5 19 10-10 3 3L8 22zM3 6l1-3 1 3 3 1-3 1-1 3-1-3-2-1zM17 4l1-3 1 3 3 1-3 1-1 3-1-3-3-1z"/></symbol><symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol><symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5 3 10l5 5M4 10h10a6 6 0 0 1 0 12"/></symbol><symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 5 5 5-5 5m4-5H10a6 6 0 0 0 0 12"/></symbol><symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 2 2.4 6.7L21 11l-6.6 2.3L12 20l-2.4-6.7L3 11l6.6-2.3z"/></symbol><symbol id="i-music" viewBox="0 0 24 24"><path d="M9 17V5l11-2v12M9 8l11-2M9 17c0 4-7 5-7 1 0-3 7-4 7-1zm11-2c0 4-7 5-7 1 0-3 7-4 7-1z"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8 11V7a4 4 0 0 1 8 0v4m-4 4v2"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><path d="M5 10a8 8 0 1 0 10-6M9 10v5m4-5v5m6-13v6m-3-3h6"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 13-3l2 3M4 16l2 3a8 8 0 0 0 13-3"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol><symbol id="i-dock" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 16h8"/></symbol><symbol id="i-history" viewBox="0 0 24 24"><path d="M3 5v6h6M4 10a8 8 0 1 1 1 7m7-11v6l4 2"/></symbol><symbol id="i-speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a7 7 0 0 1 0 8m3-11a11 11 0 0 1 0 14"/></symbol><symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0 6 6m0-6-6 6"/></symbol><symbol id="i-grip" viewBox="0 0 12 18"><g fill="currentColor" stroke="none"><circle cx="3" cy="4" r="1.4"/><circle cx="9" cy="4" r="1.4"/><circle cx="3" cy="9" r="1.4"/><circle cx="9" cy="9" r="1.4"/><circle cx="3" cy="14" r="1.4"/><circle cx="9" cy="14" r="1.4"/></g></symbol><symbol id="i-dots" viewBox="0 0 20 20"><g fill="currentColor" stroke="none"><circle cx="4" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="16" cy="10" r="1.4"/></g></symbol><symbol id="i-cover" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.4"/><path d="m4 18 5-5 3 3 4-6 5 7"/></symbol><symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M12 4v16M4 12h16"/></symbol><symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol></defs></svg>
+<section id="entry" class="entry">
+<div class="lib-top"><div class="brand"><span class="mark" data-symbol="book"></span><strong>Talebook</strong><span class="appname">我的书库</span></div><div class="row"><button class="btn" id="entryWorkshop">有声书工作室</button><button class="btn" id="entryHelp">演示说明</button></div></div>
+<main id="entryBody" class="entry-body"></main>
+</section>
+<div class="shell" hidden>
+<header><div class="studio-context"><div class="row app-tools"><button id="backToBook" class="icon-btn" aria-label="工作室菜单" aria-haspopup="menu" aria-expanded="false" aria-controls="studioMenu" title="工作室菜单" data-symbol="chapters"></button><div id="studioMenu" class="chapter-menu" role="menu" popover="auto" aria-label="工作室菜单"></div><i></i><button class="icon-btn" id="undo" title="撤销" aria-label="撤销" data-symbol="undo"></button><button class="icon-btn" id="redo" title="重做" aria-label="重做" data-symbol="redo"></button></div>
+<button id="chapterJump" class="crumb" aria-label="打开右侧章节目录"><strong id="bookCrumb"></strong> / <span id="crumbTitle"></span><span data-symbol="down"></span></button></div>
+<nav class="studio-tabs" role="tablist" aria-label="有声书工作台"><button role="tab" id="tab-editor" aria-selected="true" aria-controls="editorWorkspace">剧本编辑</button><button role="tab" id="tab-jobs" aria-selected="false" aria-controls="jobsPage" tabindex="-1">执行记录</button><button role="tab" id="tab-releases" aria-selected="false" aria-controls="releasesPage" tabindex="-1">发布管理</button></nav>
+<div class="header-actions"><span class="status row"><span data-symbol="check"></span><span id="saveStatus">编辑草稿</span></span><button class="btn" id="saveDraft">保存</button><button class="btn primary" id="generate">生成版本</button><button class="btn" id="export">导出</button></div></header>
+<div class="workspace" id="editorWorkspace" role="tabpanel" aria-labelledby="tab-editor"><nav class="rail" aria-label="编辑工具">
+<button data-panel="cover"><span class="glyph" data-symbol="cover"></span>封面</button>
+<button data-panel="project"><span class="glyph" data-symbol="tune"></span>项目设置</button>
+<button data-panel="roles"><span class="glyph" data-symbol="cast"></span>角色</button>
+<button data-panel="tools"><span class="glyph" data-symbol="tools"></span>工具</button>
+<button data-panel="sfx"><span class="glyph" data-symbol="spark"></span>音效库<small>待开发</small></button>
+<button data-panel="music"><span class="glyph" data-symbol="music"></span>音乐库<small>待开发</small></button>
+<button class="behind" id="help"><span class="glyph" data-symbol="info"></span>说明</button></nav>
+<aside id="sidebar" class="panel" aria-label="角色和素材库"><div id="panelBody"></div><div id="roleMenu" class="chapter-menu role-menu" popover="auto" role="menu" aria-label="角色操作"></div></aside>
+<main class="main" id="main"><div class="editbar" aria-label="正文工具栏"><div class="mode-switch" role="group" aria-label="剧本编辑模式"><button id="modeVisual" aria-pressed="true">可视化</button><button id="modeMarkdown" aria-pressed="false">原始 Markdown</button></div><div id="visualTools"><button id="generateLine" class="text-button"><span data-symbol="refresh"></span><span>生成</span></button><i></i><button class="icon-btn" id="insertBreak" title="在光标处插入停顿" aria-label="在光标处插入停顿" data-symbol="pause"></button><button class="icon-btn" id="paragraphSettings" title="编辑当前段落" aria-label="编辑当前段落" data-symbol="tune"></button><button class="icon-btn" id="lockLine" title="锁定段落" aria-label="锁定段落" data-symbol="lock"></button></div><button id="openChapters" class="open-chapters" aria-label="展开章节列表" aria-controls="chapterNav" aria-expanded="false" hidden><span data-symbol="chapters"></span>章节</button></div>
+<article class="paper"><div class="doc-heading" id="openingLink" hidden><button class="marker" id="openingMarker" aria-label="选择开篇书名的配音角色"></button><h1><button id="openingText" title="前往开篇设置书名配音"></button></h1></div><div class="script" id="script"></div></article><section id="rawEditor" class="raw-editor" hidden>
+<div class="raw-heading"><h2 id="rawChapterTitle"></h2><small>book.script</small></div>
+<textarea id="sourceText" aria-label="本章原始 Markdown" spellcheck="false"></textarea>
+<div class="raw-actions"><span class="raw-error" id="sourceError" role="status"></span><button id="importReference" class="btn" hidden>导入引用的音频</button><input id="referenceFile" type="file" accept="audio/*" hidden><button id="addSourceRoles" class="btn" hidden>加入角色表并应用</button><button id="resetSource" class="btn" disabled>还原修改</button><button id="applySource" class="btn primary" disabled>应用修改</button></div>
+<details class="source-guide"><summary>剧本写法</summary><p>每行一段，角色名用半角方括号括起，随后留一个空格。同一人连续说话，每行都要写标签。</p><pre>[杨间] 他要走么？
+[#空白 1.5s]
+[旁白] 杨间浑身冒出冷汗。</pre><p>[#空白 1.5s] 为下一段留出 1.5 秒。移动标记可改变间隔的位置，删除标记可清除间隔。</p><p>[?] 表示待确认的说话人，[音] 表示拟声词，也可写 [角色名@状态]。</p><p>音效、音乐写在正文末尾，每行一个片段。方括号内是本章的分、秒和可选的小数秒。</p><pre>```音效
+[00:11] (爆炸音)[boom.mp3]
+```</pre></details>
+<details id="legacyRaw" class="source-guide" hidden><summary>查看上一版尚未应用的草稿</summary><textarea id="legacyText" aria-label="上一版草稿" readonly></textarea></details></section></main>
+<aside class="chapter-nav" id="chapterNav" aria-label="章节导航"><div class="pane-title">章节<span id="edition" hidden></span><div class="pane-actions"><button class="icon-btn" id="newChapter" title="添加章节" aria-label="添加章节" data-symbol="plus"></button><button class="icon-btn" id="navMenu" aria-label="当前章节操作" aria-haspopup="menu" data-symbol="dots"></button><button class="icon-btn" id="closeChapters" title="收起章节列表" aria-label="收起章节列表" aria-controls="chapterNav" aria-expanded="true" data-symbol="right"></button></div></div><div id="chapterMenu" class="chapter-menu" popover="auto" role="menu"></div><div id="chapterList"></div></aside></div>
+<section class="timeline" aria-label="多音轨时间轴"><button class="timeline-grip" id="timelineGrip" role="separator" aria-orientation="horizontal" aria-label="调整时间轴高度" aria-valuemin="70" title="上下拖动调整时间轴高度"></button><div class="transport"><div class="track-actions"><button class="btn" id="addTrack"><span data-symbol="plus"></span>添加音轨</button></div>
+<div class="player"><button class="icon-btn" id="playOptions" title="播放设置" aria-label="播放设置" data-symbol="tune"></button><button class="speed" id="speed" aria-label="播放速度">1.0×</button><button class="icon-btn" id="prev" aria-label="上一段" data-symbol="prev"></button><button class="circle" id="play" aria-label="播放混音"></button><button class="icon-btn" id="next" aria-label="下一段" data-symbol="next"></button><span class="time" id="clock"></span></div>
+<div class="zoom"><button class="icon-btn" id="zoomOut" aria-label="缩小时间轴" data-symbol="minus"></button><input type="range" id="zoom" min="32" max="160" value="60" aria-label="时间轴缩放"><button class="icon-btn" id="zoomIn" aria-label="放大时间轴" data-symbol="plus"></button><button class="icon-btn" id="collapse" aria-label="收起时间轴" title="收起时间轴" data-symbol="dock"></button></div></div>
+<div id="trackDrawer"><div class="track-grid" id="trackGrid"><div id="timeRuler"></div><div id="lanes"></div><div id="playhead"><b>0:00</b></div></div></div></section>
+<section class="management" id="jobsPage" role="tabpanel" aria-labelledby="tab-jobs" hidden><div class="desk" id="jobsDesk"></div></section>
+<section class="management" id="releasesPage" role="tabpanel" aria-labelledby="tab-releases" hidden><div class="desk" id="releasesDesk"></div></section></div>
+
+<div class="toast" id="toast" role="status"></div>
+<dialog id="modal" aria-labelledby="dialogTitle"><div class="dialog-head"><span>Talebook · 有声书工作室</span><button class="icon-btn" id="closeDialog" aria-label="关闭" data-symbol="x"></button></div><h2 id="dialogTitle"></h2><div id="dialogBody"></div><p class="audio-msg" id="audioMsg" role="status"></p><div class="dialog-actions" id="dialogActions"></div></dialog>
+
+<template id="studio-handoff">
+<section aria-label="开发交接">
+  <h3>开发交接</h3>
+  <p>本稿用于实现 Talebook 的 PC 有声书工作室。用《雾港来信》四章样稿走通创建、编辑、生成、发布和收听。工作室按项目隔离草稿与历史，首页默认展示全部项目，可按发布状态筛选。</p>
+  <h3>实现顺序与验收</h3>
+  <ol>
+    <li><strong>创建与恢复。</strong> 从书籍详情进入快速或高级制作。高级制作在选角后进入剧本。重复进入已有项目可继续上次草稿，工作室首页也可进入同一项目。</li>
+    <li><strong>剧本与混音。</strong> 以段落、说话人、间隔和时间位置为同一份编辑数据。修改标题配音、段落角色、段前留白或附加轨后，切换 Markdown 和可视化应得到相同结果。音效库与音乐库保留待开发入口，时间轴可以导入本地音频。</li>
+    <li><strong>生成与记录。</strong> 保存写入草稿。生成时预留版本号并记录章节范围，执行记录可从任务定位到产出的版本。失败或取消保留草稿与已发布版本。段落生成历史用于审听和恢复片段。</li>
+    <li><strong>发布与导出。</strong> 版本保存其剧本、角色、混音、封面和简介。将任一完整版本设为已发布后，书籍详情的收听入口随之切换。恢复旧版后可继续编辑当前草稿。导出听感应与所选范围的混音一致。</li>
+  </ol>
+  <h3>现有实现与联调</h3>
+  <p>先读 <code>spec/有声书.md</code> 。创建入口见 <code>app/pages/audios/create.vue</code> 与 <code>app/pages/book/[bid]/audios.vue</code> ，任务查询和进度展示见 <code>app/components/AudioJobsPage.vue</code> 与 <code>app/components/AudiobookGenerationProgress.vue</code> 。</p>
+  <p><code>webserver/handlers/audiobook.py</code> 注册按书创建任务、任务工作区、确认与修订接口。<code>webserver/services/audiobook.py</code> 的 <code>read_script_workspace</code>、<code>save_script_chapter</code> 和 <code>save_script_roles</code> 是核对现有剧本格式和修订冲突的入口。剧本中的空白标记、音效和音乐代码块需要与生产解析、旧稿读写和混音输出一同验收。</p>
+  <p>交互稿使用浏览器存储和内嵌音频。生产验收需连接真实书库与 TTS，以同一本书检查修改权限、长任务中断与重试、单章重新生成、读者收听权限，以及切换已发布版本后下载和播放的内容。</p>
+</section>
+</template>
+<script src="./mp3-encoder.js"></script>
+<script type="module" src="./studio.js"></script></body></html>

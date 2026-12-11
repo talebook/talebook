@@ -4,7 +4,9 @@ Real Talebook API/database/scheduler and pinned Voicebook inspect/generate/media
 Only the input book, authentication and supplier synthesizer are fixtures.
 """
 
+import io
 import json
+import os
 import math
 import signal
 import struct
@@ -65,7 +67,12 @@ def serve():
         storage.ensure()
         scheduler = audiobook.AudiobookScheduler()
         scheduler.storage = storage
-        scheduler._source_path = lambda _job, _directory: source
+        reference_id, reference_path = None, None
+        if os.environ.get("TALEBOOK_STUDIO_REFERENCE"):
+            from tests.audiobook_studio_reference import import_reference
+
+            reference_id, reference_path = import_reference(Path(directory), test_main._app.settings["legacy"])
+        scheduler._source_path = lambda job, _directory: reference_path if job.book_id == reference_id else source
         scheduler._last_maintenance = time.monotonic()
         stop = threading.Event()
         state = {"hold": False, "events": {}, "calls": {}}
@@ -125,6 +132,7 @@ def serve():
                         script,
                         output,
                         engine="qwen3tts",
+                        chapters=args[args.index("--chapters") + 1] if "--chapters" in args else None,
                         synthesizer=Synthesizer(),
                         concurrency=main.CONF.get("VOICEBOOK_QWEN_CONCURRENCY", 2),
                         cancel_file=cancel,
@@ -173,7 +181,22 @@ def serve():
                         )
                 self.write({"err": "ok", "jobs": result})
 
+        # Exercise the real CLI used for paragraph previews without contacting a cloud supplier.
+        class QwenFixture(RequestHandler):
+            def post(self):
+                text = json.loads(self.request.body)["text"]
+                payload = io.BytesIO()
+                with wave.open(payload, "wb") as audio:
+                    audio.setparams((1, 2, 24000, 0, "NONE", ""))
+                    audio.writeframes(
+                        b"".join(struct.pack("<h", int(2300 * math.sin(i / 8))) for i in range(6000 + len(text) * 20))
+                    )
+                self.set_header("Content-Type", "audio/wav")
+                self.write(payload.getvalue())
+
+        os.environ["QWEN3TTS_BASE_URL"] = "http://127.0.0.1:8091/_test/provider"
         app = test_main._app
+        app.add_handlers(r".*", [(r"/_test/provider/api/qwen3tts/generate", QwenFixture)])
         app.add_handlers(r".*", [(r"/_test/offline", Control)])
         server = app.listen(8091, address="127.0.0.1")
 

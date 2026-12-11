@@ -49,6 +49,9 @@
                         </v-chip>
                     </div>
                     <p>{{ (detail.book.authors || []).join(' / ') }}</p>
+                    <p v-if="detail.audio.metadata?.description">
+                        {{ detail.audio.metadata.description }}
+                    </p>
                     <div class="metadata">
                         <span>{{ t('audiobook.chapterCount', { count: detail.audio.chapter_count }) }}</span>
                         <span>{{ formatDuration(detail.audio.duration_ms) }}</span>
@@ -115,6 +118,7 @@
 </template>
 
 <script setup lang="ts">
+import { publishedBook } from '@/utils/audiobook-studio';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
@@ -133,7 +137,7 @@ const { data: detail, pending, error } = await useAsyncData(`audio-detail-${audi
     if (audioResponse.err !== 'ok') throw new Error(audioResponse.msg || t('audiobook.loadFailed'));
     const bookResponse = await $backend(`/book/${audioResponse.manifest.book_id}`);
     if (bookResponse.err !== 'ok') throw new Error(bookResponse.msg || t('audiobook.loadFailed'));
-    return { book: bookResponse.book, audio: audioResponse.manifest, progress: audioResponse.progress };
+    return { book: publishedBook(bookResponse.book, audioResponse.manifest), audio: audioResponse.manifest, progress: audioResponse.progress };
 });
 
 const resumeLabel = computed(() => player.edition?.id === audioId

@@ -49,12 +49,23 @@
                         </v-chip>
                     </div>
                     <p>{{ (detail.book.authors || []).join(' / ') }}</p>
+                    <p v-if="publishedEdition?.metadata?.description">
+                        {{ publishedEdition.metadata.description }}
+                    </p>
                     <div class="metadata">
                         <span v-if="publishedEdition">{{ t('audiobook.chapterCount', { count: publishedEdition.chapter_count }) }}</span>
                         <span v-if="publishedEdition">{{ formatDuration(publishedEdition.duration_ms) }}</span>
                         <span v-if="publishedEdition">{{ engineLabel(publishedEdition.engine) }}</span>
                     </div>
                     <div class="hero-actions">
+                        <v-btn
+                            v-if="canGenerate"
+                            :to="detail.studio ? `/audio-studio/${bookId}` : `/audios/create?studio=1&book=${bookId}`"
+                            variant="tonal"
+                            prepend-icon="mdi-book-music-outline"
+                        >
+                            {{ t('studio.name') }}
+                        </v-btn>
                         <v-btn
                             v-if="publishedEdition?.chapters?.length"
                             color="amber-darken-2"
@@ -103,7 +114,7 @@
                             {{ t('audiobook.viewJobs') }}
                         </v-btn>
                         <v-btn
-                            v-if="store.user.is_admin && publishedEdition?.has_script"
+                            v-if="store.user.is_admin && publishedEdition?.has_script && !publishedEdition.config?.studio"
                             variant="outlined"
                             prepend-icon="mdi-file-document-edit-outline"
                             :loading="revisingEditionId === publishedEdition.id"
@@ -213,7 +224,7 @@
                                     {{ publishedEdition ? t('audiobook.replaceCurrentEdition') : t('audiobook.publishEdition') }}
                                 </v-btn>
                                 <v-btn
-                                    v-if="edition.has_script && edition.status === 'historical'"
+                                    v-if="edition.has_script && !edition.config?.studio && edition.status === 'historical'"
                                     size="small"
                                     variant="text"
                                     :loading="revisingEditionId === edition.id"
@@ -545,6 +556,7 @@
 </template>
 
 <script setup lang="ts">
+import { publishedBook } from '@/utils/audiobook-studio';
 import { computed, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
@@ -584,6 +596,7 @@ store.setNavbar(true);
 const { data: detail, pending, error, refresh } = await useAsyncData(`audiobook-detail-${bookId}`, async () => {
     const response = await $backend(`/book/${bookId}/audios`);
     if (response.err !== 'ok') throw new Error(response.msg || t('audiobook.loadFailed'));
+    response.book = publishedBook(response.book, response.editions?.find((e:any) => e.status === 'published'));
     return response;
 });
 

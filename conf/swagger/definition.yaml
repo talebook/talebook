@@ -64,6 +64,9 @@ paths:
                     properties:
                       id:
                         type: integer
+                      can_create_audiobook:
+                        type: boolean
+                        description: 当前用户具有制作权限并且原书格式受支持。
                       title:
                         type: string
                         example: 三体
@@ -1217,6 +1220,525 @@ paths:
                 cleanup_warnings: []
       tags:
       - admin - audiobook | 有声书
+  /api/audio-studios:
+    parameters: []
+    get:
+      tags:
+      - user - audiobook | 有声书
+      summary: 可编辑的工作室项目
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 成功或业务错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  msg:
+                    type: string
+                  projects:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        book_id:
+                          type: integer
+                        project_key:
+                          type: string
+                          nullable: true
+                        book_title:
+                          type: string
+                        author:
+                          type: string
+                        saved_at:
+                          type: integer
+                          format: int64
+                        cover:
+                          type: string
+                        versions:
+                          type: integer
+                        published_version:
+                          type: integer
+                        title:
+                          type: string
+                        published:
+                          type: boolean
+  /api/book/{book_id}/audio-studio:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    get:
+      tags:
+      - user - audiobook | 有声书
+      summary: 读取当前草稿和执行记录
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 成功或业务错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  msg:
+                    type: string
+                  revision:
+                    type: integer
+                  title:
+                    type: string
+                  draft:
+                    $ref: '#/components/schemas/AudiobookStudioDraft'
+                  jobs:
+                    type: array
+                    items:
+                      type: object
+                  versions:
+                    type: array
+                    items:
+                      type: object
+                  can_regenerate_chapter:
+                    type: boolean
+                    description: 该书有可用作单章生成基准的完整工作室版本。
+                  can_publish:
+                    type: boolean
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
+      - name: status
+        in: query
+        description: 1 表示仅获取执行与发布状态。
+        schema:
+          type: string
+    patch:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
+      tags:
+      - user - audiobook | 有声书
+      summary: 按修订号保存草稿；冲突返回 revision.conflict
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 成功或业务错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  msg:
+                    type: string
+                  revision:
+                    type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision:
+                  type: integer
+                draft:
+                  $ref: '#/components/schemas/AudiobookStudioDraft'
+  /api/book/{book_id}/audio-studio/assets:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    post:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
+      tags:
+      - user - audiobook | 有声书
+      summary: 导入 16 位 PCM WAV，最多 10 分钟、32 MB
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 成功或业务错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  msg:
+                    type: string
+                  asset:
+                    type: string
+      requestBody:
+        required: true
+        content:
+          audio/wav:
+            schema:
+              type: string
+              format: binary
+  /api/book/{book_id}/audio-studio/versions:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    post:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
+      tags:
+      - user - audiobook | 有声书
+      summary: 冻结草稿并生成独立候选版本
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 成功或业务错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  msg:
+                    type: string
+                  job:
+                    type: object
+                  revision:
+                    type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision:
+                  type: integer
+                engine:
+                  type: string
+                  enum: [edgetts, qwen3tts]
+                chapter_number:
+                  type: integer
+                  nullable: true
+                  description: 留空生成全书；单章生成保留基准版的其他章。
+  /api/audio/{edition_id}/studio-version:
+    parameters:
+    - name: edition_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    get:
+      tags:
+      - user - audiobook | 有声书
+      summary: 读取已完成版本的快照和私有试听地址
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 成功或业务错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  msg:
+                    type: string
+                  snapshot:
+                    $ref: '#/components/schemas/AudiobookStudioDraft'
+                  chapters:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        number:
+                          type: integer
+                        title:
+                          type: string
+                        url:
+                          type: string
+                        duration_ms:
+                          type: integer
+                  download_url:
+                    type: string
+  /media/audio-studio/{edition_id}/chapter/{number}.mp3:
+    parameters:
+    - name: edition_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    - name: number
+      in: path
+      required: true
+      schema:
+        type: integer
+    get:
+      tags:
+      - user - audiobook | 有声书
+      summary: 私有制作版本音频
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 章节 MP3
+          content:
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: 请求的音频字节范围
+        '404':
+          description: 版本不可用或没有制作权限
+    head:
+      tags:
+      - user - audiobook | 有声书
+      summary: 私有制作版本音频
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 章节 MP3
+          content:
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: 请求的音频字节范围
+        '404':
+          description: 版本不可用或没有制作权限
+  /api/book/{book_id}/audio-studio/line/{line_id}/takes:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    - name: line_id
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
+      tags:
+      - user - audiobook | 有声书
+      summary: 当前段落的试听历史
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 成功或业务错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  msg:
+                    type: string
+                  takes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AudiobookStudioTake'
+    post:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
+      tags:
+      - user - audiobook | 有声书
+      summary: 根据已保存的角色与语速合成一段或选区试听
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 成功或业务错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  msg:
+                    type: string
+                  take:
+                    $ref: '#/components/schemas/AudiobookStudioTake'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision:
+                  type: integer
+                preview:
+                  type: object
+                  description: 编辑中的临时试听参数，返回本次生成的音频。
+                  required: [text, engine]
+                  properties:
+                    text: {type: string}
+                    engine: {type: string, enum: [edgetts, qwen3tts]}
+                    voice: {type: string}
+                selection:
+                  type: string
+  /media/audio-studio/{book_id}/cover:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema: {type: integer}
+    get:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
+      tags:
+      - user - audiobook | 有声书
+      summary: 读取制作项目的自定义封面
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 上传至该项目的封面图像
+          content:
+            image/png: {schema: {type: string, format: binary}}
+            image/jpeg: {schema: {type: string, format: binary}}
+        '404':
+          description: 项目没有自定义封面，或当前用户没有制作权限
+  /media/audio-studio/{book_id}/asset/{digest}.wav:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    - name: digest
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
+      tags:
+      - user - audiobook | 有声书
+      summary: 试听项目的录音或导入素材
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 项目 PCM WAV
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: 请求的音频字节范围
+        '404':
+          description: 版本不可用或没有制作权限
+    head:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
+      tags:
+      - user - audiobook | 有声书
+      summary: 试听项目的录音或导入素材
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 项目 PCM WAV
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: 请求的音频字节范围
+        '404':
+          description: 版本不可用或没有制作权限
+  /media/audio-studio/{edition_id}/book.zip:
+    parameters:
+    - name: edition_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    get:
+      tags:
+      - user - audiobook | 有声书
+      summary: 导出所选制作版本全部章节混音
+      description: 需要登录并具有原书的制作权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 按章序编号的 MP3 压缩包
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: 版本不可用或没有制作权限
   /api/book/{book_id}/audio-jobs:
     parameters:
     - name: book_id
@@ -1446,6 +1968,18 @@ paths:
             schema:
               type: object
               properties:
+                studio_project:
+                  type: string
+                  pattern: '^[0-9a-f]{32}$'
+                  description: 命名工作室项目标识。
+                studio_title:
+                  type: string
+                  maxLength: 512
+                  description: 新项目的名称。
+                studio:
+                  type: boolean
+                  default: false
+                  description: 创建或恢复书籍的持久化工作室。快速模式先生成候选版本，高级模式等待编辑。
                 engine:
                   type: string
                   enum:
@@ -1512,6 +2046,9 @@ paths:
                   msg:
                     type: string
                     example: ''
+                  studio:
+                    type: boolean
+                    description: 用户可以恢复这本书的工作室草稿。
                   book:
                     type: object
                     properties:
@@ -15770,6 +16307,18 @@ paths:
                   manifest:
                     type: object
                     properties:
+                      metadata:
+                        type: object
+                        description: 工作室当前发布版本冻结的书目与封面。
+                        properties:
+                          title:
+                            type: string
+                          author:
+                            type: string
+                          description:
+                            type: string
+                          cover:
+                            type: string
                       id:
                         type: integer
                       book_id:
@@ -21004,6 +21553,154 @@ paths:
       tags:
       - user - theme | 主题
 components:
+  parameters:
+    AudiobookStudioProject:
+      name: project
+      in: query
+      required: false
+      description: 命名工作室项目标识，省略时读写默认项目。
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{32}$'
+  schemas:
+    AudiobookStudioLine:
+      type: object
+      properties:
+        locked:
+          type: boolean
+        tag:
+          type: string
+        text:
+          type: string
+        gap:
+          type: number
+          minimum: 0
+          maximum: 60
+        id:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+        take:
+          type: object
+          properties:
+            asset:
+              type: string
+            voice_key:
+              type: string
+        locator:
+          type: object
+        source_text:
+          type: string
+    AudiobookStudioDraft:
+      type: object
+      properties:
+        default_role:
+          type: string
+        title:
+          type: string
+        author:
+          type: string
+        description:
+          type: string
+        cover:
+          type: string
+        opening:
+          $ref: '#/components/schemas/AudiobookStudioLine'
+        chapters:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              title:
+                type: string
+              volume:
+                type: string
+              source_key:
+                type: string
+              heading:
+                $ref: '#/components/schemas/AudiobookStudioLine'
+              lines:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AudiobookStudioLine'
+              tracks:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    kind:
+                      type: string
+                      enum:
+                      - 音效
+                      - 音乐
+                    label:
+                      type: string
+                    file:
+                      type: string
+                    start:
+                      type: number
+                    duration:
+                      type: number
+                      description: 导入素材时读取的时长（秒）。
+                    gain:
+                      type: number
+        assets:
+          type: object
+          additionalProperties:
+            type: string
+        characters:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              position:
+                type: string
+              character_type:
+                type: string
+              gender:
+                type: string
+              age_group:
+                type: string
+              region:
+                type: string
+              voice_description:
+                type: string
+              speed:
+                type: string
+              voice_overrides:
+                type: object
+                additionalProperties:
+                  type: string
+        language:
+          type: string
+        protagonist_voices:
+          type: object
+          additionalProperties:
+            type: string
+    AudiobookStudioTake:
+      type: object
+      properties:
+        asset:
+          type: string
+        voice_key:
+          type: string
+        applied_voice_key:
+          type: string
+        tag:
+          type: string
+        selection:
+          type: string
+          description: 非空时试听地址播放选区，恢复使用完整段落的录音和台词。
+        text:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        url:
+          type: string
   securitySchemes:
     basicAuth:
       type: http
