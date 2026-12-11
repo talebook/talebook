@@ -5,6 +5,7 @@ import base from './playwright.config';
 export default defineConfig(base, {
     testMatch: [
         'library.spec.ts',
+        'book-scope.spec.ts',
         'metadata-api.spec.ts',
         'txt-initial-polling.spec.ts',
         'legado-selection.spec.ts',
