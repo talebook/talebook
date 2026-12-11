@@ -7,6 +7,7 @@ import os
 import tempfile
 import zipfile
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image
 
@@ -153,10 +154,27 @@ class TestComicArchiveService:
 
 class TestComicReaderNeedsLogin(TestApp):
     def test_backend_host_redirects_to_login(self):
-        response = self.fetch("/read-comic/1", follow_redirects=False)
+        source = "/read-comic/1?chapter=one%26two&page=3"
+        response = self.fetch(source, follow_redirects=False)
 
         assert response.code == 302
-        assert response.headers["Location"] == "/login"
+        location = urlsplit(response.headers["Location"])
+        assert location.path == "/login"
+        assert parse_qs(location.query) == {"redirect": [source]}
+
+    def test_reader_and_login_include_the_public_deployment_path(self):
+        prefix = "/team/books"
+        source = "/read-comic/1?page=3"
+        with (
+            mock.patch("webserver.base_path.BASE_PATH", prefix),
+            mock.patch("webserver.handlers.base.BASE_PATH", prefix),
+        ):
+            response = self.fetch(source, follow_redirects=False)
+
+        assert response.code == 302
+        location = urlsplit(response.headers["Location"])
+        assert location.path == prefix + "/login"
+        assert parse_qs(location.query) == {"redirect": [prefix + source]}
 
     def test_manifest_and_progress_require_login(self):
         assert self.json("/api/book/1/comic/pages")["err"] == "user.need_login"

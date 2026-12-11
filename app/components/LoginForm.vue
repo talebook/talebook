@@ -29,16 +29,6 @@
                     @click="emit('cancel')"
                 />
             </v-toolbar>
-            <v-alert
-                v-if="hint"
-                type="info"
-                variant="tonal"
-                density="compact"
-                class="ma-4 mb-0"
-                data-testid="login-prompt-hint"
-            >
-                {{ hint }}
-            </v-alert>
             <v-card-text>
                 <v-form @submit.prevent="onLoginClick">
                     <v-text-field
@@ -91,7 +81,7 @@
                         <v-btn
                             small
                             outlined
-                            :href="withBasePath('/auth/login/' + s.value)"
+                            :href="socialLoginUrl(s.value)"
                             class="ma-1"
                         >
                             {{ s.text }}
@@ -216,10 +206,10 @@ import { useMainStore } from '@/stores/main';
 import { useI18n } from 'vue-i18n';
 import CaptchaWidget from '~/components/CaptchaWidget.vue';
 
-defineProps({
+const props = defineProps({
     // 浮窗中可以关闭登录表单；独立登录页没有关闭入口。
     cancellable: { type: Boolean, default: false },
-    hint: { type: String, default: '' },
+    returnTo: { type: String, default: '' },
 });
 const emit = defineEmits(['success', 'cancel']);
 
@@ -317,6 +307,15 @@ const onCaptchaError = (msg) => {
 
 const socials = computed(() => store.sys.socials || []);
 const allowRegister = computed(() => store.sys.allow ? store.sys.allow.register : false);
+
+const socialLoginUrl = (provider) => {
+    const url = withBasePath('/auth/login/' + provider);
+    if (!props.returnTo) return url;
+
+    // Finalize the Talebook session before returning to the source page.
+    const callback = withBasePath('/api/done/') + '?' + new URLSearchParams({ redirect: props.returnTo });
+    return url + '?' + new URLSearchParams({ next: callback });
+};
 
 const do_login = async () => {
     loading.value = true;

@@ -184,7 +184,6 @@
     "shelfStatus": "Статус на полке",
     "wantToReadStatus": "Хочу прочитать",
     "readingStateTooltip": "Добавить книгу на полку со статусом «{state}»",
-    "readingStateLoginHint": "Войдите, чтобы добавить книгу на полку и задать статус чтения.",
     "notAddedToShelf": "Нет на полке",
     "addedToShelf": "Добавлена на полку",
     "setAsWantToRead": "Отметить «Хочу прочитать»",
