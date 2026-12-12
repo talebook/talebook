@@ -558,6 +558,8 @@
     "addBooksFirst": "Сначала добавьте книги в библиотеку",
     "bookIndex": "Каталог книг",
     "ok": "ОК",
+    "siteNotifications": "Уведомления",
+    "unreadSiteNotifications": "Непрочитанные уведомления ({count})",
     "pleaseLogin": "Войдите в учётную запись",
     "userCenter": "Личный кабинет",
     "readingHistory": "История чтения",

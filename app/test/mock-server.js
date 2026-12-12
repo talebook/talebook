@@ -13,6 +13,8 @@ const MOCK_DIR = path.join(__dirname, 'e2e/mocks');
 // State
 let isInstalled = true;
 let isLoggedIn = true;
+let unreadMessages = [];
+let nextMessageId = 1;
 let isAdmin = true;
 let inviteMode = false;
 let isInvited = true;
@@ -174,6 +176,8 @@ router.post('/_test/reset', eventHandler(async (event) => {
     isInstalled = true;
   }
   isLoggedIn = body?.loggedIn !== false;
+  unreadMessages = [];
+  nextMessageId = 1;
   isAdmin = body?.admin !== false;
   inviteMode = !!body?.inviteMode;
   isInvited = body?.invited !== false;
@@ -927,11 +931,31 @@ router.get('/api/captcha/config', eventHandler(() => ({
   config: { enabled: false, scenes: {} },
 })));
 
+router.post('/api/user/update', eventHandler(() => {
+  const denied = accessControlEnvelope() || (!isLoggedIn && { err: 'user.need_login', msg: '请先登录' });
+  if (denied) return denied;
+  unreadMessages.push({
+    id: nextMessageId++,
+    title: '',
+    status: 'success',
+    create_time: '2026-12-11 12:00:00',
+    data: { message: 'Settings saved.' },
+  });
+  return { err: 'ok' };
+}));
+
 router.get('/api/user/messages', eventHandler(() => accessControlEnvelope() || ({
   err: 'ok',
-  total: 0,
-  messages: []
+  messages: isLoggedIn ? unreadMessages : [],
 })));
+
+router.post('/api/user/messages', eventHandler(async (event) => {
+  const denied = accessControlEnvelope() || (!isLoggedIn && { err: 'user.need_login', msg: '请先登录' });
+  if (denied) return denied;
+  const { id } = await readBody(event);
+  unreadMessages = unreadMessages.filter(message => message.id !== id);
+  return { err: 'ok' };
+}));
 
 const mockBookCover = `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="240" viewBox="0 0 180 240">
   <defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#23384a"/><stop offset="1" stop-color="#bd752e"/></linearGradient></defs>

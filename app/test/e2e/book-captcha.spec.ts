@@ -89,7 +89,8 @@ test('read verification preserves reader parameters and needs server approval', 
     await page.getByRole('button', { name: '验证并继续' }).click();
     await expect(page.getByText('请完成人机验证', { exact: true }).first()).toBeVisible();
     await page.locator('#solve-challenge').click();
-    await expect(page.getByRole('status')).toHaveText('验证已完成，请继续。');
+    const verificationStatus = page.getByTestId('book-captcha-page').getByRole('status');
+    await expect(verificationStatus).toHaveText('验证已完成，请继续。');
     await page.getByRole('button', { name: '验证并继续' }).focus();
     await expect(page.getByRole('button', { name: '验证并继续' })).toBeFocused();
     await page.screenshot({ path: testInfo.outputPath('captcha-verification-ready.png'), fullPage: true });

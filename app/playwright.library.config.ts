@@ -14,6 +14,7 @@ export default defineConfig(base, {
         'plugins.spec.ts',
         'book-captcha.spec.ts',
         'login-prompt.spec.ts',
+        'notifications.spec.ts',
         'weread-import.spec.ts',
         'weread-workbench.spec.ts',
     ],
