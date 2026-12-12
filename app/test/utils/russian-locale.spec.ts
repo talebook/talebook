@@ -70,7 +70,7 @@ describe('Russian locale', () => {
         vi.stubGlobal('defineNuxtConfig', (config: unknown) => config);
         const { default: config } = await import('../../nuxt.config');
         expect(config.i18n.locales).toContainEqual({ code: 'ru-RU', name: 'Русский', iso: 'ru-RU', file: 'ru-RU.json' });
-        expect(config.i18n.detectBrowserLanguage.cookieKey).toBe('i18n_redirected');
+        expect(config.i18n.detectBrowserLanguage).toBe(false);
         const folder = mkdtempSync(join(tmpdir(), 'talebook-ru-'));
         try {
             const cache = join(folder, 'node_modules/.cache/nuxt/.nuxt/dist/client/_nuxt');

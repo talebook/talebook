@@ -1,5 +1,7 @@
 {
   "common": {
+    "siteDefaultLanguage": "站点默认语言",
+    "followBrowserLanguage": "跟随浏览器",
     "welcome": "欢迎使用",
     "home": "首页",
     "login": "登录",

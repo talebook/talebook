@@ -73,6 +73,38 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await expect(page.locator('.settings-nav-item.active')).toHaveText('基础信息');
     });
 
+    test('升级后可保存站点默认语言，旧语言 Cookie 仍然优先', async ({ page, browser, baseURL }) => {
+        const visitor = await browser.newContext({ baseURL, locale: 'en-US' });
+        try {
+            const visitorPage = await visitor.newPage();
+            await visitorPage.goto('/');
+            await expect(visitorPage.locator('html')).toHaveAttribute('lang', 'en-US');
+
+            await page.context().addCookies([{ name: 'i18n_redirected', value: 'zh-CN', url: baseURL! }]);
+            await page.goto('/admin/settings/general');
+            const language = page.getByRole('combobox', { name: '站点默认语言' });
+            await expect(language).toHaveValue('跟随浏览器');
+            await language.press('Enter');
+            await page.getByRole('option', { name: 'Русский', exact: true }).click();
+            const saved = page.waitForResponse(response =>
+                response.url().endsWith('/api/admin/settings') && response.request().method() === 'POST'
+            );
+            await page.getByRole('button', { name: '保存配置' }).click();
+            expect(await (await saved).json()).toMatchObject({ err: 'ok' });
+
+            await page.reload();
+            await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+            await expect(language).toHaveValue('Русский');
+            await page.screenshot({ path: test.info().outputPath('settings-site-language.png') });
+
+            await visitorPage.reload();
+            await expect(visitorPage.locator('html')).toHaveAttribute('lang', 'ru-RU');
+            expect((await visitor.cookies()).some(cookie => cookie.name === 'i18n_redirected')).toBe(false);
+        } finally {
+            await visitor.close();
+        }
+    });
+
     test('保存书库主页登录限制', async ({ page }) => {
         await page.goto('/admin/settings/general');
         await expect(page.locator('.loading-page')).toBeHidden();

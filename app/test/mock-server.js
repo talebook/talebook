@@ -147,6 +147,8 @@ const listThemes = () => builtinThemes.map(theme => ({
   active: activeThemeName === theme.name,
 }));
 
+let siteDefaultLocale = '';
+
 const accessControlEnvelope = () => {
   if (!isInstalled) return { err: 'not_installed', msg: 'System not installed' };
   if (inviteMode && !isInvited) return { err: 'not_invited' };
@@ -177,6 +179,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
   isAdmin = body?.admin !== false;
   inviteMode = !!body?.inviteMode;
   isInvited = body?.invited !== false;
+  siteDefaultLocale = '';
   demoMode = !!(body && body.demoMode);
   showNetworkLibrary = body?.showNetworkLibrary !== false;
   mainPageRequireLogin = body?.mainPageRequireLogin === true;
@@ -955,6 +958,8 @@ router.get('/api/index', eventHandler(() => {
   return indexOverride || readJson('api_index.json') || { err: 'error', msg: 'mock not found' };
 }));
 
+router.get('/api/site/locale', eventHandler(() => ({ err: 'ok', site_default_locale: siteDefaultLocale })));
+
 router.get('/api/welcome', eventHandler(() => {
   if (!inviteMode || isInvited) return { err: 'free', msg: 'No invitation required' };
   return { err: 'ok', msg: '', welcome: '请输入访问码' };
@@ -964,6 +969,7 @@ router.post('/api/admin/install', eventHandler(async (event) => {
   const body = await readBody(event); // or parse multipart/form-data if needed
   // Simple mock
   isInstalled = true;
+  siteDefaultLocale = body?.site_default_locale ?? '';
   return { err: 'ok', msg: 'Install success' };
 }));
 
@@ -979,6 +985,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
   ],
   settings: {
     site_title: 'Talebook Mock',
+    site_default_locale: siteDefaultLocale,
     ALLOW_REGISTER: true,
     SHOW_NETWORK_LIBRARY: showNetworkLibrary,
     MAIN_PAGE_REQUIRE_LOGIN: mainPageRequireLogin,
@@ -995,6 +1002,9 @@ router.get('/api/admin/settings', eventHandler(() => ({
 
 router.post('/api/admin/settings', eventHandler(async (event) => {
   const body = await readBody(event);
+  if (body?.site_default_locale !== undefined) {
+    siteDefaultLocale = body.site_default_locale;
+  }
   if (body?.SHOW_NETWORK_LIBRARY !== undefined) {
     showNetworkLibrary = body.SHOW_NETWORK_LIBRARY !== false;
   }

@@ -98,7 +98,7 @@
                         v-for="localeItem in allLocales"
                         :key="localeItem.code"
                         :active="localeItem.code === locale"
-                        @click="setLocale(localeItem.code)"
+                        @click="$selectLocale(localeItem.code)"
                     >
                         <template #prepend>
                             <v-icon v-if="localeItem.code === locale">
@@ -288,7 +288,7 @@ import { useMainStore } from '@/stores/main';
 import AppFooter from '~/components/AppFooter.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
 
-const { locale, locales, setLocale } = useI18n();
+const { locale, locales } = useI18n();
 
 const allLocales = computed(() => {
     return locales.value || [];

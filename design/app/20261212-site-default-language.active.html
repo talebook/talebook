@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>站点默认语言 · ACTIVE</title>
+  <style>
+    body { margin: 0 auto; max-width: 52rem; padding: 1.5rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section { margin-block: 2rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>站点默认语言</h1>
+    <p>2026-12-12 · app · ACTIVE · TB-620</p>
+  </header>
+  <main>
+    <section>
+      <h2>原始诉求与目标</h2>
+      <p>安装时和安装后均可设置站点默认显示语言，读者仍可直接切换界面语言。</p>
+    </section>
+    <section>
+      <h2>决策与方案</h2>
+      <ul>
+        <li>两个表单共用简体中文、English (US)、Русский 和跟随浏览器四个选项。旧站点缺少配置时按跟随浏览器处理。</li>
+        <li>显示语言的顺序为已有语言 Cookie、站点默认值、浏览器语言、简体中文。旧版自动检测和手动选择共用同一个 Cookie，升级后沿用已存在的有效值。新版只有主动切换才写入该 Cookie。</li>
+        <li>配置存入现有站点设置文件。公开的语言接口只返回语言字段，供静态和 SSR 前端加载，私人书库的访问码页也使用这些设置。</li>
+        <li>保存后，后续页面加载读取新默认值。安装页标题栏的语言切换继续独立于表单设置。</li>
+      </ul>
+    </section>
+    <section>
+      <h2>影响范围与回滚</h2>
+      <p>涉及安装向导、通用设置、全站语言初始化和 <code>spec/系统设置.md</code>。设置文件通过现有机制读写，数据库无需迁移。切回旧版本即恢复原有浏览器检测规则。</p>
+    </section>
+    <section>
+      <h2>测试计划与结果</h2>
+      <ul>
+        <li>后端 <code>pytest -q tests/test_swagger.py tests/test_reader_identity.py::TestReaderIdentityEndpoints tests/test_settings_persistence.py</code> 共 21 项通过。HTTP 用例验证全新安装写入和旧配置读取，检查非法值、磁盘持久化和旧站点名称。</li>
+        <li>Edge 端到端测试共 8 项通过，使用 Nuxt 开发服务和模拟 API，覆盖安装后英语界面、管理端保存俄语、旧语言 Cookie 优先、无 Cookie 浏览器刷新后跟随新默认值、访问码页和俄语安装页。书库首页开发环境出现列表 hydration 警告，语言断言通过。</li>
+        <li>前端 ESLint 和改动范围的 Ruff 检查通过。俄语目录的全量键一致性测试失败，与基线相比缺少的 77 个键完全相同。本次新增的两条文案均提供三种语言。</li>
+        <li><code>npm run build-spa</code> 构建成功。用 Edge 对静态产物和模拟 API 复验，安装、升级、俄语浏览器回退和读者手动选择共 4 项通过。当前机器的 Docker 守护进程不可用，后端验证使用真实 Tornado 处理器、SQLite 和临时配置文件。</li>
+      </ul>
+    </section>
+    <section>
+      <h2>界面审查</h2>
+      <p>按 <code>interface-review full</code> 检查与 <code>origin/master</code>（<code>1b47a4e4</code>）相比的本分支全部变更，覆盖 25 个待提交文件。审查覆盖安装向导、通用设置、读者顶栏与内置主题顶栏、访问码页和 TXT 阅读页。前两处在 Edge 验证显示和交互，安装页额外验证 320 像素宽度。其余消费界面检查现有菜单的文案、键盘入口与事件绑定。</p>
+      <p>沿用 Vuetify 下拉框的标签和焦点行为，已验证键盘打开和鼠标选择。本次新增文案在三种语言中均存在，页面语言属性随选择更新。未发现新增的 HIGH 或 MEDIUM 问题。</p>
+    </section>
+  </main>
+</body>
+</html>

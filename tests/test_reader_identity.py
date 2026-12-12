@@ -1,6 +1,9 @@
 import json
 import os
 import time
+from pathlib import Path
+from runpy import run_path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -17,8 +20,8 @@ from tornado.testing import AsyncHTTPTestCase
 from tornado.web import Application, create_signed_value
 
 from webserver import loader, main, models
-from webserver.handlers.admin import AdminInstall, AdminUsers
-from webserver.handlers.user import SignUp
+from webserver.handlers.admin import AdminInstall, AdminSettings, AdminUsers
+from webserver.handlers.user import SignUp, SiteLocale
 from webserver.migrate_db import compare_and_migrate
 
 
@@ -207,7 +210,13 @@ class TestReaderIdentityEndpoints(AsyncHTTPTestCase):
         self.mail = self.enterContext(patch.object(SignUp, "send_active_email"))
         self.cookie_secret = "fixture-secret"
         return Application(
-            [(r"/api/user/sign_up", SignUp), (r"/api/admin/users", AdminUsers), (r"/api/admin/install", AdminInstall)],
+            [
+                (r"/api/user/sign_up", SignUp),
+                (r"/api/admin/users", AdminUsers),
+                (r"/api/admin/install", AdminInstall),
+                (r"/api/admin/settings", AdminSettings),
+                (r"/api/site/locale", SiteLocale),
+            ],
             SessionMaker=self.session_maker,
             legacy=SimpleNamespace(new_api=None),
             build_time=0,
@@ -281,3 +290,56 @@ class TestReaderIdentityEndpoints(AsyncHTTPTestCase):
     def test_install_rejects_another_accounts_email(self):
         self.conf["installed"] = False
         assert self.post_account("new_admin", "r@example.com", endpoint="/api/admin/install") == "params.email.exist"
+
+    def isolate_settings_files(self):
+        settings_dir = Path(self.enterContext(TemporaryDirectory()))
+        self.conf["settings_path"] = str(settings_dir)
+        self.conf["nuxt_env_path"] = str(settings_dir / ".env")
+        self.enterContext(patch.object(loader.SettingsLoader, "set_store_path", return_value=str(settings_dir)))
+        return settings_dir / "auto.py"
+
+    def get_site_locale(self):
+        response = self.fetch("/api/site/locale")
+        assert response.code == 200
+        assert response.headers["Cache-Control"] == "no-store"
+        return json.loads(response.body)["site_default_locale"]
+
+    def test_install_persists_default_site_locale(self):
+        settings_file = self.isolate_settings_files()
+        self.conf["installed"] = False
+        fields = {"username": "new_admin", "password": "Passw0rd!", "email": "new@example.com", "title": "Books"}
+
+        response = self.fetch("/api/admin/install", method="POST", body=urlencode(fields | {"site_default_locale": "xx"}))
+        assert json.loads(response.body)["err"] == "params.site_default_locale"
+        assert not settings_file.exists()
+        response = self.fetch("/api/admin/install", method="POST", body=urlencode(fields | {"site_default_locale": "en-US"}))
+        assert json.loads(response.body)["err"] == "ok"
+        assert run_path(str(settings_file))["settings"]["site_default_locale"] == "en-US"
+        assert self.get_site_locale() == "en-US"
+
+    def test_upgrade_loads_old_settings_and_persists_site_locale(self):
+        settings_file = self.isolate_settings_files()
+        legacy = {"installed": True, "site_title": "Existing library"}
+        settings_file.write_text(f"settings = {legacy!r}\n", encoding="utf-8")
+        with patch.dict("sys.modules", {"auto": SimpleNamespace(**run_path(str(settings_file))), "manual": None}):
+            self.conf.update(loader.SettingsLoader())
+            self.conf["settings_path"] = str(settings_file.parent)
+            self.conf["nuxt_env_path"] = str(settings_file.with_name(".env"))
+            headers = {"Cookie": self.admin_cookie()}
+
+            assert self.get_site_locale() == ""
+            response = self.fetch("/api/admin/settings", headers=headers)
+            assert json.loads(response.body)["settings"]["site_default_locale"] == ""
+
+            response = self.fetch(
+                "/api/admin/settings", method="POST", headers=headers, body='{"site_default_locale":"ru-RU"}'
+            )
+            assert json.loads(response.body)["err"] == "ok"
+            assert self.get_site_locale() == "ru-RU"
+            persisted = run_path(str(settings_file))["settings"]
+            assert persisted["site_default_locale"] == "ru-RU"
+            assert persisted["site_title"] == legacy["site_title"]
+
+            response = self.fetch("/api/admin/settings", method="POST", headers=headers, body='{"site_default_locale":null}')
+            assert json.loads(response.body)["err"] == "params.site_default_locale"
+            assert run_path(str(settings_file))["settings"] == persisted
