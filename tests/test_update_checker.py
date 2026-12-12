@@ -96,10 +96,28 @@ class TestUpdateChecker(unittest.TestCase):
         checker = UpdateChecker()
         checker.current_version = "v26.06.28"
 
-        with self._mock_latest_release("v26.06.29"):
+        with self._mock_latest_release("v26.06.29") as urlopen:
             checker.check_for_updates()
 
+        urlopen.assert_called_once()
+        self.assertEqual(
+            urlopen.call_args.args[0].full_url,
+            "https://v4.gh-proxy.org/https://api.github.com/repos/talebook/talebook/releases/latest",
+        )
         self.assertTrue(checker.has_update)
+        self.assertEqual(checker.latest_version, "26.06.29")
+        self.assertIsNone(checker.check_error)
+
+    def test_check_for_updates_uses_configured_url_instead_of_default(self):
+        checker = UpdateChecker()
+        custom_url = "https://mirror.example/talebook/latest.json"
+
+        with mock.patch.dict(update_checker.CONF, {"UPDATE_CHECK_URL": custom_url}):
+            with self._mock_latest_release("v26.06.29") as urlopen:
+                checker.check_for_updates()
+
+        urlopen.assert_called_once()
+        self.assertEqual(urlopen.call_args.args[0].full_url, custom_url)
         self.assertEqual(checker.latest_version, "26.06.29")
         self.assertIsNone(checker.check_error)
 
