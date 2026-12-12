@@ -1011,6 +1011,26 @@ class AdminBookFill(BaseHandler):
         return {"err": "ok", "msg": _("任务启动成功！请耐心等待，稍后再来刷新页面")}
 
 
+class AdminBookSaveMeta(BaseHandler):
+    @js
+    @is_admin
+    async def post(self):
+        try:
+            data = tornado.escape.json_decode(self.request.body)
+        except ValueError:
+            data = None
+        ids = data.get("idlist") if isinstance(data, dict) else None
+        if (
+            not isinstance(ids, list)
+            or not 1 <= len(ids) <= 5
+            or any(type(bid) is not int or not 0 < bid <= 2**63 - 1 for bid in ids)
+        ):
+            return {"err": "params.error.idlist", "msg": _("每次请求需要提供 1 到 5 个有效的书籍 ID")}
+
+        results = [await self.save_book_meta(bid) for bid in dict.fromkeys(ids)]
+        return {"err": "ok", "results": results}
+
+
 class AdminBookDelete(BaseHandler):
     @js
     @is_admin
@@ -1523,6 +1543,7 @@ def routes():
         (r"/api/admin/update", AdminUpdateCheck),
         (r"/api/admin/book/list", AdminBookList),
         (r"/api/admin/book/fill", AdminBookFill),
+        (r"/api/admin/book/savemeta", AdminBookSaveMeta),
         (r"/api/admin/book/delete", AdminBookDelete),
         (r"/api/admin/book/kindleconvert", AdminBookConvert),
         (r"/api/admin/opds/browse", AdminOPDSBrowse),

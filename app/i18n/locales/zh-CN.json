@@ -721,6 +721,14 @@
         "autoUpdateBookInfo": "自动更新图书信息...",
         "bulkDelete": "批量删除"
       },
+      "writeMeta": {
+        "action": "批量写入元数据",
+        "confirm": "将书库中的最新元数据写入所选 {count} 本书已有的 EPUB、AZW3 或 PDF 文件。写入会覆盖文件中的原有元数据。",
+        "submit": "写入文件",
+        "progress": "正在写入，已处理 {done} / {total} 本",
+        "summary": "成功 {succeeded} 本，部分成功 {partial} 本，失败 {failed} 本，未确认 {unconfirmed} 本。",
+        "unconfirmed": "未收到服务器结果，无法确认是否写入。"
+      },
       "label": {
         "search": "搜索",
         "title": "书名",
