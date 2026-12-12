@@ -12,40 +12,38 @@
                 v-if="btn_search && display.xs.value"
                 #extension
             >
-                <v-container fluid>
-                    <HeaderSearch
-                        ref="mobileSearch"
-                        v-slot="{ inputProps, submitOriginal }"
+                <HeaderSearch
+                    ref="mobileSearch"
+                    v-slot="{ inputProps, submitOriginal }"
+                    v-model="search"
+                    class="mobile-search"
+                    :label="t('common.search')"
+                    mobile
+                >
+                    <v-text-field
+                        v-bind="inputProps"
                         v-model="search"
-                        :label="t('common.search')"
-                        mobile
+                        class="mobile-search-field"
+                        density="comfortable"
+                        flat
+                        hide-details
+                        single-line
+                        prepend-inner-icon="mdi-magnify"
+                        :placeholder="t('common.search')"
+                        variant="solo"
+                    />
+                    <v-btn
+                        class="mobile-search-submit"
+                        color="primary"
+                        height="48"
+                        rounded
+                        type="button"
+                        variant="flat"
+                        @click="submitOriginal"
                     >
-                        <v-row>
-                            <v-col cols="9">
-                                <v-text-field
-                                    v-bind="inputProps"
-                                    v-model="search"
-                                    class="ma-0 pa-0"
-                                    hide-details
-                                    single-line
-                                    variant="solo-inverted"
-                                    :theme="store.theme"
-                                />
-                            </v-col>
-                            <v-col cols="3">
-                                <v-btn
-                                    :theme="store.theme"
-                                    rounded
-                                    color="primary"
-                                    type="button"
-                                    @click="submitOriginal"
-                                >
-                                    {{ t('common.search') }}
-                                </v-btn>
-                            </v-col>
-                        </v-row>
-                    </HeaderSearch>
-                </v-container>
+                        {{ t('common.search') }}
+                    </v-btn>
+                </HeaderSearch>
             </template>
 
             <div class="app-header-brand">
@@ -547,6 +545,29 @@ function toggleTheme() {
 }
 .v-app-bar {
     --header-search-width: clamp(250px, 40vw, 600px);
+}
+.mobile-search {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin-inline: 12px;
+}
+.mobile-search-field {
+    flex: 1;
+    min-width: 0;
+}
+.mobile-search-field :deep(.v-field) {
+    outline: 1px solid rgba(var(--v-theme-on-surface), 0.4);
+    outline-offset: -1px;
+}
+.mobile-search-field :deep(.v-field:focus-within) {
+    outline: 2px solid rgba(var(--v-theme-on-surface), 0.55);
+    outline-offset: -2px;
+}
+.mobile-search-submit {
+    flex: none;
 }
 .app-header-brand {
     display: flex;
