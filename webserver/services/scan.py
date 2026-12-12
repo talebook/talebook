@@ -38,7 +38,7 @@ from webserver.services.media_analysis import (
     analyze_media_file,
     merge_media_type,
 )
-from webserver.services.scan_runtime import FolderEvents, MetadataCache, file_signature, full_hash, prepared_files
+from webserver.services.scan_runtime import FolderEvents, MetadataCache, file_signature, hash_for_signature, prepared_files
 
 
 CONF = loader.get_settings()
@@ -184,14 +184,11 @@ class ScanService(AsyncService):
         from calibre.ebooks.metadata.book.base import Metadata
         from calibre.ebooks.metadata.meta import get_metadata
 
-        signature = file_signature(path)
+        signature = file_signature(path, self._cancel.is_set)
         cached = self._metadata_cache.get(path, signature)
         if cached is not None:
             return cached
-        saved = saved or {}
-        digest = saved.get("content_hash") if saved.get("file_signature") == signature else None
-        if not digest or not digest.startswith("sha256:"):
-            digest = full_hash(path, self._cancel.is_set)
+        digest = hash_for_signature(path, signature, saved, self._cancel.is_set)
         fmt = path.rsplit(".", 1)[-1].lower()
         analysis = analyze_media_file(path, fmt)
         if fmt in MANAGED_DOCUMENT_FORMATS:
@@ -212,7 +209,7 @@ class ScanService(AsyncService):
         if fmt in ("txt", "pdf"):
             mi.title = os.path.splitext(os.path.basename(path))[0]
             mi.authors = [_("佚名")]
-        if file_signature(path) != signature:
+        if file_signature(path, self._cancel.is_set) != signature:
             raise OSError("file changed while preparing metadata")
         result = {"metadata": mi, "analysis": analysis, "signature": signature, "hash": digest}
         # A cover pathname may refer to a Calibre temporary directory. Retain the
@@ -540,15 +537,12 @@ class ScanService(AsyncService):
                 prepared = None
             if isinstance(prepared, Exception):
                 raise prepared
-            signature = file_signature(fpath)
+            signature = file_signature(fpath, self._cancel.is_set)
             if prepared is None or prepared["signature"] != signature:
                 prepared = self._metadata_cache.get(fpath, signature)
                 if prepared is None:
-                    saved = row.data or {}
-                    digest = saved.get("content_hash") if saved.get("file_signature") == signature else None
-                    if not digest or not digest.startswith("sha256:"):
-                        digest = full_hash(fpath, self._cancel.is_set)
-                    if file_signature(fpath) != signature:
+                    digest = hash_for_signature(fpath, signature, row.data, self._cancel.is_set)
+                    if file_signature(fpath, self._cancel.is_set) != signature:
                         raise OSError("file changed while hashing")
                     prepared = {"hash": digest, "signature": signature}
         except FileNotFoundError:
@@ -661,7 +655,7 @@ class ScanService(AsyncService):
             return False
 
         try:
-            if signature is not None and file_signature(fpath) != signature:
+            if signature is not None and file_signature(fpath, self._cancel.is_set) != signature:
                 raise OSError("source file changed after import; retained instead of deleting")
             os.remove(fpath)
             logging.info("删除源文件: %s", fpath)
@@ -778,7 +772,7 @@ class ScanService(AsyncService):
         try:
             if isinstance(prepared, Exception):
                 raise prepared
-            if prepared is None or prepared["signature"] != file_signature(fpath):
+            if prepared is None or prepared["signature"] != file_signature(fpath, self._cancel.is_set):
                 prepared = self._prepare_file(fpath, row.data)
         except FileNotFoundError:
             row.status = ScanFile.DROP

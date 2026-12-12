@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Windows 扫描内容指纹校验 · ACTIVE</title>
+  <style>
+    body { margin: 0 auto; max-width: 48rem; padding: 1.5rem; font: 1rem/1.65 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.3; }
+    header { border-bottom: 1px solid; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Windows 扫描内容指纹校验</h1>
+    <p>2026-12-10 · webserver · ACTIVE · TB-604 / PR #1146</p>
+  </header>
+  <main>
+    <section>
+      <h2>原始诉求与目标</h2>
+      <p>Windows 容器的扫描回归在同大小改写并恢复修改时间后返回了旧哈希。PR 基线与当前提交的扫描实现和原回归文件完全一致。目标是让这种改写能触发重新解析和查重。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>Windows 的文件签名包含扫描本轮读取的 SHA-256。相同签名仍可复用格式分析、元数据和封面。查重直接使用签名中已计算的哈希，避免在同一次校验中重复读取。旧签名会在重新扫描时补齐指纹，部署前已预检的候选可能需要重新扫描。影响范围包括扫描、导入、导入后删除源文件的校验及 <code>spec/书库.md</code> 。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <p>PR 基线 <code>ee218d52</code> 与失败提交 <code>5e6b8309</code> 的扫描实现和原回归文件一致。本机 Windows 上各做 200 次快速改写，实际时间戳足以区分每一组。固定 Windows 更改时间后在本地 Windows 容器中运行新增测试，旧实现返回与 Actions 相同的旧哈希。</p>
+      <p>修复后在本地 Windows Server Core 容器中运行 <code>pytest tests/test_scan_runtime.py -q -ra</code> ，25 项通过，跳过一项 Linux 专用 inotify 用例。原始文件改写测试通过。固定属性的测试同时验证了内存缓存与已保存指纹。Ruff 检查和格式检查通过。</p>
+    </section>
+  </main>
+</body>
+</html>

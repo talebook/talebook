@@ -47,7 +47,8 @@ async function tickAndPoll(page: Page, calls: { polls: number }) {
 }
 
 test.beforeEach(async ({ request }) => {
-    await request.post('http://127.0.0.1:8080/_test/reset', { data: { installed: true, loggedIn: false } });
+    const mockUrl = process.env.PLAYWRIGHT_MOCK_URL || 'http://127.0.0.1:8080';
+    await request.post(`${mockUrl}/_test/reset`, { data: { installed: true, loggedIn: false } });
 });
 
 test('keeps polling beyond the estimate and opens exactly once when ready', async ({ page }) => {
