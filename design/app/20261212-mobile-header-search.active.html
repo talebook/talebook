@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>移动端页头搜索修复 · ACTIVE</title>
+    <style>
+      body { margin: 0; color: #1f2937; background: #f6f7fb; font: 1rem/1.65 system-ui, sans-serif; }
+      main { max-width: 48rem; margin: auto; padding: 2rem 1rem; }
+      section { margin-block: 1rem; padding: 1rem 1.25rem; border-radius: .75rem; background: #fff; }
+      h2 { margin-block: 0 .5rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>移动端页头搜索修复</h1>
+      <p>2026-12-12 · app · ACTIVE · TB-619</p>
+      <section>
+        <h2>原始诉求</h2>
+        <p>移动端页头搜索框展开后颜色异常，输入框与按钮错位。需要在相同窄屏视口下核对浅色和深色主题，并附截图。</p>
+      </section>
+      <section>
+        <h2>目标与方案</h2>
+        <p>默认页头的移动搜索使用当前主题的表面色，聚焦时以描边标示。输入框、放大镜和提交按钮沿同一水平中心线排列。输入框占据剩余宽度，提交按钮按其文字确定宽度。</p>
+        <p>沿用移动搜索已有的展开、聚焦、联想与提交逻辑。适用范围为默认页头的小屏搜索行。</p>
+      </section>
+      <section>
+        <h2>测试结果</h2>
+        <p><code>npm run build</code> 与 <code>npm run lint</code> 通过。<code>npx vitest run --maxWorkers=1 test/components/AppHeader.spec.ts test/components/HeaderSearch.spec.ts</code> 通过 13 项。组件测试输出已有的 Vuetify i18n 初始化异常，所有断言均运行并通过。</p>
+        <p>用 Playwright 在 Edge 中验证生产构建与模拟 API。<code>search-suggestions.spec.ts</code> 和 <code>header-title.spec.ts</code> 共 12 项通过。390 × 844 视口下验证了浅色和深色的底色、聚焦描边、控件对齐、视口边界及按钮提交，并截取页头。测试覆盖浏览器移动视口。</p>
+      </section>
+    </main>
+  </body>
+</html>
