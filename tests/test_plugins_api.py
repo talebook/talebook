@@ -395,18 +395,12 @@ class TestPluginsApi(TestWithAdminUser):
                 method="POST",
                 body=json.dumps({"params": {"title": "活着", "authors": ["余华"]}}),
             )
-            legacy = self.json(
-                "/api/admin/plugins/%s/metadata/search" % plugin_key,
-                method="POST",
-                body=json.dumps({"query": {"title": "活着", "authors": ["余华"]}}),
-            )
 
         self.assertEqual(data["err"], "ok")
-        self.assertEqual(legacy, data)
         self.assertEqual(data["capability"], "metadata.lookup")
         self.assertEqual(data["items"][0]["title"], "活着")
         self.assertNotIn("_calibre_mi", data["items"][0])
-        self.assertEqual(search.call_count, 2)
+        self.assertEqual(search.call_count, 1)
         for call in search.call_args_list:
             query = call.args[0]
             self.assertIsInstance(query, MetadataQuery)
@@ -435,17 +429,11 @@ class TestPluginsApi(TestWithAdminUser):
                 method="POST",
                 body=json.dumps({"params": {"query": "Pride"}}),
             )
-            legacy = self.json(
-                "/api/admin/plugins/%s/source/search" % plugin_key,
-                method="POST",
-                body=json.dumps({"query": "Pride"}),
-            )
 
         self.assertEqual(data["err"], "ok")
-        self.assertEqual(legacy, data)
         self.assertEqual(data["capability"], "sources.search")
         self.assertEqual(data["items"][0]["title"], "Pride and Prejudice")
-        self.assertEqual([call.args[:2] for call in search.call_args_list], [("Pride", {}), ("Pride", {})])
+        self.assertEqual([call.args[:2] for call in search.call_args_list], [("Pride", {})])
 
     def test_review_probe_calls_review_provider_lookup_contract(self):
         plugin_key = "talebook.review.google-books"
@@ -469,17 +457,11 @@ class TestPluginsApi(TestWithAdminUser):
                 method="POST",
                 body=json.dumps({"params": {"isbn": "9787506365437"}}),
             )
-            legacy = self.json(
-                "/api/admin/plugins/%s/reviews/lookup" % plugin_key,
-                method="POST",
-                body=json.dumps({"query": {"isbn": "9787506365437"}}),
-            )
 
         self.assertEqual(data["err"], "ok")
-        self.assertEqual(legacy, data)
         self.assertEqual(data["capability"], "reviews.lookup")
         self.assertEqual(data["items"][0]["rating"]["value"], 4.5)
-        self.assertEqual([call.args[0]["isbn"] for call in lookup.call_args_list], ["9787506365437", "9787506365437"])
+        self.assertEqual([call.args[0]["isbn"] for call in lookup.call_args_list], ["9787506365437"])
 
     def test_probe_uses_only_the_selected_enabled_instance_connection(self):
         plugin_key = "talebook.source.standard-ebooks"
@@ -763,41 +745,16 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
         gateway.assert_called_once_with(self.api_key, "/store/search", keyword="活着")
         self.assertNotIn(self.api_key, json.dumps(data, ensure_ascii=False))
 
-    @mock.patch("webserver.handlers.plugins.loader.get_settings", return_value={"PLUGIN_SECRET_KEY": "weread-api-test-key"})
-    @mock.patch.object(WereadProvider, "_gateway", return_value={"results": []})
-    def test_legacy_feature_route_keeps_request_and_response_compatible(self, gateway, _settings):
-        legacy = self.json(
-            "/api/plugins/talebook.combo.weread/features/search",
-            method="POST",
-            body=json.dumps({"credentials": {"api_key": self.api_key}, "params": {"keyword": "活着"}}),
-        )
-        current = self.json(
-            "/api/plugins/talebook.combo.weread/exec/search",
-            method="POST",
-            body=json.dumps({"params": {"keyword": "活着"}}),
-        )
-
-        self.assertEqual(legacy["err"], "ok")
-        self.assertEqual(current["err"], "ok")
-        self.assertEqual(legacy["data"], current["data"])
-        self.assertEqual(legacy["connection"]["id"], current["connection"]["id"])
-        self.assertNotIn(self.api_key, json.dumps(legacy, ensure_ascii=False))
-        expected = mock.call(self.api_key, "/store/search", keyword="活着")
-        self.assertEqual(gateway.call_args_list, [expected, expected])
-
-    def test_ordinary_user_cannot_access_probes_through_either_route(self):
-        for plugin_key, legacy_path, action in (
-            ("talebook.meta.calibre", "metadata/search", "metadata.search"),
-            ("talebook.source.standard-ebooks", "source/search", "source.search"),
-            ("talebook.review.google-books", "reviews/lookup", "review.lookup"),
+    def test_ordinary_user_cannot_access_probes(self):
+        for plugin_key, action in (
+            ("talebook.meta.calibre", "metadata.search"),
+            ("talebook.source.standard-ebooks", "source.search"),
+            ("talebook.review.google-books", "review.lookup"),
         ):
-            for endpoint in (
-                "/api/admin/plugins/%s/%s" % (plugin_key, legacy_path),
-                "/api/plugins/%s/exec/%s" % (plugin_key, action),
-            ):
-                with self.subTest(endpoint=endpoint):
-                    response = self.json(endpoint, method="POST", body="{}")
-                    self.assertEqual(response["err"], "permission.not_admin")
+            endpoint = "/api/plugins/%s/exec/%s" % (plugin_key, action)
+            with self.subTest(endpoint=endpoint):
+                response = self.json(endpoint, method="POST", body="{}")
+                self.assertEqual(response["err"], "permission.not_admin")
 
     def test_extra_feature_rejects_undeclared_action_and_unknown_params(self):
         unsupported = self.json(
