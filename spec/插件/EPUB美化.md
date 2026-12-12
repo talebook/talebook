@@ -88,7 +88,8 @@ EPUB美化是**调整书库中 EPUB 的目录、章节标题与正文排版，�
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/plugins/tools/books` | 可处理的书籍列表 |
+| GET | `/api/library` | 查询有 EPUB 格式的可见书籍 |
+| GET | `/api/book/<id>` | 查询预选书籍的详情及格式 |
 | POST | `/api/plugins/<key>/exec/tool.describe` | 预设、目录形式与背景纹理，`<key>` 为本插件 ID |
 | POST | `/api/plugins/<key>/exec/tool.preview` | 分析原书 |
 | POST | `/api/plugins/<key>/exec/tool.run` | 生成美化版并入库 |

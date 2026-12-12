@@ -82,7 +82,12 @@ from webserver.services.media_analysis import (
     has_mixed_media_formats,
     merge_media_type,
 )
-from webserver.services.metadata_search import SUGGESTION_FIELDS, search_suggestions, simplified_search_key
+from webserver.services.metadata_search import (
+    SUGGESTION_FIELDS,
+    filter_library_book_ids,
+    search_suggestions,
+    simplified_search_key,
+)
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
 
@@ -1279,34 +1284,31 @@ class RecentBook(ListHandler):
 
 
 class LibraryBook(ListHandler):
+    def fmt(self, book):
+        data = super().fmt(book)
+        data["available_formats"] = [fmt.upper() for fmt in (book.get("available_formats") or [])]
+        return data
+
     @js
     async def get(self):
         title = _("书库")
-
-        publisher = self.get_argument("publisher", None)
-        author = self.get_argument("author", None)
-        tag = self.get_argument("tag", None)
-        book_format = self.get_argument("format", None)
         stream = self.get_argument("stream", None)
-
         ids = self.books_by_id()
+        for field in ("publisher", "author", "tag"):
+            value = self.get_argument(field, "")
+            if value and value != "全部":
+                facet_ids = set(self.db.search_getting_ids(f"{field}:'{value}'", ""))
+                ids = [book_id for book_id in ids if book_id in facet_ids]
 
-        if publisher and publisher != "全部":
-            publisher_books = self.db.search_getting_ids(f"publisher:'{publisher}'", "")
-            ids = list(set(ids) & set(publisher_books))
-
-        if author and author != "全部":
-            author_books = self.db.search_getting_ids(f"author:'{author}'", "")
-            ids = list(set(ids) & set(author_books))
-
-        if tag and tag != "全部":
-            tag_books = self.db.search_getting_ids(f"tag:'{tag}'", "")
-            ids = list(set(ids) & set(tag_books))
-
-        if book_format and book_format != "全部":
-            books = self.get_books(ids=ids)
-            ids = [book["id"] for book in books if f"fmt_{book_format.lower()}" in book]
-
+        formats = {fmt.strip().upper() for value in self.get_arguments("format") for fmt in value.split(",")}
+        formats.difference_update(("", "全部"))
+        ids = filter_library_book_ids(
+            self.cache,
+            ids,
+            formats=formats,
+            query=self.get_argument("query", ""),
+            title=self.get_argument("title", ""),
+        )
         if stream == "1":
             return await self.stream_book_list([], ids=ids, title=title, sort_by_id=True)
 

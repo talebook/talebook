@@ -10,14 +10,24 @@ type BookOption = {
     label: string;
 };
 
+type LibraryBook = {
+    id: number | string;
+    title: string;
+    authors?: string[];
+    available_formats?: string[];
+    files?: { format: string }[];
+};
+
 type SelectionOptions = {
     formats?: string[];
 };
 
+const toolFormats = ['EPUB', 'TXT'];
+
 export function useBookToolSelection(options: SelectionOptions = {}) {
     const route = useRoute();
     const { $backend } = useNuxtApp();
-    const allowedFormats = new Set((options.formats || []).map(format => format.toUpperCase()));
+    const allowedFormats = new Set((options.formats?.length ? options.formats : toolFormats).map(format => format.toUpperCase()));
     const bookId = ref<number | null>(null);
     const bookOptions = ref<BookOption[]>([]);
     const bookQuery = ref('');
@@ -27,54 +37,96 @@ export function useBookToolSelection(options: SelectionOptions = {}) {
     const routeBookId = computed(() => {
         const raw = Array.isArray(route.query.book_id) ? route.query.book_id[0] : route.query.book_id;
         const value = Number(raw || 0);
-        return Number.isInteger(value) && value > 0 ? value : null;
+        return Number.isSafeInteger(value) && value > 0 ? value : null;
     });
 
     let searchTimer: ReturnType<typeof setTimeout> | null = null;
+    let latestRequest = 0;
+    let requestedQuery: string | null = null;
 
-    async function loadBooks(selectedId: number | null = null) {
+    function clearSearchTimer() {
+        if (searchTimer === null) return;
+        clearTimeout(searchTimer);
+        searchTimer = null;
+    }
+
+    function toBookOption(book: LibraryBook): BookOption {
+        const available = new Set(
+            (book.files?.map(file => file.format) ?? book.available_formats ?? []).map(format => format.toUpperCase()),
+        );
+        const formats = toolFormats.filter(format => available.has(format));
+        const authors = book.authors ?? [];
+        return {
+            id: Number(book.id),
+            title: book.title,
+            authors,
+            formats,
+            label: `${book.title} — ${authors.join(', ')} [${formats.join('/')}]`,
+        };
+    }
+
+    async function loadBooks(request: number, selectedId: number | null = null) {
         booksLoading.value = true;
         try {
-            const query = selectedId
-                ? `book_id=${encodeURIComponent(selectedId)}`
-                : `query=${encodeURIComponent(bookQuery.value || '')}`;
-            const response = await $backend(`/plugins/tools/books?${query}`);
-            if (response.err !== 'ok') return;
+            const query = new URLSearchParams({
+                query: bookQuery.value,
+                format: [...allowedFormats].join(','),
+                size: '60',
+            });
+            const response = await $backend(selectedId === null ? `/library?${query}` : `/book/${selectedId}`);
+            if (request !== latestRequest || response.err !== 'ok') return;
+
+            const books: LibraryBook[] = selectedId === null ? (response.books ?? []) : [response.book].filter(Boolean);
+            const nextOptions = books.map(toBookOption).filter(book => (
+                book.formats.some(format => allowedFormats.has(format))
+            ));
+            if (selectedId !== null) {
+                bookOptions.value = nextOptions.filter(book => book.id === selectedId);
+                bookId.value = bookOptions.value.length ? selectedId : null;
+                return;
+            }
             const previousSelected = selectedBook.value;
-            const nextOptions = (response.books || [])
-                .filter((book: BookOption) => (
-                    allowedFormats.size === 0
-                    || (book.formats || []).some(format => allowedFormats.has(format.toUpperCase()))
-                ))
-                .map((book: BookOption) => ({
-                    ...book,
-                    id: Number(book.id),
-                    label: `${book.title} — ${(book.authors || []).join(', ')} [${(book.formats || []).join('/')}]`,
-                }));
             // 搜索结果改变时保留已选书籍，让下拉框仍能显示它的标题。
-            if (!selectedId && previousSelected && !nextOptions.some(book => book.id === previousSelected.id)) {
+            if (previousSelected && !nextOptions.some(book => book.id === previousSelected.id)) {
                 nextOptions.unshift(previousSelected);
             }
             bookOptions.value = nextOptions;
-            if (selectedId) {
-                bookId.value = nextOptions.some(book => book.id === selectedId) ? selectedId : null;
-            }
         } catch {
-            if (selectedId) bookId.value = null;
+            // 搜索失败时保留已选书籍。
         } finally {
-            booksLoading.value = false;
+            if (request === latestRequest) booksLoading.value = false;
         }
     }
 
     function onBookSearch(value: string | null) {
-        bookQuery.value = value || '';
-        if (searchTimer) clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => loadBooks(), 300);
+        // 选定书籍时 Vuetify 会把完整标签写进搜索框。这不是搜索请求。
+        if (value === selectedBook.value?.label) return;
+        const query = value?.trim() ?? '';
+        if (query === requestedQuery) return;
+        requestedQuery = query;
+        bookQuery.value = query;
+        const previousSelected = selectedBook.value;
+        bookOptions.value = previousSelected ? [previousSelected] : [];
+        clearSearchTimer();
+        const request = ++latestRequest;
+        booksLoading.value = true;
+        searchTimer = setTimeout(() => {
+            searchTimer = null;
+            void loadBooks(request);
+        }, 300);
     }
 
-    watch(routeBookId, selectedId => loadBooks(selectedId), { immediate: true });
+    watch(routeBookId, selectedId => {
+        clearSearchTimer();
+        requestedQuery = selectedId === null ? '' : null;
+        bookQuery.value = '';
+        bookId.value = null;
+        bookOptions.value = [];
+        void loadBooks(++latestRequest, selectedId);
+    }, { immediate: true });
     onBeforeUnmount(() => {
-        if (searchTimer) clearTimeout(searchTimer);
+        latestRequest++;
+        clearSearchTimer();
     });
 
     return {

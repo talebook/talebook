@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from tests.test_main import BID_EPUB, BID_TXT, TestApp, get_db, temporary_book_scope
+from tests.test_main import BID_EPUB, BID_PDF, BID_TXT, Q, TestApp, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init_main
 from webserver.handlers.base import BaseHandler
 from webserver.models import Item, Reader
@@ -234,12 +234,44 @@ class TestBookToolsBooksList(TestApp):
             ids = [b["id"] for b in d["books"]]
             self.assertIn(BID_EPUB, ids)
             self.assertIn(BID_TXT, ids)
+            self.assertNotIn(BID_PDF, ids)
+            # 书籍 12 的时间新于书籍 13，旧接口仍按时间排序。
+            self.assertLess(ids.index(12), ids.index(13))
 
     def test_books_list_can_resolve_one_deep_linked_book(self):
         with mock.patch.object(BaseHandler, "user_id", return_value=1):
             d = self.json("/api/plugins/tools/books?book_id=%s" % BID_TXT)
             self.assertEqual(d["err"], "ok")
+            self.assertEqual(d["total"], 1)
             self.assertEqual([book["id"] for book in d["books"]], [BID_TXT])
+            self.assertEqual(d["books"][0]["formats"], ["TXT"])
+            self.assertEqual(set(d["books"][0]), {"id", "title", "authors", "formats", "timestamp"})
+
+    def test_books_list_keeps_legacy_query_and_unsupported_book_behavior(self):
+        endpoint = "/api/plugins/tools/books"
+        with mock.patch.object(BaseHandler, "user_id", return_value=1):
+            for query in ("自由路", "曼德拉", "自由路 纳尔逊"):
+                with self.subTest(query=query):
+                    result = self.json(endpoint + "?query=" + Q(query))
+                    self.assertEqual((result["err"], result["total"]), ("ok", 1))
+                    self.assertEqual([book["id"] for book in result["books"]], [BID_TXT])
+            result = self.json(endpoint + "?book_id=%d" % BID_PDF)
+            self.assertEqual((result["err"], result["total"], result["books"]), ("ok", 0, []))
+
+    def test_books_list_keeps_legacy_login_and_private_book_scope(self):
+        endpoint = "/api/plugins/tools/books"
+        detail_url = endpoint + "?book_id=%d" % BID_TXT
+        search_url = endpoint + "?query=" + Q("自由路")
+        self.assertEqual(self.json(endpoint)["err"], "user.need_login")
+        with temporary_book_scope(BID_TXT, "private", collector_id=2):
+            with mock.patch.object(BaseHandler, "user_id", return_value=3):
+                result = self.json(search_url)
+                self.assertEqual((result["err"], result["total"], result["books"]), ("ok", 0, []))
+                self.assertEqual(self.json(detail_url)["err"], "booktools.failed")
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                result = self.json(detail_url)
+                self.assertEqual((result["err"], result["total"]), ("ok", 1))
+                self.assertEqual([book["id"] for book in result["books"]], [BID_TXT])
 
 
 class TestBookToolActions(TestApp):
@@ -268,48 +300,80 @@ class TestBookToolActions(TestApp):
             self.addCleanup(self._write_tool_enabled, plugin_key, previous)
 
     def test_actions_are_filtered_by_current_book_format(self):
-        for plugin_key in (
-            "talebook.tool.text-replace",
-            "talebook.tool.zh-converter",
-            "talebook.tool.txt-fixer",
-        ):
+        shared = {"talebook.tool.text-replace", "talebook.tool.zh-converter"}
+        epub_tools = shared | {"talebook.tool.epub-beautify"}
+        txt_tools = shared | {"talebook.tool.txt-fixer"}
+        for plugin_key in epub_tools | txt_tools:
             self._set_tool_enabled(plugin_key, True)
 
         with mock.patch.object(BaseHandler, "user_id", return_value=1):
-            epub = self.json("/api/plugins/tools/book-actions?book_id=%s" % BID_EPUB)
-            txt = self.json("/api/plugins/tools/book-actions?book_id=%s" % BID_TXT)
+            for book_id, expected in ((BID_EPUB, epub_tools), (BID_TXT, txt_tools), (BID_PDF, set())):
+                with self.subTest(book_id=book_id):
+                    discovery = self.json("/api/plugins/list?book_id=%d" % book_id)
+                    legacy = self.json("/api/plugins/tools/book-actions?book_id=%d" % book_id)
+                    self.assertEqual(discovery["err"], "ok")
+                    self.assertEqual(legacy["err"], "ok")
+                    self.assertEqual({item["plugin_key"] for item in discovery["plugins"]}, expected)
+                    self.assertEqual(
+                        {item["plugin_key"]: item for item in legacy["actions"]},
+                        {
+                            item["plugin_key"]: {key: value for key, value in item.items() if key != "capabilities"}
+                            for item in discovery["plugins"]
+                        },
+                    )
 
-        self.assertEqual(epub["err"], "ok")
-        self.assertEqual(
-            {action["plugin_key"] for action in epub["actions"]},
-            {
-                "talebook.tool.text-replace",
-                "talebook.tool.zh-converter",
-                "talebook.tool.epub-beautify",
-            },
-        )
-        self.assertEqual(
-            {action["plugin_key"] for action in txt["actions"]},
-            {
-                "talebook.tool.text-replace",
-                "talebook.tool.zh-converter",
-                "talebook.tool.txt-fixer",
-            },
-        )
+            eligible = self.json("/api/plugins/list?capability=integrations.tool&book_id=%d" % BID_TXT)
+            self.assertEqual(eligible["err"], "ok")
+            self.assertEqual({item["plugin_key"] for item in eligible["plugins"]}, txt_tools)
+            disjoint = self.json("/api/plugins/list?capability=metadata.lookup&book_id=%d" % BID_TXT)
+            self.assertEqual((disjoint["err"], disjoint["plugins"]), ("ok", []))
 
     def test_disabled_tool_is_absent(self):
         self._set_tool_enabled("talebook.tool.txt-fixer", False)
 
         with mock.patch.object(BaseHandler, "user_id", return_value=1):
-            d = self.json("/api/plugins/tools/book-actions?book_id=%s" % BID_TXT)
-
-        self.assertEqual(d["err"], "ok")
-        self.assertNotIn("talebook.tool.txt-fixer", {action["plugin_key"] for action in d["actions"]})
+            for path, field in (("/api/plugins/list", "plugins"), ("/api/plugins/tools/book-actions", "actions")):
+                with self.subTest(path=path):
+                    result = self.json("%s?book_id=%d" % (path, BID_TXT))
+                    self.assertEqual(result["err"], "ok")
+                    self.assertNotIn("talebook.tool.txt-fixer", {item["plugin_key"] for item in result[field]})
 
     def test_actions_require_admin(self):
-        with mock.patch.object(BaseHandler, "user_id", return_value=2):
-            d = self.json("/api/plugins/tools/book-actions?book_id=%s" % BID_TXT)
-        self.assertEqual(d["err"], "permission.not_admin")
+        for user_id, error in ((None, "user.need_login"), (2, "permission.not_admin")):
+            with mock.patch.object(BaseHandler, "user_id", return_value=user_id):
+                for path in ("/api/plugins/list", "/api/plugins/tools/book-actions"):
+                    with self.subTest(path=path, user_id=user_id):
+                        result = self.json("%s?book_id=%d" % (path, BID_TXT))
+                        self.assertEqual(result["err"], error)
+
+    def test_discovery_and_legacy_book_id_errors(self):
+        new_url = "/api/plugins/list"
+        old_url = "/api/plugins/tools/book-actions"
+        with mock.patch.object(BaseHandler, "user_id", return_value=1):
+            for invalid in ("", "0", "-1", "1.0", "unknown", str(2**63)):
+                with self.subTest(invalid=invalid):
+                    self.assertEqual(self.json(new_url + "?book_id=" + invalid)["err"], "params.invalid")
+                    self.assertEqual(self.json(old_url + "?book_id=" + invalid)["err"], "booktools.failed")
+            self.assertEqual(self.json(old_url)["err"], "booktools.failed")
+            self.assertEqual(self.json(new_url + "?book_id=999999")["err"], "book.not_found")
+            self.assertEqual(self.json(old_url + "?book_id=999999")["err"], "booktools.failed")
+
+    def test_discovery_and_legacy_ignore_catalog_formats_without_files(self):
+        db = self.get_app().settings["legacy"]
+        path = db.format_abspath(BID_TXT, "TXT", index_is_id=True)
+        self.assertTrue(os.path.isfile(path))
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as directory:
+            saved_path = os.path.join(directory, "original")
+            os.replace(path, saved_path)
+            try:
+                self.assertIn("TXT", db.new_api.field_for("formats", BID_TXT))
+                with mock.patch.object(BaseHandler, "user_id", return_value=1):
+                    discovery = self.json("/api/plugins/list?book_id=%d" % BID_TXT)
+                    legacy = self.json("/api/plugins/tools/book-actions?book_id=%d" % BID_TXT)
+                self.assertEqual((discovery["err"], discovery["plugins"]), ("ok", []))
+                self.assertEqual((legacy["err"], legacy["actions"]), ("ok", []))
+            finally:
+                os.replace(saved_path, path)
 
 
 class TestTextReplacePreview(TestApp):

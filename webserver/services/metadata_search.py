@@ -19,6 +19,34 @@ _SEARCH_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="metadat
 _SUGGESTION_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="search-suggestions")
 
 
+def filter_library_book_ids(cache, ids, *, formats=(), query="", title=""):
+    """Filter catalog metadata in input order, without loading full book records."""
+    query = query.strip().lower()
+    title = title.strip().lower()
+    formats = set(formats)
+    if not (formats or query or title):
+        return ids
+
+    matches = []
+    for book_id in ids:
+        matching_formats = formats.intersection(cache.field_for("formats", book_id)) if formats else ()
+        if formats and not matching_formats:
+            continue
+        if title or query:
+            book_title = (cache.field_for("title", book_id) or "").lower()
+            if title and title not in book_title:
+                continue
+            if query and query not in book_title:
+                authors = " ".join(cache.field_for("authors", book_id)).lower()
+                if query not in f"{book_title} {authors}":
+                    continue
+        # A Calibre record can still name a format whose file is missing.
+        if matching_formats and not any(cache.has_format(book_id, fmt) for fmt in matching_formats):
+            continue
+        matches.append(book_id)
+    return matches
+
+
 @lru_cache(maxsize=1)
 def _character_table():
     mapping = {"‧": "·"}
