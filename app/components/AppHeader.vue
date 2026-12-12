@@ -48,16 +48,19 @@
                 </v-container>
             </template>
 
-            <v-app-bar-nav-icon @click.stop="sidebar = !sidebar" />
-            <v-toolbar-title class="ml-2 mr-4 align-center">
-                <span
-                    class="site-title"
-                    style="cursor: pointer"
-                    @click="router.push('/')"
-                >
-                    {{ store.sys.title }}
-                </span>
-            </v-toolbar-title>
+            <div class="app-header-brand">
+                <v-app-bar-nav-icon @click.stop="sidebar = !sidebar" />
+                <v-toolbar-title class="ml-2 mr-4 align-center">
+                    <span
+                        class="site-title"
+                        style="cursor: pointer"
+                        :title="store.sys.title"
+                        @click="router.push('/')"
+                    >
+                        {{ store.sys.title }}
+                    </span>
+                </v-toolbar-title>
+            </div>
 
             <template v-if="display.smAndUp.value">
                 <HeaderSearch
@@ -80,6 +83,7 @@
                         :bg-color="store.theme === 'light' ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.3)'"
                     />
                 </HeaderSearch>
+                <v-spacer />
             </template>
 
             <v-btn
@@ -541,13 +545,27 @@ function toggleTheme() {
 .v-app-bar :deep(.v-toolbar__extension:has(.header-search__list--open)) {
     overflow: visible;
 }
+.v-app-bar {
+    --header-search-width: clamp(250px, 40vw, 600px);
+}
+.app-header-brand {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    padding-inline-start: 4px;
+}
+.app-header-brand :deep(.v-app-bar-nav-icon) {
+    flex-shrink: 0;
+}
+.app-header-brand:has(+ .search-wrapper) {
+    max-width: calc((100% - var(--header-search-width)) / 2);
+}
 .search-wrapper {
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    width: 40vw;
-    max-width: 600px;
-    min-width: 250px;
+    width: var(--header-search-width);
 }
 .search-field {
     width: 100% !important;
