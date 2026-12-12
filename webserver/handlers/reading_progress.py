@@ -68,9 +68,20 @@ class BookReadingProgress(BaseHandler):
 
     MAX_PROGRESS_BYTES = 8 * 1024
 
+    def prepare(self):
+        self.set_header("Cache-Control", "private, no-store")
+        super().prepare()
+
+    def account_changed(self):
+        expected = self.request.headers.get("X-Talebook-Progress-Account")
+        # Existing clients may omit the header. Candle pins it to the account that opened the page.
+        return expected is not None and expected != progress_service.account_id(self.current_user)
+
     @js
     @auth
     def post(self, id):
+        if self.account_changed():
+            return {"err": "progress.account_mismatch"}
         book_id = int(id)
         book = self.get_book(book_id, raise_exception=False)
         if not book:
@@ -91,6 +102,8 @@ class BookReadingProgress(BaseHandler):
     @js
     @auth
     def get(self, id):
+        if self.account_changed():
+            return {"err": "progress.account_mismatch"}
         book_id = int(id)
         user_id = self.user_id()
         reading_state = (

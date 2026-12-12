@@ -84,6 +84,7 @@ from webserver.services.media_analysis import (
 )
 from webserver.services.metadata_search import SUGGESTION_FIELDS, search_suggestions, simplified_search_key
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
+from webserver.services.reading_progress import account_id as progress_account_id
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
 
 
@@ -1899,8 +1900,10 @@ class BookRead(BaseHandler):
         return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 
     def render_epub(self, book, is_ready, audiobook_edition=None, viewer=None):
-        return self.html_page(
-            "book/" + (viewer or CONF["EPUB_VIEWER"]),
+        viewer = viewer or CONF["EPUB_VIEWER"]
+        user = self.current_user
+        self.html_page(
+            "book/" + viewer,
             {
                 "book": book,
                 "epub_dir": "/get/extract/%s" % book["id"],
@@ -1908,9 +1911,12 @@ class BookRead(BaseHandler):
                 "CANDLE_READER_SERVER": CONF["CANDLE_READER_SERVER"],
                 "CANDLE_READER_VERSION": candle_reader_version(),
                 "reader_user_json": self._reader_user_json(),
+                "reader_progress_account": progress_account_id(user) if user and viewer == "creader.html" else "",
                 "audiobook_edition_id": audiobook_edition.id if audiobook_edition else None,
             },
         )
+        if viewer == "creader.html":
+            self.set_header("Cache-Control", "private, no-store")
 
     def render_readest(self, book):
         book_id = book["id"]
