@@ -423,6 +423,7 @@ class ScanFile(Base, SQLAlchemyMixin):
     __tablename__ = "scanfiles"
     __table_args__ = (
         Index("ix_scanfiles_path", "path", mysql_length=191),
+        Index("ix_scanfiles_book_id", "book_id"),
         Index("ix_scanfiles_scan_id_status", "scan_id", "status"),
         Index("ix_scanfiles_import_id_status", "import_id", "status"),
         Index("ix_scanfiles_status_id", "status", "id"),
