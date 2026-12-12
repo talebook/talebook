@@ -5,11 +5,13 @@ import datetime
 import hashlib
 import logging
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
 from functools import wraps
 from itertools import chain, islice
+from pathlib import Path
 
 from sqlalchemy import func, or_
 
@@ -47,6 +49,7 @@ IMPORT_MODE_INDEX = "index"
 IMPORT_MODE_COPY = "copy"
 IMPORT_MODE_MOVE = "move"
 IMPORT_MODES = (IMPORT_MODE_INDEX, IMPORT_MODE_COPY, IMPORT_MODE_MOVE)
+FOLDER_SERIES_INDEX_SUFFIX = re.compile(r"(?<=\s)(\[+[.0-9]+\]+)\Z")
 
 
 def normalize_import_mode(import_mode=None, delete_after=False):
@@ -364,6 +367,7 @@ class ScanService(AsyncService):
     @scan_operation("auto")
     def _auto_cycle(self, root, paths, user_id, import_mode, limit):
         self._update_watch_status(state="scanning")
+        series_from_folder = CONF.get("import_series_from_folder", False)
         if paths is None:
             candidates = (path for batch in iter_scan_task_batches(root, limit, self._load_done_paths) for _, path, _ in batch)
         else:
@@ -392,7 +396,7 @@ class ScanService(AsyncService):
             scan_id = int(time.time())
             tasks = [(os.path.basename(path), path, path.rsplit(".", 1)[-1].lower()) for path in batch]
             with self._write_batch():
-                self._register_scan_batch(tasks, scan_id)
+                self._register_scan_batch(tasks, scan_id, root)
             imported = []
             prepared = prepared_files(batch, self._prepare_file, self._cancel.is_set)
 
@@ -410,7 +414,7 @@ class ScanService(AsyncService):
                 if row.status == ScanFile.READY and not self._cancel.is_set():
                     self._update_watch_status(state="importing", running=1)
                     row.import_id = scan_id
-                    self._import_row(row, user_id, import_mode, scan_id, imported, result)
+                    self._import_row(row, user_id, import_mode, scan_id, imported, result, series_from_folder)
 
             try:
                 self._process_rows(rows(), consume)
@@ -489,7 +493,7 @@ class ScanService(AsyncService):
             if self._cancel.is_set():
                 break
             with self._write_batch():
-                self._register_scan_batch(tasks, scan_id)
+                self._register_scan_batch(tasks, scan_id, path_dir)
             processed += len(tasks)
         logging.info("scan %s: candidates=%d, limit=%s", path_dir, processed, limit)
         if processed:
@@ -499,10 +503,14 @@ class ScanService(AsyncService):
             )
             self._scan_metadata(iter_scan_rows(query))
 
-    def _register_scan_batch(self, tasks, scan_id):
+    def _register_scan_batch(self, tasks, scan_id, root):
+        root = Path(os.path.abspath(root))
         for fname, fpath, fmt in tasks:
             if self._cancel.is_set():
                 break
+            # Keep the name relative to the scan's root if settings change before import.
+            parent = Path(os.path.abspath(fpath)).parent
+            folder_series = " / ".join(parent.relative_to(root).parts) if parent.is_relative_to(root) else ""
             # logging.info("Scan: %s", fpath)
             # 检查是否已存在相同路径的记录
             row = self.session.query(ScanFile).filter(ScanFile.path == fpath).first()
@@ -515,6 +523,7 @@ class ScanService(AsyncService):
                 # 只处理NEW状态的记录，其他状态跳过
                 if row.status == ScanFile.NEW or row.hash.startswith("fstat:"):
                     row.status = ScanFile.NEW
+                    self._set_row_data(row, folder_series=folder_series)
                     self.save_or_rollback(row)
                 continue
 
@@ -525,6 +534,7 @@ class ScanService(AsyncService):
 
             # 创建文件对象
             row = ScanFile(fpath, temp_hash, scan_id)
+            self._set_row_data(row, folder_series=folder_series)
             if not self.save_or_rollback(row):
                 continue
 
@@ -748,6 +758,7 @@ class ScanService(AsyncService):
     @scan_operation("import")
     def _do_import(self, hashlist, user_id, delete_after=False, import_mode=None):
         import_mode = normalize_import_mode(import_mode, delete_after)
+        series_from_folder = CONF.get("import_series_from_folder", False)
         # 生成任务ID
         import_id = int(time.time())
 
@@ -765,14 +776,16 @@ class ScanService(AsyncService):
 
         self._process_rows(
             iter_scan_rows(query.filter(ScanFile.import_id == import_id)),
-            lambda row: self._import_row(row, user_id, import_mode, import_id, imported),
+            lambda row: self._import_row(
+                row, user_id, import_mode, import_id, imported, series_from_folder=series_from_folder
+            ),
         )
 
         # 全部导入完毕后，开始拉取书籍信息
         if imported:
             AutoFillService().auto_fill_all(imported)
 
-    def _import_row(self, row, user_id, import_mode, import_id, imported, prepared=None):
+    def _import_row(self, row, user_id, import_mode, import_id, imported, prepared=None, series_from_folder=False):
         fpath = row.path
         fmt = fpath.rsplit(".", 1)[-1].lower()
         try:
@@ -797,6 +810,13 @@ class ScanService(AsyncService):
         row.status = ScanFile.IMPORTING
         self._set_row_data(row, import_mode=import_mode, file_signature=prepared["signature"], **analysis.to_dict())
         self.save_or_rollback(row)
+
+        folder_series = (row.data or {}).get("folder_series")
+        if series_from_folder and folder_series and not mi.series:
+            # Calibre parses a trailing " [number]" as the volume number.
+            # Add a bracket layer even when the directory already uses several layers.
+            mi.series = FOLDER_SERIES_INDEX_SUFFIX.sub(r"[\1]", folder_series.strip())
+            mi.series_index = None
 
         # 再次检查是否有重复书籍
         ids = self.db.books_with_same_title(mi)
@@ -842,30 +862,18 @@ class ScanService(AsyncService):
                 self._mark_imported(row, fpath, fmt, import_mode)
                 if fmt in MANAGED_DOCUMENT_FORMATS:
                     imported.append(row.book_id)
-            elif row.status != ScanFile.EXIST:
-                if import_mode == IMPORT_MODE_INDEX:
-                    logging.info("index [%s] from %s as new external file", repr(mi.title), fpath)
-                    self._mark_indexed(row, mi, fpath, fmt, import_id, user_id, analysis.media_type)
-                    return
-
-                # 同名不同作者，导入为新书
-                logging.info("import [%s] from %s as new book (different author)", repr(mi.title), fpath)
-                row.book_id = import_book_file(self.db, mi, fpath, fmt)
-                self._mark_imported(row, fpath, fmt, import_mode)
-
-                self._set_item_media_type(row.book_id, user_id, analysis.media_type)
-                self.session.flush()
-                imported.append(row.book_id)
-        else:
-            if import_mode == IMPORT_MODE_INDEX:
-                logging.info("index [%s] from %s", repr(mi.title), fpath)
-                self._mark_indexed(row, mi, fpath, fmt, import_id, user_id, analysis.media_type)
+                return
+            if row.status == ScanFile.EXIST:
                 return
 
-            logging.info("import [%s] from %s", repr(mi.title), fpath)
-            row.book_id = import_book_file(self.db, mi, fpath, fmt)
-            self._mark_imported(row, fpath, fmt, import_mode)
+        if import_mode == IMPORT_MODE_INDEX:
+            logging.info("index [%s] from %s", repr(mi.title), fpath)
+            self._mark_indexed(row, mi, fpath, fmt, import_id, user_id, analysis.media_type)
+            return
 
-            self._set_item_media_type(row.book_id, user_id, analysis.media_type)
-            self.session.flush()
-            imported.append(row.book_id)
+        logging.info("import [%s] from %s", repr(mi.title), fpath)
+        row.book_id = import_book_file(self.db, mi, fpath, fmt)
+        self._mark_imported(row, fpath, fmt, import_mode)
+        self._set_item_media_type(row.book_id, user_id, analysis.media_type)
+        self.session.flush()
+        imported.append(row.book_id)

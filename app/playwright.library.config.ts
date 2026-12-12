@@ -15,6 +15,7 @@ export default defineConfig(base, {
         'login-prompt.spec.ts',
         'weread-import.spec.ts',
         'weread-workbench.spec.ts',
+        'admin-imports.spec.ts',
     ],
     use: { baseURL: 'http://127.0.0.1:9000' },
     reporter: [['list'], ['junit', { outputFile: 'test-results/library.xml' }]],

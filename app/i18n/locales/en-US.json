@@ -894,6 +894,8 @@
         "moveImportConfirm": "Current mode is Move to library. Source files will be deleted after successful import. Continue?",
         "autoWatch": "Auto-watch imports",
         "autoWatchHint": "When enabled, new ebooks added to the directory are queued for import automatically.",
+        "seriesFromFolder": "Group books into series by folder",
+        "seriesFromFolderHint": "For new books without a series, use the relative folder path as the series name, such as Literature / Classics.",
         "lastScan": "Last scan",
         "neverScanned": "Never scanned",
         "enableWatchConfirm": "Enabling this will scan the current directory immediately and auto-import matching files. Continue?",
