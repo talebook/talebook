@@ -23,7 +23,7 @@
                     <v-text-field
                         v-bind="inputProps"
                         v-model="search"
-                        class="mobile-search-field"
+                        class="mobile-search-field search-field"
                         density="comfortable"
                         flat
                         hide-details
@@ -78,7 +78,6 @@
                         :label="t('common.search')"
                         class="d-none d-sm-flex search-field"
                         :theme="store.theme"
-                        :bg-color="store.theme === 'light' ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.3)'"
                     />
                 </HeaderSearch>
                 <v-spacer />
@@ -566,6 +565,10 @@ function toggleTheme() {
     outline: 2px solid rgba(var(--v-theme-on-surface), 0.55);
     outline-offset: -2px;
 }
+.mobile-search-field :deep(input::placeholder) {
+    color: currentColor;
+    opacity: 1;
+}
 .mobile-search-submit {
     flex: none;
 }
@@ -588,8 +591,26 @@ function toggleTheme() {
     transform: translateX(-50%);
     width: var(--header-search-width);
 }
-.search-field {
+.search-wrapper .search-field,
+.search-wrapper .search-field :deep(.v-input__control) {
     width: 100% !important;
+}
+.search-field :deep(.v-field) {
+    background-color: rgba(255, 255, 255, 0.2);
+    border-radius: 10px;
+}
+.search-field :deep(.v-field__overlay) {
+    background-color: transparent !important;
+}
+.search-field :deep(.v-icon) {
+    opacity: 1 !important;
+}
+.search-wrapper .search-field :deep(.v-field__input),
+.search-wrapper .search-field :deep(.v-icon) {
+    color: white !important;
+}
+.search-wrapper .search-field :deep(.v-label) {
+    color: rgba(255, 255, 255, 0.85) !important;
 }
 
 :deep(.app-navigation-drawer .v-navigation-drawer__content) {
@@ -602,30 +623,6 @@ function toggleTheme() {
     min-height: 0;
     overflow-y: auto !important;
 }
-.search-field :deep(.v-input__control) {
-    width: 100% !important;
-}
-.search-field :deep(.v-field) {
-    border-radius: 10px !important;
-}
-.search-field :deep(.v-field__overlay) {
-    background-color: transparent !important;
-}
-
-.search-field :deep(.v-field__input) {
-    color: white !important;
-}
-.search-field :deep(.v-label) {
-    color: rgba(255, 255, 255, 0.85) !important;
-}
-.search-field :deep(.v-icon) {
-    color: rgba(255, 255, 255, 1) !important;
-    opacity: 1 !important;
-}
-.search-field :deep(.v-field--variant-solo-inverted) {
-    background-color: rgba(255, 255, 255, 0.2) !important;
-}
-
 /* 侧边栏字体大小 */
 :deep(.v-navigation-drawer) .v-list-item-title {
     font-size: 13px !important;

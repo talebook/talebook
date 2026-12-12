@@ -1,6 +1,21 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
+
+async function expectTranslucentSearchField(field: Locator) {
+    const icon = field.locator('.v-field__prepend-inner .v-icon');
+    await expect(icon).toBeInViewport({ ratio: 1 });
+    await expect(field).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.2)');
+    await expect(field.locator('.v-field__overlay')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const fieldBox = (await field.boundingBox())!;
+    const iconBox = (await icon.boundingBox())!;
+    expect(Math.abs(centerY(fieldBox) - centerY(iconBox))).toBeLessThanOrEqual(1);
+    return fieldBox;
+}
+
+function centerY(box: { y: number; height: number }) {
+    return box.y + box.height / 2;
+}
 
 async function mockSuggestions(page: Page) {
     await page.route('**/api/search/suggestions?*', async route => {
@@ -92,11 +107,38 @@ test('Light gray requests and submits only the selected metadata field', async (
     await expect.poll(() => new URL(page.url()).searchParams.get('name')).toBe('author:"=餘華"');
 });
 
+test.describe('default desktop search appearance', () => {
+    test.use({ viewport: { width: 1024, height: 768 } });
+
+    for (const theme of ['light', 'dark']) {
+        test(`keeps the translucent search surface in ${theme} mode`, async ({ page, request }, testInfo) => {
+            await request.post(`${mockApi}/_test/reset`, { data: { installed: true } });
+            await page.context().addCookies([{ name: 'theme', value: theme, url: testInfo.project.use.baseURL }]);
+            await page.goto('/');
+            const header = page.locator('.v-app-bar');
+            await expect(header).toHaveClass(new RegExp(`v-theme--${theme}`));
+            const desktopSearch = header.locator('.search-wrapper');
+            const input = desktopSearch.getByRole('combobox', { name: '搜索' });
+            const field = desktopSearch.locator('.v-field');
+
+            await expect(field).toBeInViewport();
+            await expect(input).not.toBeFocused();
+            await expectTranslucentSearchField(field);
+            await header.screenshot({ path: testInfo.outputPath(`tb-619-desktop-${theme}-unfocused.png`) });
+
+            await input.focus();
+            await expect(input).toBeFocused();
+            await expectTranslucentSearchField(field);
+            await header.screenshot({ path: testInfo.outputPath(`tb-619-desktop-${theme}-focused.png`) });
+        });
+    }
+});
+
 test.describe('default mobile search', () => {
     test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
     for (const theme of ['light', 'dark']) {
-        test(`keeps the focused search controls aligned in ${theme} mode`, async ({ page, request }, testInfo) => {
+        test(`keeps the translucent search controls aligned in ${theme} mode`, async ({ page, request }, testInfo) => {
             await request.post(`${mockApi}/_test/reset`, { data: { installed: true } });
             await page.context().addCookies([{ name: 'theme', value: theme, url: testInfo.project.use.baseURL }]);
             await page.goto('/');
@@ -107,34 +149,27 @@ test.describe('default mobile search', () => {
             const form = header.locator('.v-toolbar__extension form');
             const input = form.getByRole('combobox', { name: '搜索' });
             const field = form.locator('.v-field');
-            const icon = field.locator('.v-field__prepend-inner .v-icon');
             const submit = form.getByRole('button', { name: '搜索' });
-            await expect(input).toBeFocused();
-            const surface = await form.evaluate(element => {
-                const channels = getComputedStyle(element).getPropertyValue('--v-theme-surface')
-                    .split(',').map(channel => channel.trim());
-                return `rgb(${channels.join(', ')})`;
-            });
-            await expect(field).toHaveCSS('background-color', surface);
-            await expect(field.locator('.v-field__overlay')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-            await expect(field).toHaveCSS('outline-width', '2px');
-            for (const control of [field, icon, submit]) {
-                await expect(control).toBeInViewport({ ratio: 1 });
+            for (const state of ['focused', 'unfocused']) {
+                if (state === 'unfocused') {
+                    await input.blur();
+                    await expect(input).not.toBeFocused();
+                } else {
+                    await expect(input).toBeFocused();
+                }
+                await expect(field).toHaveCSS('outline-width', state === 'focused' ? '2px' : '1px');
+                await expect(field).toBeInViewport({ ratio: 1 });
+                const fieldBox = await expectTranslucentSearchField(field);
+                await expect(submit).toBeInViewport({ ratio: 1 });
+                const submitBox = (await submit.boundingBox())!;
+                expect(Math.abs(centerY(fieldBox) - centerY(submitBox))).toBeLessThanOrEqual(1);
+                expect(submitBox.x).toBeGreaterThan(fieldBox.x + fieldBox.width);
+                await header.screenshot({ path: testInfo.outputPath(`tb-619-mobile-${theme}-${state}.png`) });
             }
 
-            const fieldBox = (await field.boundingBox())!;
-            const iconBox = (await icon.boundingBox())!;
-            const submitBox = (await submit.boundingBox())!;
-            const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
-            expect(Math.abs(centerY(fieldBox) - centerY(iconBox))).toBeLessThanOrEqual(1);
-            expect(Math.abs(centerY(fieldBox) - centerY(submitBox))).toBeLessThanOrEqual(1);
-            expect(submitBox.x).toBeGreaterThan(fieldBox.x + fieldBox.width);
-            await header.screenshot({ path: testInfo.outputPath(`tb-619-mobile-search-${theme}.png`) });
-
+            await input.fill('Talebook');
             await input.press('Tab');
             await expect(submit).toBeFocused();
-            await expect(field).toHaveCSS('outline-width', '1px');
-            await input.fill('Talebook');
             await submit.tap();
             await expect.poll(() => new URL(page.url()).searchParams.get('name')).toBe('Talebook');
         });
