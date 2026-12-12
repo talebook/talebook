@@ -114,6 +114,7 @@ class SimpleBookFormatter:
             "count_download": self.val("count_download", 0),
             "media_type": self.val("media_type", MEDIA_TYPE_UNKNOWN),
             "media_type_locked": bool(b.get("media_type_locked", False)),
+            "formats": b.get("available_formats") or [],
             "online_readable": online_readable_formats(b.get("available_formats", [])),
         }
 

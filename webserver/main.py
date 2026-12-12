@@ -242,6 +242,11 @@ def make_app():
 
         gui2.must_use_qt = new_must_use_qt
 
+    from webserver.services.book_merge import recover_book_merges
+
+    with SessionMaker() as session:
+        recover_book_merges(cache, session)
+
     path = CONF["resource_path"] + "/calibre/default_cover.jpg"
     with open(path, "rb") as cover_file:
         default_cover = cover_file.read()

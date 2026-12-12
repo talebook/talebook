@@ -21,6 +21,7 @@ from webserver.i18n import _, set_language
 
 # import social_tornado.handlers
 from webserver.models import Item, Message, Reader, ReadingState
+from webserver.services.book_merge import unsupported_merge_book_ids
 from webserver.services.external_index import is_external_index_format
 from webserver.services.metadata_search import search_books, supports_simplified_keywords
 
@@ -644,6 +645,19 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         logging.debug("[%5d ms] select books from database (count = %d)" % (int(1000 * (time.time() - _ts)), len(books)))
         return books
 
+    def attach_merge_eligibility(self, books):
+        mergeable_ids = set()
+        user = self.current_user
+        if books and user and user.can_edit() and user.can_delete() and not demo_mode.is_demo_restricted(CONF, user):
+            book_ids = {book["id"] for book in books}
+            if not (self.is_admin() or int(CONF.get("auto_login", 0))):
+                owned = self.session.query(Item.book_id).filter(Item.book_id.in_(book_ids), Item.collector_id == user.id)
+                book_ids = {book_id for (book_id,) in owned}
+            mergeable_ids = book_ids - unsupported_merge_book_ids(self.session, book_ids)
+        for book in books:
+            book["can_merge"] = book["id"] in mergeable_ids
+        return books
+
     def attach_reading_states(self, formatted_books):
         """给已格式化的书籍列表附加当前登录用户的阅读状态（收藏/书架/已读等），用于封面角标展示。"""
         user_id = self.user_id()
@@ -775,10 +789,15 @@ class ListHandler(BaseHandler):
         if ids:
             ids = [book_id for book_id in ids if book_id not in private_book_ids]
             count = len(ids)
-            books = self.get_books(ids=ids[start : start + delta], check_permission=False)
+            page_ids = ids[start : start + delta]
+            books = self.get_books(ids=page_ids, check_permission=False) if page_ids else []
             if sort_by_id:
                 # 归一化，按照 id 从大到小排列。
                 self.do_sort(books, "id", False)
+            else:
+                # Calibre can return books in the shared library view's order.
+                positions = {book_id: index for index, book_id in enumerate(page_ids)}
+                books.sort(key=lambda book: positions[book["id"]])
         else:
             all_books = [b for b in all_books if b["id"] not in private_book_ids]
             count = len(all_books)
@@ -787,7 +806,7 @@ class ListHandler(BaseHandler):
             "err": "ok",
             "title": title,
             "total": count,
-            "books": self.attach_reading_states([self.fmt(b) for b in books]),
+            "books": self.format_books(books),
         }
 
     async def stream_book_list(self, all_books, ids=None, title=None, sort_by_id=False):
@@ -824,7 +843,7 @@ class ListHandler(BaseHandler):
         await self.flush()
         logging.info("[STREAM] 书单元信息已发送 (total=%d)", count)
 
-        formatted_books = self.attach_reading_states([self.fmt(b) for b in books])
+        formatted_books = self.format_books(books)
         for b in formatted_books:
             title_val = b.get("title", "?")
             book_json = json.dumps(b, ensure_ascii=False)
@@ -833,6 +852,9 @@ class ListHandler(BaseHandler):
             logging.info("[STREAM] 已发送: %s", title_val)
 
         self.finish()
+
+    def format_books(self, books):
+        return self.attach_reading_states([self.fmt(book) for book in books])
 
     def fmt(self, b):
         return utils.BookFormatter(self, b).format()

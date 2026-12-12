@@ -304,7 +304,15 @@ class TestAppWithoutLogin(TestApp):
 
     def test_search_prioritizes_title_matches(self):
         # 书籍 3《安徒生童话》标题命中关键字；书籍 5、13 仅标签命中关键字（标题不含关键字）。
-        d = self.json("/api/search?name=" + Q("童话"))
+        db = self._app.settings["legacy"]
+        get_data = db.get_data_as_dict
+
+        def get_data_in_legacy_order(*args, **kwargs):
+            return sorted(get_data(*args, **kwargs), key=lambda book: book["id"], reverse=True)
+
+        # 管理页可以改变共享的 Calibre 视图排序。
+        with mock.patch.object(db, "get_data_as_dict", side_effect=get_data_in_legacy_order):
+            d = self.json("/api/search?name=" + Q("童话"))
         self.assertEqual(d["err"], "ok")
         ids = [book["id"] for book in d["books"]]
         self.assertIn(3, ids)

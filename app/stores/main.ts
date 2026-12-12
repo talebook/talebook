@@ -17,6 +17,7 @@ export const useMainStore = defineStore('main', () => {
 
   const user = ref({
     is_admin: false,
+    can_merge_books: false,
     is_login: false,
     nickname: "",
     kindle_email: "",

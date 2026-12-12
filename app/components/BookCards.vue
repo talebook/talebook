@@ -10,6 +10,10 @@
                 md="4"
                 class="book-list-card"
             >
+                <slot
+                    name="selection"
+                    :book="book"
+                />
                 <v-card
                     :to="book.href"
                     class="book-card-shell"

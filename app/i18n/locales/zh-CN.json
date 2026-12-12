@@ -1,4 +1,22 @@
 {
+  "bookMerge": {
+    "ineligibleSelection": "取消选择已保存的网络书或仅索引图书后再合并。",
+    "cleanupPending": "回收站或暂存文件待整理，可在此重试。",
+    "retryCleanup": "重试收尾",
+    "cleanupRetryFailed": "暂时无法完成收尾，请重试。",
+    "selectBooks": "选择图书",
+    "selectBook": "选择《{title}》（编号 {id}）",
+    "selected": "已选 {count} 项",
+    "action": "合并图书",
+    "chooseMetadata": "选择要保留元数据和封面的条目。",
+    "resultNote": "其他条目会从列表中移除，各格式可在保留的条目中分别下载。",
+    "confirm": "合并所选图书",
+    "formatConflict": "以下格式重复，所有条目均已保留。请关闭窗口并调整所选条目（{formats}）。",
+    "failed": "合并图书失败，请重试。",
+    "success": "在保留的图书中可分别下载各格式。",
+    "complete": "图书已合并",
+    "viewBook": "查看保留的图书"
+  },
   "common": {
     "welcome": "欢迎使用",
     "home": "首页",
