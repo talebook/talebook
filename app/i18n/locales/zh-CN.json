@@ -58,7 +58,7 @@
     "coverImage": "封面图片",
     "selectCover": "选择封面图",
     "uploadCover": "上传封面",
-    "coverSupported": "支持 JPG、PNG、GIF 格式，大小不超过 5MB",
+    "coverSupported": "支持 JPG、PNG、GIF、WebP 格式，大小不超过 5 MB",
     "uploadCoverFailed": "封面上传失败",
     "enterNewName": "输入新名称",
     "enterNewTagName": "输入新标签名称",

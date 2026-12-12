@@ -54,7 +54,7 @@
     "coverImage": "Cover Image",
     "selectCover": "Select cover image",
     "uploadCover": "Upload Cover",
-    "coverSupported": "Supports JPG, PNG, GIF; max size 5MB",
+    "coverSupported": "Supports JPG, PNG, GIF and WebP up to 5 MB",
     "uploadCoverFailed": "Cover upload failed",
     "enterNewName": "Enter new name",
     "enterNewTagName": "Enter new tag name",

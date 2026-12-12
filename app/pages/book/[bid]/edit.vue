@@ -51,7 +51,7 @@
                                         >
                                             <v-file-input
                                                 v-model="coverFile"
-                                                accept="image/jpeg, image/png, image/gif"
+                                                accept="image/jpeg, image/png, image/gif, image/webp, .webp"
                                                 :label="t('book.selectCover')"
                                                 prepend-icon="mdi-image"
                                                 @change="onCoverFileChange"
