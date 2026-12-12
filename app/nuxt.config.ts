@@ -86,6 +86,8 @@ export default defineNuxtConfig({
         '/get/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/get/**' },
         '/read-comic/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/read-comic/**' },
         '/read-online-comic': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/read-online-comic' },
+        '/wap': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/wap' },
+        '/wap/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/wap/**' },
         '/books/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/books/**' },
         '/media/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/media/**' },
         '/static/themes/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/static/themes/**' },

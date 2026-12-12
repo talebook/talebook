@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WAP 简版书库 · ACTIVE</title>
+  <style>
+    body { max-width: 48rem; margin: auto; padding: 1rem; color: #172235; background: #fff; font: 1rem/1.6 system-ui, sans-serif; }
+    header, section { border-bottom: 1px solid #cbd5e1; padding-bottom: 1rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>WAP 简版书库</h1>
+    <p>2026-12-12 · webserver · ACTIVE · TB-622</p>
+  </header>
+  <main>
+    <section>
+      <h2>原始诉求与目标</h2>
+      <p>为精简浏览器提供简版入口。读者关闭 JavaScript 后可浏览和搜索本站藏书、查看书籍详情，并下载有权获取的现有格式。</p>
+    </section>
+    <section>
+      <h2>方案与边界</h2>
+      <ul>
+        <li>在 <code>/wap/</code> 使用服务端 HTML、GET 搜索和翻页链接。每页展示 20 本书，搜索沿用主站的检索和排序。详情展示书名、作者、简介和可下载格式。</li>
+        <li>继续使用站点安装状态、首页登录要求、访问码、私藏书可见性、下载权限和人机验证设置。登录、访问码和站内图形验证码使用原生表单。依赖第三方脚本的验证码通过完整版完成。</li>
+        <li>简版链接经公共路径助手生成。Linux 和 Windows Nginx 与 Nuxt 开发代理透传 WAP 路径。带账号或访客权限的 HTML 禁止缓存。</li>
+      </ul>
+    </section>
+    <section>
+      <h2>影响范围</h2>
+      <p>Tornado 页面与处理器、站内代理路由、书库领域规格 <code>spec/书库.md</code> 与 HTTP 测试。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <ul>
+        <li>通过 Calibre 运行 pytest，选取 <code>tests/test_wap.py</code>、<code>tests/test_book_captcha.py</code>、<code>tests/test_base_path.py</code>、<code>tests/test_swagger.py</code> 和 <code>tests/test_main.py</code> 的相关场景。73 项通过，16 个子测试通过。覆盖私藏书可见性、下载权限、网站登录要求、访问码、图形验证码、分页、子路径和旧下载入口。</li>
+        <li>Playwright 启动 Edge，在 320px 和 760px 下关闭 JavaScript。测试从简版入口键盘提交搜索，打开《百年孤独》详情，下载 EPUB 并检查文件头，返回搜索结果，同时检查无结果和登录页面。两个宽度下均通过，页面无横向溢出。Chrome DevTools MCP 在本环境不可用。</li>
+        <li>按 <code>interface-review</code> 的完整模式检查当前分支相对 <code>origin/master</code> 的全部 17 个变更文件。检查书单、详情、账户和访问码表单及验证码状态的可访问性、窄屏布局、文案、排版、色彩和视觉表现。预览中修复了窄屏登录链接换行问题，复查无需处理的界面问题。</li>
+        <li>通过 Ruff、<code>scripts/check_spec.py</code>、<code>scripts/check_design_docs.py</code> 与 <code>git diff --check</code>。</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>
