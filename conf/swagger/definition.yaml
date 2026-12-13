@@ -434,7 +434,7 @@ paths:
                   description: 首次建立分组时必填
       responses:
         '200':
-          description: 成功或权限、参数、分组冲突错误
+          description: 成功或权限、参数、分组冲突错误。MySQL 死锁重试耗尽时返回可重试的 book.version.retry。
   /api/book/{book_id}/versions/candidates:
     parameters:
       - name: book_id
@@ -492,13 +492,13 @@ paths:
                 version_type: { type: string, enum: [original, translation, reprint] }
       responses:
         '200':
-          description: 成功或权限、参数、关联不存在错误
+          description: 成功或权限、参数、关联不存在错误。MySQL 死锁重试耗尽时返回可重试的 book.version.retry。
     delete:
       summary: 将一个书籍从版本分组移出
       description: 需要登录并具备两本书的编辑权限。移出当前书籍时两个 ID 相同。
       responses:
         '200':
-          description: 成功或权限、关联不存在错误
+          description: 成功或权限、关联不存在错误。MySQL 死锁重试耗尽时返回可重试的 book.version.retry。
   /api/book/{book_id}/annotations:
     parameters:
     - name: book_id

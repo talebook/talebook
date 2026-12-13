@@ -2,7 +2,7 @@ import json
 from uuid import uuid4
 
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from tornado.escape import json_decode
 
 from webserver.handlers.base import CONF, BaseHandler, auth, js
@@ -12,6 +12,8 @@ from webserver.models import BookVersionMember, Item
 
 VERSION_TYPES = {"original", "translation", "reprint"}
 CANDIDATE_LIMIT = 25
+MYSQL_DEADLOCK = 1213
+MAX_WRITE_ATTEMPTS = 3
 
 
 def valid_type(value):
@@ -62,6 +64,22 @@ class VersionHandler(BaseHandler):
         except (UnicodeDecodeError, json.JSONDecodeError):
             return {}
         return data if isinstance(data, dict) else {}
+
+    def write_transaction(self, operation, *args):
+        mysql = self.session.get_bind().dialect.name in {"mysql", "mariadb"}
+        for _attempt in range(MAX_WRITE_ATTEMPTS):
+            try:
+                return operation(*args)
+            except IntegrityError:
+                self.session.rollback()
+                return {"err": "book.version.conflict", "msg": _("版本关联已变化，请刷新后重试")}
+            except OperationalError as error:
+                self.session.rollback()
+                if not mysql or error.orig.args[:1] != (MYSQL_DEADLOCK,):
+                    raise
+                # InnoDB rolls back the deadlock victim. Retry permission
+                # checks and membership reads along with the write.
+        return {"err": "book.version.retry", "msg": _("版本关联暂时无法保存，请重试")}
 
     def lock_members(self, source_uuid, target_uuid):
         # SQLite ignores FOR UPDATE. Acquire its write lock before reading
@@ -123,6 +141,9 @@ class BookVersions(VersionHandler):
         target_type = data.get("version_type")
         if type(target_id) is not int or not 0 < target_id <= 2**31 - 1 or target_id == book_id or not valid_type(target_type):
             return self.invalid()
+        return self.write_transaction(self.link, book_id, target_id, data.get("source_type"), target_type)
+
+    def link(self, book_id, target_id, source_type, target_type):
         source_uuid = self.visible_uuid(book_id)
         target_uuid = self.visible_uuid(target_id)
         if not source_uuid or not target_uuid or source_uuid == target_uuid:
@@ -135,7 +156,6 @@ class BookVersions(VersionHandler):
             return {"err": "book.version.conflict", "msg": _("所选书籍已有版本关联，请刷新后重试")}
         source = members.get(source_uuid)
         if source is None:
-            source_type = data.get("source_type")
             if not valid_type(source_type):
                 return self.invalid()
             source = BookVersionMember(book_uuid=source_uuid, book_id=book_id, work_id=uuid4().hex, version_type=source_type)
@@ -143,24 +163,22 @@ class BookVersions(VersionHandler):
         self.session.add(
             BookVersionMember(book_uuid=target_uuid, book_id=target_id, work_id=source.work_id, version_type=target_type)
         )
-        try:
-            self.session.commit()
-        except IntegrityError:
-            self.session.rollback()
-            return {"err": "book.version.conflict", "msg": _("版本关联已变化，请刷新后重试")}
+        self.session.commit()
         return {"err": "ok"}
 
 
 class BookVersion(VersionHandler):
     def change(self, book_id, version_id, *, remove):
-        book_id, version_id = int(book_id), int(version_id)
+        version_type = None if remove else self.payload().get("version_type")
+        return self.write_transaction(self.update_member, int(book_id), int(version_id), version_type, remove)
+
+    def update_member(self, book_id, version_id, version_type, remove):
         source_uuid = self.visible_uuid(book_id)
         target_uuid = self.visible_uuid(version_id)
         if not source_uuid or not target_uuid:
             return self.not_found()
         if not self.can_edit(book_id) or not self.can_edit(version_id):
             return self.forbidden()
-        version_type = None if remove else self.payload().get("version_type")
         if not remove and not valid_type(version_type):
             return self.invalid()
         members = self.lock_members(source_uuid, target_uuid)
