@@ -108,9 +108,11 @@ watch(themeRuntimeReady, value => store.setLoading(!value), { immediate: true })
 
 <style scoped>
 @media (max-width: 400px) {
-    .has-library-footer {
+    .has-library-footer::after {
         /* Keep the footer links clear of the fixed upload button. */
-        padding-bottom: 80px;
+        content: '';
+        display: block;
+        height: 64px;
     }
 }
 </style>
