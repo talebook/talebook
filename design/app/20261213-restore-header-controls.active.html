@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>恢复默认页头切换入口 · ACTIVE</title>
+    <style>
+      body { margin: 0; color: #1f2937; background: #f6f7fb; font: 1rem/1.65 system-ui, sans-serif; }
+      main { max-width: 48rem; margin: auto; padding: 2rem 1rem; }
+      section { margin-block: 1rem; padding: 1rem 1.25rem; border-radius: .75rem; background: #fff; }
+      h2 { margin-block: 0 .5rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>恢复默认页头切换入口</h1>
+      <p>2026-12-13 · app · ACTIVE · TB-619</p>
+      <section>
+        <h2>原始诉求</h2>
+        <p>移动端和窄屏上的主题、语言按钮移到侧栏后，开发者希望将两个入口恢复到默认页头，同时保留已合入的半透明搜索框。</p>
+      </section>
+      <section>
+        <h2>目标与方案</h2>
+        <p>默认页头对访客和登录读者始终显示主题和语言按钮，沿用桌面宽屏的顺序和处理逻辑。主题按钮使用现有的无障碍名称。窄屏侧栏继续提供快捷入口。</p>
+        <p>影响范围为完整版的默认页头。<code>spec/系统设置.md</code> 同步记录两个入口的可用性。搜索和 WAP 行为沿用各自现有规则。</p>
+      </section>
+      <section>
+        <h2>测试结果</h2>
+        <p><code>npm run build</code>、<code>npm run lint -- --quiet</code> 和 <code>npx vitest run --maxWorkers=1 test/components/AppHeader.spec.ts test/components/HeaderSearch.spec.ts</code> 通过，组件测试共 13 项。组件测试仍输出既有 Vuetify i18n 初始化日志。</p>
+        <p>使用 Edge、生产构建和模拟 API 运行 <code>search-suggestions.spec.ts</code> 与 <code>header-title.spec.ts</code>，16 项通过。320 px 下访客和登录读者的主题、语言按钮完整可见，可双向切换主题和语言。390 px 搜索保持半透明、对齐和可提交。长站点标题留有独立的搜索区域。</p>
+        <p>在同一页头实现的 Windows 实际部署上，用 Chrome DevTools MCP 复核 390 px 视口的按钮顺序和搜索底色。实际访客首页另验证了 320、768 和 1024 px。两张 390 px 页头截图随 PR 提供。</p>
+        <h3>界面审查</h3>
+        <p>按 <code>interface-review full</code> 审查相对 <code>origin/master</code> 基线 <code>a7c15024</code> 的完整变更，排除两张二进制截图。审查默认页头、搜索行、语言菜单、窄屏侧栏及引用的应用入口，覆盖可访问性、布局、文案、排版、颜色和界面细节。</p>
+        <p>沿用原有图标和主题前景色，确认按钮可见、可聚焦且有可访问名称。320 px 的搜索、主题和语言三个按钮按原顺序排列，各自完整可见。保留侧栏入口以便沿用已有的窄屏导航习惯，保留原有按钮尺寸以维持触控区域。审查结论为 <code>Approve</code>，本次变更无新增或回归的高、中严重度问题。</p>
+      </section>
+    </main>
+  </body>
+</html>
