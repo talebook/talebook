@@ -23,11 +23,11 @@
                 href="http://talebook.org"
                 target="_blank"
             >Project</a>
-            <WapModeLink v-slot="{ href }">
+            <WapModeLink v-slot="{ href, label }">
                 <a
                     :href="href"
                     data-testid="wap-mode-link"
-                >{{ $t('navigation.wapVersion') }}</a>
+                >{{ label }}</a>
             </WapModeLink>
         </nav>
     </footer>

@@ -2,6 +2,7 @@
 import { readFileSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { normalizeBasePath, withBasePath } from './utils/base-path'
+import { WAP_MODE_LABEL } from './utils/wap-mode'
 
 const basePath = normalizeBasePath(process.env.TALEBOOK_BASE_PATH || '')
 
@@ -115,7 +116,7 @@ export default defineNuxtConfig({
             noscript: [
                 {
                     tagPosition: 'bodyClose',
-                    innerHTML: `<div style="margin:1rem;color:#152638;background:#fff;font:1rem/1.5 sans-serif"><strong>Talebook</strong><p>完整版需要 JavaScript。</p><footer><a style="display:inline-block;min-height:44px;line-height:44px;color:#145ca1" href="${withBasePath('/wap/', basePath)}">打开简版</a></footer></div>`,
+                    innerHTML: `<div style="margin:1rem;color:#152638;background:#fff;font:1rem/1.5 sans-serif"><strong>Talebook</strong><p>完整版需要 JavaScript。</p><footer><a style="display:inline-block;min-height:44px;line-height:44px;color:#145ca1" href="${withBasePath('/wap/', basePath)}">${WAP_MODE_LABEL}</a></footer></div>`,
                 },
             ]
         }
