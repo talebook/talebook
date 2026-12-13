@@ -19669,7 +19669,7 @@ paths:
   /api/plugins/tools/books:
     get:
       summary: 搜索可用于插件处理的书籍
-      description: 需要登录。 按 book_id 查询单本，或按 query 搜索。结果只包含当前用户可见、且格式可用的书。
+      description: 需要登录。按 book_id 查询单本，或按 query 搜索，可按 format 过滤。结果只包含当前用户可见、且格式可用的书。
       security:
       - userCookie: []
         sessionTime: []
@@ -19723,6 +19723,12 @@ paths:
         required: false
         schema:
           type: string
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [EPUB, TXT]
       tags:
       - user - plugins | 插件
   /api/plugins/{plugin_key}/exec/{action}:
@@ -19743,7 +19749,7 @@ paths:
         pattern: ^[a-z0-9_.]+$
     post:
       summary: 执行插件能力或插件自有动作
-      description: 需要登录。 tool.run、metadata.search、source.search 和 review.lookup 仅限管理员。其他动作检查用户连接或书籍访问权限。动作与参数由安装的插件能力决定。
+      description: 需要登录。 tool.run、metadata.search、source.search 和 review.lookup 仅限管理员。EPUB 合并工具的所有动作也仅限管理员。其他动作检查用户连接或书籍访问权限。动作与参数由安装的插件能力决定。
       security:
       - userCookie: []
         sessionTime: []
@@ -19780,6 +19786,14 @@ paths:
                     type: integer
                     minimum: 1
                     example: 42
+                  title:
+                    type: string
+                    description: EPUB 合并的结果书名。
+                  books:
+                    type: array
+                    description: EPUB 合并预览的有序源书列表，每一项包含 id、title、authors 和 chapters。目录项包含 title 和子目录 children。
+                    items:
+                      type: object
                   output_mode:
                     type: string
                     enum:
@@ -19870,9 +19884,17 @@ paths:
                   type: integer
                   minimum: 1
                   example: 42
+                book_ids:
+                  type: array
+                  minItems: 2
+                  uniqueItems: true
+                  description: EPUB 合并的有序源书 ID 列表。替代单本工具的 book_id。
+                  items:
+                    type: integer
+                    minimum: 1
                 params:
                   type: object
-                  description: 书籍工具参数或插件动作定义的参数。
+                  description: 书籍工具参数或插件动作定义的参数。EPUB 合并可传入 title 指定新书标题。
                 output_mode:
                   type: string
                   enum:
@@ -19885,8 +19907,9 @@ paths:
                   type: integer
                 credentials:
                   type: object
-        description: tool.describe 不需要请求体。tool.preview 需要 book_id 和可选 params。tool.run 还可指定 output_mode
-          和 suffix。metadata.search 与 review.lookup 的 params 接受 title、isbn、publisher、authors。source.search
+        description: tool.describe 不需要请求体。单本书籍工具的 tool.preview 和 tool.run 需要 book_id。EPUB 合并使用 book_ids，
+          仅支持 new 模式，通过 params.title 指定新书标题。其他工具在 tool.run 中可按插件支持的模式指定 output_mode 和 suffix。
+          metadata.search 与 review.lookup 的 params 接受 title、isbn、publisher、authors。source.search
           使用 params.query。三个探测动作均可指定 connection_id。插件自有动作接受 params，只读动作还可以传入 credentials。
       tags:
       - user - plugins | 插件

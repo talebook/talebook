@@ -16,15 +16,17 @@ from webserver import loader
 from webserver.handlers.base import BaseHandler, auth, is_admin, js
 from webserver.handlers.book import require_online_read_permission
 from webserver.handlers.captcha import require_book_captcha
+from webserver.i18n import _
 from webserver.plugins.runtime import ToolInput, TransformProvider
 from webserver.services.booktools import (
+    discard_new_book,
     get_format_path,
     import_as_new_book,
     overwrite_format,
     pick_format,
     resolve_book,
 )
-from webserver.services.plugin_runtime import PluginRuntime, ensure_builtin_installations
+from webserver.services.plugin_runtime import PluginRuntime, PluginRuntimeError, ensure_builtin_installations
 
 
 TRANSFORM_CAPABILITY = "integrations.tool"
@@ -35,7 +37,8 @@ class BookToolsError(RuntimeError):
 
 
 def _tool_error(exc):
-    return {"err": "booktools.failed", "msg": str(exc)}
+    code = exc.code if isinstance(exc, PluginRuntimeError) and exc.code == "permission.not_admin" else "booktools.failed"
+    return {"err": code, "msg": str(exc)}
 
 
 def _tool_book_id(req):
@@ -88,6 +91,8 @@ def _tool_runtime(handler, plugin_key):
             provider = runtime.registry.get(plugin_key)
             if not isinstance(provider, TransformProvider):
                 break
+            if getattr(provider, "admin_only", False) and not handler.admin_user:
+                raise PluginRuntimeError("permission.not_admin", _("当前用户非管理员"))
             return runtime, connection, provider
     raise BookToolsError("书籍工具不存在或未启用：%s" % plugin_key)
 
@@ -105,6 +110,7 @@ class UserBookToolsBooks(BaseHandler):
     @js
     @auth
     def get(self):
+        format_filter = self.get_argument("format", "").upper()
         requested_book_id = self.get_argument("book_id", "")
         if requested_book_id:
             try:
@@ -112,13 +118,14 @@ class UserBookToolsBooks(BaseHandler):
             except (BookToolsError, TypeError, ValueError) as exc:
                 return _tool_error(exc)
             item = _book_option(book)
-            return {"err": "ok", "books": [item] if item["formats"] else [], "total": 1 if item["formats"] else 0}
+            matches = bool(item["formats"]) and (not format_filter or format_filter in item["formats"])
+            return {"err": "ok", "books": [item] if matches else [], "total": int(matches)}
 
         keyword = (self.get_argument("query", "") or "").strip().lower()
         items = []
         for book in self.get_books():
             item = _book_option(book)
-            if not item["formats"]:
+            if not item["formats"] or (format_filter and format_filter not in item["formats"]):
                 continue
             if keyword:
                 haystack = "%s %s" % (item["title"], " ".join(item["authors"]))
@@ -184,9 +191,43 @@ def _tool_source(handler, provider, book):
     return fmt, get_format_path(handler.db, book["id"], fmt)
 
 
-def _tool_input(provider, params, book, fmt, src):
-    # provider 只负责解释表单选项。实际输入文件和格式取自平台解析出的书库记录。
-    return ToolInput.from_dict({**provider.tool_input(params, book), "path": src, "format": fmt})
+def _tool_book_ids(provider, req):
+    minimum = getattr(provider, "minimum_sources", 1)
+    if minimum == 1:
+        if "book_ids" in req:
+            raise BookToolsError("该工具只支持单本书籍")
+        return [_tool_book_id(req)]
+    ids = req.get("book_ids")
+    if "book_id" in req or not isinstance(ids, list) or any(type(value) is not int or value <= 0 for value in ids):
+        raise BookToolsError("参数错误：book_ids 必须是按顺序排列的书籍 ID 列表")
+    if len(ids) < minimum or len(set(ids)) != len(ids):
+        raise BookToolsError(f"请选择至少 {minimum} 本不同的书籍")
+    return ids
+
+
+def _tool_input(handler, provider, params, books):
+    sources = []
+    for book in books:
+        try:
+            fmt, path = _tool_source(handler, provider, book)
+        except RuntimeError as exc:
+            if len(books) == 1:
+                raise
+            raise BookToolsError(f"书籍 ID={book['id']}：{exc}") from exc
+        sources.append(
+            {
+                "id": book["id"],
+                "title": book.get("title") or "",
+                "authors": [str(author) for author in (book.get("authors") or [])],
+                "format": fmt,
+                "path": path,
+            }
+        )
+    first = sources[0]
+    values = {**provider.tool_input(params, books[0]), "path": first["path"], "format": first["format"]}
+    if len(sources) > 1:
+        values["sources"] = sources
+    return ToolInput.from_dict(values)
 
 
 def _sync_book_meta(db, book_id, updates):
@@ -230,26 +271,27 @@ def tool_describe(handler, plugin_key, _req):
 def tool_preview(handler, plugin_key, req):
     """预览可见书籍。含正文的预览同样遵循在线阅读的权限与验证码策略。"""
     try:
-        book_id = _tool_book_id(req)
         params = _tool_params(req)
         runtime, connection, provider = _tool_runtime(handler, plugin_key)
-        book = _tool_resolve_book(handler, book_id)
+        book_ids = _tool_book_ids(provider, req)
+        books = [_tool_resolve_book(handler, book_id) for book_id in book_ids]
         if getattr(provider, "preview_contains_content", True):
             if not require_online_read_permission(handler, structured=True):
                 return
-            if not require_book_captcha(handler, book_id, "read"):
-                return
-        fmt, src = _tool_source(handler, provider, book)
+            for book_id in book_ids:
+                if not require_book_captcha(handler, book_id, "read"):
+                    return
         result = runtime.read(
             connection,
             "preview",
-            _tool_input(provider, params, book, fmt, src),
+            _tool_input(handler, provider, params, books),
             required_scopes=("books.read",),
             requested_by=handler.user_id(),
             timeout=provider.preview_timeout,
         ).to_dict()
         result["err"] = "ok"
-        result["book_id"] = book_id
+        if len(book_ids) == 1:
+            result["book_id"] = book_ids[0]
         return result
     except (BookToolsError, RuntimeError) as exc:
         return _tool_error(exc)
@@ -258,21 +300,27 @@ def tool_preview(handler, plugin_key, req):
 def tool_run(handler, plugin_key, req):
     """管理员可以另存为新书或覆盖原书格式，运行记录由 PluginRun 持久化。"""
     work_dir = None
+    merge_book_id = None
     try:
-        book_id = _tool_book_id(req)
         params = _tool_params(req)
         runtime, connection, provider = _tool_runtime(handler, plugin_key)
+        book_ids = _tool_book_ids(provider, req)
+        book_id = book_ids[0]
+        is_merge = len(book_ids) > 1
+        if is_merge and req.get("suffix"):
+            raise BookToolsError("请使用 params.title 指定新书标题")
         output_mode = req.get("output_mode") or "new"
         if output_mode not in provider.output_modes:
             raise BookToolsError("参数错误：output_mode 必须为 %s" % " 或 ".join(provider.output_modes))
-        book = _tool_resolve_book(handler, book_id)
-        fmt, src = _tool_source(handler, provider, book)
-        tool_input = _tool_input(provider, params, book, fmt, src)
+        books = [_tool_resolve_book(handler, source_id) for source_id in book_ids]
+        tool_input = _tool_input(handler, provider, params, books)
+        fmt = tool_input["format"]
         work_dir = _tool_workdir()
         rollback_state = {}
 
         # 插件先在临时目录生成结果，平台在 finalize 中负责写回书库和保留覆盖前的备份。
         def finalize(output):
+            nonlocal merge_book_id
             value = output.to_dict()
             updates = provider.book_updates(value)
             rsp = {"err": "ok", **value, "output_mode": output_mode}
@@ -299,28 +347,42 @@ def tool_run(handler, plugin_key, req):
                     title_override=updates.get("title"),
                     authors_override=updates.get("authors"),
                     collector_id=handler.user_id(),
+                    **({"source_book_ids": book_ids} if is_merge else {}),
                 )
+                if is_merge:
+                    merge_book_id = rsp["book_id"]
             rsp["backup_path"] = rollback_state.get("backup_path") or ""
             return rsp
 
-        run_id, rsp = runtime.write(
-            connection,
-            "apply",
-            tool_input,
-            work_dir,
-            required_scopes=("books.write",),
-            requested_by=handler.user_id(),
-            timeout=provider.apply_timeout,
-            finalize=finalize,
-            return_run_id=True,
-            rollback=lambda: _restore_backup(handler.db, book_id, fmt, rollback_state),
-            audit_data={
-                **provider.audit_fields(tool_input.to_dict()),
-                "book_id": book_id,
-                "format": fmt,
-                "output_mode": output_mode,
-            },
-        )
+        try:
+            run_id, rsp = runtime.write(
+                connection,
+                "apply",
+                tool_input,
+                work_dir,
+                required_scopes=("books.write",),
+                requested_by=handler.user_id(),
+                timeout=provider.apply_timeout,
+                finalize=finalize,
+                return_run_id=True,
+                rollback=lambda: _restore_backup(handler.db, book_id, fmt, rollback_state),
+                audit_data={
+                    **provider.audit_fields(tool_input.to_dict()),
+                    "book_id": book_id,
+                    "format": fmt,
+                    "output_mode": output_mode,
+                },
+            )
+        except Exception as exc:
+            if merge_book_id is None:
+                raise
+            logging.exception("[booktools] Could not finalize merge for book_id=%d", merge_book_id)
+            try:
+                discard_new_book(handler.db, handler.session, merge_book_id)
+            except Exception:
+                logging.exception("[booktools] Failed to clean up book_id=%d", merge_book_id)
+                raise BookToolsError("合并失败，未能清理新书，请检查书库后重试") from exc
+            raise BookToolsError("合并结果未能入库，请重试") from exc
         logging.info(
             "[booktools] %s done: %s book=%s mode=%s result_book=%s [uid:%s]",
             plugin_key,

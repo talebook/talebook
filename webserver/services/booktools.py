@@ -54,8 +54,8 @@ def get_format_path(db, book_id: int, fmt: str) -> str:
         # 提前验证可读性（权限 / 独占锁定 / 已删除句柄等），转成友好错误
         with open(path, "rb") as f:
             f.read(1)
-    except (PermissionError, OSError) as err:
-        raise RuntimeError("无法读取 %s 文件：%s" % (fmt, err)) from err
+    except OSError as err:
+        raise RuntimeError("无法读取 %s 文件" % fmt) from err
     return path
 
 
@@ -92,7 +92,7 @@ def overwrite_format(
     return backup_path
 
 
-def _import_private_book(db, session, metadata, out_path, collector_id):
+def _import_private_book(db, session, metadata, out_path, collector_id, *, publish=False):
     """先建立私有权限，再把正文和元数据写入 Calibre。"""
     from calibre.ebooks.metadata.book.base import Metadata
 
@@ -115,6 +115,9 @@ def _import_private_book(db, session, metadata, out_path, collector_id):
         fmt = os.path.splitext(out_path)[1][1:].upper()
         if not db.add_format_with_hooks(book_id, fmt, out_path, index_is_id=True):
             raise RuntimeError("导入文件失败，Calibre未写入书籍格式")
+        if publish:
+            item.scope = "public"
+            session.commit()
     except Exception:
         session.rollback()
         try:
@@ -130,6 +133,18 @@ def _import_private_book(db, session, metadata, out_path, collector_id):
     return book_id
 
 
+def discard_new_book(db, session, book_id):
+    """Remove an imported book if another step of the same operation fails."""
+    from webserver.models import Item
+
+    session.rollback()
+    db.delete_book(book_id, permanent=True)
+    item = session.get(Item, book_id)
+    if item is not None:
+        session.delete(item)
+        session.commit()
+
+
 def import_as_new_book(
     db,
     session,
@@ -141,6 +156,7 @@ def import_as_new_book(
     title_override: Optional[str] = None,
     authors_override: Optional[List[str]] = None,
     collector_id: Optional[int] = None,
+    source_book_ids: Optional[List[int]] = None,
 ) -> int:
     """以新书身份入库：复用原书完整元数据 + 封面，标题追加后缀。
 
@@ -152,6 +168,7 @@ def import_as_new_book(
     :param language:      可选，覆盖语言字段（如 ``"zh"`` / ``"zht"``）。
     :param convert_text:  可选，标题 / 作者文本转换函数（繁简转换使用）。
     :param collector_id:  公开书另存时的收藏者 ID。私有书继承源书收藏者。
+    :param source_book_ids: 多本书的输入。任一本为私有时，新书归发起人私有。
     :return: 新书 Calibre book_id。
     """
     from webserver.models import Item
@@ -181,8 +198,13 @@ def import_as_new_book(
         mi.languages = ["zho"]
     mi.uuid = None  # 新书应使用独立 UUID，避免与原书冲突
 
-    source_item = session.get(Item, src_book_id)
     logging.info("[booktools] Importing as new book: book_id=%d", src_book_id)
+    if source_book_ids:
+        source_items = [session.get(Item, book_id) for book_id in source_book_ids]
+        public = all(item is None or item.scope != "private" for item in source_items)
+        return _import_private_book(db, session, mi, out_path, collector_id, publish=public)
+
+    source_item = session.get(Item, src_book_id)
     if source_item is not None and source_item.scope == "private":
         return _import_private_book(db, session, mi, out_path, source_item.collector_id)
 
