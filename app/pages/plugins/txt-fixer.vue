@@ -13,6 +13,7 @@
             <v-autocomplete
                 v-model="bookId"
                 :items="bookOptions"
+                no-filter
                 item-title="label"
                 item-value="id"
                 :label="t('bookTools.common.bookSelect')"
@@ -85,6 +86,8 @@ import { useMainStore } from '@/stores/main';
 import { bookToolUrl, confirmDestructiveBookWrite } from '@/utils/book-tools';
 import { useBookToolSelection } from '@/composables/useBookToolSelection';
 import { useBookToolPreview } from '@/composables/useBookToolPreview';
+
+definePageMeta({ middleware: 'auth' });
 
 const { t } = useI18n();
 const { $backend } = useNuxtApp();

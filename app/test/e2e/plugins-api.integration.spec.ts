@@ -6,6 +6,7 @@ const baseURL = process.env.TALEBOOK_PLUGIN_API_TEST_URL;
 const pluginKey = 'talebook.test.browser-api';
 const adminPath = '/api/admin/plugins';
 const readerPath = '/api/plugins';
+const listPath = `${readerPath}/list`;
 const exec = (plugin: string, action: string) => `${readerPath}/${plugin}/exec/${action}`;
 
 async function json(response: APIResponse, err = 'ok') {
@@ -32,6 +33,8 @@ test.describe('Plugin API integration against Tornado', () => {
         const installationPath = `${adminPath}/installations/${installation.id}/state`;
         await json(await request.post(installationPath, { data: { enabled: false } }));
         await json(await request.post(exec(pluginKey, 'metadata.search'), { data: { params: { title: 'Fixture' } } }), 'plugin.installation_disabled');
+        const { plugins } = await json(await request.get(listPath, { params: { capability: 'metadata.lookup' } }));
+        expect(plugins).not.toEqual(expect.arrayContaining([expect.objectContaining({ plugin_key: pluginKey })]));
         await json(await request.post(installationPath, { data: { enabled: true } }));
 
         const preferencesPath = `${adminPath}/preferences`;
@@ -148,12 +151,43 @@ test.describe('Plugin API integration against Tornado', () => {
         }), 'plugin.connection_forbidden');
     });
 
+    test('discovers active plugins by capability and book format', async ({ request }) => {
+        await signIn(request, 'fixture_admin');
+        const { plugins: all } = await json(await request.get(listPath));
+        const fixturePlugin = {
+            plugin_key: pluginKey,
+            name: 'Playwright fixture',
+            capabilities: ['metadata.lookup', 'reviews.lookup', 'sources.search'],
+            icon: 'mdi-puzzle-outline',
+            route: null,
+        };
+        expect(all).toContainEqual(fixturePlugin);
+        const { plugins: metadata } = await json(await request.get(listPath, { params: { capability: 'metadata.lookup' } }));
+        expect(metadata).toContainEqual(fixturePlugin);
+        expect(metadata.every((item: { capabilities: string[] }) => item.capabilities.includes('metadata.lookup'))).toBe(true);
+        const { plugins: unrelated } = await json(await request.get(listPath, { params: { capability: 'metadata.lookup', book_id: 1 } }));
+        expect(unrelated).toEqual([]);
+
+        const { plugins: epub } = await json(await request.get(listPath, { params: { capability: 'integrations.tool', book_id: 1 } }));
+        expect(epub).toEqual(expect.arrayContaining([expect.objectContaining({ plugin_key: 'talebook.tool.epub-beautify' })]));
+        expect(epub).not.toEqual(expect.arrayContaining([expect.objectContaining({ plugin_key: 'talebook.tool.txt-fixer' })]));
+        const { plugins: txt } = await json(await request.get(listPath, { params: { book_id: 2 } }));
+        expect(txt).toEqual(expect.arrayContaining([expect.objectContaining({
+            plugin_key: 'talebook.tool.txt-fixer', route: '/plugins/txt-fixer',
+        })]));
+        expect(txt).not.toEqual(expect.arrayContaining([expect.objectContaining({ plugin_key: 'talebook.tool.epub-beautify' })]));
+        const { actions } = await json(await request.get(`${readerPath}/tools/book-actions`, { params: { book_id: 1 } }));
+        expect(actions).toEqual(epub.filter((item: { route: string | null }) => item.route)
+            .map(({ plugin_key, name, icon, route }: { plugin_key: string; name: string; icon: string; route: string }) => ({ plugin_key, name, icon, route })));
+        await json(await request.get(listPath, { params: { book_id: 0 } }), 'params.invalid');
+        await json(await request.get(listPath, { params: { book_id: 999999 } }), 'book.not_found');
+    });
+
     test('serves book tools and preserves the legacy routes and response shapes', async ({ request }) => {
         await signIn(request, 'fixture_admin');
         const toolsPath = `${readerPath}/tools`;
         const tool = (name: string, action: string) => exec(`talebook.tool.${name}`, `tool.${action}`);
         expect((await json(await request.get(`${toolsPath}/books`, { params: { book_id: 2 } }))).books).toMatchObject([{ id: 2 }]);
-        expect((await json(await request.get(`${toolsPath}/book-actions`, { params: { book_id: 1 } }))).actions).toEqual(expect.arrayContaining([expect.objectContaining({ plugin_key: 'talebook.tool.epub-beautify' })]));
         const describe = await json(await request.post(tool('epub-beautify', 'describe'), { data: {} }));
         const legacyPresets = await json(await request.get(`${toolsPath}/epub-beautify/presets`));
         expect(describe.output_modes).toEqual(['new']);
@@ -201,8 +235,10 @@ test.describe('Plugin API integration against Tornado', () => {
         const txtPlugin = 'talebook.tool.txt-fixer';
         const previewUrl = exec(txtPlugin, 'tool.preview');
         await json(await request.post(previewUrl, { data: { book_id: 2 } }), 'user.need_login');
+        await json(await request.get(listPath), 'user.need_login');
         await signIn(request, 'fixture_reader');
         await json(await request.get(adminPath), 'permission.not_admin');
+        await json(await request.get(listPath, { params: { book_id: 2 } }), 'permission.not_admin');
         for (const action of ['metadata.search', 'source.search', 'review.lookup']) {
             await json(await request.post(exec(pluginKey, action), { data: {} }), 'permission.not_admin');
         }

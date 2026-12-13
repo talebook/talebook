@@ -24,10 +24,12 @@ from webserver.services.booktools import (
     pick_format,
     resolve_book,
 )
+from webserver.services.metadata_search import filter_library_book_ids
 from webserver.services.plugin_runtime import PluginRuntime, ensure_builtin_installations
 
 
 TRANSFORM_CAPABILITY = "integrations.tool"
+BOOK_OPTION_FORMATS = ("EPUB", "TXT")
 
 
 class BookToolsError(RuntimeError):
@@ -68,7 +70,7 @@ def _tool_backup_dir():
 
 def _book_option(book):
     formats = [fmt.upper() for fmt in (book.get("available_formats") or [])]
-    usable = [fmt for fmt in ("EPUB", "TXT") if fmt in formats]
+    usable = [fmt for fmt in BOOK_OPTION_FORMATS if fmt in formats]
     return {
         "id": book["id"],
         "title": book.get("title") or "",
@@ -114,23 +116,20 @@ class UserBookToolsBooks(BaseHandler):
             item = _book_option(book)
             return {"err": "ok", "books": [item] if item["formats"] else [], "total": 1 if item["formats"] else 0}
 
-        keyword = (self.get_argument("query", "") or "").strip().lower()
-        items = []
-        for book in self.get_books():
-            item = _book_option(book)
-            if not item["formats"]:
-                continue
-            if keyword:
-                haystack = "%s %s" % (item["title"], " ".join(item["authors"]))
-                if keyword not in haystack.lower():
-                    continue
-            items.append(item)
+        ids = filter_library_book_ids(
+            self.cache,
+            self.books_by_id(),
+            formats=BOOK_OPTION_FORMATS,
+            query=self.get_argument("query", ""),
+        )
+        items = [_book_option(book) for book in self.get_books(ids=set(ids))] if ids else []
+        items = [item for item in items if item["formats"]]
         items.sort(key=lambda item: item["timestamp"], reverse=True)
         return {"err": "ok", "books": items[:100], "total": len(items)}
 
 
 class AdminBookToolActions(BaseHandler):
-    """返回当前书籍可用的实例级 Tool 动作，前端无需识别具体插件。"""
+    """兼容已发布的书籍工具菜单查询。"""
 
     @js
     @is_admin
@@ -138,28 +137,16 @@ class AdminBookToolActions(BaseHandler):
         try:
             book_id = _tool_book_id({"book_id": self.get_argument("book_id", "")})
             book = _tool_resolve_book(self, book_id)
-            book_formats = {fmt.upper() for fmt in (book.get("available_formats") or [])}
+            book_formats = book.get("available_formats") or ()
             settings = loader.get_settings()
             ensure_builtin_installations(self.session, self.user_id(), settings)
             runtime = PluginRuntime(self.session, settings)
-            actions = []
-            for provider in runtime.enabled_providers(TRANSFORM_CAPABILITY):
-                supported_formats = set(getattr(provider, "supported_formats", ()) or ())
-                if supported_formats and not supported_formats.intersection(book_formats):
-                    continue
-                manifest = provider.manifest
-                ui = manifest.get("ui") or {}
-                route = ui.get("manage_route")
-                if not route:
-                    continue
-                actions.append(
-                    {
-                        "plugin_key": manifest["id"],
-                        "name": manifest["name"],
-                        "icon": ui.get("icon") or "mdi-puzzle-outline",
-                        "route": route,
-                    }
-                )
+            plugins = runtime.discover_plugins(TRANSFORM_CAPABILITY, book_formats=book_formats)
+            actions = [
+                {field: plugin[field] for field in ("plugin_key", "name", "icon", "route")}
+                for plugin in plugins
+                if plugin["route"]
+            ]
             return {"err": "ok", "actions": actions}
         except (BookToolsError, RuntimeError, TypeError, ValueError) as exc:
             return _tool_error(exc)

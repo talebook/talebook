@@ -1325,15 +1325,33 @@ router.get('/api/recent', eventHandler(() => {
   return readJson('api_recent.json') || { err: 'error', msg: 'mock not found' };
 }));
 
-router.get('/api/library', eventHandler(() => {
+router.get('/api/library', eventHandler((event) => {
+  const params = getQuery(event);
+  const query = String(params.query || '').trim().toLowerCase();
+  const title = String(params.title || '').trim().toLowerCase();
+  const formats = [params.format ?? ''].flat().flatMap(value => value.split(','))
+    .map(value => value.trim().toUpperCase()).filter(value => value && value !== '全部');
   const data = readJson('api_recent.json') || { title: '本地书库', total: 0, books: [] };
   const books = (data.books || []).map((book, index) => ({
     ...book,
+    available_formats: (book.available_formats || []).map(value => value.toUpperCase()),
     state: { read_state: index === 0 ? 2 : 0 },
-  }));
+  })).filter(book => {
+    const bookTitle = book.title.toLowerCase();
+    const matchesQuery = `${book.title} ${book.authors.join(' ')}`.toLowerCase().includes(query);
+    return matchesQuery && bookTitle.includes(title)
+      && (!formats.length || formats.some(format => book.available_formats.includes(format)));
+  });
+  const start = Math.max(0, Number.parseInt(params.start, 10) || 0);
+  const size = Number.parseInt(params.size, 10);
+  const stream = params.stream === '1';
+  const pageSize = stream || Number.isNaN(size) ? 60 : Math.min(60, Math.max(1, size));
+  const meta = { err: 'ok', title: '本地书库', total: books.length };
+  const page = books.slice(start, start + pageSize);
+  if (!stream) return { ...meta, books: page };
   const lines = [
-    JSON.stringify({ err: 'ok', title: '本地书库', total: books.length }),
-    ...books.map(book => JSON.stringify(book)),
+    JSON.stringify(meta),
+    ...page.map(book => JSON.stringify(book)),
   ];
   return new Response(`${lines.join('\n')}\n`, {
     headers: { 'Content-Type': 'application/x-ndjson' },
@@ -1722,20 +1740,6 @@ router.get('/api/plugins/tools/books', eventHandler(() => ({
   books: [{ id: 1, title: '测试书', authors: ['测试作者'], formats: ['EPUB', 'TXT'] }],
 })));
 
-router.get('/api/plugins/tools/book-actions', eventHandler((event) => {
-  const bookId = Number(getQuery(event).book_id || 0);
-  const installation = pluginInstallations.find(item => item.plugin_key === 'talebook.tool.txt-fixer');
-  const actions = installation?.enabled && installation.status === 'active' && bookId === 1
-    ? [{
-        plugin_key: 'talebook.tool.txt-fixer',
-        name: 'TXT 编码修复',
-        icon: 'mdi-file-restore-outline',
-        route: '/plugins/txt-fixer',
-      }]
-    : [];
-  return { err: 'ok', actions };
-}));
-
 async function mockWereadFeature(pluginKey, action, body) {
   if (pluginKey !== 'talebook.combo.weread') return { err: 'plugin.feature_not_supported', msg: 'Plugin feature is not supported' };
   if (body?.credentials?.api_key) wereadConfigured = true;
@@ -2113,6 +2117,45 @@ let pluginConnections = pluginInstallations
 let opdsServiceEnabled = true;
 let pluginMetadataPreferences = { auto_fill_meta: false, auto_fill_keep_cover: false };
 let globalPluginDevices = [];
+
+const toolInputFormats = { 'talebook.tool.txt-fixer': ['TXT'] };
+
+function findCatalogPlugins({ capability, book_id: bookId }, requiresBook = false) {
+  if (!isLoggedIn) return { err: 'user.need_login' };
+  if (!isAdmin) return { err: 'permission.not_admin' };
+
+  let bookFormats;
+  if (bookId !== undefined || requiresBook) {
+    if (!/^\d+$/.test(bookId) || Number(bookId) <= 0) return { err: 'params.invalid' };
+    const data = readJson(`api_book_${Number(bookId)}.json`);
+    if (!data?.book) return { err: 'book.not_found' };
+    bookFormats = new Set((data.book.files || []).map(file => file.format.toUpperCase()));
+  }
+
+  const plugins = pluginInstallations
+    .filter(installation => installation.enabled && installation.status === 'active')
+    .map(installation => installation.definition)
+    .filter(definition => !capability || definition.capabilities.includes(capability))
+    .filter(definition => !bookFormats || toolInputFormats[definition.plugin_key]?.some(format => bookFormats.has(format)))
+    .map(definition => ({
+      plugin_key: definition.plugin_key,
+      name: definition.name,
+      capabilities: definition.capabilities,
+      icon: definition.ui?.icon || 'mdi-puzzle-outline',
+      route: definition.ui?.manage_route || null,
+    }));
+  return { err: 'ok', plugins };
+}
+
+router.get('/api/plugins/list', eventHandler(event => findCatalogPlugins(getQuery(event))));
+
+router.get('/api/plugins/tools/book-actions', eventHandler((event) => {
+  const result = findCatalogPlugins({ capability: 'integrations.tool', book_id: getQuery(event).book_id }, true);
+  if (['params.invalid', 'book.not_found'].includes(result.err)) return { err: 'booktools.failed' };
+  if (result.err !== 'ok') return result;
+  const actions = result.plugins.filter(plugin => plugin.route).map(({ plugin_key, name, icon, route }) => ({ plugin_key, name, icon, route }));
+  return { err: 'ok', actions };
+}));
 
 router.get('/api/admin/plugins', eventHandler(() => ({
   err: 'ok',

@@ -102,7 +102,8 @@ TXT编码修复是**检测 TXT 电子书的字符编码并把它修复为 UTF-8 
 |---|---|---|
 | POST | `/api/plugins/<key>/exec/tool.preview` | 分析编码，`<key>` 为本插件 ID |
 | POST | `/api/plugins/<key>/exec/tool.run` | 执行修复 |
-| GET | `/api/plugins/tools/books` | 可处理的书籍列表 |
+| GET | `/api/library` | 查询有 TXT 格式的可见书籍 |
+| GET | `/api/book/<id>` | 查询预选书籍的详情及格式 |
 
 ### 7.3 关键定义
 
