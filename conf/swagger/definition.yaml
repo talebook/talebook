@@ -384,6 +384,121 @@ paths:
           type: string
       tags:
       - user - book_detail | 书籍详情与操作
+  /api/book/{book_id}/versions:
+    parameters:
+      - name: book_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      summary: 查询当前书籍的其他可访问版本
+      responses:
+        '200':
+          description: 当前版本类型、是否可编辑、可访问版本列表或错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err: { type: string }
+                  msg: { type: string }
+                  version_type: { type: string, nullable: true, enum: [original, translation, reprint, null] }
+                  can_edit: { type: boolean }
+                  versions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        title: { type: string }
+                        authors: { type: array, items: { type: string } }
+                        publisher: { type: string }
+                        version_type: { type: string, enum: [original, translation, reprint] }
+                        can_edit: { type: boolean }
+    post:
+      summary: 关联书库中的另一版本
+      description: 需要登录并具备两本书的编辑权限。目标书籍必须尚未分组。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [book_id, version_type]
+              properties:
+                book_id: { type: integer }
+                version_type: { type: string, enum: [original, translation, reprint] }
+                source_type:
+                  type: string
+                  enum: [original, translation, reprint]
+                  description: 首次建立分组时必填
+      responses:
+        '200':
+          description: 成功或权限、参数、分组冲突错误
+  /api/book/{book_id}/versions/candidates:
+    parameters:
+      - name: book_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      summary: 搜索可加入版本分组的书籍
+      description: 需要登录并具备当前书籍的编辑权限。最多返回 25 本可见、可编辑且未分组的匹配书籍。
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 候选书籍或错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err: { type: string }
+                  msg: { type: string }
+                  books:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        title: { type: string }
+                        authors: { type: array, items: { type: string } }
+                        publisher: { type: string }
+  /api/book/{book_id}/versions/{version_id}:
+    parameters:
+      - name: book_id
+        in: path
+        required: true
+        schema: { type: integer }
+      - name: version_id
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      summary: 修改分组内书籍的版本类型
+      description: 需要登录并具备两本书的编辑权限。修改当前书籍时两个 ID 相同。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version_type]
+              properties:
+                version_type: { type: string, enum: [original, translation, reprint] }
+      responses:
+        '200':
+          description: 成功或权限、参数、关联不存在错误
+    delete:
+      summary: 将一个书籍从版本分组移出
+      description: 需要登录并具备两本书的编辑权限。移出当前书籍时两个 ID 相同。
+      responses:
+        '200':
+          description: 成功或权限、关联不存在错误
   /api/book/{book_id}/annotations:
     parameters:
     - name: book_id

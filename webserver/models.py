@@ -396,6 +396,16 @@ class Item(Base, SQLAlchemyMixin):
         self.src_path = ""
 
 
+class BookVersionMember(Base):
+    __tablename__ = "book_version_members"
+
+    # Calibre owns book IDs and may restore or switch libraries independently.
+    book_uuid = Column(String(36), primary_key=True)
+    book_id = Column(Integer, nullable=False)
+    work_id = Column(String(32), nullable=False, index=True)
+    version_type = Column(String(16), nullable=False)
+
+
 class BookAlias(Base, SQLAlchemyMixin):
     """Talebook-owned alternate titles for a Calibre book."""
 
