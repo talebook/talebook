@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { mdiWeatherNight } from '@mdi/js';
 
-test('stop task by keyboard, retain results, and allow retry at narrow width', async ({ page, request }) => {
+test('stop task by keyboard, retain results, and allow retry at narrow width', async ({ page, request }, testInfo) => {
     await request.post(`${process.env.MOCK_API_URL || 'http://127.0.0.1:8080'}/_test/reset`, { data: { installed: true } });
     let task = { active: true, kind: 'scan', cancelled: false, processed: 12, failed: 1 };
     let failCancel = true;
@@ -30,13 +31,15 @@ test('stop task by keyboard, retain results, and allow retry at narrow width', a
     await page.keyboard.press('Space');
     await expect(page.getByText('正在停止，当前书籍处理完成后结束。')).toBeVisible();
     await expect(stop).toBeDisabled();
-    await page.screenshot({ path: 'test-results/scan-stopping-desktop.png', fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath('scan-stopping-desktop.png'), fullPage: true });
     task = { ...task, active: false };
     await expect(stop).toBeHidden();
     await expect(page.getByText(/任务已停止，已完成结果保留/)).toBeVisible();
     await page.setViewportSize({ width: 320, height: 760 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.getByRole('banner').getByRole('button').nth(2).click();
+    await page.getByRole('banner').getByRole('button').filter({
+        has: page.locator(`path[d="${mdiWeatherNight}"]`),
+    }).click();
     await expect(page.locator('.v-application')).toHaveClass(/v-theme--dark/);
     // Let the existing theme transition settle before capturing colors.
     await page.waitForTimeout(400);
@@ -44,7 +47,7 @@ test('stop task by keyboard, retain results, and allow retry at narrow width', a
     const region = page.getByRole('status').filter({ hasText: '任务已停止' });
     const bounds = await region.boundingBox();
     expect(bounds?.width).toBeLessThanOrEqual(320);
-    await page.screenshot({ path: 'test-results/scan-stopped-mobile.png', fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath('scan-stopped-mobile.png'), fullPage: true });
     await page.route('**/api/admin/scan/run', async route => {
         task = { active: true, kind: 'scan', cancelled: false, processed: 0, failed: 0 };
         await route.fulfill({ json: { err: 'ok' } });
