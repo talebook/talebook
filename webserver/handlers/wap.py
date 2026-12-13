@@ -35,9 +35,9 @@ BROWSE_VIEWS = {
     "languages": ("languages", "语言", "全部语言"),
 }
 PERSONAL_VIEWS = {
-    "reading": (ReadingState.read_state, ReadingState.read_date, "在读书籍"),
-    "favorites": (ReadingState.favorite, ReadingState.favorite_date, "我的收藏"),
-    "wants": (ReadingState.wants, ReadingState.wants_date, "我的书架"),
+    "reading": (ReadingState.read_state, ReadingState.read_date, "在读书籍", "在读"),
+    "favorites": (ReadingState.favorite, ReadingState.favorite_date, "我的收藏", "收藏"),
+    "wants": (ReadingState.wants, ReadingState.wants_date, "我的书架", "书架"),
 }
 SEARCH_FIELDS = {
     "title": ("title", "书名"),
@@ -102,10 +102,7 @@ class WapHandler(BaseHandler):
             "scope": scope if scope in SEARCH_FIELDS else "",
         }
 
-    def render_page(self, page, title, **kwargs):
-        navigation = [(catalog_url(view), _(label)) for view, (_field, label, _title) in BROWSE_VIEWS.items()]
-        if self.current_user:
-            navigation.extend((catalog_url(view), _(label)) for view, (_flag, _date, label) in PERSONAL_VIEWS.items())
+    def render_page(self, page, title, *, full_url="/", header_login="/wap/login", **kwargs):
         self.render(
             "wap.html",
             page=page,
@@ -113,7 +110,8 @@ class WapHandler(BaseHandler):
             site_title=CONF["site_title"],
             language=get_language(),
             translate=_,
-            navigation=navigation,
+            full_url=full_url,
+            header_login=header_login,
             xsrf_form_html=self.xsrf_form_html,
             **kwargs,
         )
@@ -179,7 +177,7 @@ class WapLibrary(WapCatalog, SearchBook):
         return self.cache.books_for_field(field, item_id) if item_id is not None else set()
 
     def personal_ids(self, view):
-        flag, updated, _ = PERSONAL_VIEWS[view]
+        flag, updated, _title, _label = PERSONAL_VIEWS[view]
         records = (
             self.session.query(ReadingState.book_id)
             .filter(ReadingState.reader_id == self.user_id(), flag == 1)
@@ -210,6 +208,7 @@ class WapLibrary(WapCatalog, SearchBook):
                 entries=entries[start : start + PAGE_SIZE],
                 keyword=keyword,
                 action=catalog_url(view),
+                header_login=query_url("/wap/login", **context),
                 **self.paging(context, len(entries)),
             )
             return
@@ -227,7 +226,7 @@ class WapLibrary(WapCatalog, SearchBook):
                 title = _("搜索结果") if keyword else _("书库")
                 ids = matches if matches is not None else self.books_by_id()
             else:
-                title = self.browse_label(view, value)
+                title = _("搜索结果") if keyword else self.browse_label(view, value)
                 ids = (
                     [book_id for book_id in matches if book_id in selected]
                     if matches is not None
@@ -237,17 +236,27 @@ class WapLibrary(WapCatalog, SearchBook):
         page_ids = visible_ids[start : start + PAGE_SIZE]
         books = self.get_books(ids=page_ids, check_permission=False) if page_ids else []
         books_by_id = {book["id"]: book for book in books}
+        home = not view and not keyword
         self.render_page(
             "library",
             title,
             books=[(books_by_id[book_id], book_url(book_id, **context)) for book_id in page_ids if book_id in books_by_id],
             keyword=keyword,
+            total=len(visible_ids),
+            home=home,
             action=catalog_url(view),
             value=value,
             scope=scope,
             search_fields=[(key, _(label)) for key, (_field, label) in SEARCH_FIELDS.items()],
-            browse_back=catalog_url(view) if value else None,
-            browse_label=_(BROWSE_VIEWS[view][2]) if value else None,
+            filter_label=_(BROWSE_VIEWS[view][1]) if value else None,
+            filter_value=self.browse_label(view, value) if value else None,
+            clear_filter=catalog_url(q=keyword, scope=scope) if value else None,
+            browse_navigation=[(catalog_url(key), _(label)) for key, (_field, label, _title) in BROWSE_VIEWS.items()],
+            personal_navigation=[
+                (catalog_url(key), _(label)) for key, (_flag, _date, _title, label) in PERSONAL_VIEWS.items()
+            ],
+            full_url=query_url("/search", name=keyword) if keyword else "/",
+            header_login=query_url("/wap/login", **context),
             **self.paging(context, len(visible_ids)),
         )
 
@@ -260,6 +269,7 @@ class WapBook(WapCatalog):
         book = self.get_book_or_404(book_id)
         book_id = book["id"]
         context = self.catalog_context()
+        login_url = query_url("/wap/login", book_id=book_id, **context)
         details = utils.BookFormatter(self, book).format(with_files=True)
         download_list = download_links(book_id, (file["format"] for file in details["files"]))
         denial = book_download_denial(self)
@@ -278,8 +288,11 @@ class WapBook(WapCatalog):
             image=image,
             error=error,
             back=catalog_url(**context),
+            back_label=_("返回搜索结果") if context["q"] else _("返回书单"),
             verify_url=query_url("/wap/verify", **context),
-            login_url=query_url("/wap/login", book_id=book_id, **context),
+            login_url=login_url,
+            header_login=login_url,
+            full_url=f"/book/{book_id}",
         )
 
 

@@ -60,7 +60,7 @@ class TestWap(TestApp):
             for page in (catalog, results):
                 self.assertIsNone(page.select_one('a[href^="/api/book/"]'))
             detail = self.page(book["href"])
-            self.assertEqual(detail.h1.get_text(strip=True), book.get_text(strip=True))
+            self.assertEqual(detail.h1.get_text(strip=True), book["aria-label"])
             self.assertIsNotNone(detail.select_one('a[href^="/wap/?q="]'))
             link = detail.select_one(f'a[href="{epub_path}"]')
             download = self.request(link["href"])
@@ -73,7 +73,7 @@ class TestWap(TestApp):
 
     def test_navigation_and_visible_metadata_browsing(self):
         home = self.page("/wap/")
-        nav = {link["href"] for link in home.select("header nav a")}
+        nav = {link["href"] for link in home.select("main .quick a")}
         self.assertEqual(nav, {"/wap/categories", "/wap/authors", "/wap/languages"})
         cases = (("categories", "百年孤独", "百年孤独"), ("authors", "加西亚·马尔克斯", "马尔克斯"), ("languages", "zho", ""))
         for view, value, query in cases:
@@ -142,7 +142,7 @@ class TestWap(TestApp):
         with mock.patch("webserver.handlers.wap.PAGE_SIZE", 1):
             for view in ("reading", "favorites", "wants"):
                 listing = self.page(f"/wap/{view}?reader_id=1")
-                links = {link["href"] for link in listing.select("header nav a")}
+                links = {link["href"] for link in self.page("/wap/").select("main .quick a")}
                 self.assertIn(f"/wap/{view}", links)
                 self.assertIsNotNone(listing.select_one('a[href^="/wap/book/2?"]'))
                 second = self.page(listing.select_one("a[rel=next]")["href"])
@@ -153,6 +153,17 @@ class TestWap(TestApp):
             listing = self.page("/wap/reading")
             self.assertIsNone(listing.select_one('a[href^="/wap/book/2?"]'))
             self.assertIsNotNone(listing.select_one(f'a[href^="/wap/book/{BID_EPUB}?"]'))
+
+    def test_full_version_link_preserves_book_or_keyword_under_site_prefix(self):
+        with mock.patch("webserver.base_path.BASE_PATH", "/shelf"):
+            def full_link(path):
+                return self.page(path).select_one(".wap-top > a:nth-of-type(2)")["href"]
+
+            self.assertEqual(full_link("/wap/"), "/shelf/")
+            self.assertEqual(full_link("/wap/authors?q=A"), "/shelf/")
+            search = "/wap/languages?" + urlencode({"q": "孤独", "start": 20, "value": "zho", "scope": "title"})
+            self.assertEqual(full_link(search), "/shelf/search?" + urlencode({"name": "孤独"}))
+            self.assertEqual(full_link(f"/wap/book/{BID_EPUB}?q=old&start=20"), f"/shelf/book/{BID_EPUB}")
 
     def test_pagination_preserves_keyword_and_site_prefix(self):
         with mock.patch("webserver.handlers.wap.PAGE_SIZE", 2):

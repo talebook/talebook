@@ -50,7 +50,7 @@
 
             <div class="app-header-brand">
                 <v-app-bar-nav-icon @click.stop="sidebar = !sidebar" />
-                <v-toolbar-title class="ml-2 mr-4 align-center">
+                <v-toolbar-title class="ml-1 mr-1 ml-sm-2 mr-sm-4 align-center">
                     <span
                         class="site-title"
                         style="cursor: pointer"
@@ -97,10 +97,11 @@
                 <v-icon>mdi-magnify</v-icon>
             </v-btn>
 
+            <WapModeLink />
             <template v-if="err == 'ok'">
                 <template v-if="store.user.is_login">
                     <v-menu
-                        v-if="messages.length > 0"
+                        v-if="display.mdAndUp.value && messages.length > 0"
                         offset-y
                         right
                         :close-on-content-click="false"
@@ -157,6 +158,7 @@
 
                     <!-- 主题切换按钮 -->
                     <v-btn
+                        v-if="display.mdAndUp.value"
                         icon
                         @click="toggleTheme"
                     >
@@ -165,6 +167,7 @@
 
                     <!-- 多语言切换入口 -->
                     <v-menu
+                        v-if="display.mdAndUp.value"
                         offset-y
                         right
                     >
@@ -205,7 +208,8 @@
                         <template #activator="{ props }">
                             <v-btn
                                 v-bind="props"
-                                class="mr-4"
+                                class="mr-1 mr-sm-4"
+                                :aria-label="t('messages.userCenter')"
                                 icon
                                 size="45"
                                 variant="outlined"
@@ -281,6 +285,7 @@
                 <template v-else>
                     <!-- 主题切换按钮（未登录状态） -->
                     <v-btn
+                        v-if="display.mdAndUp.value"
                         icon
                         @click="toggleTheme"
                     >
@@ -289,6 +294,7 @@
 
                     <!-- 多语言切换入口（未登录状态） -->
                     <v-menu
+                        v-if="display.mdAndUp.value"
                         offset-y
                         right
                     >
@@ -322,11 +328,11 @@
                     </v-menu>
 
                     <v-btn
-                        class="px-xs-1 login-btn mr-4"
+                        class="px-xs-1 login-btn mr-1 mr-sm-4"
                         data-testid="header-login"
-                        @click="store.openLoginPrompt()"
                         color="#304ffe"
                         variant="elevated"
+                        @click="store.openLoginPrompt()"
                     >
                         <v-icon
                             class="d-none d-sm-flex me-0"
@@ -457,6 +463,7 @@
                     </v-list-item>
                 </template>
             </v-list>
+            <HeaderDrawerControls v-if="!display.mdAndUp.value" />
             <SidebarHelpMenu />
         </v-navigation-drawer>
     </div>
@@ -469,6 +476,8 @@ import { useMainStore } from '@/stores/main';
 import { isPrimaryNavigationItemActive, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
 import HeaderSearch from '@/components/HeaderSearch.vue';
+import HeaderDrawerControls from '@/components/HeaderDrawerControls.vue';
+import WapModeLink from '@/components/WapModeLink.vue';
 import { useI18n } from '#i18n';
 
 const store = useMainStore();
@@ -557,6 +566,11 @@ function toggleTheme() {
 }
 .app-header-brand :deep(.v-app-bar-nav-icon) {
     flex-shrink: 0;
+}
+@media (max-width: 599px) {
+    .site-title {
+        font-size: 17px;
+    }
 }
 .app-header-brand:has(+ .search-wrapper) {
     max-width: calc((100% - var(--header-search-width)) / 2);

@@ -111,6 +111,12 @@ export default defineNuxtConfig({
             ],
             script: [
                 { type: 'module', src: withBasePath('/readest/legacy-worker-cleanup.js', basePath) }
+            ],
+            noscript: [
+                {
+                    tagPosition: 'bodyOpen',
+                    innerHTML: `<div style="margin:1rem;color:#152638;background:#fff;font:1rem/1.5 sans-serif"><strong>Talebook</strong><p>完整版需要 JavaScript。</p><a style="display:inline-block;min-height:44px;line-height:44px;color:#145ca1" href="${withBasePath('/wap/', basePath)}">打开简版</a></div>`,
+                },
             ]
         }
     },
