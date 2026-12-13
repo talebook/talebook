@@ -18,11 +18,7 @@ const href = computed(() => wapModePath(route.path, route.query.name));
 
 <style scoped>
 .wap-mode-link {
-    flex: 0 0 auto;
-    min-width: 44px;
     min-height: 44px;
-    margin-inline: 4px;
-    padding-inline: 8px;
     text-transform: none;
 }
 </style>

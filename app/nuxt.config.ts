@@ -114,8 +114,8 @@ export default defineNuxtConfig({
             ],
             noscript: [
                 {
-                    tagPosition: 'bodyOpen',
-                    innerHTML: `<div style="margin:1rem;color:#152638;background:#fff;font:1rem/1.5 sans-serif"><strong>Talebook</strong><p>完整版需要 JavaScript。</p><a style="display:inline-block;min-height:44px;line-height:44px;color:#145ca1" href="${withBasePath('/wap/', basePath)}">打开简版</a></div>`,
+                    tagPosition: 'bodyClose',
+                    innerHTML: `<div style="margin:1rem;color:#152638;background:#fff;font:1rem/1.5 sans-serif"><strong>Talebook</strong><p>完整版需要 JavaScript。</p><footer><a style="display:inline-block;min-height:44px;line-height:44px;color:#145ca1" href="${withBasePath('/wap/', basePath)}">打开简版</a></footer></div>`,
                 },
             ]
         }

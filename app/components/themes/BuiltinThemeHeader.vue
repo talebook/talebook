@@ -107,7 +107,6 @@
             >
                 <v-icon>mdi-magnify</v-icon>
             </v-btn>
-            <WapModeLink />
             <v-btn
                 v-if="display.mdAndUp.value"
                 icon
@@ -312,7 +311,6 @@ import { isPrimaryNavigationItemActive, usePrimaryNavigation } from '@/composabl
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
 import HeaderSearch from '@/components/HeaderSearch.vue';
 import HeaderDrawerControls from '@/components/HeaderDrawerControls.vue';
-import WapModeLink from '@/components/WapModeLink.vue';
 import { useI18n } from '#i18n';
 
 const props = defineProps({

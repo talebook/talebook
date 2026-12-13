@@ -13,6 +13,9 @@
                 <template v-if="store.nav && themeRuntimeReady">
                     <ClientOnly>
                         <component :is="dynamicFooter" />
+                        <footer class="text-center pb-4">
+                            <WapModeLink />
+                        </footer>
                     </ClientOnly>
                 </template>
             </v-container>
@@ -73,6 +76,7 @@ import { useDisplay } from 'vuetify';
 import Loading from '@/components/Loading.vue';
 import AudiobookPlayer from '@/components/AudiobookPlayer.vue';
 import LoginPrompt from '@/components/LoginPrompt.vue';
+import WapModeLink from '@/components/WapModeLink.vue';
 
 const store = useMainStore();
 const display = useDisplay();

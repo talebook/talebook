@@ -97,7 +97,6 @@
                 <v-icon>mdi-magnify</v-icon>
             </v-btn>
 
-            <WapModeLink />
             <template v-if="err == 'ok'">
                 <template v-if="store.user.is_login">
                     <v-menu
@@ -477,7 +476,6 @@ import { isPrimaryNavigationItemActive, usePrimaryNavigation } from '@/composabl
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
 import HeaderSearch from '@/components/HeaderSearch.vue';
 import HeaderDrawerControls from '@/components/HeaderDrawerControls.vue';
-import WapModeLink from '@/components/WapModeLink.vue';
 import { useI18n } from '#i18n';
 
 const store = useMainStore();
