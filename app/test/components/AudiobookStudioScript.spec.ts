@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyMarkdown, chapterMarkdown, newLine, type StudioDraft } from '../../utils/audiobook-studio';
+import { applyMarkdown, chapterMarkdown, newLine, studioJobPath, type StudioDraft } from '../../utils/audiobook-studio';
 
 function draft(): StudioDraft {
     return {
@@ -53,4 +53,10 @@ describe('studio Markdown', () => {
             expect(doc).toEqual(original);
         }
     });
+});
+
+it('returns an execution to its own project when a book has multiple projects', () => {
+    const key = 'a'.repeat(32);
+    expect(studioJobPath({ book_id: 10 })).toBe('/audio-studio/10');
+    expect(studioJobPath({ book_id: 10, config: { studio_project: key } })).toBe(`/audio-studio/10?project=${key}`);
 });

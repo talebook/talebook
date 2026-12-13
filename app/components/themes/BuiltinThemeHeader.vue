@@ -10,6 +10,8 @@
             <v-btn
                 icon
                 class="tb-theme-nav-toggle"
+                :aria-label="t('navigation.toggle')"
+                :aria-expanded="sidebar && !rail"
                 @click.stop="toggleDrawer"
             >
                 <v-icon>
@@ -218,12 +220,18 @@
 
         <v-navigation-drawer
             v-model="sidebar"
+            :rail="rail"
             class="tb-theme-drawer"
             :order="2"
             mobile-breakpoint="md"
             :width="drawerWidth"
         >
+            <NavigationRail
+                v-if="rail"
+                :items="navItems"
+            />
             <v-list
+                v-else
                 v-model:opened="openedGroups"
                 class="tb-theme-drawer__list"
                 density="compact"
@@ -298,10 +306,11 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { useDisplay } from 'vuetify';
 import { useMainStore } from '@/stores/main';
-import { isPrimaryNavigationItemActive, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
+import { isManagementNavigationPath, isPrimaryNavigationItemActive, useNavigationDrawer, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
+import NavigationRail from '@/components/NavigationRail.vue';
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
 import HeaderSearch from '@/components/HeaderSearch.vue';
 import { useI18n } from '#i18n';
@@ -320,7 +329,7 @@ const route = useRoute();
 const display = useDisplay();
 const { locale, locales, setLocale, t } = useI18n();
 
-const sidebar = ref(true);
+const { sidebar, rail, toggleDrawer } = useNavigationDrawer(display.mdAndUp);
 const openedGroups = ref([]);
 const mobileSearch = ref(false);
 const mobileSearchForm = ref(null);
@@ -358,22 +367,14 @@ const brandMark = computed(() => {
 
 const navItems = usePrimaryNavigation(store, t);
 
-function toggleDrawer() {
-    sidebar.value = !sidebar.value;
-}
-
 function toggleMobileSearch(event) {
     mobileSearch.value = !mobileSearch.value;
     if (mobileSearch.value) nextTick(() => mobileSearchForm.value?.focus());
     else event.currentTarget?.focus();
 }
 
-onMounted(() => {
-    sidebar.value = display.mdAndUp.value;
-});
-
 watch(() => route.path, (path) => {
-    if (path === '/admin' || path.startsWith('/admin/')) {
+    if (isManagementNavigationPath(path)) {
         if (!openedGroups.value.includes('admin')) openedGroups.value = [...openedGroups.value, 'admin'];
         return;
     }

@@ -48,7 +48,11 @@
                 </v-container>
             </template>
 
-            <v-app-bar-nav-icon @click.stop="sidebar = !sidebar" />
+            <v-app-bar-nav-icon
+                :aria-label="t('navigation.toggle')"
+                :aria-expanded="sidebar && !rail"
+                @click.stop="toggleDrawer"
+            />
             <v-toolbar-title class="ml-2 mr-4 align-center">
                 <span
                     class="site-title"
@@ -337,13 +341,18 @@
 
         <v-navigation-drawer
             v-model="sidebar"
+            :rail="rail"
             class="app-navigation-drawer"
             :order="2"
             mobile-breakpoint="md"
             width="240"
         >
+            <NavigationRail
+                v-if="rail"
+                :items="items"
+            />
             <v-list
-                v-if="items.length > 0"
+                v-else
                 v-model:opened="openedGroups"
                 class="app-navigation-list"
                 density="compact"
@@ -462,7 +471,8 @@
 import { nextTick } from 'vue';
 import { useDisplay } from 'vuetify';
 import { useMainStore } from '@/stores/main';
-import { isPrimaryNavigationItemActive, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
+import { isManagementNavigationPath, isPrimaryNavigationItemActive, useNavigationDrawer, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
+import NavigationRail from '@/components/NavigationRail.vue';
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
 import HeaderSearch from '@/components/HeaderSearch.vue';
 import { useI18n } from '#i18n';
@@ -475,7 +485,7 @@ const { locale, locales, setLocale, t } = useI18n();
 
 const err = ref('');
 const openedGroups = ref([]);
-const sidebar = ref(null);
+const { sidebar, rail, toggleDrawer } = useNavigationDrawer(display.mdAndUp);
 const btn_search = ref(false);
 const search = ref('');
 const messages = computed(() => store.messages);
@@ -494,14 +504,13 @@ const allLocales = computed(() => {
 const items = usePrimaryNavigation(store, t);
 
 onMounted(() => {
-    sidebar.value = display.mdAndUp.value;
     store.bootstrap().then((rsp) => {
         err.value = rsp.err;
     });
 });
 
 watch(() => route.path, (path) => {
-    if (path === '/admin' || path.startsWith('/admin/')) {
+    if (isManagementNavigationPath(path)) {
         if (!openedGroups.value.includes('admin')) openedGroups.value = [...openedGroups.value, 'admin'];
         return;
     }

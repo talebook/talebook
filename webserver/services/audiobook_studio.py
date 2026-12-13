@@ -23,6 +23,12 @@ from book2audio.script import (
 )
 from book2audio.tool_pipeline import SPEAKABLE_RE
 
+from webserver.services.audiobook_voices import EDGE_SPEAKABLE
+
+
+def speakable(engine):
+    return EDGE_SPEAKABLE if engine == "edgetts" else SPEAKABLE_RE
+
 
 def line(tag, text):
     return {"id": uuid.uuid4().hex, "tag": tag, "text": text, "gap": 0}
@@ -348,7 +354,8 @@ def render_mix(draft, output, assets, control):
         # A resumed Voicebook run may retain a manifest that already references the mixed assets.
         # Always read the producer's original timeline when reassembling from its original WAV.
         chapter = draft["chapters"][number - 1]
-        rows = [r for r in chapter_rows(draft, number - 1) if SPEAKABLE_RE.search(r["text"])]
+        pattern = speakable(manifest.get("engine"))
+        rows = [r for r in chapter_rows(draft, number - 1) if pattern.search(r["text"])]
         source = output / ".voicebook" / f"chapter-{number:04d}.wav"
         timeline = json.loads((output / "timelines" / f"{number:04d}.json").read_text(encoding="utf-8"))
         segments = timeline["segments"]

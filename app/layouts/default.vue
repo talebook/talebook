@@ -1,16 +1,19 @@
 <template>
     <v-app :theme="store.theme">
         <Loading />
-        <template v-if="store.nav && themeRuntimeReady">
+        <template v-if="showNavigation && themeRuntimeReady">
             <ClientOnly>
                 <component :is="dynamicHeader" />
                 <AppPress />
             </ClientOnly>
         </template>
         <v-main v-show="themeRuntimeReady">
-            <v-container fluid>
+            <v-container
+                fluid
+                :class="{ 'pa-0': fullscreen }"
+            >
                 <slot />
-                <template v-if="store.nav && themeRuntimeReady">
+                <template v-if="showNavigation && themeRuntimeReady">
                     <ClientOnly>
                         <component :is="dynamicFooter" />
                     </ClientOnly>
@@ -59,14 +62,14 @@
             </v-dialog>
             <LoginPrompt />
         </v-main>
-        <Upload v-if="store.nav" />
-        <AudiobookPlayer />
+        <Upload v-if="showNavigation && !route.meta.hideUpload" />
+        <AudiobookPlayer v-if="!fullscreen" />
     </v-app>
 </template>
 
 <script setup>
 import { computed, onMounted, watch } from 'vue';
-import { useRouter, useHead } from 'nuxt/app';
+import { useRouter, useRoute, useHead } from 'nuxt/app';
 import { useThemeRuntime } from '@/composables/useThemeRuntime';
 import { useMainStore } from '@/stores/main';
 import { useDisplay } from 'vuetify';
@@ -74,9 +77,12 @@ import Loading from '@/components/Loading.vue';
 import AudiobookPlayer from '@/components/AudiobookPlayer.vue';
 import LoginPrompt from '@/components/LoginPrompt.vue';
 
+const props = defineProps({ fullscreen: Boolean });
 const store = useMainStore();
+const showNavigation = computed(() => store.nav && !props.fullscreen);
 const display = useDisplay();
 const router = useRouter();
+const route = useRoute();
 const {
     dynamicFooter,
     dynamicHeader,

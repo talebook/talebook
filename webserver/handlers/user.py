@@ -411,6 +411,7 @@ class UserInfo(BaseHandler):
         d = {
             "avatar": "https://tva1.sinaimg.cn/default/images/default_avatar_male_50.gif",
             "is_login": False,
+            "can_use_audio_studio": False,
             "is_admin": False,
             "nickname": "",
             "email": "",
@@ -434,6 +435,7 @@ class UserInfo(BaseHandler):
                 "is_login": True,
                 "id": hashlib.sha256(account_key.encode("utf-8")).hexdigest(),
                 "is_admin": user.is_admin() or is_demo_fake_admin,
+                "can_use_audio_studio": self.can_use_audio_studio(),
                 "is_active": user.is_active(),
                 "nickname": user.name or "",
                 "username": user.username,

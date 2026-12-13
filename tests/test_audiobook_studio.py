@@ -16,7 +16,8 @@ from book2audio.script import (
 )
 
 from tests import test_main
-from tests.test_audiobook import AudiobookFixture, setUpModule as setup_audio
+from tests.test_audiobook import AudiobookFixture
+from tests.test_audiobook import setUpModule as setup_audio
 from tests.test_reader_identity import mysql_engine  # noqa: F401 - shared isolated database fixture
 from webserver import models
 from webserver.migrate_db import ensure_studio_draft_capacity
@@ -69,6 +70,7 @@ def test_mix_uses_actual_time_and_is_identical_on_retry(tmp_path):
     doc = draft_for(tmp_path)
     chapter = doc["chapters"][0]
     chapter["lines"][0]["gap"] = 1.5
+    chapter["lines"][0]["text"] = "За окном дождь."
     assets = tmp_path / "assets"
     signal = [round(9000 * math.sin(i / 4)) for i in range(800)]
     digest = studio.store_audio(assets, wav(signal))
@@ -122,7 +124,7 @@ def test_invalid_source_and_missing_assets_leave_previous_snapshot(tmp_path):
         studio.asset_path(tmp_path, "../other-book")
 
 
-def test_studio_draft_column_preserves_large_json_on_upgrade(mysql_engine):
+def test_studio_draft_column_preserves_large_json_on_upgrade(mysql_engine):  # noqa: F811 - pytest fixture
     from sqlalchemy import inspect, select
     from sqlalchemy.dialects.mysql import LONGTEXT
 
@@ -142,6 +144,136 @@ def test_studio_draft_column_preserves_large_json_on_upgrade(mysql_engine):
 
 
 class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
+    def create_project(self, **options):
+        return self.json(
+            "/api/book/1/audio-jobs",
+            method="POST",
+            body=json.dumps({"studio": True, "mode": "advanced", **options}),
+        )
+
+    def edition_action(self, ident, action):
+        return self.json(f"/api/audio/{ident}", method="PATCH", body=json.dumps({"action": action}))
+
+    def test_independent_readers_publish_and_restore_same_book(self):
+        from webserver.services.audiobook import AudiobookStorage
+
+        self.addCleanup(setattr, self.user, "return_value", 1)
+        endpoint = "/api/book/1/audio-studio"
+        self.user.return_value = 2
+        user = self.json("/api/user/info")["user"]
+        assert not user["is_admin"] and user["can_use_audio_studio"]
+        first = self.create_project(studio_title="演绎甲")["job"]
+        assert "studio_owner" not in first["config"]
+        key = first["config"]["studio_project"]
+        assert self.create_project()["job"]["id"] == first["id"]
+        assert self.json(endpoint)["can_publish"]
+        assert self.json(endpoint + "/assets", method="POST", body=wav([100] * 200))["err"] == "ok"
+
+        self.user.return_value = 3
+        assert self.json("/api/audio-studios")["projects"] == []
+        assert self.json(endpoint + "?project=" + key)["err"] == "not_found"
+        assert self.json(endpoint + "/assets?project=" + key, method="POST", body=wav([0] * 100))["err"] == "not_found"
+        assert self.create_project(studio_project=key)["err"] == "not_found"
+        second = self.create_project(studio_title="演绎乙")["job"]
+        assert second["config"]["studio_project"] != key
+        assert [j["id"] for j in self.json(endpoint)["jobs"]] == [second["id"]]
+        assert [card["title"] for card in self.json("/api/audio-studios")["projects"]] == ["演绎乙"]
+
+        session = test_main.get_db()
+        a, b = first["edition_id"], second["edition_id"]
+        for job in (first, second):
+            session.get(models.AudiobookJob, job["id"]).status = "completed"
+            session.get(models.AudiobookEdition, job["edition_id"]).status = "ready"
+        config = session.get(models.AudiobookEdition, a).config
+        storage = AudiobookStorage()
+        assert storage.studio_assets(1, config).exists()
+        assert not storage.studio_assets(1, session.get(models.AudiobookEdition, b).config).exists()
+        newer = models.AudiobookEdition(book_id=1, created_by=2, status="ready", config={**config, "revision_number": 2})
+        session.add(newer)
+        session.commit()
+        c = newer.id
+
+        assert self.edition_action(a, "publish")["err"] == "permission.not_admin"
+        assert self.edition_action(b, "publish")["err"] == "ok"
+        self.user.return_value = 2
+        assert self.edition_action(a, "delete")["err"] == "permission.not_admin"
+        assert self.edition_action(a, "publish")["err"] == "ok"
+        assert self.edition_action(c, "publish")["err"] == "ok"
+        self.user.return_value = 1
+        with mock.patch.dict(test_main.main.CONF, {"AUDIOBOOK_BACKUP_RETENTION": 0}):
+            assert self.json("/api/book/1/audio-backups", method="DELETE")["deleted_count"] == 0
+        self.user.return_value = 2
+        assert {book["edition"]["id"] for book in self.json("/api/audios")["books"]} == {b, c}
+        assert self.edition_action(a, "rollback")["err"] == "ok"
+        self.user.return_value = None
+        assert {book["edition"]["id"] for book in self.json("/api/audios/home")["recent"]} == {a, b}
+        assert {e["id"] for e in self.json("/api/book/1/audios")["editions"]} == {a, b}
+        assert self.json("/api/audio-studios")["err"] == "user.need_login"
+
+    def test_switch_and_book_read_access_apply_to_existing_projects(self):
+        self.addCleanup(setattr, self.user, "return_value", 1)
+        self.user.return_value = 2
+        first = self.create_project()["job"]
+        endpoint = "/api/book/1/audio-studio?project=" + first["config"]["studio_project"]
+        with mock.patch("webserver.handlers.base.BaseHandler.can_view_book", return_value=False):
+            assert self.json(endpoint)["err"] == "not_found"
+            assert self.json("/api/audio-studios")["projects"] == []
+            assert self.create_project()["err"] != "ok"
+        with mock.patch.dict(test_main.main.CONF, {"ALLOW_AUDIOBOOK_STUDIO": False}):
+            assert not self.json("/api/user/info")["user"]["can_use_audio_studio"]
+            assert not self.json("/api/book/1/audios")["generation"]["permitted"]
+            assert self.json("/api/audio-studios")["err"] == "permission"
+            assert self.create_project()["err"] == "permission"
+            assert self.json(endpoint)["err"] == "not_found"
+            assert self.json("/api/audio-jobs")["jobs"] == []
+            assert self.edition_action(first["edition_id"], "publish")["err"] == "permission.not_admin"
+            self.user.return_value = 1
+            assert self.json("/api/user/info")["user"]["can_use_audio_studio"]
+            assert self.json(endpoint)["err"] == "ok"
+            assert self.create_project()["err"] == "ok"
+
+    def test_history_is_one_card_per_visible_book_with_paginated_jobs_and_distinct_editions(self):
+        session = test_main.get_db()
+        edition = models.AudiobookEdition(book_id=1, created_by=1, status="published", config={"revision_number": 3})
+        session.add(edition)
+        session.flush()
+        for index in range(52):
+            session.add(
+                models.AudiobookJob(
+                    book_id=1,
+                    edition_id=edition.id,
+                    creator_id=1,
+                    status="completed",
+                    config={"studio": index == 51},
+                )
+            )
+        session.commit()
+
+        assert self.json("/api/audio-studios")["projects"] == []
+        shelf = "/api/audio-studios?include_legacy=1"
+        (card,) = self.json(shelf)["projects"]
+        assert card["legacy"] and card["book_id"] == 1 and card["title"]
+        assert card["versions"] == 1 and card["published"] and card["published_version"] == 3
+
+        url = "/api/audio-jobs?legacy_book_id=1"
+        page = self.json(url)
+        assert len(page["jobs"]) == 50
+        assert not any(job["config"].get("studio") for job in page["jobs"])
+        assert page["next_before"] == page["jobs"][-1]["id"]
+        last = self.json(f"{url}&before={page['next_before']}")
+        (oldest,) = last["jobs"]
+        assert oldest["id"] < page["next_before"] and last["next_before"] is None
+        bookmark = f"/api/audio-jobs?job_id={oldest['id']}"
+        assert [job["id"] for job in self.json(bookmark)["jobs"]] == [oldest["id"]]
+        assert self.json(url + "&before=-1")["err"] == "params.invalid"
+        self.user.return_value = 2
+        try:
+            assert self.json(shelf)["projects"] == []
+            assert self.json(bookmark)["jobs"] == []
+            assert self.json(url)["jobs"] == []
+        finally:
+            self.user.return_value = 1
+
     def test_private_previews_and_drafts_check_current_generation_access(self):
         with mock.patch.dict(test_main.main.CONF, {"AUDIOBOOK_OWNER_GENERATE": False}):
             response = self.json(
@@ -173,3 +305,33 @@ class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
                 session = test_main.get_db()
                 session.query(models.AudiobookStudio).filter_by(book_id=1).delete()
                 session.commit()
+
+    def test_status_only_casting_requires_current_job_attempt_and_permission(self):
+        from webserver.services.audiobook import AudiobookStorage
+
+        endpoint = "/api/book/1/audio-studio?status=1&casting=1"
+        response = self.json("/api/book/1/audio-jobs", method="POST", body=json.dumps({"mode": "advanced", "studio": True}))
+        session = test_main.get_db()
+        job = session.get(models.AudiobookJob, response["job"]["id"])
+        try:
+            job.data = {**job.data, "voicebook_invocation": {"attempt_id": "current"}}
+            job.status = "inspecting"
+            session.commit()
+            path = AudiobookStorage().job_dir(job.id) / "casting.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"attempt_id": "old", "characters": []}))
+            assert "casting" not in self.json(endpoint)
+            path.write_text(json.dumps({"attempt_id": "current", "characters": [{"name": "杨间"}]}))
+            state = self.json(endpoint)
+            assert "draft" not in state and state["casting"] == {"characters": [{"name": "杨间"}]}
+            assert "casting" not in self.json("/api/book/1/audio-studio")
+            assert "casting" not in self.json(endpoint + "&project=" + "a" * 32)
+            job.cancel_requested = True
+            session.commit()
+            assert "casting" not in self.json(endpoint)
+            self.user.return_value = None
+            assert self.json(endpoint)["err"] == "user.need_login"
+        finally:
+            self.user.return_value = 1
+            session.query(models.AudiobookStudio).filter_by(book_id=1).delete()
+            session.commit()

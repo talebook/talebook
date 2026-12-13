@@ -1,15 +1,29 @@
+// Keep presentation-only data (such as portrait IDs) out of ScriptCharacter.
+export function roleProfile(role = {}, settings = {}) {
+    return {
+        volume: 1,
+        stability: 50,
+        avatar: '',
+        description: role.voice_description || '',
+        ...settings,
+        position: role.position || (role.name === '旁白' ? '旁白' : '配角'),
+        gender: role.gender || '未知',
+        age_group: role.age_group || '未知',
+        region: role.region || '未知',
+        character_type: role.character_type || '人类',
+        speed: role.speed || '自动',
+    };
+}
+
 // The editor uses stable array positions for roles and chapters so that undo, drag
 // operations, and role deep links refer to the same objects after reordering.
 export function toEditor(doc) {
     const settings = doc.editor || {};
     const names = settings.roleNames || doc.characters.map((r) => r.name);
-    const characters = names.map((name) => doc.characters.find((r) => r.name === name) || { name });
-    const profiles = names.map((name, i) => ({
-        description: characters[i].voice_description || '',
-        volume: 1,
-        stability: 50,
-        ...settings.profiles?.[i],
-    }));
+    const indexes = new Map(names.map((name, i) => [name, i]));
+    const byName = new Map(doc.characters.map((r) => [r.name, r]));
+    const characters = names.map((name) => byName.get(name) || { name });
+    const profiles = characters.map((role, i) => roleProfile(role, settings.profiles?.[i]));
     const titles = [],
         lines = [],
         mixes = [],
@@ -22,10 +36,10 @@ export function toEditor(doc) {
             id: row.id,
             text: row.text,
             gap: row.gap || 0,
-            role: Math.max(0, names.indexOf(name)),
+            role: indexes.get(name) ?? 0,
             ...(name === '?' || name === '音' ? { specialTag: name } : {}),
             ...(state.length ? { tagState: '@' + state.join('@') } : {}),
-            ...(heading ? { heading, kind: 1, autoText: row.text } : {}),
+            ...(heading ? { heading, kind: 1 } : {}),
             locked: !!row.locked,
             ...(row.locator ? { locator: row.locator, source_text: row.source_text } : {}),
             ...(row.take ? { take: row.take } : {}),
@@ -156,6 +170,12 @@ export function toDocument(base, state) {
                       {
                           ...characters[i],
                           name,
+                          position: profiles[i].position,
+                          character_type: profiles[i].character_type,
+                          gender: profiles[i].gender,
+                          age_group: profiles[i].age_group,
+                          region: profiles[i].region,
+                          speed: profiles[i].speed,
                           voice_description: profiles[i]?.description || '',
                           voice_overrides: {
                               ...(characters[i]?.voice_overrides || {}),

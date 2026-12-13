@@ -65,6 +65,7 @@ from webserver.services.audiobook import (
     stable_site_uuid,
     utcnow,
 )
+from webserver.services.audiobook_voices import complete_catalog
 
 
 CONF = loader.get_settings()
@@ -89,7 +90,7 @@ def _edition_dict(edition, chapters=None):
         "book_id": edition.book_id,
         "status": edition.status,
         "engine": edition.engine,
-        "config": config,
+        "config": {k: v for k, v in config.items() if k != "studio_owner"},
         "has_script": bool(edition.script_path),
         "revision_number": int(config.get("revision_number", 1)),
         "revision_of_edition_id": config.get("revision_of_edition_id"),
@@ -136,7 +137,7 @@ def _job_dict(job, book=None, include_book=False, edition=None):
         "status": job.status,
         "phase": job.phase,
         "priority": job.priority,
-        "config": job.config or {},
+        "config": {k: v for k, v in (job.config or {}).items() if k != "studio_owner"},
         "chapter_selection": job.chapter_selection,
         "progress": job.progress,
         "cancel_requested": bool(job.cancel_requested),
@@ -203,19 +204,50 @@ def _supports_audiobook_source(book):
 
 
 def can_produce_audiobook(handler, book_id):
-    return handler.is_admin() or bool(
-        handler.current_user
-        and CONF.get("AUDIOBOOK_OWNER_GENERATE", False)
-        and handler.is_book_owner(int(book_id), handler.user_id())
+    return handler.can_use_audio_studio() and handler.can_view_book(int(book_id))
+
+
+def studio_owner(handler):
+    # The creation timestamp distinguishes accounts when SQLite reuses a reader ID.
+    return stable_json_hash([handler.user_id(), str(handler.current_user.create_time or handler.current_user.username)])
+
+
+def owns_studio(handler, config, creator_id):
+    if handler.is_admin():
+        return True
+    owner = (config or {}).get("studio_owner")
+    return owner == studio_owner(handler) if owner else creator_id == handler.user_id()
+
+
+def studio_key(handler, book_id, requested):
+    """An unqualified link resumes this reader's project, including pre-existing default drafts."""
+    if requested or handler.is_admin():
+        return requested
+    old = (
+        handler.session.query(AudiobookJob.config, AudiobookJob.creator_id)
+        .join(AudiobookStudio, AudiobookStudio.latest_job_id == AudiobookJob.id)
+        .filter(AudiobookStudio.book_id == int(book_id))
+        .first()
     )
+    if old and owns_studio(handler, old.config, old.creator_id):
+        return None
+    return stable_json_hash(["default", int(book_id), studio_owner(handler)])[:32]
 
 
 def can_manage_job(handler, job):
-    if not job:
+    if not job or not can_produce_audiobook(handler, job.book_id):
         return False
     if (job.config or {}).get("studio"):
-        return can_produce_audiobook(handler, job.book_id) and handler.get_book(job.book_id, raise_exception=False) is not None
+        return (
+            owns_studio(handler, job.config, job.creator_id)
+            and handler.get_book(job.book_id, raise_exception=False) is not None
+        )
     return handler.is_admin() or job.creator_id == handler.user_id()
+
+
+def publication_group(edition):
+    config = edition.config or {}
+    return (bool(config.get("studio")), config.get("studio_project"))
 
 
 def _generation_capability(handler, book):
@@ -274,7 +306,7 @@ class AudiobookHome(BaseHandler):
             .all()
         )
         visible = [edition for edition in editions if self.can_view_book(edition.book_id)]
-        books = {book["id"]: book for book in self.get_books(ids=[item.book_id for item in visible])} if visible else {}
+        books = {book["id"]: book for book in self.get_books(ids=list({item.book_id for item in visible}))} if visible else {}
         progress = {}
         if self.current_user:
             rows = (
@@ -324,7 +356,9 @@ class AudiobookList(BaseHandler):
         editions = query.order_by(AudiobookEdition.published_at.desc()).all()
         editions = [edition for edition in editions if self.can_view_book(edition.book_id)]
         books = (
-            {book["id"]: book for book in self.get_books(ids=[edition.book_id for edition in editions])} if editions else {}
+            {book["id"]: book for book in self.get_books(ids=list({edition.book_id for edition in editions}))}
+            if editions
+            else {}
         )
         values = []
         keyword = self.get_argument("keyword", "").strip().lower()
@@ -359,8 +393,9 @@ class AudiobookDetail(BaseHandler):
         editions = query.order_by(AudiobookEdition.create_time.desc()).all()
         edition_values = []
         for edition in editions:
-            if (edition.config or {}).get("studio") and edition.status != "published" and not can_edit_studio:
-                continue
+            if edition.status != "published" and not self.is_admin():
+                if not can_edit_studio or not owns_studio(self, edition.config, edition.created_by):
+                    continue
             chapters = (
                 self.session.query(AudiobookChapter)
                 .filter(AudiobookChapter.edition_id == edition.id)
@@ -368,15 +403,19 @@ class AudiobookDetail(BaseHandler):
                 .all()
             )
             edition_values.append(_edition_dict(edition, chapters))
+        has_studio = False
+        if can_edit_studio:
+            key = studio_key(self, book_id, None)
+            model = AudiobookStudioProject if key else AudiobookStudio
+            row = studio_project_query(self.session, book_id, key).with_entities(model.latest_job_id).first()
+            has_studio = bool(row and can_manage_job(self, self.session.get(AudiobookJob, row.latest_job_id)))
         return {
             "err": "ok",
             "book": utils.BookFormatter(self, book).format(with_files=True),
             "editions": edition_values,
             "generation": _generation_capability(self, book),
             "backup_retention": _backup_retention(),
-            "studio": bool(
-                can_edit_studio and self.session.query(AudiobookStudio.book_id).filter_by(book_id=int(book_id)).first()
-            ),
+            "studio": has_studio,
         }
 
     @js
@@ -507,9 +546,8 @@ class AudiobookJobCreate(BaseHandler):
         book = self.get_book(book_id, raise_exception=False)
         if not book:
             return {"err": "not_found", "msg": _("书籍不存在")}
-        owner_allowed = CONF.get("AUDIOBOOK_OWNER_GENERATE", False) and self.is_book_owner(int(book_id), self.user_id())
-        if not self.is_admin() and not owner_allowed:
-            return {"err": "permission", "msg": _("只有管理员或获准的书籍所有者可以生成有声书")}
+        if not can_produce_audiobook(self, book_id):
+            return {"err": "permission", "msg": _("没有使用有声书工作室的权限")}
         if book.get("media_type") == "comic":
             return {"err": "media_type.not_supported", "msg": _("漫画不支持生成有声书")}
         storage = AudiobookStorage()
@@ -543,6 +581,12 @@ class AudiobookJobCreate(BaseHandler):
         if any(len(str(key)) > 200 or len(str(value)) > 500 for key, value in protagonist_voices.items()):
             return {"err": "params.invalid", "msg": _("主角音色设置无效")}
         studio = body.get("studio") is True
+        if (
+            not studio
+            and not self.is_admin()
+            and not (CONF.get("AUDIOBOOK_OWNER_GENERATE", False) and self.is_book_owner(int(book_id), self.user_id()))
+        ):
+            return {"err": "permission", "msg": _("请通过有声书工作室创建项目")}
         project_key = body.get("studio_project")
         project_title = body.get("studio_title") or book["title"]
         if studio:
@@ -552,8 +596,11 @@ class AudiobookJobCreate(BaseHandler):
                 return {"err": "params.invalid", "msg": _("项目标识无效")}
             if not isinstance(project_title, str) or not project_title.strip() or len(project_title) > 512:
                 return {"err": "params.invalid", "msg": _("项目名称无效")}
+            project_key = studio_key(self, book_id, project_key)
             project = studio_project_query(self.session, book_id, project_key).first()
             if project:
+                if not can_manage_job(self, self.session.get(AudiobookJob, project.latest_job_id)):
+                    return {"err": "not_found", "msg": _("工作室项目不存在")}
                 return {
                     "err": "ok",
                     "studio": True,
@@ -569,6 +616,7 @@ class AudiobookJobCreate(BaseHandler):
         }
         if studio:
             config["studio"] = True
+            config["studio_owner"] = studio_owner(self)
             if project_key:
                 config["studio_project"] = project_key
             if project_title != book["title"]:
@@ -595,7 +643,7 @@ class AudiobookJobCreate(BaseHandler):
             )
             .first()
         )
-        if duplicate:
+        if duplicate and can_manage_job(self, duplicate):
             return {"err": "ok", "job": _job_dict(duplicate), "deduplicated": True}
         now = utcnow()
         edition = AudiobookEdition(
@@ -635,8 +683,8 @@ class AudiobookJobCreate(BaseHandler):
             except IntegrityError:
                 self.session.rollback()
                 project = studio_project_query(self.session, book_id, project_key).first()
-                if not project:
-                    raise
+                if not project or not can_manage_job(self, self.session.get(AudiobookJob, project.latest_job_id)):
+                    return {"err": "not_found", "msg": _("工作室项目不存在")}
                 return {
                     "err": "ok",
                     "deduplicated": True,
@@ -651,13 +699,40 @@ class AudiobookJobs(BaseHandler):
     @js
     @auth
     def get(self):
+        if not self.can_use_audio_studio():
+            return {"err": "ok", "jobs": [], "next_before": None}
         query = self.session.query(AudiobookJob)
         if not self.is_admin():
             query = query.filter(AudiobookJob.creator_id == self.user_id())
         status = self.get_argument("status", "")
         if status:
             query = query.filter(AudiobookJob.status == status)
-        jobs = query.order_by(AudiobookJob.create_time.desc()).limit(200).all()
+        job_id = self.get_argument("job_id", None)
+        legacy_book = self.get_argument("legacy_book_id", None)
+        before = self.get_argument("before", None)
+        for ident in (job_id, legacy_book, before):
+            if ident is not None and not re.fullmatch(r"[1-9][0-9]{0,17}", ident):
+                return {"err": "params.invalid", "msg": _("无效的编号")}
+        if job_id:
+            query = query.filter_by(id=int(job_id))
+        next_before = None
+        if legacy_book:
+            if not self.can_view_book(int(legacy_book)):
+                return {"err": "not_found", "msg": _("书籍不存在")}
+            query = query.filter_by(book_id=int(legacy_book)).order_by(AudiobookJob.id.desc())
+            if before:
+                query = query.filter(AudiobookJob.id < int(before))
+            # The config is a portable JSON-encoded text field on SQLite and MySQL.
+            ids = []
+            for ident, config in query.with_entities(AudiobookJob.id, AudiobookJob.config).yield_per(200):
+                if not (config or {}).get("studio"):
+                    ids.append(ident)
+                if len(ids) > 50:
+                    next_before = ids[-2]
+                    break
+            jobs = query.filter(AudiobookJob.id.in_(ids[:50])).all() if ids else []
+        else:
+            jobs = query.order_by(AudiobookJob.create_time.desc()).limit(200).all()
         jobs = [job for job in jobs if can_manage_job(self, job)]
         edition_ids = {job.edition_id for job in jobs}
         editions = {
@@ -679,6 +754,7 @@ class AudiobookJobs(BaseHandler):
             }
         return {
             "err": "ok",
+            **({"next_before": next_before} if legacy_book else {}),
             "jobs": [
                 _job_dict(job, books.get(job.book_id), include_book=True, edition=editions.get(job.edition_id)) for job in jobs
             ],
@@ -979,11 +1055,9 @@ class AudiobookBackupCleanup(BaseHandler):
         directories = []
         job_directories = []
         freed_bytes = 0
-        for edition in historical[retention:]:
-            project = studio_project_query(self.session, edition.book_id, (edition.config or {}).get("studio_project")).first()
-            if project and self.session.get(AudiobookJob, project.latest_job_id).edition_id == edition.id:
-                skipped.append(edition.id)
-                continue
+        # The book's backup manager only lists legacy editions. Studio history belongs to its project.
+        legacy = [edition for edition in historical if not (edition.config or {}).get("studio")]
+        for edition in legacy[retention:]:
             jobs = self.session.query(AudiobookJob).filter(AudiobookJob.edition_id == edition.id).all()
             if any(job.status in ACTIVE_JOB_STATUSES for job in jobs):
                 skipped.append(edition.id)
@@ -1020,13 +1094,21 @@ class AudiobookBackupCleanup(BaseHandler):
 
 class AudiobookEditionAction(BaseHandler):
     @js
-    @is_admin
+    @auth
     def patch(self, edition_id):
         edition = self.session.get(AudiobookEdition, int(edition_id))
         if not edition:
             return {"err": "not_found", "msg": _("有声版本不存在")}
         body = _json_body(self)
         action = body.get("action")
+        if not self.is_admin() and not (
+            action in {"publish", "rollback"}
+            and (edition.config or {}).get("studio")
+            and can_produce_audiobook(self, edition.book_id)
+            and owns_studio(self, edition.config, edition.created_by)
+            and self.get_book(edition.book_id, raise_exception=False)
+        ):
+            return {"err": "permission.not_admin", "msg": _("无权操作此版本")}
         if action in {"publish", "rollback"}:
             # Serialize all edition switches for this book, including concurrent rollbacks.
             self.session.query(AudiobookEdition).filter_by(book_id=edition.book_id).update(
@@ -1049,7 +1131,8 @@ class AudiobookEditionAction(BaseHandler):
                 .all()
             )
             for item in old:
-                item.status = "historical"
+                if publication_group(item) == publication_group(edition):
+                    item.status = "historical"
             edition.status = "published"
             edition.published_at = edition.published_at or utcnow()
             chapters = self.session.query(AudiobookChapter).filter(AudiobookChapter.edition_id == edition.id).all()
@@ -1720,6 +1803,8 @@ class AudiobookVoices(BaseHandler):
     @js
     @auth
     def get(self):
+        if not self.can_use_audio_studio():
+            return {"err": "permission", "msg": _("没有使用有声书工作室的权限")}
         process = VoicebookProcess(AudiobookStorage())
         try:
             result = subprocess.run(
@@ -1737,6 +1822,8 @@ class AudiobookVoices(BaseHandler):
                 "msg": _("音色列表暂不可用，请联系管理员检查 Voicebook 和 FFmpeg。"),
                 "catalog": {"voices": [], "scene_definitions": []},
             }
+        if self.get_argument("all_languages", "") == "1" and process.command == ["voicebook-tool"]:
+            complete_catalog(catalog["voices"])
         for voice in catalog.get("voices", []):
             preview_path = voice.pop("preview_path", None)
             if preview_path:
@@ -1749,6 +1836,8 @@ class AudiobookVoices(BaseHandler):
 class AudiobookVoicePreview(BaseHandler):
     @auth
     def get(self, engine, voice_id):
+        if not self.can_use_audio_studio():
+            raise tornado.web.HTTPError(404)
         process = VoicebookProcess(AudiobookStorage())
         try:
             result = subprocess.run(

@@ -82,6 +82,8 @@ def serve():
                 script = Path(args[1])
                 output = Path(args[args.index("-o") + 1])
                 if args[0] == "inspect":
+                    if job.config.get("studio"):
+                        return super().run(job, args, on_event, on_control)
                     inspect_book(script, output)
                     return 0
                 identity = job.data["voicebook_invocation"]

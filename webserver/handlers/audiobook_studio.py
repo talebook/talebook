@@ -11,6 +11,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
+from sqlalchemy.orm import defer
 from tornado.web import HTTPError
 
 from webserver.base_path import public_url
@@ -21,6 +22,8 @@ from webserver.handlers.audiobook import (
     _json_body,
     _range,
     can_produce_audiobook,
+    owns_studio,
+    studio_key,
 )
 from webserver.handlers.base import BaseHandler, auth, js
 from webserver.models import (
@@ -46,10 +49,7 @@ from webserver.services.audiobook import (
     stable_json_hash,
     utcnow,
 )
-
-
-def asset_dir(book_id):
-    return AudiobookStorage().resolve(f"studios/{int(book_id)}/assets")
+from webserver.services.audiobook_chapters import clean_draft
 
 
 def snapshot(edition):
@@ -58,46 +58,102 @@ def snapshot(edition):
 
 
 class StudioList(BaseHandler):
+    def legacy_cards(self, versions):
+        # Only project identifiers and summary data are needed here. A job's
+        # progress, script and logs are loaded when the reader opens its book.
+        jobs = self.session.query(AudiobookJob.book_id, AudiobookJob.edition_id, AudiobookJob.config, AudiobookJob.update_time)
+        if not self.is_admin():
+            jobs = jobs.filter(AudiobookJob.creator_id == self.user_id())
+        grouped = {}
+        for book_id, edition_id, config, updated in jobs.yield_per(200):
+            if (config or {}).get("studio"):
+                continue
+            group = grouped.setdefault(book_id, {"editions": set(), "saved_at": 0})
+            group["editions"].add(edition_id)
+            group["saved_at"] = max(group["saved_at"], int(updated.timestamp() * 1000))
+        if not grouped:
+            return []
+        cards = []
+        for book in self.get_books(ids=list(grouped)):
+            group = grouped[book["id"]]
+            available = [versions[ident] for ident in group["editions"] if ident in versions]
+            published = next((number for status, number in available if status == "published"), 0)
+            cards.append(
+                {
+                    "legacy": True,
+                    "book_id": book["id"],
+                    "project_key": None,
+                    "title": book["title"],
+                    "book_title": book["title"],
+                    "author": "、".join(book.get("authors") or []),
+                    "cover": public_url(f"/get/cover/{book['id']}.jpg"),
+                    "saved_at": group["saved_at"],
+                    "versions": len(available),
+                    "published": bool(published),
+                    "published_version": published,
+                }
+            )
+        return cards
+
     @js
     @auth
     def get(self):
-        projects = [(book, title, None) for book, title in self.session.query(AudiobookStudio.book_id, AudiobookStudio.title)]
-        projects.extend(
-            self.session.query(
-                AudiobookStudioProject.book_id, AudiobookStudioProject.title, AudiobookStudioProject.project_key
-            )
-        )
-        editions = self.session.query(AudiobookEdition.book_id, AudiobookEdition.status, AudiobookEdition.config)
+        if not self.can_use_audio_studio():
+            return {"err": "permission", "msg": "没有使用有声书工作室的权限"}
+        projects = []
+        for model in (AudiobookStudio, AudiobookStudioProject):
+            # Check access before reading potentially large scripts and embedded covers.
+            columns = [model.book_id, model.title, AudiobookJob.create_time, AudiobookJob.config, AudiobookJob.creator_id]
+            if model is AudiobookStudioProject:
+                columns.append(model.project_key)
+            rows = self.session.query(*columns).outerjoin(AudiobookJob, model.latest_job_id == AudiobookJob.id)
+            projects.extend(rows)
+        include_legacy = self.get_argument("include_legacy", "") == "1"
+        editions = self.session.query(
+            AudiobookEdition.id, AudiobookEdition.book_id, AudiobookEdition.status, AudiobookEdition.config
+        ).filter(AudiobookEdition.status.in_(["ready", "historical", "partial", "published"]))
         stats = {}
-        for book_id, status, config in editions:
-            if (config or {}).get("studio") and status in {"ready", "historical", "partial", "published"}:
+        legacy_versions = {}
+        for ident, book_id, status, config in editions.yield_per(200):
+            if (config or {}).get("studio"):
                 book_stats = stats.setdefault((book_id, config.get("studio_project")), {"versions": 0, "published_version": 0})
                 book_stats["versions"] += 1
                 if status == "published":
                     book_stats["published_version"] = int(config.get("revision_number", 1))
+            elif include_legacy:
+                legacy_versions[ident] = (status, (config or {}).get("revision_number", 1))
         cards = []
-        for book_id, title, key in projects:
-            if not can_produce_audiobook(self, book_id):
+        for project in projects:
+            book_id = project.book_id
+            key = getattr(project, "project_key", None)
+            if not owns_studio(self, project.config, project.creator_id) or not can_produce_audiobook(self, book_id):
                 continue
             book = self.get_book(book_id, raise_exception=False)
             if book:
-                project = studio_project_query(self.session, book_id, key).first()
-                draft = project.draft or {}
-                query = f"?revision={project.revision}" + (f"&project={key}" if key else "")
+                current = studio_project_query(self.session, book_id, key).first()
+                if not current:
+                    continue
+                draft = current.draft or {}
+                saved_at = (draft.get("editor") or {}).get("savedAt")
+                if not saved_at and project.create_time:
+                    saved_at = int(project.create_time.timestamp() * 1000)
+                query = f"?revision={current.revision}" + (f"&project={key}" if key else "")
                 counts = stats.get((book_id, key), {"versions": 0, "published_version": 0})
                 cards.append(
                     {
                         "book_id": book_id,
                         "project_key": key,
-                        "title": title,
+                        "title": project.title,
                         "book_title": book["title"],
                         "author": draft.get("author") or "、".join(book.get("authors") or []),
-                        "saved_at": (draft.get("editor") or {}).get("savedAt") or 0,
+                        "saved_at": saved_at or 0,
                         "cover": public_url(f"/media/audio-studio/{book_id}/cover") + query if draft.get("cover") else "",
                         "published": bool(counts["published_version"]),
                         **counts,
                     }
                 )
+        if include_legacy:
+            cards.extend(self.legacy_cards(legacy_versions))
         return {"err": "ok", "projects": cards}
 
 
@@ -125,9 +181,22 @@ def latest_full_edition(session, book_id, key=None):
 
 class StudioProjectHandler(BaseHandler):
     def project(self, book_id):
-        if can_produce_audiobook(self, book_id) and self.get_book(book_id, raise_exception=False):
-            return studio_project_query(self.session, book_id, self.get_argument("project", None)).first()
-        return None
+        if not can_produce_audiobook(self, book_id) or not self.get_book(book_id, raise_exception=False):
+            return None
+        key = studio_key(self, book_id, self.get_argument("project", None))
+        model = AudiobookStudioProject if key else AudiobookStudio
+        # Authenticate the project before fetching its potentially large draft.
+        project = studio_project_query(self.session, book_id, key).options(defer(model.draft)).first()
+        if not project:
+            return None
+        job = self.session.get(AudiobookJob, project.latest_job_id)
+        if not job or not owns_studio(self, job.config, job.creator_id):
+            return None
+        return project
+
+    def asset_dir(self, project):
+        job = self.session.get(AudiobookJob, project.latest_job_id)
+        return AudiobookStorage().studio_assets(project.book_id, job.config)
 
     def lock_revision(self, project, revision):
         if type(revision) is not int:
@@ -140,35 +209,60 @@ class StudioProjectHandler(BaseHandler):
         )
 
 
+def casting_preview(job, storage):
+    if not job or job.cancel_requested or job.mode != "advanced" or job.status not in {"inspecting", "awaiting_review"}:
+        return None
+    attempt = ((job.data or {}).get("voicebook_invocation") or {}).get("attempt_id")
+    if not attempt or not (job.config or {}).get("studio"):
+        return None
+    try:
+        data = json.loads((storage.job_dir(job.id) / "casting.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and data.pop("attempt_id", None) == attempt:
+        # Old previews count fragmented headings. Open the reconciled draft instead.
+        if data.pop("layout_version", None) != 2 and job.status == "awaiting_review":
+            return None
+        return data
+    return None
+
+
 class StudioDetail(StudioProjectHandler):
     @js
     @auth
     def get(self, book_id):
+        status_only = self.get_argument("status", "") == "1"
         project = self.project(book_id)
         if not project:
             return {"err": "not_found", "msg": "工作室项目不存在"}
         jobs = self.session.query(AudiobookJob).filter_by(book_id=int(book_id)).order_by(AudiobookJob.id.desc())
         versions = self.session.query(AudiobookEdition).filter_by(book_id=int(book_id)).order_by(AudiobookEdition.id.desc())
+        scoped_jobs = [
+            j
+            for j in jobs
+            if (j.config or {}).get("studio") and j.config.get("studio_project") == getattr(project, "project_key", None)
+        ]
         result = {
             "err": "ok",
             "revision": project.revision,
             "title": project.title,
-            "jobs": [
-                _job_dict(j)
-                for j in jobs
-                if (j.config or {}).get("studio") and j.config.get("studio_project") == getattr(project, "project_key", None)
-            ],
+            "jobs": [_job_dict(j) for j in scoped_jobs],
             "versions": [
                 _edition_dict(e)
                 for e in versions
                 if (e.config or {}).get("studio") and e.config.get("studio_project") == getattr(project, "project_key", None)
             ],
-            "can_publish": self.is_admin(),
+            "can_publish": True,
             "can_regenerate_chapter": latest_full_edition(self.session, book_id, getattr(project, "project_key", None))
             is not None,
         }
-        if self.get_argument("status", "") != "1":
-            result["draft"] = project.draft
+        if self.get_argument("casting", "") == "1" and scoped_jobs and project.revision <= 1:
+            preview = casting_preview(scoped_jobs[0], AudiobookStorage())
+            if preview:
+                result["casting"] = preview
+        if not status_only:
+            waiting = scoped_jobs and scoped_jobs[0].status == "awaiting_review"
+            result["draft"] = clean_draft(project.draft) if waiting else project.draft
         return result
 
     @js
@@ -180,7 +274,7 @@ class StudioDetail(StudioProjectHandler):
         try:
             body = _json_body(self)
             draft = body.get("draft")
-            studio.validate(draft, asset_dir(book_id))
+            studio.validate(draft, self.asset_dir(project))
             with tempfile.TemporaryDirectory() as temp:
                 studio.write_snapshot(draft, Path(temp))
             if not self.lock_revision(project, body.get("revision")):
@@ -197,12 +291,13 @@ class StudioAssets(StudioProjectHandler):
     @js
     @auth
     def post(self, book_id):
-        if not self.project(book_id):
+        project = self.project(book_id)
+        if not project:
             return {"err": "not_found", "msg": "项目不存在"}
         if shutil.disk_usage(AudiobookStorage().root).free < float(CONF.get("AUDIOBOOK_MIN_FREE_GB", 5)) * 1024**3:
             return {"err": "audiobook.disk_low", "msg": "可用磁盘空间不足"}
         try:
-            digest = studio.store_audio(asset_dir(book_id), self.request.body)
+            digest = studio.store_audio(self.asset_dir(project), self.request.body)
         except ValueError as exc:
             return {"err": "audio.invalid", "msg": str(exc)}
         return {"err": "ok", "asset": digest}
@@ -266,6 +361,8 @@ class StudioGenerate(StudioProjectHandler):
             if engine not in ("edgetts", "qwen3tts"):
                 return {"err": "state.invalid", "msg": "语音引擎无效"}
             prior = self.session.get(AudiobookEdition, job.edition_id)
+            if job.status == "awaiting_review":
+                project.draft = clean_draft(project.draft)
             number = body.get("chapter_number")
             baseline = None
             if number is not None:
@@ -291,14 +388,16 @@ class StudioGenerate(StudioProjectHandler):
                     + 1
                 )
                 config = {**job.config, "revision_number": version, "revision_of_edition_id": prior.id}
-                edition = AudiobookEdition(book_id=int(book_id), created_by=self.user_id(), engine=prior.engine, config=config)
+                # Keep the creator of legacy projects even when an administrator generates a revision.
+                creator = self.user_id() if config.get("studio_owner") else job.creator_id
+                edition = AudiobookEdition(book_id=int(book_id), created_by=creator, engine=prior.engine, config=config)
                 self.session.add(edition)
                 self.session.flush()
                 cleanup = storage.edition_dir(edition.id)
                 job = AudiobookJob(
                     book_id=int(book_id),
                     edition_id=edition.id,
-                    creator_id=self.user_id(),
+                    creator_id=creator,
                     mode="advanced",
                     config=config,
                     config_hash=stable_json_hash([edition.id, project.revision]),
@@ -362,7 +461,7 @@ class StudioTakes(StudioProjectHandler):
         project, row = self._line(book_id, line_id)
         if not row:
             return {"err": "not_found", "msg": "段落不存在"}
-        history = asset_dir(book_id).parent / "takes" / line_id
+        history = self.asset_dir(project).parent / "takes" / line_id
         takes = [json.loads(p.read_text(encoding="utf-8")) for p in history.glob("*.json")]
         engine = self.session.get(AudiobookJob, project.latest_job_id).config["engine"]
         for take in takes:
@@ -386,11 +485,7 @@ class StudioTakes(StudioProjectHandler):
                 phrase = studio._field(audition["text"], 5000)
                 voice = studio._field(audition.get("voice", ""), 128, empty=True)
                 engine = audition["engine"]
-                if (
-                    engine not in ("edgetts", "qwen3tts")
-                    or not studio.SPEAKABLE_RE.search(phrase)
-                    or any(c in voice for c in "|[]")
-                ):
+                if engine not in ("edgetts", "qwen3tts") or any(c in voice for c in "|[]"):
                     raise ValueError()
             except (KeyError, ValueError):
                 return {"err": "params.invalid", "msg": "试听文本、音色或模型无效"}
@@ -398,17 +493,17 @@ class StudioTakes(StudioProjectHandler):
         text = body.get("selection") or row["text"]
         if len(row["text"]) > 5000:
             return {"err": "params.invalid", "msg": "单段试听最多支持 5000 字，请先拆分段落"}
-        if not isinstance(text, str) or not studio.SPEAKABLE_RE.search(text) or text not in row["text"]:
+        job = self.session.get(AudiobookJob, project.latest_job_id)
+        engine = audition["engine"] if audition is not None else job.config["engine"]
+        if not isinstance(text, str) or not studio.speakable(engine).search(text) or text not in row["text"]:
             return {"err": "params.invalid", "msg": "请选择本段中最多 5000 字的文本"}
         if book_id in _auditions or len(_auditions) >= max(1, int(CONF.get("AUDIOBOOK_WORKERS", 1))):
             return {"err": "state.conflict", "msg": "正在生成试听，请稍后再试"}
-        job = self.session.get(AudiobookJob, project.latest_job_id)
-        engine = audition["engine"] if audition is not None else job.config["engine"]
         draft = project.draft
         if audition is not None:
             narrator = next(r for r in draft["characters"] if r["name"] == "旁白")
             draft = {**draft, "characters": [{**narrator, "voice_overrides": {engine: voice} if voice else {}}]}
-        assets = asset_dir(book_id)
+        assets = self.asset_dir(project)
         if shutil.disk_usage(AudiobookStorage().root).free < float(CONF.get("AUDIOBOOK_MIN_FREE_GB", 5)) * 1024**3:
             return {"err": "audiobook.disk_low", "msg": "可用磁盘空间不足"}
         assets.mkdir(parents=True, exist_ok=True)
@@ -437,7 +532,7 @@ class StudioTakes(StudioProjectHandler):
                 write_voicebook_script(script, path / "take.script")
                 runner = VoicebookProcess(AudiobookStorage())
                 proc = await asyncio.create_subprocess_exec(
-                    *runner.command,
+                    *runner.generation_command(engine),
                     "generate",
                     str(path / "take.script"),
                     "-o",
@@ -498,9 +593,10 @@ class StudioCover(StudioProjectHandler):
 
 class StudioAssetAudio(StudioProjectHandler):
     def get(self, book_id, digest):
-        if not self.project(book_id):
+        project = self.project(book_id)
+        if not project:
             raise HTTPError(404)
-        path = studio.asset_path(asset_dir(book_id), digest)
+        path = studio.asset_path(self.asset_dir(project), digest)
         if not path.is_file():
             raise HTTPError(404)
         _range(self, path, "audio/wav", cache_control="private, no-store")
@@ -513,6 +609,7 @@ def previewable(handler, edition_id):
     if (
         edition
         and can_produce_audiobook(handler, edition.book_id)
+        and owns_studio(handler, edition.config, edition.created_by)
         and handler.get_book(edition.book_id, raise_exception=False)
         and (edition.config or {}).get("studio")
         and edition.status in {"ready", "published", "historical", "partial"}

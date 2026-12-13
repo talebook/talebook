@@ -16,7 +16,9 @@ export const useMainStore = defineStore('main', () => {
   const theme = ref(themeCookie.value)
 
   const user = ref({
+    id: "",
     is_admin: false,
+    can_use_audio_studio: false,
     is_login: false,
     nickname: "",
     kindle_email: "",

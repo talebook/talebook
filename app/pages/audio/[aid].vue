@@ -3,7 +3,7 @@
         <v-btn
             variant="text"
             prepend-icon="mdi-arrow-left"
-            to="/audios"
+            to="/library/audios"
             class="mb-4"
         >
             {{ t('audiobook.backToLibrary') }}
@@ -70,7 +70,7 @@
                         </v-btn>
                         <v-btn
                             variant="outlined"
-                            :to="`/book/${detail.book.id}/audios`"
+                            :to="`/book/${detail.book.id}/audios?edition=${audioId}`"
                             prepend-icon="mdi-cog-outline"
                         >
                             {{ t('audiobook.edition') }}

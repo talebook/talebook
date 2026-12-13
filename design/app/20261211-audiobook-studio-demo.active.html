@@ -274,7 +274,7 @@ dialog{width:min(440px,calc(100vw - 28px));max-height:85dvh;overflow:auto;border
   <p>开发评审补充三项回归。段落保存统一去除首尾空白；旧快照比较采用同一规则。单章生成查找最近成功且完整的工作室版本，保留中途取消的执行记录。MySQL 和 MariaDB 采用 LONGTEXT 存储草稿，并原位扩容旧 TEXT 列，沿用已有 JSON 序列化格式。</p>
   <h3>本地界面审查</h3>
   <p>工作室直接采用本稿的字体、样式表、图标、控件和编辑手势。复核项目首页、制作向导、角色、正文、时间轴、执行记录与发布管理。使用固定提交的交接 Demo 和连接实际后端的生产构建，各自通过 Chromium 完成相同操作并截图。</p>
-  <p>桌面对照采用 1440 × 900，窄屏采用 390 × 844。目录、弹窗、悬停与选中状态，候选版本、发布和回滚详见 <code>document/screenshots/audiobook-studio/README.md</code>。真实任务的时间、角色与供应端返回的时长取自各自数据源。</p>
+  <p>桌面对照采用 1440 × 900，窄屏采用 390 × 844。对照范围包括目录、弹窗、悬停与选中状态、候选版本、发布和回滚。真实任务的时间、角色与供应端返回的时长取自各自数据源。</p>
   <h3>现有实现与联调</h3>
   <p>先读 <code>spec/有声书.md</code> 。创建入口见 <code>app/pages/audios/create.vue</code> 与 <code>app/pages/book/[bid]/audios.vue</code> ，任务查询和进度展示见 <code>app/components/AudioJobsPage.vue</code> 与 <code>app/components/AudiobookGenerationProgress.vue</code> 。</p>
   <p><code>webserver/handlers/audiobook.py</code> 注册按书创建任务、任务工作区、确认与修订接口。<code>webserver/services/audiobook.py</code> 的 <code>read_script_workspace</code>、<code>save_script_chapter</code> 和 <code>save_script_roles</code> 是核对现有剧本格式和修订冲突的入口。剧本中的空白标记、音效和音乐代码块需要与生产解析、旧稿读写和混音输出一同验收。</p>

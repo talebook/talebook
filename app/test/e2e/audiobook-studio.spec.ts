@@ -1,6 +1,24 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
+function tone(seconds = 1) {
+    const wav = Buffer.alloc(44 + seconds * 16000);
+    wav.write('RIFF');
+    wav.writeUInt32LE(wav.length - 8, 4);
+    wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(8000, 24);
+    wav.writeUInt32LE(16000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write('data', 36);
+    wav.writeUInt32LE(seconds * 16000, 40);
+    for (let i = 0; i < seconds * 8000; i++) wav.writeInt16LE(Math.round(1000 * Math.sin(i / 6)), 44 + i * 2);
+    return wav;
+}
+
 async function expectDemoLayout(page: Page) {
     const design = readFileSync(
         new URL('../../../design/app/20261211-audiobook-studio-demo.active.html', import.meta.url),
@@ -59,8 +77,39 @@ test('design workflow persists a mix, auditions a selection, reuses an immutable
     await page.goto('/audios/create?studio=1&book=1');
     await f.getByRole('radio', { name: /高级制作/ }).check();
     await f.getByRole('button', { name: '开始识别角色' }).click();
+    const progress = f.getByRole('progressbar', { name: '识别角色中' });
+    await expect(progress).toHaveClass(/v-progress-linear--active/);
+    await expect(f.locator('.job-progress + .wizard-foot > .back:first-child')).toHaveText('书籍详情');
+    await expect(progress).toHaveCSS('height', '4px');
+    await expect(f.locator('progress')).toHaveCount(0);
+    await expect(f.locator('.cast-list .item').first()).toContainText('旁白', { timeout: 45000 });
+    await expect(progress).toHaveCount(0);
+    await expect(f.locator('.cast-list')).toHaveCSS('overflow-y', 'auto');
+    await expect(f.getByRole('button', { name: '继续校对剧本' })).toBeEnabled({ timeout: 45000 });
+    await f.locator('.cast-list .item').first().click();
+    await f.getByRole('button', { name: '更换角色头像' }).click();
+    await f.getByRole('button', { name: '古风仙侠' }).click();
+    await f.getByRole('button', { name: '书生', exact: true }).click();
+    await f.getByRole('button', { name: '确定', exact: true }).click();
+    await f.locator('.cast-delivery [name=speed]').selectOption('x1.1');
+    await f.locator('.cast-attributes summary').click();
+    await f.locator('.cast-attributes [name=region]').selectOption('北京');
     await f.getByRole('button', { name: '继续校对剧本' }).click({ timeout: 45000 });
     await test.step('compare the live editor shell against the original design', () => expectDemoLayout(page));
+    const narrator = f.locator('.cast-row').first();
+    await expect(narrator.locator('.role-avatar.illustrated')).toHaveCount(1);
+    const meter = await narrator.locator('.share-meter').boundingBox();
+    const title = await narrator.locator('.cast-name strong').boundingBox();
+    expect(meter?.x).toBeCloseTo(title!.x, 0);
+    await narrator.hover();
+    await narrator.getByRole('button', { name: '旁白的角色设置' }).click();
+    await expect(f.locator('.role-form [name=speed]')).toHaveValue('x1.1');
+    await expect(f.locator('.role-form [name=region]')).toHaveValue('北京');
+    await f.locator('.role-form [name=age_group]').selectOption('老年');
+    await expect.poll(async () => (await state()).draft.characters[0].age_group).toBe('老年');
+    const saved = (await state()).draft;
+    expect(saved.characters[0]).toMatchObject({ speed: 'x1.1', region: '北京' });
+    expect(saved.editor.profiles[0].avatar).toBe('historical-0');
     await f.locator('[data-panel="project"]').click();
     await f.getByLabel('项目语音模型').selectOption({ label: 'Qwen3 TTS' });
     await f.locator('#modeMarkdown').click();
@@ -68,16 +117,13 @@ test('design workflow persists a mix, auditions a selection, reuses an immutable
     await source.fill((await source.inputValue()) + '\n[#空白 0.5s]\n[旁白] 工作室混音验收。');
     await f.locator('#applySource').click();
     await f.locator('#modeVisual').click();
-    const row = f.locator('#script textarea').last();
-    await expect(row).toHaveValue('工作室混音验收。');
+    const row = f.locator('#script .line-copy').last();
+    await expect(row).toHaveText('工作室混音验收。');
     await f.locator('#saveDraft').click();
     await expect.poll(async () => (await state()).draft.chapters[0].lines.at(-1)?.text).toBe('工作室混音验收。');
     await row.click();
-    await row.evaluate((e: HTMLTextAreaElement) => {
-        e.setSelectionRange(0, 3);
-        e.dispatchEvent(new Event('select', { bubbles: true }));
-        e.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    });
+    await row.evaluate((e) => e.ownerDocument.getSelection()!.setBaseAndExtent(e.firstChild!, 0, e.firstChild!, 3));
+    await expect(f.locator('#generateLine')).toContainText('生成选区');
     await f.locator('#generateLine').click();
     await expect
         .poll(async () => (await state()).draft.editor?.history?.[0]?.[1]?.length ?? 0, { timeout: 60000 })
@@ -85,25 +131,22 @@ test('design workflow persists a mix, auditions a selection, reuses an immutable
     await f.locator('#paragraphSettings').click();
     await f.getByRole('button', { name: /查看 .* 次生成/ }).click();
     await f.getByRole('button', { name: '恢复此版' }).click();
-    await expect(row).toHaveValue('工作室混音验收。');
-    const wav = Buffer.alloc(44 + 16000);
-    wav.write('RIFF');
-    wav.writeUInt32LE(wav.length - 8, 4);
-    wav.write('WAVEfmt ', 8);
-    wav.writeUInt32LE(16, 16);
-    wav.writeUInt16LE(1, 20);
-    wav.writeUInt16LE(1, 22);
-    wav.writeUInt32LE(8000, 24);
-    wav.writeUInt32LE(16000, 28);
-    wav.writeUInt16LE(2, 32);
-    wav.writeUInt16LE(16, 34);
-    wav.write('data', 36);
-    wav.writeUInt32LE(16000, 40);
-    for (let i = 0; i < 8000; i++) wav.writeInt16LE(Math.round(1000 * Math.sin(i / 6)), 44 + i * 2);
+    await expect(row).toHaveText('工作室混音验收。');
+    const wav = tone();
     await f.locator('#addTrack').click();
     await f.locator('#modal input[type=file]').setInputFiles({ name: 'bell.wav', mimeType: 'audio/wav', buffer: wav });
     await expect(f.locator('.audio-region.sfx')).toContainText('bell.wav');
     await f.locator('#generate').click();
+    const confirmation = f.locator('#modal');
+    await expect(confirmation.locator('#batchScope')).toHaveValue('0');
+    await expect(confirmation).not.toContainText('待生成');
+    await expect(confirmation.locator('.edition-box')).toHaveCount(0);
+    await confirmation.locator('#batchScope').selectOption('1');
+    await expect(confirmation).toContainText('首个版本将只包含当前章节。');
+    await expect(confirmation.locator('.edition-box')).toHaveCount(0);
+    await expect(confirmation.getByRole('button', { name: '生成当前章节', exact: true })).toBeVisible();
+    await confirmation.locator('#batchScope').selectOption('0');
+    await expect(confirmation).not.toContainText('待生成');
     await f.getByRole('button', { name: '生成项目', exact: true }).click();
     await expect.poll(async () => (await state()).jobs[0].status, { timeout: 60000 }).toBe('completed');
     const first = (await state()).versions[0];
@@ -117,7 +160,16 @@ test('design workflow persists a mix, auditions a selection, reuses an immutable
     const detail = async (id: number) => (await request.get(base + '/api/audio/' + id + '/studio-version')).json();
     const old = await detail(first.id);
     await f.locator('#tab-editor').click();
-    await row.fill('生成后继续编辑本段。');
+    const replaceLine = async (text: string) => {
+        await row.click();
+        await row.evaluate((el) => {
+            const node = el.firstChild!;
+            el.ownerDocument.getSelection()!.setBaseAndExtent(node, 0, node, node.textContent!.length);
+        });
+        await page.keyboard.insertText(text);
+        await expect(row).toHaveText(text.trim());
+    };
+    await replaceLine('生成后继续编辑本段。');
     await f.locator('#saveDraft').click();
     await expect.poll(async () => (await state()).draft.chapters[0].lines.at(-1).text).toBe('生成后继续编辑本段。');
     const oldAudio = await (await request.get(base + old.chapters[0].url)).body();
@@ -140,7 +192,7 @@ test('design workflow persists a mix, auditions a selection, reuses an immutable
         await request.post(base + '/_test/offline', { data: { hold: false } });
     }
     await page.reload();
-    await row.fill('  这是新版本的台词。　');
+    await replaceLine('  这是新版本的台词。　');
     await f.locator('#generate').click();
     await f.locator('#batchScope').selectOption('1');
     await f.getByRole('button', { name: '生成当前章节', exact: true }).click();
@@ -164,8 +216,8 @@ test('design workflow persists a mix, auditions a selection, reuses an immutable
         .toBe('published');
     expect(await (await request.get(publicPath)).body()).toEqual(oldAudio);
     await page.goto('/audio-studio');
-    await f.getByRole('button', { name: new RegExp(second.snapshot.title) }).click();
-    await expect(row).toHaveValue('这是新版本的台词。');
+    await page.locator('a.project[href="/audio-studio/1"]').click();
+    await expect(row).toHaveText('这是新版本的台词。');
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(f.locator('#generate')).toBeVisible();
     expect(await page.locator('html').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
@@ -246,4 +298,327 @@ test('a named project can generate just the second chapter without changing the 
     const after = await state();
     expect(after.draft).toEqual(primary.draft);
     expect(after.versions).toEqual(primary.versions);
+});
+
+test('keeps Talebook navigation through setup and restores it when leaving the full-screen editor', async ({ page }) => {
+    const frame = page.frameLocator('iframe.studio-document');
+    const appbar = page.getByRole('banner').filter({ has: page.getByRole('combobox') });
+    const home = page.getByRole('navigation').getByRole('link', { name: '首页', exact: true });
+    await page.goto('/audio-jobs');
+    await expect(page).toHaveURL('/audio-studio');
+    await expect(page.getByText('执行记录')).toHaveCount(0);
+    await expect(page.locator('.upload-btn')).toHaveCount(0);
+    await page.getByRole('button', { name: '创建新项目' }).click();
+    await page.getByTestId('select-audiobook-book-1').click();
+    await page.getByRole('textbox', { name: '项目名称' }).fill('全新演绎');
+    await page.getByRole('button', { name: '创建项目', exact: true }).click();
+    await expect(page).toHaveURL(/audio-studio\/1\?create=1&project=[a-f0-9]{32}$/);
+    await expect(frame.getByRole('heading', { name: '创建有声书' })).toBeVisible();
+    await expect(page.locator('.upload-btn')).toHaveCount(0);
+    const back = frame.locator('.wizard-foot > .back:first-child');
+    await expect(back).toHaveText('有声书工作室');
+    await expect(frame.locator('.wizard > .back')).toHaveCount(0);
+    const backBox = (await back.boundingBox())!;
+    const start = (await frame.locator('#createJob').boundingBox())!;
+    expect(backBox.x).toBeLessThan(start.x);
+    expect(Math.abs(backBox.y - start.y)).toBeLessThan(3);
+    await expect(appbar).toBeVisible();
+    const navigation = page.locator('.v-navigation-drawer');
+    const menu = page.getByRole('button', { name: '切换侧边导航' });
+    await expect(navigation).toHaveCSS('width', '56px');
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    await home.click({ trial: true });
+    await menu.click();
+    await expect(navigation).toHaveCSS('width', '240px');
+    await menu.click();
+    await expect(navigation).toHaveCSS('width', '56px');
+    await frame.getByRole('button', { name: '开始识别角色' }).click();
+    await expect(frame.locator('.casting + .wizard-foot > .back:first-child')).toHaveText('有声书工作室', { timeout: 45000 });
+    await frame.getByRole('button', { name: '继续校对剧本' }).click({ timeout: 45000 });
+    await expect(frame.getByRole('tab', { name: '剧本编辑' })).toBeVisible();
+    await expect(appbar).toHaveCount(0);
+    await expect(home).toHaveCount(0);
+    const viewport = page.viewportSize()!;
+    await expect.poll(() => page.locator('iframe.studio-document').boundingBox()).toEqual({ x: 0, y: 0, ...viewport });
+    await frame.getByRole('button', { name: '工作室菜单' }).click();
+    await frame.getByRole('menuitem', { name: '返回有声书工作室' }).click();
+    await expect(page).toHaveURL('/audio-studio');
+    await expect(appbar).toBeVisible();
+    await expect(navigation).toHaveCSS('width', '240px');
+    const card = page.getByRole('link', { name: /全新演绎/ });
+    await expect(card).toBeVisible();
+    await expect(page.locator('a.project').first()).toContainText('全新演绎');
+    await page.getByRole('button', { name: '列表视图' }).click();
+    await expect(page.locator('.projects.rows')).toBeVisible();
+    await page.locator('.shelf-filters select').selectOption('published');
+    await expect(card).toHaveCount(0);
+    await page.locator('.shelf-filters select').selectOption('all');
+    await page.locator('.studio-search input').fill('全新演绎');
+    await expect(page.locator('a.project')).toHaveCount(1);
+    await expect(card).toBeVisible();
+    await home.click();
+    await expect(page).toHaveURL('/');
+    await expect(page.locator('.upload-btn')).toBeVisible();
+});
+
+
+test('filters the initial cast without losing a selected voice', async ({ page }) => {
+    await page.route('**/api/book/1/audio-studio?**', (route) => route.fulfill({
+        json: {
+            err: 'ok',
+            revision: 1,
+            versions: [],
+            jobs: [{ id: 123, mode: 'advanced', status: 'awaiting_review', config: {} }],
+            casting: {
+                chapter_count: 12,
+                samples: { 小林: [['第一章', '要走了吗？']] },
+                characters: [
+                    { name: '旁白' },
+                    { name: '小林' },
+                    { name: '小张', voice_description: '共用音色 · 中年男子' },
+                    ...Array.from({ length: 90 }, (_, i) => ({ name: '声音' + i })),
+                ],
+            },
+        },
+    }));
+    await page.goto('/audio-studio/1?create=1');
+    const frame = page.frameLocator('iframe.studio-document');
+    const search = frame.getByRole('searchbox', { name: '搜索角色' });
+    await search.fill('小林');
+    await expect(frame.locator('.cast-detail .quote')).toContainText('要走了吗？');
+    await frame.locator('#firstVoice').selectOption('1');
+    await search.fill('未知');
+    await expect(frame.getByText('没有匹配的角色')).toBeVisible();
+    await search.clear();
+    const shared = frame.getByRole('button', { name: '共用音色 · 1' });
+    await shared.click();
+    await expect(frame.locator('.cast-list .item:visible')).toHaveCount(1);
+    await expect(frame.locator('.cast-detail h2')).toHaveText('小张');
+    await shared.click();
+    await search.fill('小林');
+    await expect(frame.locator('#firstVoice')).toHaveValue('1');
+    await expect(frame.locator('#castContinue')).toBeEnabled();
+});
+
+test('keeps original chapter numbers in casting, Markdown and narration after moving or renaming', async ({ page }) => {
+    const line = (id: string, text: string) => ({ id, text, tag: '旁白', gap: 0 });
+    const draft = {
+        title: '选角', author: '', description: '', cover: '', opening: line('a', '选角'),
+        characters: [{ name: '旁白' }], assets: {}, editor: { phase: 'cast' },
+        chapters: [
+            { id: 1, title: '序言', heading: line('b', '朗读开场'), tracks: [], lines: [line('c', '开场白。')] },
+            { id: 2, title: '第一章 启程', heading: line('d', '第一章 启程'), tracks: [], lines: [line('e', '启程了。')] },
+        ],
+    };
+    await page.route('**/api/book/1/audio-studio**', route => route.fulfill({
+        json: { err: 'ok', revision: 2, jobs: [{ id: 123, mode: 'advanced', status: 'awaiting_review', config: {} }],
+            versions: [], draft },
+    }));
+    await page.goto('/audio-studio/1?create=1');
+    const f = page.frameLocator('iframe.studio-document');
+    await expect(f.locator('.cast-detail .quote small')).toHaveText(['序言', '第一章 启程']);
+    await f.getByRole('button', { name: '继续校对剧本' }).click();
+    const rows = f.locator('#script .line-copy');
+    const chapter = f.locator('.chapter-row').filter({ hasText: '第一章 启程' });
+    await chapter.locator('.chapter-name').click();
+    await chapter.locator('.chapter-grip').press('ArrowUp');
+    await expect(rows).toHaveText(['选角', '第一章 启程', '启程了。']);
+    await f.locator('#modeMarkdown').click();
+    await expect(f.locator('#rawChapterTitle')).toHaveText('第一章 启程');
+    await f.locator('#modeVisual').click();
+    const rename = async (name: string, newName: string) => {
+        const row = f.locator('.chapter-row').filter({ hasText: name });
+        await row.hover();
+        await row.locator('.chapter-more').click();
+        await f.getByRole('menuitem', { name: '重命名' }).click();
+        await f.locator('#modal input').fill(newName);
+        await f.locator('#modal').getByRole('button', { name: '保存' }).click();
+    };
+    await rename('第一章 启程', '第一章 远行');
+    await expect(rows.nth(1)).toHaveText('第一章 远行');
+    await rename('序言', '前言');
+    await f.locator('.chapter-name').filter({ hasText: '前言' }).click();
+    await expect(rows.first()).toHaveText('朗读开场');
+});
+
+test('native selection spans paragraphs in both directions and keeps controls out of copied text', async ({ page }) => {
+    const line = (id: string, text: string, locked = false) => ({ id, text, tag: '旁白', gap: 0, locked });
+    const draft = {
+        title: '跨段编辑', author: '', description: '', cover: '', opening: line('a', '跨段编辑'),
+        characters: [{ name: '旁白' }, { name: '小林' }], assets: {}, editor: { phase: 'script' },
+        chapters: [{
+            id: 1, title: '第一章', heading: line('b', '第一章'), tracks: [],
+            lines: [line('c', '窗外的雨停了。'), { ...line('d', '片刻之后。'), gap: 1.5 }, line('e', '门再一次打开。'), line('f', '锁定的段落。', true)],
+        }],
+    };
+    await page.route('**/api/book/1/audio-studio**', (route) => route.fulfill({
+        json: { err: 'ok', revision: 2, jobs: [{ id: 123, mode: 'advanced', status: 'awaiting_review', config: {} }],
+            versions: [], draft },
+    }));
+    await page.goto('/audio-studio/1?create=1');
+    const f = page.frameLocator('iframe.studio-document');
+    const box = f.locator('#script');
+    const rows = box.locator('.line-copy');
+    await expect(rows).toHaveCount(6);
+    const point = async (i: number, offset: number) => {
+        const rect = (await rows.nth(i).boundingBox())!;
+        return [rect.x + offset * 16 + 1, rect.y + rect.height / 2] as const;
+    };
+    const drag = async (start: readonly [number, number], end: readonly [number, number]) => {
+        await page.mouse.move(...start);
+        await page.mouse.down();
+        await page.mouse.move(...end, { steps: 10 });
+        await page.mouse.up();
+    };
+    const copy = () => box.evaluate((el) => {
+        const w = el.ownerDocument.defaultView!;
+        const dt = new w.DataTransfer();
+        el.dispatchEvent(new w.ClipboardEvent('copy', { clipboardData: dt, cancelable: true, bubbles: true }));
+        return dt.getData('text/plain');
+    });
+    const from = await point(2, 2);
+    const to = await point(4, 3);
+    await drag(from, to);
+    await expect.poll(copy).toBe('的雨停了。\n片刻之后。\n门再一');
+    await expect(f.locator('#generateLine')).toContainText('生成 3 个片段');
+    await drag(to, from);
+    await expect.poll(copy).toBe('的雨停了。\n片刻之后。\n门再一');
+    await page.keyboard.press('Shift+ArrowLeft');
+    await expect.poll(copy).toBe('外的雨停了。\n片刻之后。\n门再一');
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.insertText('此时');
+    await expect(rows.nth(2)).toHaveText('窗外此时次打开。');
+    await f.locator('#undo').click();
+    await expect(rows).toHaveCount(6);
+    await drag(await point(4, 2), await point(5, 2));
+    await page.keyboard.press('Backspace');
+    await expect(rows.nth(5)).toHaveText('锁定的段落。');
+    await rows.nth(3).click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText('新段落');
+    await expect(rows.nth(4)).toHaveText('新段落');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowLeft');
+    await expect.poll(copy).toBe('新段落');
+    await page.keyboard.insertText('替换整段');
+    await expect(rows.nth(4)).toHaveText('替换整段');
+    await page.keyboard.press('ControlOrMeta+a');
+    await expect.poll(copy).toBe('跨段编辑\n第一章\n窗外的雨停了。\n片刻之后。\n替换整段\n门再一次打开。\n锁定的段落。');
+});
+
+async function auditionProject(page: Page, language = 'zh-CN', phase = 'script') {
+    const line = (id: string, text: string) => ({ id, text, tag: '旁白', gap: 0 });
+    const catalog = JSON.parse(readFileSync(new URL('../../../webserver/services/edge_voices.json', import.meta.url), 'utf8'));
+    const voices = Object.keys(catalog).flatMap(locale => Object.keys(catalog[locale]).flatMap(gender =>
+        catalog[locale][gender].map((id: string) => ({ engine: 'edgetts', locale, voice_id: id, gender: gender === 'Male' ? '男' : '女' }))));
+    await page.route('**/api/audio-voices?all_languages=1', route => route.fulfill({ json: { err: 'ok', catalog: { voices } } }));
+    const state = {
+        err: 'ok', revision: 2, jobs: [{ id: 123, mode: 'advanced', status: 'awaiting_review', config: {} }],
+        versions: [], draft: {
+            title: '夜雨', language, author: '', description: '', cover: '', opening: line('a', '夜雨'),
+            characters: [{ name: '旁白', voice_overrides: { edgetts: 'zh-CN-YunxiNeural' } }],
+            assets: {}, editor: { phase, voices: [0], voiceOptions: [{ name: '旧音色', edgetts: 'zh-CN-YunxiNeural' }] },
+            chapters: [{ id: 1, title: '第一章', heading: line('b', '第一章'), tracks: [], lines: [line('c', '雨停了。')] }],
+        },
+    };
+    const requests: {voice: string; text: string}[] = [];
+    const replies: ((success?: boolean) => void)[] = [];
+    await page.route('**/api/book/1/audio-studio**', async route => {
+        const req = route.request();
+        if (req.url().endsWith('/takes')) {
+            requests.push(req.postDataJSON().preview);
+            const ok = await new Promise<boolean>(resolve => replies.push((value = true) => resolve(value)));
+            return route.fulfill({ json: ok ? { err: 'ok', take: { asset: 'a'.repeat(64) } } : { err: 'voicebook.unavailable', msg: '试听暂不可用' } });
+        }
+        if (req.url().endsWith('/assets')) return route.fulfill({ json: { err: 'ok', asset: 'b'.repeat(64) } });
+        if (req.method() === 'PATCH') {
+            state.draft = req.postDataJSON().draft;
+            state.revision++;
+        }
+        return route.fulfill({ json: state });
+    });
+    await page.route('**/media/audio-studio/1/asset/**', route => route.fulfill({ contentType: 'audio/wav', body: tone(3) }));
+    await page.goto('/audio-studio/1?create=1');
+    const f = page.frameLocator('iframe.studio-document');
+    return { f, state, requests, replies };
+}
+
+test('plays immediately after one paragraph, prefetches only one and reuses saved audio on reload', async ({ page }) => {
+    const { f, state, requests, replies } = await auditionProject(page);
+    const play = f.locator('#play');
+    await play.click();
+    await expect(f.locator('#playStatus')).toHaveText('正在生成试听…');
+    await expect.poll(() => requests.length).toBe(1);
+    expect(requests[0]).toMatchObject({ text: '夜雨', voice: 'zh-CN-YunxiNeural' });
+    replies[0]();
+    await expect.poll(() => requests.length).toBe(2);
+    expect(requests[1].text).toBe('第一章');
+    await expect(f.locator('#clock')).toContainText('0:01');
+    expect(requests).toHaveLength(2);
+    await play.click();
+    replies[1]();
+    await expect(play).toHaveAccessibleName('从播放头试听多轨混音');
+    await expect.poll(() => state.revision).toBeGreaterThan(2);
+    await page.reload();
+    await f.locator('#playOptions').click();
+    await f.getByLabel('段落后暂停').check();
+    await f.getByRole('button', { name: '完成', exact: true }).click();
+    await play.click();
+    await expect(f.locator('#clock')).toContainText('0:01');
+    await expect(play).toHaveAccessibleName('从播放头试听多轨混音');
+    expect(requests).toHaveLength(2);
+    expect(state.versions).toHaveLength(0);
+});
+
+test('stopping a pending preview never starts playback and failed requests can be retried', async ({ page }) => {
+    const { f, requests, replies } = await auditionProject(page);
+    const play = f.locator('#play');
+    await play.click();
+    await expect.poll(() => requests.length).toBe(1);
+    await play.click();
+    await expect(f.locator('#playStatus')).toBeEmpty();
+    replies[0]();
+    await f.locator('#next').click();
+    await play.click();
+    await expect.poll(() => requests.length).toBe(2);
+    expect(requests[1].text).toBe('第一章');
+    replies[1](false);
+    await expect(f.locator('#toast')).toHaveText('试听暂不可用');
+    await expect(play).toHaveAccessibleName('从播放头试听多轨混音');
+    await f.locator('#playOptions').click();
+    await f.getByLabel('提前生成').uncheck();
+    await f.getByRole('button', { name: '完成', exact: true }).click();
+    await play.click();
+    await expect.poll(() => requests.length).toBe(3);
+    replies[2]();
+    await expect(f.locator('#clock')).not.toBeEmpty();
+    await play.click();
+    expect(requests.map(r => r.text)).toEqual(['夜雨', '第一章', '第一章']);
+});
+
+test('old Chinese projects get all Chinese voices, keep stable assignments and can audition a new voice', async ({ page }) => {
+    const { f, state, requests, replies } = await auditionProject(page, 'zho');
+    const narrator = f.locator('.cast-row').first();
+    await narrator.hover();
+    await narrator.getByRole('button', { name: '旁白的角色设置' }).click();
+    const picker = f.getByRole('button', { name: '选择角色音色' });
+    await expect(picker).toContainText('云希');
+    await picker.click();
+    await expect(f.locator('.picker-row')).toHaveCount(14);
+    await expect(f.locator('.voice-locale')).toHaveText(['普通话', '东北话', '陕西话', '粤语（香港）', '普通话（台湾）']);
+    await f.getByRole('button', { name: '试听云龙 · 男声' }).click();
+    await expect.poll(() => requests[0]?.voice).toBe('zh-HK-WanLungNeural');
+    replies[0]();
+    await f.getByRole('button', { name: '云龙 · 男声', exact: true }).click();
+    await expect.poll(() => state.draft.characters[0].voice_overrides.edgetts).toBe('zh-HK-WanLungNeural');
+    await page.reload();
+    await expect(picker).toContainText('云龙');
+});
+
+test('casting filters by manuscript language independently of UI language', async ({ page }) => {
+    const { f } = await auditionProject(page, 'en-US', 'cast');
+    await expect(f.locator('#firstVoice option').first()).toBeAttached();
+    const options = await f.locator('#firstVoice option').allTextContents();
+    expect(options.some(label => label.includes('Aria'))).toBeTruthy();
+    expect(options.some(label => label.includes('晓晓') || label.includes('Vivian') || label.includes('云希'))).toBeFalsy();
 });

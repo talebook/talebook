@@ -224,6 +224,14 @@ export async function pcmUpload(file: File) {
     }
 }
 
+export function studioProjectPath(bookId: number, key?: string | null) {
+    return `/audio-studio/${bookId}` + (key ? `?project=${encodeURIComponent(key)}` : '');
+}
+
+export function studioJobPath(job: { book_id: number; config?: { studio_project?: string } }) {
+    return studioProjectPath(job.book_id, job.config?.studio_project);
+}
+
 export function publishedBook(book: any, edition: any) {
     const m = edition?.metadata;
     if (!m) return book;
@@ -233,4 +241,10 @@ export function publishedBook(book: any, edition: any) {
         img: m.cover || book.img,
         authors: m.author ? [m.author] : book.authors,
     };
+}
+
+// A book can have several live productions, including projects with identical titles.
+export function editionLabel(edition: any, fallback: string) {
+    const title = edition.config?.studio_title || edition.metadata?.title || fallback;
+    return title + ' · #' + edition.id;
 }

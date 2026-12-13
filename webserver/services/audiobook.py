@@ -11,10 +11,13 @@ import queue
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
+import sys
 import threading
 import time
 import uuid
+from contextlib import closing
 from pathlib import Path, PurePosixPath
 
 from sqlalchemy import func
@@ -232,6 +235,13 @@ def _bounded_normalization_report(value):
 class AudiobookStorage:
     def __init__(self, root=None):
         self.root = Path(root or CONF["AUDIOBOOK_PATH"]).expanduser().resolve()
+
+    def studio_assets(self, book_id, config):
+        # Existing projects keep their book-scoped files. New projects have a private directory.
+        path = f"studios/{int(book_id)}"
+        if config.get("studio_owner"):
+            path += "/projects/" + (config.get("studio_project") or "default")
+        return self.resolve(path + "/assets")
 
     def ensure(self):
         for relative in ("editions", "jobs", "cache/segments", "cache/dynamic-previews", "audit"):
@@ -647,6 +657,11 @@ class VoicebookProcess:
         command = CONF.get("VOICEBOOK_COMMAND", "voicebook-tool")
         return list(command) if isinstance(command, (list, tuple)) else shlex.split(str(command))
 
+    def generation_command(self, engine):
+        if engine == "edgetts" and self.command == ["voicebook-tool"]:
+            return [sys.executable, str(Path(__file__).with_name("audiobook_voices.py"))]
+        return self.command
+
     def health(self):
         try:
             result = subprocess.run(
@@ -665,6 +680,27 @@ class VoicebookProcess:
         match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", health.get("version", ""))
         return 2 if health.get("ok") and match and tuple(map(int, match.groups())) >= (0, 8, 0) else 1
 
+    @staticmethod
+    def _upgrade_default_edge_budget(path):
+        """Voicebook 0.8 pins the configuration in SQLite. Keep leases and usage intact."""
+        if not path.is_file() or path.is_symlink():
+            return
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db, db:
+            # A concurrent first launch may still be creating the tables.
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {"state", "active", "queue"} <= tables:
+                return
+            if db.execute("SELECT interval,capacity FROM state WHERE id=1").fetchone() != (5, 1):
+                return
+            db.execute(
+                """UPDATE state SET interval=0, capacity=10
+                   WHERE id=1 AND interval=5 AND capacity=1 AND request_limit=0
+                     AND window_seconds=3600 AND failure_threshold=3 AND cooldown_seconds=30
+                     AND NOT EXISTS (SELECT 1 FROM active WHERE expires > :now)
+                     AND NOT EXISTS (SELECT 1 FROM queue WHERE expires > :now)""",
+                {"now": time.time()},
+            )
+
     def generation_options(self, engine):
         """Every worker uses the same persistent Edge budget, including retries."""
         configured = str(CONF.get("VOICEBOOK_EDGE_BUDGET_PATH") or "")
@@ -673,9 +709,9 @@ class VoicebookProcess:
             raise ValueError("VOICEBOOK_EDGE_BUDGET_PATH 必须是绝对路径")
         options = ["--edge-budget-path", str(budget.resolve())]
         settings = {
-            "--concurrency": ("VOICEBOOK_EDGE_CONCURRENCY", 1) if engine == "edgetts" else ("VOICEBOOK_QWEN_CONCURRENCY", 2),
-            "--edge-max-concurrency": ("VOICEBOOK_EDGE_MAX_CONCURRENCY", 1),
-            "--edge-interval": ("VOICEBOOK_EDGE_INTERVAL", 5),
+            "--concurrency": ("VOICEBOOK_EDGE_CONCURRENCY", 10) if engine == "edgetts" else ("VOICEBOOK_QWEN_CONCURRENCY", 2),
+            "--edge-max-concurrency": ("VOICEBOOK_EDGE_MAX_CONCURRENCY", 10),
+            "--edge-interval": ("VOICEBOOK_EDGE_INTERVAL", 0),
             "--max-retries": ("VOICEBOOK_MAX_RETRIES", 2),
             "--retry-backoff": ("VOICEBOOK_RETRY_BACKOFF", 1),
             "--max-wait-seconds": ("VOICEBOOK_MAX_WAIT_SECONDS", 300),
@@ -683,6 +719,19 @@ class VoicebookProcess:
             "--edge-request-limit": ("VOICEBOOK_EDGE_REQUEST_LIMIT", 0),
             "--edge-window-seconds": ("VOICEBOOK_EDGE_WINDOW_SECONDS", 3600),
         }
+        if (
+            engine == "edgetts"
+            and not configured
+            and all(
+                CONF.get(key, default) == default
+                for option, (key, default) in settings.items()
+                if option.startswith("--edge-")
+            )
+        ):
+            try:
+                self._upgrade_default_edge_budget(budget)
+            except sqlite3.Error as exc:
+                raise ValueError("无法访问 Edge 共享预算，请检查服务用户的目录权限和数据库锁定状态") from exc
         for option, (key, default) in settings.items():
             options.extend((option, str(CONF.get(key, default))))
         return options
@@ -701,7 +750,18 @@ class VoicebookProcess:
             )
             if arguments[0] == "generate":
                 engine = arguments[arguments.index("--engine") + 1] if "--engine" in arguments else "edgetts"
+                command[: len(self.command)] = self.generation_command(engine)
                 command.extend(self.generation_options(engine))
+            elif arguments[0] == "inspect" and (job.config or {}).get("studio") and self.command == ["voicebook-tool"]:
+                command = [
+                    sys.executable,
+                    str(Path(__file__).with_name("audiobook_inspect.py")),
+                    *arguments[1:],
+                    "--cancel-file",
+                    str(cancel_file),
+                    "--attempt",
+                    invocation["attempt_id"],
+                ]
         with log_file.open("a", encoding="utf-8") as errors, events_file.open("a", encoding="utf-8") as events:
             try:
                 process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, encoding="utf-8", bufsize=1)
@@ -1292,9 +1352,7 @@ class AudiobookScheduler:
                     if not state["lease_owned"] or state["cancel_requested"]:
                         raise AudiobookLeaseLost("混音已取消或租约已转移")
 
-                audiobook_studio.render_mix(
-                    draft, output_dir, self.storage.resolve(f"studios/{job.book_id}/assets"), check_mix
-                )
+                audiobook_studio.render_mix(draft, output_dir, self.storage.studio_assets(job.book_id, job.config), check_mix)
             if revision:
                 self._commit_revision_output(job, edition, output_dir)
             session.expire_all()

@@ -60,7 +60,7 @@ async function capture(page: Page, name: string) {
 
 test('polls real unit counts, restores on refresh and resets on a new attempt', async ({ page }) => {
     const job = makeJob();
-    await page.route('**/api/audio-jobs', route => route.fulfill({ json: { err: 'ok', jobs: [job] } }));
+    await page.route('**/api/audio-jobs*', route => route.fulfill({ json: { err: 'ok', jobs: [job] } }));
     await page.goto('/audio-job/234');
     await expect(page.getByTestId('generation-count')).toHaveText('已生成 3/12 个语音片段', { timeout: 45000 });
     await capture(page, 'desktop-generating');
@@ -75,7 +75,7 @@ test('polls real unit counts, restores on refresh and resets on a new attempt', 
     await expect(page.getByTestId('generation-count')).toContainText('0/12');
     await expect(page.getByTestId('generation-progress')).toContainText('e5f6a7b8');
     expect(await page.locator('[data-job-id="234"]').textContent()).not.toContain('100%');
-    await page.goto('/audio-jobs');
+    await page.goto('/audio-studio/legacy/1');
     await expect(page.getByTestId('generation-count')).toContainText('0/12');
     await expect(page.getByTestId('generation-progress')).toContainText('e5f6a7b8');
 });
@@ -87,7 +87,7 @@ test('shows rate limit, cooldown, cancellation and failed/retry states', async (
         waiting: { reason: 'rate_limited', retry_count: 1, next_request_at: new Date(Date.now() + 60000).toISOString() },
     });
     await context.addCookies([{ name: 'theme', value: 'dark', url: 'http://127.0.0.1:3009' }]);
-    await page.route('**/api/audio-jobs', route => route.fulfill({ json: { err: 'ok', jobs: [job] } }));
+    await page.route('**/api/audio-jobs*', route => route.fulfill({ json: { err: 'ok', jobs: [job] } }));
     await page.goto('/audio-job/234');
     await expect(page.getByTestId('generation-state')).toContainText('供应商限流', { timeout: 45000 });
     await expect(page.getByTestId('generation-wait')).toContainText('不是整书完成倒计时');
@@ -112,7 +112,7 @@ test('shows rate limit, cooldown, cancellation and failed/retry states', async (
 test('does not complete until host publication and exposes stalled updates', async ({ page }) => {
     const job = makeJob();
     let disconnected = false;
-    await page.route('**/api/audio-jobs', route => route.fulfill({ json: disconnected
+    await page.route('**/api/audio-jobs*', route => route.fulfill({ json: disconnected
         ? { err: 'unavailable', msg: '模拟连接中断' }
         : { err: 'ok', jobs: [job] } }));
     await page.goto('/audio-job/234');
@@ -146,7 +146,7 @@ test('SSR confirmed counts survive the first browser poll failing and recover', 
     await request.post('http://127.0.0.1:8089/_test/audiobook-jobs', { data: { jobs: [job] } });
     let browserPolls = 0;
     let disconnected = true;
-    await page.route('**/api/audio-jobs', async route => {
+    await page.route('**/api/audio-jobs*', async route => {
         browserPolls += 1;
         await route.fulfill({ json: disconnected
             ? { err: 'unavailable', msg: '模拟 SSR 首次客户端轮询断连' }
