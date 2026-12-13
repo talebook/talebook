@@ -3,7 +3,7 @@
 from http.cookies import SimpleCookie
 from pathlib import Path
 from unittest import mock
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -57,23 +57,102 @@ class TestWap(TestApp):
             book = results.select_one(f'a[href^="/wap/book/{BID_EPUB}?"]')
             self.assertIsNotNone(book)
             epub_path = f"/api/book/{BID_EPUB}.epub"
-            direct_link = book.find_parent("li").select_one(f'a[href="{epub_path}"]')
-            self.assertIsNotNone(direct_link)
             for page in (catalog, results):
-                self.assertIsNotNone(page.select_one(f'a[href="{epub_path}"]'))
+                self.assertIsNone(page.select_one('a[href^="/api/book/"]'))
             detail = self.page(book["href"])
             self.assertEqual(detail.h1.get_text(strip=True), book.get_text(strip=True))
             self.assertIsNotNone(detail.select_one('a[href^="/wap/?q="]'))
             link = detail.select_one(f'a[href="{epub_path}"]')
-            self.assertEqual(link["href"], direct_link["href"])
-            self.assertTrue(self.request(link["href"]).body.startswith(b"PK"))
-            download = self.request(direct_link["href"])
+            download = self.request(link["href"])
             self.assertEqual(download.code, 200)
             self.assertTrue(download.headers["Content-Disposition"].startswith("attachment;"))
             self.assertTrue(download.body.startswith(b"PK"))
 
             with mock.patch("webserver.base_path.BASE_PATH", "/shelf"):
-                self.assertIsNotNone(self.page("/wap/").select_one(f'a[href="/shelf{epub_path}"]'))
+                self.assertIsNotNone(self.page(f"/wap/book/{BID_EPUB}").select_one(f'a[href="/shelf{epub_path}"]'))
+
+    def test_navigation_and_visible_metadata_browsing(self):
+        home = self.page("/wap/")
+        nav = {link["href"] for link in home.select("header nav a")}
+        self.assertEqual(nav, {"/wap/categories", "/wap/authors", "/wap/languages"})
+        cases = (("categories", "百年孤独", "百年孤独"), ("authors", "加西亚·马尔克斯", "马尔克斯"), ("languages", "zho", ""))
+        for view, value, query in cases:
+            with self.subTest(view=view):
+                path = f"/wap/{view}"
+                index = self.page(path + "?" + urlencode({"q": query}))
+                self.assertEqual(index.select_one('form[method="get"]')["action"], path)
+                listing_link = path + "?" + urlencode({"value": value})
+                self.assertIsNotNone(index.select_one(f'a[href="{listing_link}"]'))
+                books = self.page(listing_link)
+                self.assertEqual(books.select_one('input[name="value"]')["value"], value)
+                self.assertIsNotNone(books.select_one(f'a[href^="/wap/book/{BID_EPUB}?"]'))
+                self.assertIsNone(books.select_one('a[href^="/api/book/"]'))
+
+        with temporary_book_scope(BID_EPUB, "private", collector_id=2):
+            for view, value, query in cases[:2]:
+                path = f"/wap/{view}"
+                listing_link = path + "?" + urlencode({"value": value})
+                self.assertIsNone(self.page(path + "?" + urlencode({"q": query})).select_one(f'a[href="{listing_link}"]'))
+                self.assertIsNone(self.page(listing_link).select_one(f'a[href^="/wap/book/{BID_EPUB}?"]'))
+
+    def test_scoped_search_pagination_and_detail_return(self):
+        with mock.patch("webserver.handlers.wap.PAGE_SIZE", 1):
+            params = {"value": "zho", "q": "的", "scope": "comments"}
+            first = self.page("/wap/languages?" + urlencode(params))
+            self.assertEqual(first.select_one("select option[selected]")["value"], "comments")
+            second_url = first.select_one("a[rel=next]")["href"]
+            self.assertEqual(urlsplit(second_url).path, "/wap/languages")
+            self.assertEqual(parse_qs(urlsplit(second_url).query), {key: [value] for key, value in (params | {"start": "1"}).items()})
+            second = self.page(second_url)
+            self.assertIsNotNone(second.select_one("a[rel=prev]"))
+            detail = self.page(second.select_one('a[href^="/wap/book/"]')["href"])
+            self.assertIsNotNone(detail.select_one(f'a[href="{second_url}"]'))
+        isbn = self.page("/wap/?q=9787544253994&scope=isbn")
+        self.assertIsNotNone(isbn.select_one(f'a[href^="/wap/book/{BID_EPUB}?"]'))
+        self.assertIsNone(self.page("/wap/?q=9787544253994&scope=title").select_one('a[href^="/wap/book/"]'))
+
+    def test_personal_lists_require_login_and_use_current_reader(self):
+        reader = models.Reader(id=622_010, username="wap-list", name="WAP reader", email="list@example.invalid", active=True)
+        reader.set_secure_password("form-test-password")
+        db = get_db()
+        records = []
+        for book_id, user_id in ((1, reader.id), (2, reader.id), (3, 1), (999_999, reader.id)):
+            state = models.ReadingState(book_id, user_id)
+            state.set_read_state(1)
+            state.set_favorite(True)
+            state.set_wants(True)
+            records.append(state)
+        db.add_all([reader, *records])
+        db.commit()
+
+        def cleanup():
+            for state in records:
+                db.delete(state)
+            db.delete(reader)
+            db.commit()
+
+        self.addCleanup(cleanup)
+        for view in ("reading", "favorites", "wants"):
+            response = self.request(f"/wap/{view}")
+            self.assertEqual(response.headers["Location"], f"/wap/login?view={view}")
+        form = self.page("/wap/login?view=reading").select_one("main form")
+        response = self.submit(form, username="wap-list", password="form-test-password")
+        self.assertEqual(response.headers["Location"], "/wap/reading")
+
+        with mock.patch("webserver.handlers.wap.PAGE_SIZE", 1):
+            for view in ("reading", "favorites", "wants"):
+                listing = self.page(f"/wap/{view}?reader_id=1")
+                links = {link["href"] for link in listing.select("header nav a")}
+                self.assertIn(f"/wap/{view}", links)
+                self.assertIsNotNone(listing.select_one('a[href^="/wap/book/2?"]'))
+                second = self.page(listing.select_one("a[rel=next]")["href"])
+                self.assertIsNotNone(second.select_one(f'a[href^="/wap/book/{BID_EPUB}?"]'))
+                self.assertIsNone(second.select_one("a[rel=next]"))
+
+        with temporary_book_scope(2, "private", collector_id=1):
+            listing = self.page("/wap/reading")
+            self.assertIsNone(listing.select_one('a[href^="/wap/book/2?"]'))
+            self.assertIsNotNone(listing.select_one(f'a[href^="/wap/book/{BID_EPUB}?"]'))
 
     def test_pagination_preserves_keyword_and_site_prefix(self):
         with mock.patch("webserver.handlers.wap.PAGE_SIZE", 2):
@@ -134,7 +213,7 @@ class TestWap(TestApp):
 
     def test_home_login_setting_guards_catalog_and_details(self):
         with mock.patch.dict(CONF, {"MAIN_PAGE_REQUIRE_LOGIN": True}):
-            for path in ("/wap/", "/wap/?q=A", f"/wap/book/{BID_EPUB}"):
+            for path in ("/wap/", "/wap/?q=A", "/wap/categories", "/wap/authors", "/wap/languages", f"/wap/book/{BID_EPUB}"):
                 response = self.request(path)
                 self.assertEqual(response.code, 302)
                 self.assertEqual(response.headers["Location"], "/wap/login")
@@ -143,9 +222,14 @@ class TestWap(TestApp):
     def test_access_code_form_uses_the_existing_grant(self):
         with mock.patch.dict(CONF, {"INVITE_MODE": True, "INVITE_CODE": "wap-allowed"}):
             self.assertEqual(self.request("/wap/").headers["Location"], "/wap/invite")
-            form = self.page("/wap/invite").select_one("main form")
+            listing = "/wap/languages?q=A&value=zho&scope=title"
+            invitation = self.request(listing).headers["Location"]
+            self.assertEqual(urlsplit(invitation).path, "/wap/invite")
+            form = self.page(invitation).select_one("main form")
             self.assertEqual(self.submit(form, invite_code="wrong").code, 403)
-            self.assertEqual(self.submit(form, invite_code="wap-allowed").code, 303)
+            allowed = self.submit(form, invite_code="wap-allowed")
+            self.assertEqual(allowed.code, 303)
+            self.assertEqual(allowed.headers["Location"], listing)
             self.assertIsNotNone(self.page("/wap/").select_one("input[name=q]"))
 
     def test_image_verification_unlocks_only_the_requested_download(self):
