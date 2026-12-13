@@ -258,6 +258,8 @@
     "saveFailed": "Не удалось сохранить"
   },
   "navigation": {
+    "switchTheme": "Переключить тему",
+    "notifications": "Уведомления",
     "home": "Главная",
     "library": "Библиотека",
     "recent": "Недавние",
