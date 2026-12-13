@@ -8,12 +8,18 @@
             </ClientOnly>
         </template>
         <v-main v-show="themeRuntimeReady">
-            <v-container fluid>
+            <v-container
+                fluid
+                :class="{ 'has-library-footer': store.nav }"
+            >
                 <slot />
                 <template v-if="store.nav && themeRuntimeReady">
                     <ClientOnly>
                         <component :is="dynamicFooter" />
-                        <footer class="text-center pb-4">
+                        <footer
+                            v-if="externalFooter"
+                            class="text-center pb-4"
+                        >
                             <WapModeLink />
                         </footer>
                     </ClientOnly>
@@ -84,6 +90,7 @@ const router = useRouter();
 const {
     dynamicFooter,
     dynamicHeader,
+    externalFooter,
     ready: themeRuntimeReady,
 } = useThemeRuntime();
 
@@ -98,3 +105,12 @@ onMounted(() => {
 
 watch(themeRuntimeReady, value => store.setLoading(!value), { immediate: true });
 </script>
+
+<style scoped>
+@media (max-width: 400px) {
+    .has-library-footer {
+        /* Keep the footer links clear of the fixed upload button. */
+        padding-bottom: 80px;
+    }
+}
+</style>
