@@ -77,6 +77,7 @@
                     </v-icon>
                     {{ t('audiobook.title') }}
                 </v-btn>
+                <slot name="reader-actions" />
             </div>
 
             <div

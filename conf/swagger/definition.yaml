@@ -8226,6 +8226,207 @@ paths:
                 books: []
       tags:
       - user - reading_state | 书架（包含阅读状态）
+  /api/book-list:
+    get:
+      summary: 列出本人书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListCollection'
+    post:
+      summary: 新建私有书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookListName'
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListResult'
+  /api/book-list/{list_id}:
+    parameters:
+    - name: list_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    get:
+      summary: 读取本人书单和可见图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListDetail'
+    patch:
+      summary: 重命名本人书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookListName'
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+    delete:
+      summary: 删除本人书单和分享链接
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+  /api/book-list/{list_id}/book/{book_id}:
+    parameters:
+    - name: list_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: 加入可查看的图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+    delete:
+      summary: 从书单移出图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+  /api/book-list/{list_id}/share:
+    parameters:
+    - name: list_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: 开启只读分享
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListResult'
+    delete:
+      summary: 撤销分享链接
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+  /api/shared-book-list/{token}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
+    get:
+      summary: 按当前访问账号权限读取分享书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListShared'
   /api/shelf:
     get:
       summary: 列出个人书架中的书籍
@@ -21004,6 +21205,78 @@ paths:
       tags:
       - user - theme | 主题
 components:
+  schemas:
+    BookListName:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+    BookListSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        share_token:
+          type: string
+          nullable: true
+    BookListStatus:
+      type: object
+      properties:
+        err:
+          type: string
+          example: ok
+        msg:
+          type: string
+    BookListCollection:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - type: object
+        properties:
+          lists:
+            type: array
+            items:
+              $ref: '#/components/schemas/BookListSummary'
+    BookListResult:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - type: object
+        properties:
+          list:
+            $ref: '#/components/schemas/BookListSummary'
+    BookListVisibleBooks:
+      type: object
+      properties:
+        books:
+          type: array
+          items:
+            type: object
+            description: 书库图书摘要，按访问者权限过滤。
+            properties:
+              id:
+                type: integer
+              title:
+                type: string
+              author:
+                type: string
+              img:
+                type: string
+    BookListDetail:
+      allOf:
+      - $ref: '#/components/schemas/BookListResult'
+      - $ref: '#/components/schemas/BookListVisibleBooks'
+    BookListShared:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - $ref: '#/components/schemas/BookListVisibleBooks'
+      - type: object
+        properties:
+          name:
+            type: string
   securitySchemes:
     basicAuth:
       type: http
