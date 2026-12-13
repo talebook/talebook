@@ -10,6 +10,7 @@ import time
 from contextlib import contextmanager
 from functools import wraps
 from itertools import chain, islice
+from pathlib import Path
 
 from sqlalchemy import func, or_
 
@@ -275,11 +276,14 @@ class ScanService(AsyncService):
                     except Exception as err:
                         del self._local.scan_deletes[delete_count:]
                         del self._local.scan_autofill[autofill_count:]
-                        logging.exception("scan file operation failed: %s", row.path)
                         row.status = ScanFile.FAILED
-                        self._set_row_data(row, processing_error=str(err))
-                        if isinstance(err, InvalidMediaError):
-                            self._set_row_data(row, analysis_error=err.message, analysis_error_code=err.code)
+                        if (row.hash or "").startswith(ScanFile.EMAIL_HASH_PREFIX):
+                            logging.warning("Email attachment import failed (candidate %s)", row.id)
+                        else:
+                            logging.exception("scan file operation failed: %s", row.path)
+                            self._set_row_data(row, processing_error=str(err))
+                            if isinstance(err, InvalidMediaError):
+                                self._set_row_data(row, analysis_error=err.message, analysis_error_code=err.code)
                         self.session.add(row)
                         with self._progress_lock:
                             self._progress["processed"] += 1
@@ -745,6 +749,52 @@ class ScanService(AsyncService):
     def do_import(self, hashlist, user_id, delete_after=False, import_mode=None):
         return self._do_import(hashlist, user_id, delete_after=delete_after, import_mode=import_mode)
 
+    @AsyncService.register_function
+    def review_email_attachment(self, identity, user_id, approve):
+        try:
+            return self._review_email_attachment(identity, user_id, approve)
+        finally:
+            self.close_session()
+
+    @scan_operation("import")
+    def _review_email_attachment(self, identity, user_id, approve):
+        if not identity.startswith(ScanFile.EMAIL_HASH_PREFIX):
+            return None
+        row = self.session.query(ScanFile).filter_by(hash=identity).one_or_none()
+        reviewable = (ScanFile.EMAIL_PENDING, ScanFile.FAILED) if approve else (ScanFile.EMAIL_PENDING,)
+        if row is None or row.status not in reviewable:
+            return None
+
+        if approve:
+            imported = []
+
+            def import_attachment(candidate):
+                prepared = self._prepare_file(candidate.path)
+                if prepared["hash"].removeprefix("sha256:") != identity.removeprefix(ScanFile.EMAIL_HASH_PREFIX):
+                    raise ValueError("Staged attachment has changed")
+                self._set_row_data(candidate, file_signature=prepared["signature"])
+                self._import_row(candidate, user_id, IMPORT_MODE_COPY, int(time.time()), imported, prepared=prepared)
+                if candidate.status not in (ScanFile.IMPORTED, ScanFile.EXIST):
+                    candidate.status = ScanFile.FAILED
+                    self.save_or_rollback(candidate)
+
+            self._process_rows([row], import_attachment)
+        else:
+            row.status = ScanFile.EMAIL_REJECTED
+            if not self.save_or_rollback(row):
+                return None
+
+        if row.status in (ScanFile.IMPORTED, ScanFile.EXIST, ScanFile.EMAIL_REJECTED):
+            path = Path(row.path)
+            try:
+                path.unlink(missing_ok=True)
+                path.parent.rmdir()
+            except OSError:
+                logging.warning("Email attachment cleanup failed (candidate %s)", row.id)
+        if approve and imported:
+            AutoFillService().auto_fill_all(imported)
+        return row.status
+
     @scan_operation("import")
     def _do_import(self, hashlist, user_id, delete_after=False, import_mode=None):
         import_mode = normalize_import_mode(import_mode, delete_after)
@@ -812,6 +862,7 @@ class ScanService(AsyncService):
                 if fmt in MANAGED_DOCUMENT_FORMATS or set(book_authors) == set(mi_authors):
                     same_author_book_id = b["id"]
                     if fmt.upper() in b.get("available_formats", ""):
+                        row.book_id = same_author_book_id
                         row.status = ScanFile.EXIST
                         self._set_row_data(row, import_mode=import_mode)
                         self.save_or_rollback(row)

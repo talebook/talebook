@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>邮箱收书与附件审核 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 0 auto; padding: 1.5rem; font: 1rem/1.65 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.25; }
+    header { border-bottom: 1px solid; padding-bottom: 1rem; }
+    dt { font-weight: 700; }
+    dd { margin-inline-start: 0; margin-block-end: .75rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>邮箱收书与附件审核</h1>
+    <p>2026-12-13 · webserver · ACTIVE · TB-629</p>
+  </header>
+  <main>
+    <section>
+      <h2>原始诉求与目标</h2>
+      <p>管理员配置专用 IMAP 邮箱，将电子书附件交由导入管理页审核。拉取及导入失败可见并可重试，重复投递只形成一个有效结果。</p>
+    </section>
+    <section>
+      <h2>设计决策</h2>
+      <dl>
+        <dt>连接及轮询</dt>
+        <dd>实例配置一个专用邮箱。使用 TLS 验证服务器证书，以只读方式打开 INBOX。启用后周期性拉取，管理员也可立即拉取。凭据使用已有的加密存储机制，接口与日志使用固定错误信息。</dd>
+        <dt>拉取中断</dt>
+        <dd>以 UIDVALIDITY 和 UID 恢复进度。每封邮件的附件登记与游标同事务提交。邮件过大时在取正文前跳过，附件解码后再检查格式及大小。</dd>
+        <dt>审核及入库</dt>
+        <dd>附件暂存于隐藏目录，候选复用 ScanFile 的查询和入库服务。邮件内容指纹在拒绝或导入后继续参与去重。待审附件可批准或拒绝。批准后将文件复制进书库并清理暂存文件，已批准但导入失败的附件保留文件供重试。</dd>
+      </dl>
+    </section>
+    <section>
+      <h2>影响范围</h2>
+      <p>导入管理页、管理员导入接口、邮箱配置与游标、扫描导入服务、Swagger 和 <a href="../../spec/书库.md">书库</a> 规格。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <ul>
+        <li><code>pytest -q tests/test_email_import.py tests/test_swagger.py</code> 共 8 项通过。模拟 IMAP 核对断线续拉、暂存失败回滚、重复转发、附件限制和凭据脱敏。审核测试覆盖拒绝、书库写入后的重试和管理员权限。</li>
+        <li><code>npx playwright test -c test/scan-task.config.ts --timeout=180000 -g "configure and retry mailbox"</code> 在 Edge（Chromium）和模拟 API 上通过。桌面检查候选来源和审核，320 像素视口检查拉取失败、对话框滚动和重试入口。</li>
+        <li>按 interface-review 完整模式检查相对 <code>origin/master</code> 的差异及导入管理页。通过 Vuetify 激活器修正对话框关闭后键盘焦点的归位。窄屏保留可滚动表单和固定操作区。</li>
+        <li>Python 格式、Ruff、前端 ESLint 和书库规格校验通过。现有 <code>tests/test_scan_runtime.py</code> 需要 Calibre，本机在测试初始化阶段缺少该运行时。</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

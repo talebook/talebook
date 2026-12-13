@@ -774,6 +774,38 @@
       }
     },
     "imports": {
+      "email": {
+        "title": "Import by email",
+        "help": "Use a dedicated IMAP inbox. Talebook checks it over TLS every 5 minutes. Supported formats are EPUB, PDF, MOBI, AZW3, and TXT. The limit is 20 MiB per attachment.",
+        "host": "IMAP server",
+        "port": "IMAP port",
+        "username": "Mailbox username",
+        "password": "IMAP password or app password",
+        "passwordSaved": "Leave blank to keep the saved password. Re-enter it if you change the server, port, or username.",
+        "enabled": "Check for mail automatically",
+        "lastPull": "Last successful check {0}",
+        "pull": "Check for mail now",
+        "retryPull": "Retry mail check",
+        "pullFailed": "Mail check failed",
+        "source": "Email from {0} · {1} KiB",
+        "unknownSender": "Unknown sender",
+        "pending": "Pending review",
+        "rejected": "Rejected",
+        "approve": "Approve and import",
+        "retryImport": "Retry import",
+        "reject": "Reject",
+        "confirmReject": "Reject attachment “{0}”? Forwarding the same file again will keep this decision.",
+        "errors": {
+          "mailbox": "Could not read the inbox. Check the IMAP server, port, and credentials, then retry.",
+          "storage": "Email import failed. Try again later.",
+          "credential_store": "Could not save or read the password. Check the instance’s encryption key.",
+          "password_required": "Enter the IMAP password.",
+          "invalid_settings": "Check the server, port, username, and password.",
+          "busy": "A mail check is running. Save your changes after it finishes.",
+          "import_failed": "The attachment could not be imported. Retry from the Failed tab.",
+          "conflict": "This attachment has been handled. Refresh the review list."
+        }
+      },
       "title": "Import Books",
       "titles": {
         "addOpdsSource": "Add OPDS Source",

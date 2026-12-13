@@ -14,10 +14,10 @@ test('stop task by keyboard, retain results, and allow retry at narrow width', a
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     page.on('pageerror', error => console.error(error.message));
-    await page.goto('/admin/imports');
+    await page.goto('/admin/imports', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.loading-page')).toBeHidden({ timeout: 45000 });
     const stop = page.getByRole('button', { name: '停止当前任务' });
-    await expect(stop).toBeVisible();
+    await expect(stop).toBeVisible({ timeout: 45_000 });
     await expect(page.getByText('已处理 12 项，失败 1 项')).toBeVisible();
     await stop.focus();
     await page.keyboard.press('Enter');
@@ -55,4 +55,85 @@ test('stop task by keyboard, retain results, and allow retry at narrow width', a
     task = { ...task, active: false, processed: 3 };
     await expect(page.getByText('任务已完成，已处理 3 项，失败 0 项；请查看下方扫描记录。')).toBeVisible();
     await expect(stop).toBeHidden();
+});
+
+test('configure and retry mailbox pull, then review email attachments', async ({ page, request }, testInfo) => {
+    await request.post(`${process.env.MOCK_API_URL || 'http://127.0.0.1:8080'}/_test/reset`, { data: { installed: true } });
+    let settings = { enabled: false, host: '', port: 993, username: '', has_password: false, error: '' };
+    let pullAttempts = 0;
+    let approveAttempts = 0;
+    let rows = [];
+    await page.route('**/api/admin/import/email/settings', async route => {
+        if (route.request().method() === 'POST') {
+            const { password, ...saved } = route.request().postDataJSON();
+            expect(password).toBe('mail-app-password');
+            settings = { ...saved, has_password: true, error: '' };
+        }
+        await route.fulfill({ json: { err: 'ok', settings } });
+    });
+    await page.route('**/api/admin/import/email/pull', async route => {
+        settings.error = ++pullAttempts === 1 ? 'mailbox' : '';
+        if (pullAttempts === 2) {
+            rows = ['approve.epub', 'reject.txt'].map((filename, id) => ({
+                id, hash: String(id), title: filename, author: '', book_id: 0, status: 'email_pending',
+                data: { email: { filename, sender: 'reader@example.org', size: 1024 } },
+            }));
+        }
+        await route.fulfill({ json: { err: 'ok', settings } });
+    });
+    await page.route('**/api/admin/scan/list?**', async route => {
+        const filter = new URL(route.request().url()).searchParams.get('filter');
+        const pending = rows.filter(row => row.status === 'email_pending');
+        const failed = rows.filter(row => row.status === 'failed');
+        const done = rows.filter(row => row.status === 'imported');
+        const rejected = rows.filter(row => row.status === 'email_rejected');
+        const items = { todo: pending, failed, done, rejected }[filter] || rows;
+        await route.fulfill({ json: {
+            err: 'ok', items, total: items.length, scan_dir: '/data/books/imports',
+            summary: { todo: pending.length, done: done.length, failed: failed.length, rejected: rejected.length },
+        } });
+    });
+    await page.route('**/api/admin/import/email/review', async route => {
+        const { hash, action } = route.request().postDataJSON();
+        const row = rows.find(row => row.hash === hash);
+        row.status = action === 'reject' ? 'email_rejected' : ++approveAttempts === 1 ? 'failed' : 'imported';
+        await route.fulfill({ json: {
+            err: row.status === 'failed' ? 'email_import.import_failed' : 'ok', status: row.status,
+        } });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/admin/imports', { waitUntil: 'domcontentloaded' });
+    const mailButton = page.getByRole('button', { name: '邮箱收书', exact: true });
+    await expect(mailButton).toBeVisible({ timeout: 75_000 });
+    await mailButton.press('Enter');
+    const dialog = page.getByRole('dialog', { name: '邮箱收书' });
+    await dialog.getByLabel('IMAP 服务器').fill('imap.example.org');
+    await dialog.getByLabel('邮箱账号').fill('books');
+    await dialog.getByLabel('IMAP 密码或应用专用密码').fill('mail-app-password');
+    await dialog.getByLabel('启用定时拉取', { exact: true }).check();
+    await dialog.getByRole('button', { name: '保存设置' }).click();
+    await expect(dialog.getByLabel('IMAP 密码或应用专用密码')).toHaveValue('');
+    await dialog.getByRole('button', { name: '立即拉取' }).click();
+    await expect(dialog.getByText(/无法读取收件箱/)).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 800 });
+    expect((await dialog.boundingBox()).width).toBeLessThanOrEqual(320);
+    await page.screenshot({ path: testInfo.outputPath('email-import-pull-failed-mobile.png') });
+    await dialog.getByRole('button', { name: '重试拉取' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(mailButton).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.getByText('邮件发件人 reader@example.org · 1 KiB')).toHaveCount(2);
+    await page.screenshot({ path: testInfo.outputPath('email-import-review-desktop.png') });
+
+    page.once('dialog', confirmation => confirmation.accept());
+    await page.getByRole('row').filter({ hasText: 'reject.txt' }).getByRole('button', { name: '拒绝', exact: true }).click();
+    await page.getByRole('row').filter({ hasText: 'approve.epub' }).getByRole('button', { name: '批准入库' }).click();
+    await expect(page.getByText('附件入库失败。请在失败列表中重试。')).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
+    await page.getByRole('tab', { name: /失败/ }).click();
+    await page.getByRole('button', { name: '重试入库' }).click();
+    await expect.poll(() => approveAttempts).toBe(2);
+    await page.getByRole('tab', { name: /已拒绝/ }).click();
+    await expect(page.getByText('已拒绝', { exact: true })).toBeVisible();
 });

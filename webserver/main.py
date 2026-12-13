@@ -374,7 +374,19 @@ def main():
     app = make_app()
     http_server = tornado.httpserver.HTTPServer(app, xheaders=True, max_buffer_size=get_upload_size())
     http_server.listen(options.port, options.host)
-    tornado.ioloop.IOLoop.instance().start()
+    loop = tornado.ioloop.IOLoop.current()
+    from webserver.services.email_import import PULL_INTERVAL_MS, EmailImportService
+
+    async def pull_email_books():
+        try:
+            await loop.run_in_executor(None, EmailImportService().pull)
+        except Exception:
+            logging.warning("Scheduled email import could not read or update its state")
+
+    email_poll = tornado.ioloop.PeriodicCallback(pull_email_books, PULL_INTERVAL_MS)
+    email_poll.start()
+    loop.add_callback(pull_email_books)
+    loop.start()
 
 
 if __name__ == "__main__":
