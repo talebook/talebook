@@ -13,6 +13,7 @@
     h2 { font-size: 1.2rem; }
     input, button { box-sizing: border-box; max-width: 100%; padding: .35rem; font: inherit; }
     li { margin-bottom: .45rem; }
+    .book-downloads a { display: inline-block; margin-right: .6em; }
     .logout { display: inline; }
   </style>
 </head>
@@ -35,14 +36,23 @@
     {% if page == "library" %}
       <form method="get" action="{{ public_url('/wap/') }}">
         <label for="q">{{ translate("搜索书库") }}</label>
-        <input id="q" name="q" type="search" value="{{ keyword }}">
+        <input id="q" name="q" type="text" value="{{ keyword }}">
         <button type="submit">{{ translate("搜索") }}</button>
       </form>
 
       {% if books %}
       <ul>
         {% for book in books %}
-        <li><a href="{{ public_url(book_url(book.id, keyword, start)) }}">{{ book.title }}</a>{% if book.authors %} · {{ book.authors | join(", ") }}{% endif %}</li>
+        <li>
+          <a href="{{ public_url(book_url(book.id, keyword, start)) }}">{{ book.title }}</a>{% if book.authors %} · {{ book.authors | join(", ") }}{% endif %}
+          {% if downloads.get(book.id) %}
+          <div class="book-downloads">
+            {% for format, url in downloads[book.id] %}
+            <a href="{{ public_url(url) }}">{{ translate("下载") }} {{ format }}</a>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </li>
         {% endfor %}
       </ul>
       {% else %}
@@ -58,8 +68,6 @@
     {% elif page == "book" %}
       <p><a href="{{ public_url(back) }}">{{ translate("返回书单") }}</a></p>
       {% if author %}<p>{{ translate("作者") }} · {{ author }}</p>{% endif %}
-      <h2>{{ translate("简介") }}</h2>
-      <p>{{ description }}</p>
       <h2>{{ translate("下载") }}</h2>
       {% if not downloads %}
       <p>{{ translate("暂无可下载的格式") }}</p>
@@ -84,6 +92,8 @@
         {% endfor %}
       </ul>
       {% endif %}
+      <h2>{{ translate("简介") }}</h2>
+      <p>{{ description }}</p>
 
     {% elif page in ("welcome", "login") %}
       {% if message %}<p>{{ message }}</p>{% endif %}

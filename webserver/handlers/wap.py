@@ -42,6 +42,10 @@ def book_url(book_id, keyword="", start=0):
     return f"/wap/book/{book_id}" + catalog_query(keyword, start)
 
 
+def download_links(book_id, formats):
+    return [(fmt.upper(), f"/api/book/{book_id}.{fmt.lower()}") for fmt in formats]
+
+
 class WapHandler(BaseHandler):
     def set_default_headers(self):
         self.set_header("Cache-Control", "private, no-store")
@@ -104,10 +108,19 @@ class WapLibrary(WapCatalog, SearchBook):
         page_ids = visible_ids[start : start + PAGE_SIZE]
         books = self.get_books(ids=page_ids, check_permission=False) if page_ids else []
         books_by_id = {book["id"]: book for book in books}
+        downloads = {}
+        if books and not book_download_denial(self) and not book_captcha_enabled("download"):
+            downloads = {
+                book["id"]: download_links(
+                    book["id"], (fmt for fmt in book.get("available_formats", []) if book.get(f"fmt_{fmt.lower()}"))
+                )
+                for book in books
+            }
         self.render_page(
             "library",
             _("搜索结果") if keyword else _("书库"),
             books=[books_by_id[book_id] for book_id in page_ids if book_id in books_by_id],
+            downloads=downloads,
             keyword=keyword,
             start=start,
             previous=catalog_url(keyword, max(0, start - PAGE_SIZE)) if start else None,
@@ -125,7 +138,7 @@ class WapBook(WapCatalog):
         keyword = self.get_query_argument("q", "")
         start = self.get_argument_start()
         details = utils.BookFormatter(self, book).format(with_files=True)
-        download_list = [(fmt["format"].upper(), f"/api/book/{book_id}.{fmt['format'].lower()}") for fmt in details["files"]]
+        download_list = download_links(book_id, (file["format"] for file in details["files"]))
         denial = book_download_denial(self)
         image = None
         if download_list and not denial and book_captcha_enabled("download"):

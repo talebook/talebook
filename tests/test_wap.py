@@ -56,14 +56,24 @@ class TestWap(TestApp):
             results = self.page(search["action"] + "?" + urlencode({"q": "百年孤独"}))
             book = results.select_one(f'a[href^="/wap/book/{BID_EPUB}?"]')
             self.assertIsNotNone(book)
+            epub_path = f"/api/book/{BID_EPUB}.epub"
+            direct_link = book.find_parent("li").select_one(f'a[href="{epub_path}"]')
+            self.assertIsNotNone(direct_link)
+            for page in (catalog, results):
+                self.assertIsNotNone(page.select_one(f'a[href="{epub_path}"]'))
             detail = self.page(book["href"])
             self.assertEqual(detail.h1.get_text(strip=True), book.get_text(strip=True))
             self.assertIsNotNone(detail.select_one('a[href^="/wap/?q="]'))
-            link = detail.select_one(f'a[href="/api/book/{BID_EPUB}.epub"]')
-            download = self.request(link["href"])
+            link = detail.select_one(f'a[href="{epub_path}"]')
+            self.assertEqual(link["href"], direct_link["href"])
+            self.assertTrue(self.request(link["href"]).body.startswith(b"PK"))
+            download = self.request(direct_link["href"])
             self.assertEqual(download.code, 200)
             self.assertTrue(download.headers["Content-Disposition"].startswith("attachment;"))
             self.assertTrue(download.body.startswith(b"PK"))
+
+            with mock.patch("webserver.base_path.BASE_PATH", "/shelf"):
+                self.assertIsNotNone(self.page("/wap/").select_one(f'a[href="/shelf{epub_path}"]'))
 
     def test_pagination_preserves_keyword_and_site_prefix(self):
         with mock.patch("webserver.handlers.wap.PAGE_SIZE", 2):
@@ -80,12 +90,14 @@ class TestWap(TestApp):
 
     def test_private_book_is_hidden_until_authorized(self):
         path = f"/wap/book/{BID_EPUB}"
-        with temporary_book_scope(BID_EPUB, "private", collector_id=2):
+        with mock.patch.dict(CONF, {"ALLOW_GUEST_DOWNLOAD": True}), temporary_book_scope(BID_EPUB, "private", collector_id=2):
             for user_id in (None, 9876):
                 with mock.patch.object(BaseHandler, "user_id", return_value=user_id):
                     for url in ("/wap/", "/wap/?q=A"):
-                        self.assertIsNone(self.page(url).select_one(f'a[href^="{path}?"]'))
-                        self.assertIsNone(self.page(url).select_one(f'a[href="{path}"]'))
+                        catalog = self.page(url)
+                        self.assertIsNone(catalog.select_one(f'a[href^="{path}?"]'))
+                        self.assertIsNone(catalog.select_one(f'a[href="{path}"]'))
+                        self.assertIsNone(catalog.select_one(f'a[href^="/api/book/{BID_EPUB}."]'))
                     self.assertEqual(self.request(path).code, 404)
             for user_id in (2, 1):
                 with mock.patch.object(BaseHandler, "user_id", return_value=user_id):
@@ -101,6 +113,7 @@ class TestWap(TestApp):
         self.addCleanup(lambda: (db.delete(user), db.commit()))
 
         with mock.patch.dict(CONF, {"ALLOW_GUEST_DOWNLOAD": False}):
+            self.assertIsNone(self.page("/wap/").select_one('a[href^="/api/book/"]'))
             path = f"/wap/book/{BID_EPUB}"
             detail = self.page(path)
             self.assertIsNone(detail.select_one('a[href^="/api/book/"]'))
@@ -139,6 +152,7 @@ class TestWap(TestApp):
         config = {"ALLOW_GUEST_DOWNLOAD": True, "CAPTCHA_PROVIDER": "image", "CAPTCHA_ENABLE_FOR_DOWNLOAD": True}
         captcha = {"image": "data:image/png;base64,AA==", "code": "ABCD", "captcha_id": "test"}
         with mock.patch.dict(CONF, config):
+            self.assertIsNone(self.page("/wap/").select_one('a[href^="/api/book/"]'))
             with mock.patch("webserver.handlers.captcha.ImageCaptchaProvider.generate", return_value=captcha):
                 path = f"/wap/book/{BID_EPUB}"
                 book = self.page(path)
