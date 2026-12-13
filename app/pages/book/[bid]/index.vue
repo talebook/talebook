@@ -840,7 +840,15 @@
                     @get-refer="get_refer"
                     @set-scope="set_scope"
                     @delete-book="delete_book"
-                />
+                >
+                    <template #reader-actions>
+                        <BookListAddButton
+                            v-if="book.id > 0 && store.user.is_login"
+                            :key="book.id"
+                            :book-id="book.id"
+                        />
+                    </template>
+                </BookDetailActions>
 
                 <!-- Zone 4: Introduction and annotations -->
                 <section
@@ -891,6 +899,7 @@ import { useMainStore } from '@/stores/main';
 import BookCards_Small from '~/components/BookCards_Small.vue';
 import BookConvertDialog from '~/components/BookConvertDialog.vue';
 import BookDetailActions from '~/components/BookDetailActions.vue';
+import BookListAddButton from '~/components/BookListAddButton.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
 import { READING_STATE, useBookReadingState } from '~/composables/useBookReadingState';
 import { readerPathForBook } from '~/utils/comic-reader';

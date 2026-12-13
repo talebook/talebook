@@ -32,6 +32,7 @@ from webserver.constants import BOOK_TYPE_EBOOK, MEDIA_TYPE_UNKNOWN
 from webserver.i18n import _
 
 
+BOOK_LIST_NAME_MAX_LENGTH = 100
 READ_STATE_UNREAD = 0
 READ_STATE_READING = 1
 READ_STATE_FINISHED = 2
@@ -119,6 +120,23 @@ class MutableDict(Mutable, dict):
         if not dict.__contains__(self, key):
             return ""
         return dict.__getitem__(self, key)
+
+
+class PersonalBookList(Base):
+    __tablename__ = "personal_book_lists"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(BOOK_LIST_NAME_MAX_LENGTH), nullable=False)
+    share_token = Column(String(64), unique=True)
+
+
+class PersonalBookListEntry(Base):
+    __tablename__ = "personal_book_list_entries"
+
+    list_id = Column(Integer, ForeignKey("personal_book_lists.id", ondelete="CASCADE"), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
 
 
 class Reader(Base, SQLAlchemyMixin):

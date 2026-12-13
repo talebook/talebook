@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>个人书单与分享</title>
+    <style>
+        body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+        dt { font-weight: bold; }
+        dd { margin-left: 0; margin-bottom: .5rem; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>个人书单与分享</h1>
+    <dl>
+        <dt>创建日期</dt><dd>2026-12-13</dd>
+        <dt>模块</dt><dd>app、webserver</dd>
+        <dt>状态</dt><dd>ACTIVE</dd>
+        <dt>需求来源</dt><dd>TB-628</dd>
+    </dl>
+    <h2>原始诉求</h2>
+    <p>登录读者能整理多份主题书单，并可开启及撤销只读分享。同一条分享链接按访问者各自的图书权限展示内容。</p>
+    <h2>目标</h2>
+    <p>所有者可以新增、重命名、删除书单及添加、移出图书。新书单默认私有，撤销分享后旧链接立即失效。</p>
+    <h2>方案</h2>
+    <ul>
+        <li>在「我的阅读」管理书单，从图书详情添加图书。书单条目使用现有封面和详情入口。</li>
+        <li>个人书单与成员关系保存在 Talebook 业务数据库。书单操作以当前登录账号为所有者。</li>
+        <li>开启分享时生成随机链接，撤销时清除链接。分享页要求登录，响应按访问者的图书可见范围生成，每次访问重新计算。</li>
+        <li>启动时沿用现有建表流程。两张新表记录书单和图书关系，分享响应禁止缓存。</li>
+    </ul>
+    <h2>影响范围</h2>
+    <p>个人阅读页、图书详情、分享页、后端业务数据、Swagger 及领域规格《个人书单》和《阅读状态》。</p>
+    <h2>测试结果</h2>
+    <ul>
+        <li><code>python -m pytest -q tests/test_book_lists.py tests/test_swagger.py</code> 通过 5 项。涵盖所有者操作、逐本权限、权限更新、撤销及重新分享。</li>
+        <li>Edge Playwright 的 <code>test/e2e/book-lists.spec.ts</code> 通过 3 项。使用模拟接口验证管理页、详情加书对话框和 320 像素宽度的只读分享页。</li>
+        <li>本地双账号浏览器集成测试通过。两个独立登录会话打开相同链接，连接实际 Tornado 书单路由和 SQLite。图书改为公开后，访问账号刷新即可看到。撤销后，两边刷新均显示链接不可用。Calibre 图书元数据由测试夹具提供。</li>
+        <li><code>interface-review full</code> 按默认分支差异审查管理入口、编辑与加书对话框、分享页，以及原有图书操作的直接影响。修复图标注册和对话框焦点恢复，复验键盘选择、复制反馈及窄屏布局。最终无高、中优先级问题。</li>
+        <li>变更文件 Ruff、ESLint 和领域规格检查通过。图书详情页有基线换行提示。本机 Docker 引擎和 Chrome DevTools MCP 不可用，浏览器渲染以 Edge Playwright 验证，完整 Calibre 部署留待 QA 复核。</li>
+    </ul>
+</main>
+</body>
+</html>
