@@ -13,6 +13,8 @@ import os
 import time
 from typing import Callable, List, Optional
 
+from sqlalchemy.exc import IntegrityError
+
 from webserver import utils
 
 
@@ -98,39 +100,47 @@ def _import_private_book(db, session, metadata, out_path, collector_id, *, publi
 
     from webserver.models import Item
 
-    # Item 和 Calibre 分属两个数据库。权限提交前，只创建不含原书数据的空记录。
-    book_id = db.create_book_entry(Metadata(None))
-    if not book_id:
-        raise RuntimeError("导入文件失败，Calibre未返回书籍ID")
-    acl_saved = False
-    try:
-        item = Item()
-        item.book_id = book_id
-        item.scope = "private"
-        item.collector_id = collector_id
-        session.add(item)
-        session.commit()
-        acl_saved = True
-        db.set_metadata(book_id, metadata, force_changes=True)
-        fmt = os.path.splitext(out_path)[1][1:].upper()
-        if not db.add_format_with_hooks(book_id, fmt, out_path, index_is_id=True):
-            raise RuntimeError("导入文件失败，Calibre未写入书籍格式")
-        if publish:
-            item.scope = "public"
-            session.commit()
-    except Exception:
-        session.rollback()
+    while True:
+        # 权限提交前，Calibre 只分配一条不含原书数据的空记录。
+        book_id = db.create_book_entry(Metadata(None))
+        if not book_id:
+            raise RuntimeError("导入文件失败，Calibre未返回书籍ID")
+        acl_saved = False
         try:
-            # 如果书库清理失败，保留已保存的私有权限。
-            db.delete_book(book_id, permanent=True)
-            if acl_saved:
-                session.delete(item)
+            # 两个数据库的编号进度可能不同。清理刚分配的空记录，留下同号历史权限。
+            if session.get(Item, book_id) is not None:
+                db.delete_book(book_id, permanent=True)
+                continue
+            item = Item()
+            item.book_id = book_id
+            item.scope = "private"
+            item.collector_id = collector_id
+            session.add(item)
+            session.commit()
+            acl_saved = True
+            db.set_metadata(book_id, metadata, force_changes=True)
+            fmt = os.path.splitext(out_path)[1][1:].upper()
+            if not db.add_format_with_hooks(book_id, fmt, out_path, index_is_id=True):
+                raise RuntimeError("导入文件失败，Calibre未写入书籍格式")
+            if publish:
+                item.scope = "public"
                 session.commit()
-        except Exception:
+        except Exception as exc:
             session.rollback()
-            logging.exception("[booktools] Failed to clean up book_id=%d", book_id)
-        raise
-    return book_id
+            try:
+                # 如果书库清理失败，保留已保存的私有权限。
+                db.delete_book(book_id, permanent=True)
+                if acl_saved:
+                    session.delete(item)
+                    session.commit()
+                elif isinstance(exc, IntegrityError) and session.get(Item, book_id) is not None:
+                    # 另一个会话可能在检查 ID 后抢先写入。保留该记录，重新分配 ID。
+                    continue
+            except Exception:
+                session.rollback()
+                logging.exception("[booktools] Failed to clean up book_id=%d", book_id)
+            raise
+        return book_id
 
 
 def discard_new_book(db, session, book_id):
