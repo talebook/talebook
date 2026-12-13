@@ -97,11 +97,31 @@ def book_captcha_enabled(scene):
     return captcha_module.is_captcha_enabled(CONF, scene)
 
 
+def has_book_captcha_grant(handler, book_id, scene):
+    return str(int(book_id)) in _book_grants(handler, scene)
+
+
+def issue_book_captcha_grant(handler, book_id, scene):
+    grants = _book_grants(handler, scene)
+    grants[str(book_id)] = time.time()
+    grants = dict(sorted(grants.items(), key=lambda item: item[1])[-20:])
+    web.RequestHandler.set_secure_cookie(
+        handler,
+        "captcha_" + scene,
+        json.dumps({"context": _grant_context(handler), "books": grants}),
+        expires_days=BOOK_CAPTCHA_TTL / 86400,
+        httponly=True,
+        samesite="Lax",
+        secure=handler.request.protocol == "https",
+    )
+    handler.set_header("Cache-Control", "no-store")
+
+
 def require_book_captcha(handler, book_id, scene, redirect=False):
     if not book_captcha_enabled(scene):
         return True
     handler.set_header("Cache-Control", "private, no-store")
-    if str(int(book_id)) in _book_grants(handler, scene):
+    if has_book_captcha_grant(handler, book_id, scene):
         return True
     if redirect:
         # Router URL normalization can split escaped query separators; use a URL-safe payload.
@@ -133,12 +153,17 @@ class CaptchaConfigHandler(CaptchaBaseHandler):
         }
 
 
+def generate_image_captcha(handler):
+    result = ImageCaptchaProvider(CONF).generate()
+    for key, value in (("captcha_answer", result["code"]), ("captcha_generate_time", str(time.time()))):
+        web.RequestHandler.set_secure_cookie(handler, key, value, expires_days=120 / 86400, httponly=True, samesite="Lax")
+    return result
+
+
 class CaptchaImageHandler(CaptchaBaseHandler):
     @js
     def get(self):
-        result = ImageCaptchaProvider(CONF).generate()
-        for key, value in (("captcha_answer", result["code"]), ("captcha_generate_time", str(time.time()))):
-            web.RequestHandler.set_secure_cookie(self, key, value, expires_days=120 / 86400, httponly=True, samesite="Lax")
+        result = generate_image_captcha(self)
         return {"err": "ok", "captcha_id": result["captcha_id"], "image": result["image"]}
 
 
@@ -169,19 +194,7 @@ class CaptchaVerifyHandler(CaptchaBaseHandler):
         if not valid:
             return {"err": "captcha.invalid", "msg": message}
         if scene != "preview":
-            grants = _book_grants(self, scene)
-            grants[str(book_id)] = time.time()
-            grants = dict(sorted(grants.items(), key=lambda item: item[1])[-20:])
-            web.RequestHandler.set_secure_cookie(
-                self,
-                "captcha_" + scene,
-                json.dumps({"context": _grant_context(self), "books": grants}),
-                expires_days=BOOK_CAPTCHA_TTL / 86400,
-                httponly=True,
-                samesite="Lax",
-                secure=self.request.protocol == "https",
-            )
-            self.set_header("Cache-Control", "no-store")
+            issue_book_captcha_grant(self, book_id, scene)
         return {"err": "ok", "msg": _("验证通过")}
 
 

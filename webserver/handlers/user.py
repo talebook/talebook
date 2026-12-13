@@ -204,6 +204,9 @@ class UserActive(SignUp):
 class SignIn(BaseHandler):
     @js
     def post(self):
+        return self.sign_in()
+
+    def sign_in(self):
         # 检查人机验证
         passed, msg = check_captcha(self, "login")
         if not passed:
@@ -297,10 +300,13 @@ class SignOut(BaseHandler):
     @js
     @auth
     def get(self):
+        self.sign_out()
+        return {"err": "ok", "msg": _("你已成功退出登录。")}
+
+    def sign_out(self):
         self.clear_cookie("user_id")
         self.clear_cookie("admin_id")
         self.clear_cookie("lt")
-        return {"err": "ok", "msg": _("你已成功退出登录。")}
 
 
 class UserMessages(BaseHandler):
@@ -497,6 +503,9 @@ class Welcome(BaseHandler):
 
     @js
     def post(self):
+        return self.submit_invite_code()
+
+    def submit_invite_code(self):
         # 检查人机验证
         passed, msg = check_captcha(self, "welcome")
         if not passed:

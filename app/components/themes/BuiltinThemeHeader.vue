@@ -4,7 +4,7 @@
             class="tb-theme-appbar"
             :density="isMinimal ? 'default' : 'compact'"
             :order="0"
-            :height="isMinimal ? 28 : undefined"
+            :height="isMinimal ? 44 : undefined"
             :elevation="isMinimal ? 0 : 1"
         >
             <div class="tb-theme-brand-group">
@@ -108,13 +108,14 @@
                 <v-icon>mdi-magnify</v-icon>
             </v-btn>
             <v-btn
+                v-if="display.mdAndUp.value"
                 icon
                 class="tb-theme-icon"
                 @click="store.toggleTheme"
             >
                 <v-icon>{{ store.theme === 'light' ? 'mdi-weather-night' : 'mdi-weather-sunny' }}</v-icon>
             </v-btn>
-            <v-menu>
+            <v-menu v-if="display.mdAndUp.value">
                 <template #activator="{ props }">
                     <v-btn
                         :aria-label="t('book.language')"
@@ -144,6 +145,7 @@
                     <v-btn
                         v-bind="props"
                         class="tb-theme-user"
+                        :aria-label="t('messages.userCenter')"
                         variant="text"
                     >
                         <v-avatar
@@ -187,8 +189,8 @@
                 v-else
                 class="tb-theme-login"
                 data-testid="header-login"
-                @click="store.openLoginPrompt()"
                 variant="flat"
+                @click="store.openLoginPrompt()"
             >
                 {{ t('messages.pleaseLogin') }}
             </v-btn>
@@ -295,6 +297,7 @@
                     </v-list-item>
                 </template>
             </v-list>
+            <HeaderDrawerControls v-if="!display.mdAndUp.value" />
             <SidebarHelpMenu />
         </v-navigation-drawer>
     </div>
@@ -307,6 +310,7 @@ import { useMainStore } from '@/stores/main';
 import { isPrimaryNavigationItemActive, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
 import HeaderSearch from '@/components/HeaderSearch.vue';
+import HeaderDrawerControls from '@/components/HeaderDrawerControls.vue';
 import { useI18n } from '#i18n';
 
 const props = defineProps({

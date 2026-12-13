@@ -258,6 +258,8 @@
     "saveFailed": "Save failed"
   },
   "navigation": {
+    "switchTheme": "Switch theme",
+    "notifications": "Notifications",
     "home": "Home",
     "library": "Library",
     "recent": "Recent",

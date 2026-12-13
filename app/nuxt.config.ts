@@ -2,6 +2,7 @@
 import { readFileSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { normalizeBasePath, withBasePath } from './utils/base-path'
+import { WAP_MODE_LABEL } from './utils/wap-mode'
 
 const basePath = normalizeBasePath(process.env.TALEBOOK_BASE_PATH || '')
 
@@ -86,6 +87,8 @@ export default defineNuxtConfig({
         '/get/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/get/**' },
         '/read-comic/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/read-comic/**' },
         '/read-online-comic': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/read-online-comic' },
+        '/wap': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/wap' },
+        '/wap/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/wap/**' },
         '/books/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/books/**' },
         '/media/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/media/**' },
         '/static/themes/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/static/themes/**' },
@@ -109,6 +112,12 @@ export default defineNuxtConfig({
             ],
             script: [
                 { type: 'module', src: withBasePath('/readest/legacy-worker-cleanup.js', basePath) }
+            ],
+            noscript: [
+                {
+                    tagPosition: 'bodyClose',
+                    innerHTML: `<div style="margin:1rem;color:#152638;background:#fff;font:1rem/1.5 sans-serif"><strong>Talebook</strong><p>完整版需要 JavaScript。</p><footer><a style="display:inline-block;min-height:44px;line-height:44px;color:#145ca1" href="${withBasePath('/wap/', basePath)}">${WAP_MODE_LABEL}</a></footer></div>`,
+                },
             ]
         }
     },
