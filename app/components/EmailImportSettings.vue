@@ -142,8 +142,14 @@ const errorMessage = (code) => {
     return te(key) ? t(key) : t('admin.imports.email.errors.storage');
 };
 
-const applySettings = (settings) => {
+const updateStatus = (settings, refreshList = false) => {
+    const previousRevision = saved.value.queue_revision ?? 0;
     saved.value = settings;
+    if (refreshList || (settings.queue_revision ?? 0) > previousRevision) emit('pulled');
+};
+
+const applySettings = (settings, refreshList = false) => {
+    updateStatus(settings, refreshList);
     const { host, port, username, enabled } = settings;
     draft.value = { host, port, username, enabled, password: '' };
     ready.value = true;
@@ -166,6 +172,7 @@ const open = async () => {
 };
 
 const save = async () => {
+    revision++;
     saving.value = true;
     error.value = '';
     try {
@@ -180,13 +187,13 @@ const save = async () => {
 };
 
 const pull = async () => {
+    revision++;
     pulling.value = true;
     error.value = '';
     try {
         const response = await $backend('/admin/import/email/pull', { method: 'POST' });
         if (response.err === 'ok') {
-            applySettings(response.settings);
-            emit('pulled');
+            applySettings(response.settings, true);
             if (!response.settings.error && !response.settings.pulling) visible.value = false;
         } else {
             error.value = errorMessage(response.err);
@@ -200,13 +207,11 @@ const pull = async () => {
 
 const refresh = async () => {
     if (loading.value || saving.value || pulling.value) return;
-    const current = revision;
+    const current = ++revision;
     try {
         const response = await $backend(settingsPath);
         if (current !== revision || saving.value || pulling.value || response.err !== 'ok') return;
-        const previousPull = saved.value.last_pull_at;
-        saved.value = response.settings;
-        if (saved.value.last_pull_at && previousPull !== saved.value.last_pull_at) emit('pulled');
+        updateStatus(response.settings);
     } catch {
         // The dialog surfaces network errors on explicit actions.
     }

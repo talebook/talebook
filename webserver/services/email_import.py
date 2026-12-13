@@ -115,7 +115,7 @@ def _store_attachment(session, root, message, name, extension, content):
     digest = hashlib.sha256(content).hexdigest()
     identity = ScanFile.EMAIL_HASH_PREFIX + digest
     if session.query(ScanFile.id).filter_by(hash=identity).first():
-        return
+        return False
     path = _stage(root, digest, name, extension, content)
     row = ScanFile(str(path), identity, 0)
     row.name = name
@@ -135,6 +135,8 @@ def _store_attachment(session, root, message, name, extension, content):
     except IntegrityError:
         if not session.query(ScanFile.id).filter_by(hash=identity).first():
             raise
+        return False
+    return True
 
 
 class EmailImportService(AsyncService):
@@ -151,6 +153,7 @@ class EmailImportService(AsyncService):
             "username": data.get("username", ""),
             "has_password": bool(data.get("credential")),
             "last_pull_at": data.get("last_pull_at"),
+            "queue_revision": data.get("queue_revision", 0),
             "error": data.get("error"),
             "pulling": cls._pull_lock.locked(),
         }
@@ -190,7 +193,7 @@ class EmailImportService(AsyncService):
             session.add(mailbox)
         account = {"host": host.lower(), "port": port, "username": username}
         same_account = all(mailbox.data.get(key) == value for key, value in account.items())
-        data = dict(mailbox.data) if same_account else {}
+        data = dict(mailbox.data) if same_account else {"queue_revision": mailbox.data.get("queue_revision", 0)}
         if password:
             try:
                 data["credential"] = SecretCipher(CONF).encrypt({"password": password})
@@ -257,11 +260,15 @@ class EmailImportService(AsyncService):
         for uid in uids[:PULL_BATCH]:
             message = _fetch_message(client, uid)
             try:
-                if message is not None:
-                    self._store_message(message)
+                inserted = self._store_message(message) if message is not None else 0
             except OSError:
                 raise EmailImportError("storage") from None
-            mailbox.data = {**mailbox.data, "uidvalidity": epoch, "uid": uid}
+            mailbox.data = {
+                **mailbox.data,
+                "uidvalidity": epoch,
+                "uid": uid,
+                "queue_revision": mailbox.data.get("queue_revision", 0) + inserted,
+            }
             self.session.commit()
 
     def _store_message(self, message):
@@ -270,5 +277,7 @@ class EmailImportService(AsyncService):
         if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
             connection.exec_driver_sql("BEGIN")
         root = Path(CONF["settings_path"]).resolve() / ".mail-import"
-        for name, extension, content in _attachments(message):
+        return sum(
             _store_attachment(self.session, root, message, name, extension, content)
+            for name, extension, content in _attachments(message)
+        )

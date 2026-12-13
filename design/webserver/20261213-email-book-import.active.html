@@ -31,7 +31,9 @@
         <dt>拉取中断</dt>
         <dd>以 UIDVALIDITY 和 UID 恢复进度。每封邮件的附件登记与游标同事务提交。邮件过大时在取正文前跳过，附件解码后再检查格式及大小。</dd>
         <dt>审核及入库</dt>
-        <dd>附件暂存于隐藏目录，候选复用 ScanFile 的查询和入库服务。邮件内容指纹在拒绝或导入后继续参与去重。待审附件可批准或拒绝。批准后将文件复制进书库并清理暂存文件，已批准但导入失败的附件保留文件供重试。</dd>
+        <dd>附件暂存于隐藏目录，候选复用 ScanFile 的查询和入库服务。邮件内容指纹在拒绝或导入后继续参与去重。批准时，附件来源标识在写入书籍格式前随书目保存。即使审核记录回滚或服务重启，重试也能找到目标书目并核对格式，补写缺失文件或完成审核。</dd>
+        <dt>部分拉取的反馈</dt>
+        <dd>每封邮件的入队进度与附件记录同事务提交。管理页按已提交的入队进度刷新列表，成功时间与错误提示仍分别反映整轮拉取的结果。</dd>
       </dl>
     </section>
     <section>
@@ -41,9 +43,9 @@
     <section>
       <h2>测试结果</h2>
       <ul>
-        <li><code>pytest -q tests/test_email_import.py tests/test_swagger.py</code> 共 8 项通过。模拟 IMAP 核对断线续拉、暂存失败回滚、重复转发、附件限制和凭据脱敏。审核测试覆盖拒绝、书库写入后的重试和管理员权限。</li>
-        <li><code>npx playwright test -c test/scan-task.config.ts --timeout=180000 -g "configure and retry mailbox"</code> 在 Edge（Chromium）和模拟 API 上通过。桌面检查候选来源和审核，320 像素视口检查拉取失败、对话框滚动和重试入口。</li>
-        <li>按 interface-review 完整模式检查相对 <code>origin/master</code> 的差异及导入管理页。通过 Vuetify 激活器修正对话框关闭后键盘焦点的归位。窄屏保留可滚动表单和固定操作区。</li>
+        <li><code>pytest -q tests/test_email_import.py tests/test_swagger.py</code> 共 10 项通过。模拟 IMAP 核对断线续拉、暂存回滚、重复转发与入队进度。用持久化的模拟书库和 SQLite 重建服务，验证新书写入格式后、创建书目后服务退出、已有书目追加格式后三种情况，改名重试均沿用原书目。</li>
+        <li><code>npx playwright test -c test/scan-task.config.ts --timeout=180000</code> 在 Edge（Chromium）和模拟 API 上通过 3 项。覆盖扫描停止、邮箱设置与审核，以及定时拉取部分失败时刷新已登记附件并显示失败提示。</li>
+        <li>按 interface-review 完整模式检查导入管理页。邮件配置对话框关闭后焦点回到入口。窄屏可滚动表单，操作区固定。定时拉取部分失败时，附件列表刷新后仍可从原入口查看失败状态。</li>
         <li>Python 格式、Ruff、前端 ESLint 和书库规格校验通过。现有 <code>tests/test_scan_runtime.py</code> 需要 Calibre，本机在测试初始化阶段缺少该运行时。</li>
       </ul>
     </section>

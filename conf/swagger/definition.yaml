@@ -6550,7 +6550,7 @@ paths:
       tags:
         - admin - import | 导入
       summary: 读取邮箱收书设置
-      description: 管理员专用。返回连接设置、密码是否已保存、最近成功拉取时间及脱敏的错误代码。
+      description: 管理员专用。返回连接设置、密码是否已保存、最近成功拉取时间、入队进度及脱敏的错误代码。queue_revision 仅随新附件提交而增加，包括部分拉取成功时。
       security:
       - userCookie: []
         sessionTime: []
@@ -6570,6 +6570,7 @@ paths:
                   has_password: true
                   pulling: false
                   last_pull_at: null
+                  queue_revision: 0
                   error: null
     post:
       tags:

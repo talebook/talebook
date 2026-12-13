@@ -140,3 +140,39 @@ test('configure and retry mailbox pull, then review email attachments', async ({
     await page.getByRole('tab', { name: /已拒绝/ }).click();
     await expect(page.getByText('已拒绝', { exact: true })).toBeVisible();
 });
+
+test('refreshes committed attachments after a scheduled pull partially fails', async ({ page, request }) => {
+    await request.post(`${process.env.MOCK_API_URL || 'http://127.0.0.1:8080'}/_test/reset`, { data: { installed: true } });
+    await page.clock.install();
+    let partialFailure = false;
+    const candidate = {
+        id: 1, hash: 'mail-candidate', title: 'First book', author: '', book_id: 0, status: 'email_pending',
+        data: { email: { filename: 'first.epub', sender: 'reader@example.org', size: 1024 } },
+    };
+    await page.route('**/api/admin/import/email/settings', route => route.fulfill({ json: {
+        err: 'ok',
+        settings: {
+            enabled: true, host: 'imap.example.org', port: 993, username: 'books', has_password: true,
+            last_pull_at: null,
+            queue_revision: partialFailure ? 1 : 0,
+            error: partialFailure ? 'mailbox' : null,
+        },
+    } }));
+    await page.route('**/api/admin/scan/list?**', route => route.fulfill({ json: {
+        err: 'ok', items: partialFailure ? [candidate] : [], total: partialFailure ? 1 : 0,
+        scan_dir: '/data/books/imports',
+        summary: { todo: partialFailure ? 1 : 0, done: 0, failed: 0, rejected: 0 },
+    } }));
+
+    const initialStatus = page.waitForResponse('**/api/admin/import/email/settings');
+    const initialList = page.waitForResponse('**/api/admin/scan/list?**');
+    await page.goto('/admin/imports', { waitUntil: 'domcontentloaded' });
+    await Promise.all([initialStatus, initialList]);
+    await expect(page.getByRole('button', { name: '邮箱收书', exact: true })).toBeVisible();
+    await expect(page.getByText(candidate.data.email.filename, { exact: true })).toHaveCount(0);
+
+    partialFailure = true;
+    await page.clock.fastForward(15_000);
+    await expect(page.getByRole('button', { name: '邮箱收书拉取失败', exact: true })).toBeVisible();
+    await expect(page.getByText(candidate.data.email.filename, { exact: true })).toBeVisible();
+});

@@ -767,16 +767,24 @@ class ScanService(AsyncService):
 
         if approve:
             imported = []
+            digest = identity.removeprefix(ScanFile.EMAIL_HASH_PREFIX)
+            marker = f"talebook-email-{digest}"
 
             def import_attachment(candidate):
                 prepared = self._prepare_file(candidate.path)
-                if prepared["hash"].removeprefix("sha256:") != identity.removeprefix(ScanFile.EMAIL_HASH_PREFIX):
+                if prepared["hash"].removeprefix("sha256:") != digest:
                     raise ValueError("Staged attachment has changed")
                 self._set_row_data(candidate, file_signature=prepared["signature"])
-                self._import_row(candidate, user_id, IMPORT_MODE_COPY, int(time.time()), imported, prepared=prepared)
+                self._import_row(
+                    candidate, user_id, IMPORT_MODE_COPY, int(time.time()), imported, prepared=prepared, email_marker=marker
+                )
                 if candidate.status not in (ScanFile.IMPORTED, ScanFile.EXIST):
                     candidate.status = ScanFile.FAILED
                     self.save_or_rollback(candidate)
+                elif candidate.status == ScanFile.IMPORTED:
+                    fmt = Path(candidate.path).suffix.lstrip(".").upper()
+                    if not self.db.new_api.has_format(candidate.book_id, fmt):
+                        raise OSError("The imported email format is missing from the library")
 
             self._process_rows([row], import_attachment)
         else:
@@ -822,7 +830,19 @@ class ScanService(AsyncService):
         if imported:
             AutoFillService().auto_fill_all(imported)
 
-    def _import_row(self, row, user_id, import_mode, import_id, imported, prepared=None):
+    def _resume_email_book(self, mi, path, fmt, marker):
+        cache = self.db.new_api
+        book_ids = cache.search(f"identifiers:{marker}:true")
+        if not book_ids:
+            return None
+        if len(book_ids) != 1:
+            raise ValueError("Email attachment matches multiple library books")
+        (book_id,) = book_ids
+        if not cache.has_format(book_id, fmt.upper()):
+            add_book_format(self.db, book_id, mi, path, fmt, replace=False)
+        return book_id
+
+    def _import_row(self, row, user_id, import_mode, import_id, imported, prepared=None, email_marker=None):
         fpath = row.path
         fmt = fpath.rsplit(".", 1)[-1].lower()
         try:
@@ -847,6 +867,16 @@ class ScanService(AsyncService):
         row.status = ScanFile.IMPORTING
         self._set_row_data(row, import_mode=import_mode, file_signature=prepared["signature"], **analysis.to_dict())
         self.save_or_rollback(row)
+
+        if email_marker:
+            book_id = self._resume_email_book(mi, fpath, fmt, email_marker)
+            if book_id is not None:
+                row.book_id = book_id
+                self._set_item_media_type(book_id, user_id, analysis.media_type)
+                self._mark_imported(row, fpath, fmt, import_mode)
+                return
+            # Calibre saves identifiers when it creates the book, before copying the format.
+            mi.set_identifier(email_marker, "1")
 
         # 再次检查是否有重复书籍
         ids = self.db.books_with_same_title(mi)
@@ -886,6 +916,12 @@ class ScanService(AsyncService):
                 # 同名同作者，添加格式到现有书籍
                 row.book_id = same_author_book_id
                 logging.info("import [%s] from %s with format %s", repr(mi.title), fpath, fmt)
+                if email_marker:
+                    cache = self.db.new_api
+                    with cache.write_lock:
+                        identifiers = dict(cache.field_for("identifiers", row.book_id) or {})
+                        identifiers[email_marker] = "1"
+                        cache.set_field("identifiers", {row.book_id: identifiers})
                 if fmt == "pdf" and not self.db.new_api.field_for("cover", row.book_id):
                     ensure_pdf_cover(fpath, mi)
                 add_book_format(self.db, row.book_id, mi, fpath, fmt)

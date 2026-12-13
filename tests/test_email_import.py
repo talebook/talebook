@@ -1,6 +1,7 @@
 import hashlib
 import imaplib
 import json
+import threading
 from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from tornado.web import Application
 from webserver.models import EmailImportMailbox, ScanFile
 from webserver.services import AsyncService
 from webserver.services import email_import as mail
+from webserver.services.async_service import SingletonType
 from webserver.services.scan_runtime import file_signature, full_hash
 
 
@@ -118,6 +120,7 @@ def test_pull_recovers_after_disconnect_and_deduplicates_forwarded_attachments(i
         state = mail.EmailImportService.settings(session)
         assert state["error"] == "mailbox"
         assert state["last_pull_at"] is None
+        assert state["queue_revision"] == 1
         assert PASSWORD not in str(state)
         assert PASSWORD not in str(session.get(EmailImportMailbox, mail.MAILBOX_ID).data)
         assert session.get(EmailImportMailbox, mail.MAILBOX_ID).data["uid"] == 1
@@ -142,6 +145,7 @@ def test_pull_recovers_after_disconnect_and_deduplicates_forwarded_attachments(i
         assert "credential" not in mail.EmailImportService.settings(session)
         assert mail.EmailImportService.settings(session)["error"] is None
         assert mail.EmailImportService.settings(session)["last_pull_at"]
+        assert mail.EmailImportService.settings(session)["queue_revision"] == 2
 
 
 def test_pull_limits_decoded_attachment_and_uses_safe_staging_path(inbox, monkeypatch, tmp_path):
@@ -172,13 +176,16 @@ def test_pull_rolls_back_all_candidates_for_a_message_when_staging_fails(inbox, 
     with sessions() as session:
         assert session.query(ScanFile).count() == 0
         assert mail.EmailImportService.settings(session)["error"] == "storage"
+        assert mail.EmailImportService.settings(session)["queue_revision"] == 0
     mail.EmailImportService().pull()
     with sessions() as session:
         assert session.query(ScanFile).count() == 2
         assert mail.EmailImportService.settings(session)["error"] is None
+        assert mail.EmailImportService.settings(session)["queue_revision"] == 2
 
 
-def test_review_retries_existing_import_path_and_keeps_rejected_digest(inbox, monkeypatch):
+@pytest.mark.parametrize("case", ["new_book", "missing_format", "existing_book"])
+def test_review_recovers_renamed_book_after_service_restart(inbox, monkeypatch, tmp_path, case):
     from webserver.services import scan
 
     fake, sessions = inbox
@@ -188,50 +195,132 @@ def test_review_retries_existing_import_path_and_keeps_rejected_digest(inbox, mo
         approved, declined = [row.hash for row in session.query(ScanFile).order_by(ScanFile.id)]
 
     class Library:
-        def __init__(self):
-            self.books = {}
+        def __init__(self, path):
+            self.path = path
+            self.new_api = self
+            self.write_lock = threading.RLock()
+            self.interrupt_before_format = False
+
+        @property
+        def books(self):
+            return json.loads(self.path.read_text(encoding="utf-8"))
+
+        def save(self, books):
+            self.path.write_text(json.dumps(books), encoding="utf-8")
 
         def books_with_same_title(self, metadata):
-            return [book_id for book_id, title in self.books.items() if title == metadata.title]
+            return [int(book_id) for book_id, book in self.books.items() if book["title"] == metadata.title]
 
         def get_data_as_dict(self, ids):
-            return [{"id": book_id, "authors": ["Reader"], "available_formats": ["TXT"]} for book_id in ids]
+            return [
+                {"id": book_id, "authors": ["Reader"], "available_formats": self.books[str(book_id)]["formats"]}
+                for book_id in ids
+            ]
 
-    library = Library()
+        def search(self, query):
+            location, key, present = query.split(":")
+            assert (location, present) == ("identifiers", "true")
+            return {int(book_id) for book_id, book in self.books.items() if key in book["identifiers"]}
+
+        def field_for(self, field, book_id):
+            return self.books[str(book_id)][field]
+
+        def set_field(self, field, values):
+            books = self.books
+            for book_id, value in values.items():
+                books[str(book_id)][field] = value
+            self.save(books)
+
+        def has_format(self, book_id, fmt):
+            return fmt in self.field_for("formats", book_id)
+
+        def import_book(self, metadata, paths):
+            books = self.books
+            book_id = len(books) + 1
+            books[str(book_id)] = {"title": metadata.title, "identifiers": metadata.identifiers, "formats": []}
+            self.save(books)
+            if self.interrupt_before_format:
+                raise SystemExit("simulated service exit after creating the book but before writing the format")
+            self.add_format(book_id, "TXT", paths[0], True)
+            return book_id
+
+        def add_format(self, book_id, fmt, path, index_is_id, replace=True):
+            assert Path(path).read_bytes() == b"book A"
+            formats = self.field_for("formats", book_id)
+            assert fmt not in formats
+            self.set_field("formats", {book_id: [*formats, fmt]})
+            return True
+
+    library = Library(tmp_path / "library.json")
+    previous_identifiers = {"isbn": "9780140328721"} if case == "existing_book" else {}
+    existing = {"1": {"title": "Approved", "identifiers": previous_identifiers, "formats": ["EPUB"]}}
+    library.save(existing if case == "existing_book" else {})
+    library.interrupt_before_format = case == "missing_format"
     monkeypatch.setattr(AsyncService(), "db", library)
     service = scan.ScanService()
-    monkeypatch.setattr(service, "_set_item_media_type", lambda *args: None)
     monkeypatch.setattr(scan.AutoFillService(), "auto_fill_all", lambda *args: None)
-    monkeypatch.setattr(
-        service,
-        "_prepare_file",
-        lambda path: {
+
+    def prepare(self, path):
+        identifiers = {}
+        return {
             "hash": full_hash(path),
             "signature": file_signature(path),
-            "metadata": SimpleNamespace(title="Approved", authors=["Reader"]),
+            "metadata": SimpleNamespace(
+                title="Approved", authors=["Reader"], identifiers=identifiers, set_identifier=identifiers.__setitem__
+            ),
             "analysis": SimpleNamespace(to_dict=dict, media_type="ebook"),
-        },
-    )
+        }
 
-    def import_book_file(db, metadata, path, fmt):
-        assert fmt == "txt"
-        db.books[1] = metadata.title
-        # The reader DB write survives a failed transaction in the separate queue DB.
+    def interrupt_after_format(*args):
+        assert library.has_format(1, "TXT")
         raise OSError("simulated post-write interruption")
 
-    monkeypatch.setattr(scan, "import_book_file", import_book_file)
-    assert service.review_email_attachment(approved, 1, True) == ScanFile.FAILED
-    assert service.review_email_attachment(approved, 1, False) is None
-    assert service.review_email_attachment(approved, 1, True) == ScanFile.EXIST
-    assert service.review_email_attachment(approved, 1, True) is None
+    monkeypatch.setattr(scan.ScanService, "_prepare_file", prepare)
+    with monkeypatch.context() as fault:
+        fault.setattr(service, "_set_item_media_type", interrupt_after_format)
+        if case == "missing_format":
+            with pytest.raises(SystemExit, match="simulated service exit"):
+                service.review_email_attachment(approved, 1, True)
+        else:
+            assert service.review_email_attachment(approved, 1, True) == ScanFile.FAILED
+            assert service.review_email_attachment(approved, 1, False) is None
     assert service.review_email_attachment(declined, 1, False) == ScanFile.EMAIL_REJECTED
+    with sessions() as session:
+        row = session.query(ScanFile).filter_by(hash=approved).one()
+        assert row.status == (ScanFile.EMAIL_PENDING if case == "missing_format" else ScanFile.FAILED)
+        assert row.book_id == 0 and Path(row.path).exists()
+    assert library.has_format(1, "TXT") == (case != "missing_format")
+    library.set_field("title", {1: "Renamed after interruption"})
+
+    # Restart with fresh service singletons and connections to the same on-disk books and queue.
+    queue_engine = sessions.kw["bind"]
+    queue_engine.dispose()
+    restarted_engine = create_engine(queue_engine.url)
+    restarted_sessions = sessionmaker(bind=restarted_engine)
+    try:
+        with monkeypatch.context() as restart:
+            restart.setattr(SingletonType, "_instances", {})
+            restart.setattr(AsyncService, "_local", threading.local())
+            restarted_library = Library(library.path)
+            AsyncService().setup(restarted_library, restarted_sessions)
+            restarted = scan.ScanService()
+            restart.setattr(scan.AutoFillService(), "auto_fill_all", lambda *args: None)
+            restart.setattr(restarted, "_set_item_media_type", lambda *args: None)
+            assert restarted is not service
+            assert restarted.review_email_attachment(approved, 1, True) == ScanFile.IMPORTED
+            assert restarted.review_email_attachment(approved, 1, True) is None
+            assert list(restarted_library.books) == ["1"]
+            assert restarted_library.field_for("title", 1) == "Renamed after interruption"
+            assert restarted_library.has_format(1, "TXT")
+            assert previous_identifiers.items() <= restarted_library.field_for("identifiers", 1).items()
+    finally:
+        restarted_engine.dispose()
 
     fake.messages[2] = message(("resend-approved.txt", b"book A"), ("resend-declined.txt", b"book B"))
     mail.EmailImportService().pull()
-    assert library.books == {1: "Approved"}
     with sessions() as session:
         files = session.query(ScanFile).order_by(ScanFile.id).all()
-        assert [(row.status, row.book_id) for row in files] == [(ScanFile.EXIST, 1), (ScanFile.EMAIL_REJECTED, 0)]
+        assert [(row.status, row.book_id) for row in files] == [(ScanFile.IMPORTED, 1), (ScanFile.EMAIL_REJECTED, 0)]
         assert all(not Path(row.path).exists() for row in files)
 
 
