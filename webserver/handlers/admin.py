@@ -454,6 +454,18 @@ class AdminSettings(BaseHandler):
         if "DOWNLOAD_FILENAME_FORMAT" in data and data["DOWNLOAD_FILENAME_FORMAT"] not in DOWNLOAD_FILENAME_FORMATS:
             return {"err": "params.download_filename_format", "msg": _("请选择有效的下载文件名格式")}
 
+        if "MAX_UPLOAD_BOOKS" in data:
+            count = data["MAX_UPLOAD_BOOKS"]
+            try:
+                if type(count) is not int and not (isinstance(count, str) and count.strip().isdecimal()):
+                    raise ValueError("invalid book count")
+                count = int(count)
+                if not 1 <= count <= 2**53 - 1:
+                    raise ValueError("book count outside representable range")
+            except ValueError:
+                return {"err": "params.max_upload_books", "msg": _("单次上传书籍上限必须是正整数")}
+            data["MAX_UPLOAD_BOOKS"] = count
+
         # 验证：上传相关的大小类配置必须是合法的大小字符串（如 4MB），
         # 否则会导致 /api/user/info 或 Tornado max_buffer_size 在解析时抛异常
         for size_key in ("MAX_UPLOAD_SIZE", "UPLOAD_CHUNK_THRESHOLD", "UPLOAD_CHUNK_SIZE"):
@@ -523,6 +535,7 @@ class AdminSettings(BaseHandler):
             "INVITE_MESSAGE",
             "INVITE_MODE",
             "MAX_UPLOAD_SIZE",
+            "MAX_UPLOAD_BOOKS",
             "UPLOAD_CHUNK_ENABLED",
             "UPLOAD_CHUNK_THRESHOLD",
             "UPLOAD_CHUNK_SIZE",
