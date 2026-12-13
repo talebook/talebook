@@ -137,6 +137,40 @@ test.describe('default desktop search appearance', () => {
 test.describe('default mobile search', () => {
     test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
+    for (const loggedIn of [false, true]) {
+        test(`keeps theme and language in reach at 320px when ${loggedIn ? 'signed in' : 'visiting'}`, async ({ page, request }, testInfo) => {
+            await request.post(`${mockApi}/_test/reset`, { data: { installed: true, loggedIn } });
+            await page.context().addCookies([{ name: 'theme', value: 'light', url: testInfo.project.use.baseURL }]);
+            await page.setViewportSize({ width: 320, height: 844 });
+            await page.goto('/');
+
+            const header = page.locator('.v-app-bar');
+            const search = header.getByRole('button', { name: '搜索', expanded: false });
+            const theme = header.getByRole('button', { name: '切换主题' });
+            const language = header.getByRole('button', { name: '语言' });
+            for (const button of [search, theme, language]) {
+                await expect(button).toBeInViewport({ ratio: 1 });
+            }
+            const searchBox = (await search.boundingBox())!;
+            const themeBox = (await theme.boundingBox())!;
+            const languageBox = (await language.boundingBox())!;
+            expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(themeBox.x);
+            expect(themeBox.x + themeBox.width).toBeLessThanOrEqual(languageBox.x);
+
+            await theme.tap();
+            await expect(header).toHaveClass(/v-theme--dark/);
+            await theme.tap();
+            await expect(header).toHaveClass(/v-theme--light/);
+
+            const localeMenu = page.locator('.v-overlay--active .v-overlay__content');
+            await language.tap();
+            await localeMenu.getByText('English (US)', { exact: true }).tap();
+            await header.getByRole('button', { name: 'Language' }).tap();
+            await localeMenu.getByText('简体中文', { exact: true }).tap();
+            await expect(language).toBeInViewport({ ratio: 1 });
+        });
+    }
+
     for (const theme of ['light', 'dark']) {
         test(`keeps the translucent search controls aligned in ${theme} mode`, async ({ page, request }, testInfo) => {
             await request.post(`${mockApi}/_test/reset`, { data: { installed: true } });

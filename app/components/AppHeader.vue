@@ -154,7 +154,7 @@
 
                     <!-- 主题切换按钮 -->
                     <v-btn
-                        v-if="display.mdAndUp.value"
+                        :aria-label="t('navigation.switchTheme')"
                         icon
                         @click="toggleTheme"
                     >
@@ -163,7 +163,6 @@
 
                     <!-- 多语言切换入口 -->
                     <v-menu
-                        v-if="display.mdAndUp.value"
                         offset-y
                         right
                     >
@@ -281,7 +280,7 @@
                 <template v-else>
                     <!-- 主题切换按钮（未登录状态） -->
                     <v-btn
-                        v-if="display.mdAndUp.value"
+                        :aria-label="t('navigation.switchTheme')"
                         icon
                         @click="toggleTheme"
                     >
@@ -290,7 +289,6 @@
 
                     <!-- 多语言切换入口（未登录状态） -->
                     <v-menu
-                        v-if="display.mdAndUp.value"
                         offset-y
                         right
                     >
