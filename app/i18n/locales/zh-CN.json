@@ -813,6 +813,7 @@
         "rejected": "已拒绝",
         "approve": "批准入库",
         "retryImport": "重试入库",
+        "contentConflict": "附件内容冲突",
         "reject": "拒绝",
         "confirmReject": "拒绝附件「{0}」？再次转发同一附件也会沿用此决定。",
         "errors": {
@@ -823,6 +824,7 @@
           "invalid_settings": "请检查服务器、端口、账号和密码。",
           "busy": "正在拉取邮件，请在拉取结束后保存设置。",
           "import_failed": "附件入库失败。请在失败列表中重试。",
+          "content_conflict": "书库已有同名同格式的不同文件。邮件附件已保留，处理冲突后可重试。",
           "conflict": "附件已被处理，请刷新审核列表。"
         }
       },

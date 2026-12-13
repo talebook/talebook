@@ -95,6 +95,7 @@ def inbox(tmp_path, monkeypatch):
     ScanFile.__table__.create(engine)
     sessions = sessionmaker(bind=engine)
     outer = AsyncService()
+    monkeypatch.setattr(AsyncService, "_local", threading.local())
     monkeypatch.setattr(outer, "session_maker", sessions)
     monkeypatch.setitem(mail.CONF, "PLUGIN_SECRET_KEY", "test-encryption-key")
     monkeypatch.setitem(mail.CONF, "settings_path", str(tmp_path))
@@ -102,8 +103,11 @@ def inbox(tmp_path, monkeypatch):
     monkeypatch.setattr(mail.imaplib, "IMAP4_SSL", fake.connect)
     with sessions() as session:
         mail.EmailImportService.configure(session, SETTINGS)
-    yield fake, sessions
-    engine.dispose()
+    try:
+        yield fake, sessions
+    finally:
+        outer.close_session()
+        engine.dispose()
 
 
 def test_pull_recovers_after_disconnect_and_deduplicates_forwarded_attachments(inbox, caplog):
@@ -184,6 +188,82 @@ def test_pull_rolls_back_all_candidates_for_a_message_when_staging_fails(inbox, 
         assert mail.EmailImportService.settings(session)["queue_revision"] == 2
 
 
+@pytest.mark.parametrize(
+    ("first_writer", "attachment"),
+    [
+        ("batch", b"Mail version\n"),
+        ("email", b"Mail version\n"),
+        ("batch", b"Folder version\n"),
+    ],
+    ids=["batch-first-conflict", "mail-first-conflict", "matching-content"],
+)
+def test_batch_and_email_same_title_verify_stored_and_pending_bytes(
+    inbox, tmp_path, tmp_path_factory, monkeypatch, first_writer, attachment
+):
+    from calibre.db.legacy import LibraryDatabase
+
+    from webserver.models import Item
+    from webserver.services import scan
+
+    fake, sessions = inbox
+    library_path = tmp_path_factory.mktemp("mb")
+    library = LibraryDatabase(str(library_path))
+    Item.__table__.create(sessions.kw["bind"])
+    monkeypatch.setattr(AsyncService(), "db", library)
+    monkeypatch.setattr(scan.AutoFillService, "auto_fill_all", lambda *args: None)
+    service = scan.ScanService()
+    service.setup(library, sessions)
+
+    folder = tmp_path / "batch"
+    folder.mkdir()
+    source = folder / "Collision.txt"
+    folder_bytes = b"Folder version\n"
+    source.write_bytes(folder_bytes)
+    fake.messages = {1: message((source.name, attachment))}
+    mail.EmailImportService().pull()
+
+    try:
+        service._do_scan(str(folder))
+        with sessions() as session:
+            batch_row = session.query(ScanFile).filter_by(path=str(source)).one()
+            email_row = session.query(ScanFile).filter_by(status=ScanFile.EMAIL_PENDING).one()
+            assert batch_row.status == ScanFile.READY
+            batch_hash, mail_hash = batch_row.hash, email_row.hash
+            staging_file = Path(email_row.path)
+        assert staging_file.read_bytes() == attachment
+
+        if first_writer == "email":
+            assert service.review_email_attachment(mail_hash, 1, True) == ScanFile.IMPORTED
+            service._do_import([batch_hash], 1, import_mode=scan.IMPORT_MODE_MOVE)
+        else:
+            service._do_import([batch_hash], 1, import_mode=scan.IMPORT_MODE_MOVE)
+            if attachment == folder_bytes:
+                assert service.review_email_attachment(mail_hash, 1, True) == ScanFile.EXIST
+            else:
+                with pytest.raises(mail.EmailImportError, match="content_conflict"):
+                    service.review_email_attachment(mail_hash, 1, True)
+
+        (book_id,) = library.new_api.all_book_ids()
+        assert library.new_api.format(book_id, "TXT") == (attachment if first_writer == "email" else folder_bytes)
+        with sessions() as session:
+            batch_row = session.query(ScanFile).filter_by(hash=batch_hash).one()
+            email_row = session.query(ScanFile).filter_by(hash=mail_hash).one()
+            if first_writer == "email":
+                assert batch_row.status == ScanFile.EXIST
+                assert source.read_bytes() == folder_bytes
+                assert not staging_file.exists()
+            elif attachment == folder_bytes:
+                assert email_row.status == ScanFile.EXIST
+                assert not staging_file.exists()
+            else:
+                assert email_row.status == ScanFile.FAILED
+                assert email_row.data["email_error"] == "content_conflict"
+                assert staging_file.read_bytes() == attachment
+    finally:
+        service.close_session()
+        library.close()
+
+
 @pytest.mark.parametrize("case", ["new_book", "missing_format", "existing_book"])
 def test_review_recovers_renamed_book_after_service_restart(inbox, monkeypatch, tmp_path, case):
     from webserver.services import scan
@@ -234,6 +314,10 @@ def test_review_recovers_renamed_book_after_service_restart(inbox, monkeypatch, 
         def has_format(self, book_id, fmt):
             return fmt in self.field_for("formats", book_id)
 
+        def format_hash(self, book_id, fmt):
+            assert self.has_format(book_id, fmt)
+            return hashlib.sha256(b"book A").hexdigest()
+
         def import_book(self, metadata, paths):
             books = self.books
             book_id = len(books) + 1
@@ -258,7 +342,7 @@ def test_review_recovers_renamed_book_after_service_restart(inbox, monkeypatch, 
     library.interrupt_before_format = case == "missing_format"
     monkeypatch.setattr(AsyncService(), "db", library)
     service = scan.ScanService()
-    monkeypatch.setattr(scan.AutoFillService(), "auto_fill_all", lambda *args: None)
+    monkeypatch.setattr(scan.AutoFillService, "auto_fill_all", lambda *args: None)
 
     def prepare(self, path):
         identifiers = {}
@@ -277,7 +361,7 @@ def test_review_recovers_renamed_book_after_service_restart(inbox, monkeypatch, 
 
     monkeypatch.setattr(scan.ScanService, "_prepare_file", prepare)
     with monkeypatch.context() as fault:
-        fault.setattr(service, "_set_item_media_type", interrupt_after_format)
+        fault.setattr(scan.ScanService, "_set_item_media_type", interrupt_after_format)
         if case == "missing_format":
             with pytest.raises(SystemExit, match="simulated service exit"):
                 service.review_email_attachment(approved, 1, True)
@@ -304,8 +388,8 @@ def test_review_recovers_renamed_book_after_service_restart(inbox, monkeypatch, 
             restarted_library = Library(library.path)
             AsyncService().setup(restarted_library, restarted_sessions)
             restarted = scan.ScanService()
-            restart.setattr(scan.AutoFillService(), "auto_fill_all", lambda *args: None)
-            restart.setattr(restarted, "_set_item_media_type", lambda *args: None)
+            restart.setattr(scan.AutoFillService, "auto_fill_all", lambda *args: None)
+            restart.setattr(scan.ScanService, "_set_item_media_type", lambda *args: None)
             assert restarted is not service
             assert restarted.review_email_attachment(approved, 1, True) == ScanFile.IMPORTED
             assert restarted.review_email_attachment(approved, 1, True) is None

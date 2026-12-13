@@ -793,6 +793,7 @@
         "rejected": "Rejected",
         "approve": "Approve and import",
         "retryImport": "Retry import",
+        "contentConflict": "Attachment content conflict",
         "reject": "Reject",
         "confirmReject": "Reject attachment “{0}”? Forwarding the same file again will keep this decision.",
         "errors": {
@@ -803,6 +804,7 @@
           "invalid_settings": "Check the server, port, username, and password.",
           "busy": "A mail check is running. Save your changes after it finishes.",
           "import_failed": "The attachment could not be imported. Retry from the Failed tab.",
+          "content_conflict": "A book with the same title and format has different content. The attachment is still available. Resolve the conflict in the library, then retry.",
           "conflict": "This attachment has been handled. Refresh the review list."
         }
       },

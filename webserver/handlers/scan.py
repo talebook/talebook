@@ -235,7 +235,10 @@ class Scanner:
         failed = sum(counts.get(status, 0) for status in [ScanFile.FAILED, ScanFile.DELETE_FAILED])
         rejected = counts.get(ScanFile.EMAIL_REJECTED, 0)
         todo = total - done - failed - rejected
-        return {"total": total, "done": done, "todo": todo, "failed": failed, "rejected": rejected}
+        summary = {"total": total, "done": done, "todo": todo, "failed": failed}
+        if rejected:
+            summary["rejected"] = rejected
+        return summary
 
     def run_scan(self, path_dir, limit=None):
         # 直接调用异步服务进行扫描
@@ -530,6 +533,8 @@ class EmailImportReview(BaseHandler):
             status = await tornado.ioloop.IOLoop.current().run_in_executor(
                 None, ScanService().review_email_attachment, identity, self.user_id(), action == "approve"
             )
+        except EmailImportError as exc:
+            return {"err": f"email_import.{exc.code}", "status": ScanFile.FAILED}
         except Exception:
             logging.warning("Email attachment review failed")
             return {"err": "email_import.import_failed"}

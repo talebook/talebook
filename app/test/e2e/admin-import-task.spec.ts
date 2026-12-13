@@ -100,8 +100,9 @@ test('configure and retry mailbox pull, then review email attachments', async ({
         const { hash, action } = route.request().postDataJSON();
         const row = rows.find(row => row.hash === hash);
         row.status = action === 'reject' ? 'email_rejected' : ++approveAttempts === 1 ? 'failed' : 'imported';
+        row.data.email_error = row.status === 'failed' ? 'content_conflict' : null;
         await route.fulfill({ json: {
-            err: row.status === 'failed' ? 'email_import.import_failed' : 'ok', status: row.status,
+            err: row.status === 'failed' ? 'email_import.content_conflict' : 'ok', status: row.status,
         } });
     });
 
@@ -132,13 +133,65 @@ test('configure and retry mailbox pull, then review email attachments', async ({
     page.once('dialog', confirmation => confirmation.accept());
     await page.getByRole('row').filter({ hasText: 'reject.txt' }).getByRole('button', { name: '拒绝', exact: true }).click();
     await page.getByRole('row').filter({ hasText: 'approve.epub' }).getByRole('button', { name: '批准入库' }).click();
-    await expect(page.getByText('附件入库失败。请在失败列表中重试。')).toBeVisible();
+    await expect(page.getByText('书库已有同名同格式的不同文件。邮件附件已保留，处理冲突后可重试。')).toBeVisible();
     await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
     await page.getByRole('tab', { name: /失败/ }).click();
+    await expect(page.getByText('附件内容冲突', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '重试入库' }).click();
     await expect.poll(() => approveAttempts).toBe(2);
     await page.getByRole('tab', { name: /已拒绝/ }).click();
     await expect(page.getByText('已拒绝', { exact: true })).toBeVisible();
+});
+
+test('keeps the current page after an older refresh completes during batch import', async ({ page, request }) => {
+    await request.post(`${process.env.MOCK_API_URL || 'http://127.0.0.1:8080'}/_test/reset`, { data: { installed: true } });
+    await page.route('**/api/admin/import/task', route => route.fulfill({ json: {
+        err: 'ok', task: { active: true, kind: 'import', cancelled: false, processed: 12, failed: 0 },
+    } }));
+    const local = { id: 1, hash: 'local', path: 'batch-page-one.txt', title: 'First page', status: 'ready', book_id: 0 };
+    const mail = {
+        id: 101, hash: 'mail', title: 'Second page', status: 'email_pending', book_id: 0,
+        data: { email: { filename: 'second-page.epub', sender: 'reader@example.org', size: 1024 } },
+    };
+    let holdRefresh = false;
+    let markRefreshStarted: () => void;
+    let releaseRefresh: () => void;
+    const refreshStarted = new Promise<void>(resolve => { markRefreshStarted = resolve; });
+    const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve; });
+    await page.route('**/api/admin/scan/list?**', async route => {
+        const onFirstPage = new URL(route.request().url()).searchParams.get('page') !== '2';
+        let item = onFirstPage ? local : mail;
+        if (onFirstPage && holdRefresh) {
+            holdRefresh = false;
+            markRefreshStarted();
+            await refreshGate;
+            item = { ...local, path: 'late-page-one.txt' };
+        }
+        await route.fulfill({ json: {
+            err: 'ok', items: [item], total: 101, scan_dir: '/data/books/imports',
+            summary: { todo: 101, done: 0, failed: 0 },
+        } });
+    });
+
+    await page.goto('/admin/imports', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText(local.path, { exact: true })).toBeVisible({ timeout: 75_000 });
+    await expect(page.getByText('已处理 12 项，失败 0 项')).toBeVisible();
+    holdRefresh = true;
+    try {
+        await page.getByRole('button', { name: '刷新', exact: true }).click();
+        await refreshStarted;
+        await page.getByRole('button', { name: /下一页|Next page/ }).click();
+        await expect(page.getByText(mail.data.email.filename, { exact: true })).toBeVisible();
+        const staleResponse = page.waitForResponse(response =>
+            response.url().includes('/api/admin/scan/list?') && new URL(response.url()).searchParams.get('page') === '1');
+        releaseRefresh();
+        await (await staleResponse).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await expect(page.getByText(mail.data.email.filename, { exact: true })).toBeVisible();
+        await expect(page.getByText('late-page-one.txt', { exact: true })).toHaveCount(0);
+    } finally {
+        releaseRefresh();
+    }
 });
 
 test('refreshes committed attachments after a scheduled pull partially fails', async ({ page, request }) => {

@@ -5914,6 +5914,7 @@ paths:
                         type: integer
                       rejected:
                         type: integer
+                        description: 仅在存在已拒绝的邮件附件时返回。
                   scan_dir:
                     type: string
                     example: /data/import
@@ -5952,7 +5953,6 @@ paths:
                   done: 1
                   todo: 1
                   failed: 1
-                  rejected: 0
                 scan_dir: /data/import
                 import_mode: copy
                 auto_watch_enabled: false
@@ -6646,7 +6646,7 @@ paths:
                   enum: [approve, reject]
       responses:
         "200":
-          description: 返回 err 及候选状态。已处理的候选返回 email_import.conflict。
+          description: 返回 err 及候选状态。已处理的候选返回 email_import.conflict。同名同格式的文件内容不同时返回 email_import.content_conflict，并保留待重试的附件。
           content:
             application/json:
               example:

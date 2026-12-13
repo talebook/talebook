@@ -19,6 +19,7 @@ from webserver.i18n import _
 from webserver.models import Item, ScanFile
 from webserver.services import AsyncService
 from webserver.services.autofill import AutoFillService
+from webserver.services.email_import import EmailImportError
 from webserver.services.external_index import (
     EXTERNAL_INDEX_FLAG,
     add_external_index_record,
@@ -278,6 +279,7 @@ class ScanService(AsyncService):
                         del self._local.scan_autofill[autofill_count:]
                         row.status = ScanFile.FAILED
                         if (row.hash or "").startswith(ScanFile.EMAIL_HASH_PREFIX):
+                            self._set_row_data(row, email_error=err.code if isinstance(err, EmailImportError) else None)
                             logging.warning("Email attachment import failed (candidate %s)", row.id)
                         else:
                             logging.exception("scan file operation failed: %s", row.path)
@@ -774,17 +776,17 @@ class ScanService(AsyncService):
                 prepared = self._prepare_file(candidate.path)
                 if prepared["hash"].removeprefix("sha256:") != digest:
                     raise ValueError("Staged attachment has changed")
-                self._set_row_data(candidate, file_signature=prepared["signature"])
+                self._set_row_data(candidate, file_signature=prepared["signature"], email_error=None)
                 self._import_row(
                     candidate, user_id, IMPORT_MODE_COPY, int(time.time()), imported, prepared=prepared, email_marker=marker
                 )
                 if candidate.status not in (ScanFile.IMPORTED, ScanFile.EXIST):
                     candidate.status = ScanFile.FAILED
                     self.save_or_rollback(candidate)
-                elif candidate.status == ScanFile.IMPORTED:
+                else:
                     fmt = Path(candidate.path).suffix.lstrip(".").upper()
-                    if not self.db.new_api.has_format(candidate.book_id, fmt):
-                        raise OSError("The imported email format is missing from the library")
+                    if self.db.new_api.format_hash(candidate.book_id, fmt) != digest:
+                        raise EmailImportError("content_conflict")
 
             self._process_rows([row], import_attachment)
         else:
@@ -801,6 +803,8 @@ class ScanService(AsyncService):
                 logging.warning("Email attachment cleanup failed (candidate %s)", row.id)
         if approve and imported:
             AutoFillService().auto_fill_all(imported)
+        if row.status == ScanFile.FAILED and (code := row.data.get("email_error")):
+            raise EmailImportError(code)
         return row.status
 
     @scan_operation("import")
@@ -924,7 +928,7 @@ class ScanService(AsyncService):
                         cache.set_field("identifiers", {row.book_id: identifiers})
                 if fmt == "pdf" and not self.db.new_api.field_for("cover", row.book_id):
                     ensure_pdf_cover(fpath, mi)
-                add_book_format(self.db, row.book_id, mi, fpath, fmt)
+                add_book_format(self.db, row.book_id, mi, fpath, fmt, replace=email_marker is None)
                 self._set_item_media_type(row.book_id, user_id, analysis.media_type)
                 self._mark_imported(row, fpath, fmt, import_mode)
                 if fmt in MANAGED_DOCUMENT_FORMATS:

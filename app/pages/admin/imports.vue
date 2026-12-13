@@ -304,7 +304,7 @@
                     size="small"
                     color="error"
                 >
-                    {{ t('admin.imports.status.failed') }}
+                    {{ t(item.data?.email_error === 'content_conflict' ? 'admin.imports.email.contentConflict' : 'admin.imports.status.failed') }}
                 </v-chip>
                 <v-chip
                     v-else-if="item.status == 'new'"
@@ -663,6 +663,7 @@ const total = ref(0);
 const loading = ref(false);
 const itemsPerPage = ref(100);
 const options = ref({ page: 1, itemsPerPage: 100, sortBy: [{ key: 'create_time', order: 'desc' }] });
+let listRequestId = 0;
 
 const count_todo = ref(0);
 const count_done = ref(0);
@@ -819,6 +820,7 @@ const onFilterChange = () => {
 };
 
 const getDataFromApi = () => {
+    const requestId = ++listRequestId;
     loading.value = true;
     const { page, itemsPerPage, sortBy } = options.value;
 
@@ -834,6 +836,7 @@ const getDataFromApi = () => {
 
     $backend('/admin/scan/list?' + data.toString())
         .then((rsp) => {
+            if (requestId !== listRequestId) return;
             if (rsp.err != 'ok') {
                 items.value = [];
                 total.value = 0;
@@ -852,7 +855,7 @@ const getDataFromApi = () => {
             countRejected.value = rsp.summary.rejected || 0;
         })
         .finally(() => {
-            loading.value = false;
+            if (requestId === listRequestId) loading.value = false;
         });
 };
 
@@ -1082,6 +1085,10 @@ const openOpdsImportDialog = () => {
 
 const countRejected = ref(0);
 const emailReview = ref(null);
+const emailReviewErrors = {
+    'email_import.conflict': 'conflict',
+    'email_import.content_conflict': 'content_conflict',
+};
 const reviewEmail = async (item, action) => {
     if (action === 'reject' && !window.confirm(t('admin.imports.email.confirmReject', [item.data.email.filename]))) return;
     emailReview.value = { hash: item.hash, action };
@@ -1091,9 +1098,7 @@ const reviewEmail = async (item, action) => {
             body: JSON.stringify(emailReview.value),
         });
         if (response.err !== 'ok' && $alert) {
-            $alert('error', t(response.err === 'email_import.conflict'
-                ? 'admin.imports.email.errors.conflict'
-                : 'admin.imports.email.errors.import_failed'));
+            $alert('error', t(`admin.imports.email.errors.${emailReviewErrors[response.err] || 'import_failed'}`));
         }
     } catch {
         if ($alert) $alert('error', t('admin.imports.email.errors.import_failed'));
@@ -1110,6 +1115,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+    listRequestId++;
     taskDisposed = true;
     clearTimeout(taskTimer);
 });
