@@ -15,7 +15,7 @@ from webserver.base_path import public_url
 from webserver.handlers.base import BaseHandler, auth, js, reader_identity_error
 from webserver.handlers.captcha import check_captcha
 from webserver.i18n import _
-from webserver.models import Device, Message, Reader, is_duplicate_key_error
+from webserver.models import Device, Item, Message, Reader, is_duplicate_key_error
 from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.services.mail import MailService
 from webserver.services.plugin_runtime import PluginRuntime, ensure_runtime_installations
@@ -350,12 +350,13 @@ class UserInfo(BaseHandler):
         last_week = datetime.datetime.now() - datetime.timedelta(days=7)
         count_all_users = self.session.query(func.count(Reader.id)).scalar()
         count_hot_users = self.session.query(func.count(Reader.id)).filter(Reader.access_time > last_week).scalar()
+        private_book_ids = {book_id for (book_id,) in self.session.query(Item.book_id).filter(Item.scope == "private")}
         # 获取格式数量
         sql = "SELECT COUNT(DISTINCT format) FROM data"
         # 使用BaseHandler的锁来保护数据库连接的访问
         with self._db_lock:
             formats_count = self.cache.backend.conn.get(sql)[0][0]
-            books_count = db.count()
+            books_count = len(self.cache.all_book_ids() - private_book_ids)
             tags_count = len(db.all_tags())
             authors_count = len(db.all_authors())
             publishers_count = len(db.all_publishers())

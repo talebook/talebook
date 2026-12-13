@@ -247,6 +247,31 @@ class TestApp(testing.AsyncHTTPTestCase):
             self.assert_book(book)
 
 
+class TestSystemInfo(TestApp):
+    def test_public_book_count_in_mixed_library(self):
+        book_ids = self.get_app().settings["cache"].all_book_ids()
+        stale_book_id = max(book_ids) + 1
+        with (
+            temporary_book_scope(BID_EPUB, "private", collector_id=2),
+            temporary_book_scope(stale_book_id, "private"),
+        ):
+            for user_id in (None, 1, 2):
+                with self.subTest(user_id=user_id), mock.patch.object(BaseHandler, "user_id", return_value=user_id):
+                    response = self.json("/api/user/info")
+                    self.assertEqual(response["err"], "ok")
+                    self.assertEqual(response["sys"]["books"], len(book_ids) - 1)
+
+    def test_public_book_count_in_private_only_library(self):
+        book_ids = self.get_app().settings["cache"].all_book_ids()
+        with contextlib.ExitStack() as scopes:
+            for book_id in book_ids:
+                scopes.enter_context(temporary_book_scope(book_id, "private", collector_id=2))
+
+            response = self.json("/api/user/info")
+            self.assertEqual(response["err"], "ok")
+            self.assertEqual(response["sys"]["books"], 0)
+
+
 class TestAppWithoutLogin(TestApp):
     def test_index(self):
         d = self.json("/api/index?random=7&recent=9")

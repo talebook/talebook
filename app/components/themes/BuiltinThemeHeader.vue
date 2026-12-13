@@ -7,26 +7,29 @@
             :height="isMinimal ? 28 : undefined"
             :elevation="isMinimal ? 0 : 1"
         >
-            <v-btn
-                icon
-                class="tb-theme-nav-toggle"
-                :aria-label="t('navigation.toggle')"
-                :aria-expanded="sidebar && !rail"
-                @click.stop="toggleDrawer"
-            >
-                <v-icon>
-                    mdi-menu
-                </v-icon>
-            </v-btn>
+            <div class="tb-theme-brand-group">
+                <v-btn
+                    icon
+                    class="tb-theme-nav-toggle"
+                    :aria-label="t('navigation.toggle')"
+                    :aria-expanded="sidebar && !rail"
+                    @click.stop="toggleDrawer"
+                >
+                    <v-icon>
+                        mdi-menu
+                    </v-icon>
+                </v-btn>
 
-            <button
-                class="tb-theme-brand"
-                type="button"
-                @click="router.push('/')"
-            >
-                <span class="tb-theme-brand-mark">{{ brandMark }}</span>
-                <span class="tb-theme-brand-title">{{ store.sys.title }}</span>
-            </button>
+                <button
+                    class="tb-theme-brand"
+                    type="button"
+                    :title="store.sys.title"
+                    @click="router.push('/')"
+                >
+                    <span class="tb-theme-brand-mark">{{ brandMark }}</span>
+                    <span class="tb-theme-brand-title">{{ store.sys.title }}</span>
+                </button>
+            </div>
 
             <v-spacer />
 
@@ -384,6 +387,21 @@ watch(() => route.path, (path) => {
 </script>
 
 <style scoped>
+.tb-theme-appbar {
+    --header-search-width: clamp(240px, 40vw, 560px);
+}
+
+.tb-theme-brand-group {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    padding-inline-start: 4px;
+}
+
+.tb-theme-brand-group:has(~ .tb-theme-search) {
+    max-width: calc((100% - var(--header-search-width)) / 2);
+}
+
 .tb-theme-brand {
     align-items: center;
     background: transparent;
@@ -410,6 +428,7 @@ watch(() => route.path, (path) => {
     align-items: center;
     border-radius: 5px;
     display: inline-flex;
+    flex-shrink: 0;
     font-size: 12px;
     font-weight: 800;
     height: 24px;
@@ -436,9 +455,7 @@ watch(() => route.path, (path) => {
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    max-width: 560px;
-    min-width: 240px;
-    width: 40vw;
+    width: var(--header-search-width);
 }
 
 .tb-theme-nav-toggle,
