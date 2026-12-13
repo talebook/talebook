@@ -82,7 +82,7 @@ def make_volume(path, title, color, *, epub2=False, missing_image=False, font=Fa
                     <enc:CipherData><enc:CipherReference URI="OPS/Fonts/chapter.otf"/></enc:CipherData>
                     </enc:EncryptedData></encryption>''',
             )
-            key = hashlib.sha1(b"urn:uuid:c0761572-89b9-4358-a981-5c506dd3e915").digest()
+            key = hashlib.sha1(b"urn:uuid:c0761572-89b9-4358-a981-5c506dd3e915", usedforsecurity=False).digest()
             book.writestr("OPS/Fonts/chapter.otf", bytes(value ^ key[i % len(key)] for i, value in enumerate(b"font data")))
     return image
 
@@ -118,7 +118,7 @@ def test_merge_uses_preview_order_and_preserves_distinct_images(tmp_path):
         links = [node.get("href") for node in nav.findall(".//x:nav//x:a", ns)]
         assert links == [f"{href}#start" for href in spine]
         identifier = package.findtext("opf:metadata/dc:identifier", namespaces=ns)
-        key = hashlib.sha1(identifier.encode()).digest()
+        key = hashlib.sha1(identifier.encode("utf-8"), usedforsecurity=False).digest()
         encryption = ET.fromstring(book.read(epub_merge.ENCRYPTION))
         font_path = encryption.find(".//enc:CipherReference", ns).get("URI")
         assert font_path == "EPUB/volume-1/OPS/Fonts/chapter.otf"

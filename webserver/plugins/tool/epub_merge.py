@@ -34,6 +34,12 @@ class EpubMergeError(RuntimeError):
     pass
 
 
+def _idpf_font_key(publication_identifier: str) -> bytes:
+    """Derive the EPUB 3.3 font obfuscation mask from the public package identifier."""
+    normalized = re.sub(r"[\t\r\n ]", "", publication_identifier)
+    return hashlib.sha1(normalized.encode("utf-8"), usedforsecurity=False).digest()
+
+
 @dataclass
 class Chapter:
     title: str
@@ -185,8 +191,7 @@ class Volume:
             if not identifier or name not in self.names:
                 raise EpubMergeError("EPUB 字体混淆信息不完整")
             if method == IDPF_FONT:
-                key = hashlib.sha1(re.sub(r"[\t\r\n ]", "", identifier).encode()).digest()
-                fonts[name] = (1040, key)
+                fonts[name] = (1040, _idpf_font_key(identifier))
             else:
                 fonts[name] = (1024, uuid.UUID(identifier.strip().removeprefix("urn:uuid:")).bytes)
         return fonts
@@ -315,9 +320,9 @@ def _add_volume(archive, volume, manifest, spine, index, encryption, font_key):
 def merge(sources, out_path, title):
     package = ET.Element("package", xmlns=OPF, version="3.0", attrib={"unique-identifier": "book-id", "xmlns:dc": DC})
     metadata = ET.SubElement(package, "metadata")
-    identifier = f"urn:uuid:{uuid.uuid4()}"
-    ET.SubElement(metadata, "dc:identifier", id="book-id").text = identifier
-    font_key = hashlib.sha1(identifier.encode()).digest()
+    publication_urn = uuid.uuid4().urn
+    ET.SubElement(metadata, "dc:identifier", id="book-id").text = publication_urn
+    font_key = _idpf_font_key(publication_urn)
     encryption = ET.Element("encryption", xmlns=OCF)
     ET.SubElement(metadata, "dc:title").text = title
     ET.SubElement(metadata, "meta", property="dcterms:modified").text = datetime.now(timezone.utc).strftime(
