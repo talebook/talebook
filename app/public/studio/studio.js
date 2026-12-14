@@ -2,6 +2,7 @@
 import { api, navigate, projectId, projectKey, initialScreen, assetUrl, realVoices } from './api.js';
 import { toEditor, toDocument, roleProfile, narrationPrompt, cuePrompt } from './document.js';
 import { chapterHeader, readScriptHeader, deliveryCue, formatScriptRow, parseScriptRow, inlineTags, spokenText, voiceTag } from './script-row.js';
+import { createCallLog } from './call-log.js';
 import { showTagPicker } from './tag-picker.js';
 import { collections, paintPortrait } from './portraits.js';
 import { readSelection, restoreSelection, selectedText } from './selection.js';
@@ -206,6 +207,7 @@ function regionId(c, l) {
 function isReady(c, l, vm) {
     return ready.has(regionId(c, l) + '/' + signature(l, vm));
 }
+const callLog = createCallLog({ el, button, running: (id) => isWorking(jobRuns.find((j) => j.id === id)) });
 let speechQueue = Promise.resolve();
 function cloudNotice(model) {
     if (model < 2) return '';
@@ -213,21 +215,22 @@ function cloudNotice(model) {
         ? tr('试听和生成会将朗读文本与提示词发送给服务商，费用由站点承担。')
         : tr('此语音服务未配置，请切换模型或联系管理员。');
 }
-function sourceSpeech(text, voice, _chapter, model = projectSettings.model, prompt = '') {
+function sourceSpeech(text, voice, chapter, model, prompt, role) {
     const engine = engines[model];
     if (model >= 2 && !voiceCatalog.some((v) => v.engine === engine))
         throw Error(tr('此语音服务未配置，请切换模型或联系管理员。'));
     const id = voiceOptions[voice]?.[engine] || '';
+    const location = chapter == null ? tr('试听音色样例') : chapterNames[chapter];
     return memo(speechCache, JSON.stringify([text, engine, id, prompt]), () => {
         const task = speechQueue.then(async () => {
             await saveTask;
             const state = remote.draft ? remote : await api(baseApi());
             const row = state.draft?.opening;
             if (!row) throw Error(tr('剧本准备好后即可试听此音色。'));
-            const res = await api('/book/' + projectId + '/audio-studio/line/' + row.id + '/takes', 'POST', {
+            const res = await callLog.preview(() => api(baseApi() + '/line/' + row.id + '/takes', 'POST', {
                 revision: state.draft === remote.draft ? revision : state.revision,
                 preview: { text, voice: id, engine, ...(model >= 2 ? { prompt } : {}) },
-            });
+            }), role, location);
             return decodeUrl(assetUrl(projectId, res.take.asset));
         });
         speechQueue = task.catch(() => {});
@@ -299,7 +302,7 @@ async function spoken(l, vm, c) {
         }
         const chunks = [];
         const cue = engines[model] === 'doubao3' && !l.prompt?.trim() && deliveryCue(l.tagState);
-        const speak = (text) => sourceSpeech(cue ? '[' + cue + ']' + text : text, lineVoice(l, vm), c, model, prompt);
+        const speak = (text) => sourceSpeech(cue ? '[' + cue + ']' + text : text, lineVoice(l, vm), c, model, prompt, roleLabel(l.role));
         let pos = 0;
         const boundaries = [
             ...(l.breaks || []),
@@ -566,7 +569,7 @@ async function voiceSample(v, role) {
     if (sample) return decodeUrl(sample);
     const example = voiceLanguage.code === 'zh' ? '你好，欢迎收听有声书。窗外的雨终于停了。' :
         (remote.draft?.opening?.text || bookName);
-    return sourceSpeech(example, v, chapter, projectSettings.model, linePrompt({ role }));
+    return sourceSpeech(example, v, null, projectSettings.model, linePrompt({ role }), roleLabel(role));
 }
 function playSample(v, speed = 1, role) {
     stopAudio();
@@ -3717,7 +3720,9 @@ function updateJobCard(job) {
 }
 function drawJobs() {
     const desk = byId('jobsDesk');
-    desk.replaceChildren(el('h1', null, tr('执行记录')));
+    const heading = el('div', 'desk-heading calls-heading');
+    heading.append(el('h1', null, tr('执行记录')), callLog.trigger(null));
+    desk.replaceChildren(heading);
     if (!jobRuns.length) {
         const card = deskCard(desk, tr('尚无音频生成任务'));
         card.append(
@@ -3738,6 +3743,9 @@ function drawJobs() {
                 (job.targetVersion ? ' · v' + job.targetVersion : ''),
         );
         card.id = 'job-' + job.id;
+        const title = el('div', 'desk-heading');
+        title.append(card.firstChild, callLog.trigger(job));
+        card.append(title);
         const engine = el(
             'p',
             null,
@@ -4798,7 +4806,7 @@ document.addEventListener('keydown', (e) => {
     if (
         screenName !== 'studio' ||
         studioTab !== 'editor' ||
-        dialog.open ||
+        dialog.open || byId('callLog').open ||
         generating ||
         e.target.closest('#rawEditor,#voiceTagMenu,.role-form,.role-search,.prompt-field')
     )
@@ -5481,12 +5489,14 @@ async function syncServer(state) {
     const jobs = [...state.jobs].reverse().map((j) => {
         const v = state.versions.find((v) => v.id === j.edition_id),
             g = j.generation?.snapshot || j.data?.generation || {},
+            chapterNumber = selectedChapter(j),
             details = j.plan?.chapters || [];
         const rows =
             Array.isArray(details) && details.length
                 ? details.map((r, i) => ({
                       chapter: i,
-                      place: r.number || i + 1,
+                      // A single-chapter snapshot numbers its only chapter as 1 internally.
+                      place: (details.length === 1 && chapterNumber) || r.number || i + 1,
                       name: r.title || chapterNames[chapterOrder[i]],
                       done: r.completed_segments ?? r.completed ?? 0,
                       total: r.total_segments ?? r.total ?? 0,
@@ -5506,9 +5516,10 @@ async function syncServer(state) {
             cancelRequested: j.cancel_requested,
             version: j.status === 'completed' ? v?.revision_number : null,
             targetVersion: j.status === 'awaiting_review' ? null : v?.revision_number,
-            whole: !selectedChapter(j),
-            chapter: chapterOrder[(selectedChapter(j) || 1) - 1],
-            scope: selectedChapter(j) ? tr('单章') : tr('整本'),
+            whole: !chapterNumber,
+            chapterNumber,
+            chapter: chapterOrder[(chapterNumber || 1) - 1],
+            scope: chapterNumber ? tr('单章') : tr('整本'),
             rows,
             cached: g.cache_hits || 0,
             error: j.error_message && studioError(j.error_message, 'generation'),
@@ -5702,7 +5713,7 @@ document.addEventListener('keydown', (e) => {
     if (
         screenName === 'studio' &&
         studioTab === 'editor' &&
-        !dialog.open &&
+        !dialog.open && !byId('callLog').open &&
         !generating &&
         (e.metaKey || e.ctrlKey) &&
         e.key.toLowerCase() === 's'

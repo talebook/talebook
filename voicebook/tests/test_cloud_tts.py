@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 from book2audio import cloud_tts as cloud
+from book2audio.call_trace import read_calls
 from book2audio.script import ScriptChapter, ScriptCharacter, ScriptSegment, VoicebookScript, state_prompt
 from book2audio.tool_pipeline import _segment_assignment, _segment_fingerprint, generate_audio
 from book2audio.voice_casting import assign_cast
@@ -80,6 +81,8 @@ class Transport:
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="requires ffmpeg")
 def test_cloud_voice_and_direction_through_script_and_media(engine, monkeypatch, tmp_path):
     monkeypatch.setenv(cloud.KEYS[engine], "test-key")
+    trace = tmp_path / "calls.sqlite3"
+    monkeypatch.setenv("VOICEBOOK_TRACE_PATH", str(trace))
     raw = b"\x00\x02" * 4800
     if engine != "openai":
         raw = subprocess.check_output(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=0.25", "-f", "mp3", "-"])
@@ -116,15 +119,24 @@ def test_cloud_voice_and_direction_through_script_and_media(engine, monkeypatch,
     assert len(transport.sent) == 4
     assert "选角备注" not in str(transport.sent)
     expected = {"从容叙述", "请用惊讶的语气朗读。", "紧张地小声说", "轻声慢读"}
-    for request in transport.sent:
+    calls = read_calls(trace)["calls"][::-1]
+    assert len(calls) == len(transport.sent)
+    assert b"test-key" not in trace.read_bytes()
+    for index, (request, call) in enumerate(zip(transport.sent, calls, strict=True)):
+        assert call["status"] == "succeeded" and call["audio_bytes"] > 0
+        assert call["model"] == cloud.MODELS[engine] and call["voice"] == voice
+        assert call["segment"] == index and call["role"] == ("杨间" if index else "旁白")
+        assert call["inline"] is request.get("enable_inline_tag", False)
         if engine == "openai":
             text = request["input"][0]["content"][0]["text"]
+            assert call["instructions"] == request["instructions"] and call["text"] == text
             assert request["audio"]["output"]["voice"] == voice
             assert request["conversation"] == "none"
             direction = request["instructions"].split("vocal delivery only: ", 1)[1]
         elif engine == "doubao3":
             text = request["text"]
             (direction,) = request["voice_settings"]["instructions"]
+            assert call["instructions"] == direction and call["text"] == text
             if request["enable_inline_tag"]:
                 assert text == "[惊讶]下雪了。" and direction == "轻声慢读"
                 expected.remove("请用惊讶的语气朗读。")
@@ -133,6 +145,7 @@ def test_cloud_voice_and_direction_through_script_and_media(engine, monkeypatch,
             text = request["text"]
             assert request["speaker"] == voice
             (direction,) = json.loads(request["additions"])["context_texts"]
+            assert call["instructions"] == direction and call["text"] == text
         assert text == ("开篇" if direction == "从容叙述" else "下雪了。")
         expected.remove(direction)
     with wave.open(str(tmp_path / ".voicebook/chapter-0001.wav")) as audio:
@@ -151,6 +164,7 @@ def test_cloud_voice_and_direction_through_script_and_media(engine, monkeypatch,
     generate_audio(path, tmp_path, engine=engine, concurrency=1, resume=True)
     assert json.loads(manifest.read_text(encoding="utf-8"))["script_sha256"] != previous["script_sha256"]
     assert len(transport.sent) == 1 and "大声呼喊" in str(transport.sent[0])
+    assert sorted(c["status"] for c in read_calls(trace)["calls"][:4]) == ["cached"] * 3 + ["succeeded"]
 
 
 @pytest.mark.parametrize("engine", [*cloud.MODELS, "edgetts", "qwen3tts"])

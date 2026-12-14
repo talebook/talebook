@@ -24,6 +24,7 @@ from tests.test_reader_identity import mysql_engine  # noqa: F401 - shared isola
 from webserver import models
 from webserver.migrate_db import ensure_studio_draft_capacity
 from webserver.services import audiobook_studio as studio
+from webserver.services.audiobook import CALL_TRACE_FILE, AudiobookStorage
 
 
 def setUpModule():
@@ -52,6 +53,21 @@ def draft_for(tmp_path):
         path,
     )
     return studio.import_script(path)
+
+
+def trace_call(path, chapter=1, error=None):
+    from book2audio.call_trace import CallTrace
+
+    trace = CallTrace(path)
+    ident = trace.record(
+        engine="doubao3", voice="voice", role="杨间", chapter=chapter, segment=2, chunk=1, attempt=1,
+        text="[抽泣] 你好", instructions="低声", inline=True,
+    )
+    if error:
+        trace.finish(ident, duration_ms=123, error=error)
+    else:
+        trace.finish(ident, duration_ms=123, audio_bytes=456)
+    return ident
 
 
 def test_existing_script_keeps_roles_order_sources_and_one_spoken_book_title(tmp_path):
@@ -290,6 +306,53 @@ class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
     def edition_action(self, ident, action):
         return self.json(f"/api/audio/{ident}", method="PATCH", body=json.dumps({"action": action}))
 
+    def test_job_calls_are_private_scoped_to_one_book_project_and_job(self):
+        self.addCleanup(setattr, self.user, "return_value", 1)
+        self.user.return_value = 2
+        first = self.create_project()["job"]
+        key = first["config"]["studio_project"]
+        url = f"/api/book/1/audio-studio/job/{first['id']}/calls"
+        assert self.json(url)["calls"] == []
+        directory = AudiobookStorage().job_dir(first["id"])
+        directory.mkdir(parents=True, exist_ok=True)
+        trace_call(directory / CALL_TRACE_FILE)
+        assert self.fetch(url).headers["Cache-Control"] == "private, no-store"
+        assert self.json(url)["calls"][0]["text"] == "[抽泣] 你好"
+        assert "[抽泣]" not in str(self.json("/api/book/1/audio-studio"))
+        with mock.patch("webserver.handlers.base.BaseHandler.can_view_book", return_value=False):
+            assert self.json(url)["err"] == "not_found"
+        with mock.patch.dict(test_main.main.CONF, {"ALLOW_AUDIOBOOK_STUDIO": False}):
+            assert self.json(url)["err"] == "not_found"
+        self.user.return_value = 3
+        other = self.create_project()["job"]["config"]["studio_project"]
+        assert self.json(url)["err"] == "not_found"
+        assert self.json(url + "?project=" + key)["err"] == "not_found"
+        self.user.return_value = 1
+        assert self.json(url + "?project=" + key)["calls"][0]["role"] == "杨间"
+        assert self.json(url + "?project=" + other)["err"] == "not_found"
+        assert self.json(url.replace("book/1", "book/2") + "?project=" + key)["err"] == "not_found"
+        self.user.return_value = None
+        assert self.json(url)["err"] == "user.need_login"
+
+    def test_job_calls_paginate_and_map_standalone_chapter_to_source_number(self):
+        ident = self.create_project()["job"]["id"]
+        url = f"/api/book/1/audio-studio/job/{ident}/calls"
+        directory = AudiobookStorage().job_dir(ident)
+        directory.mkdir(parents=True, exist_ok=True)
+        first = trace_call(directory / CALL_TRACE_FILE)
+        second = trace_call(directory / CALL_TRACE_FILE)
+        page = self.json(url + "?limit=1")
+        assert page["next_before"] == page["calls"][0]["id"] == second
+        earlier = self.json(url + f"?before={second}")
+        assert [row["id"] for row in earlier["calls"]] == [first] and earlier["next_before"] is None
+        for params in ("chapter=0", "before=-1", "before=no", "limit=101", "chapter=9999999999999999999"):
+            assert self.json(url + "?" + params)["err"] == "params.invalid"
+        session = test_main.get_db()
+        session.get(models.AudiobookJob, ident).chapter_selection = "7"
+        session.commit()
+        assert self.json(url + "?chapter=1")["calls"] == []
+        assert [row["chapter"] for row in self.json(url + "?chapter=7")["calls"]] == [7, 7]
+
     def test_audition_script_respects_prompt_and_never_conflates_description(self):
         session = test_main.get_db()
         job = self.create_project()["job"]
@@ -306,9 +369,15 @@ class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
         session.commit()
         endpoint = f"/api/book/1/audio-studio/line/{row['id']}/takes"
         scripts = []
+        paths = []
+        failed = False
 
         async def capture(*args, **kwargs):
             scripts.append(parse_voicebook_script(Path(args[args.index("generate") + 1])))
+            paths.append(Path(kwargs["env"]["VOICEBOOK_TRACE_PATH"]))
+            trace_call(paths[-1], error=TimeoutError("private response") if failed else None)
+            if failed:
+                return mock.Mock(returncode=1, wait=mock.AsyncMock(return_value=1))
             return mock.Mock(returncode=0, wait=mock.AsyncMock(return_value=0))
 
         def post(**extra):
@@ -324,7 +393,9 @@ class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
             assert post(preview={**preview, "prompt": "太" * 501})["err"] == "params.invalid"
             assert not scripts
             assert post(preview={**preview, "text": "[抽泣]"})["err"] == "params.invalid"
-            assert post(preview=preview)["err"] == "ok"
+            result = post(preview=preview)
+            assert result["err"] == "ok" and result["calls"][0]["status"] == "succeeded"
+            assert not paths[-1].exists()
             script = scripts.pop()
             assert not script.prompt and not script.characters[0].prompt and not script.characters[0].voice_description
             sentence = script.chapters[0].segments[0]
@@ -333,10 +404,14 @@ class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
             original = scripts.pop()
             assert original.prompt == draft["prompt"]
             assert [(c.segments[0].tag, c.segments[0].prompt) for c in original.chapters] == [("林夏@惊讶", "放慢语速")] * 2
+            assert "calls" not in self.json(endpoint)["takes"][0]
+            failed = True
+            result = post(preview=preview)
+            assert result["err"] == "voicebook.unavailable" and result["calls"][0]["status"] == "failed"
+            assert "private response" not in str(result) and "fake" not in str(result)
+            assert not paths[-1].exists()
 
     def test_independent_readers_publish_and_restore_same_book(self):
-        from webserver.services.audiobook import AudiobookStorage
-
         self.addCleanup(setattr, self.user, "return_value", 1)
         endpoint = "/api/book/1/audio-studio"
         self.user.return_value = 2

@@ -872,3 +872,98 @@ test('keeps the script header, cast and inline voice tags separate through edits
     await visual.click();
     await expect(tags).toHaveText(['[惊讶]']);
 });
+
+const aiCall = {
+    id: 58, engine: 'doubao3', model: 'doubao-seed-tts-3.0', voice: 'multi_female_tuanzi_v3_uranus_bigtts',
+    role: '杨间', timestamp: '2026-12-14T05:00:00Z', chapter: 7, segment: 2, chunk: 1, attempt: 2,
+    text: '[惊讶]他要走么？', instructions: '小声追问 <b>请勿渲染</b>', inline: true,
+    status: 'succeeded', duration_ms: 287, audio_bytes: 3000,
+};
+
+test('AI call details keep preview roles separate from sent text, show failures and never persist', async ({ page }) => {
+    const { f, state } = await auditionProject(page, 'zh-CN', 'script', true, true);
+    await page.route('**/api/book/1/audio-studio/line/*/takes', route => route.fulfill({ json: {
+        err: 'voicebook.unavailable', msg: '试听暂不可用', calls: [
+            { ...aiCall, role: '旁白', status: 'failed', http_status: 429, error_code: 'rate_limited' },
+            { ...aiCall, id: 57, role: '旁白', segment: 0, text: '试听', attempt: 1, instructions: '' },
+        ],
+    } }));
+    await f.locator('[data-panel="project"]').click();
+    await f.getByLabel('项目语音模型').selectOption('4');
+    await f.locator('#script .line-copy').filter({ hasText: '他要走么？' }).click();
+    await f.locator('#generateLine').click();
+    await expect(f.locator('#toast')).toHaveText('试听暂不可用');
+    await f.locator('#previewCalls').click();
+    const dialog = f.locator('#callLog');
+    await expect(dialog.locator('summary').last()).toContainText('试听章名 · 旁白');
+    await expect(dialog.locator('summary').first()).toContainText('杨间');
+    await dialog.locator('summary').first().click();
+    await expect(dialog.locator('dl').first()).toContainText('HTTP 429 · rate_limited');
+    await expect(dialog.locator('dd').filter({ hasText: aiCall.text })).toHaveText(aiCall.text);
+    await expect(dialog.locator('dl').first()).toContainText(aiCall.instructions);
+    await expect(dialog.locator('dl b')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(f.locator('#previewCalls')).toBeFocused();
+    await f.locator('#saveDraft').click();
+    await expect.poll(() => state.revision).toBeGreaterThan(2);
+    expect(JSON.stringify(state.draft)).not.toContain('rate_limited');
+    await page.reload();
+    await f.locator('#tab-jobs').click();
+    await f.locator('#deskPreviewCalls').click();
+    await expect(dialog).toContainText('暂无调用记录');
+});
+
+test('AI call details distinguish a stopped request from a live one', async ({ page }) => {
+    const { f, state } = await auditionProject(page);
+    await page.route('**/api/book/1/audio-studio/job/123/calls**', route => route.fulfill({ json: {
+        err: 'ok', calls: [{ ...aiCall, status: 'started', duration_ms: null, audio_bytes: null }], next_before: null,
+    } }));
+    state.jobs[0].status = 'cancelled';
+    await page.reload();
+    await f.locator('#tab-jobs').click();
+    await f.locator('#jobCalls-123').click();
+    await expect(f.locator('#callLog .call-result')).toHaveText('无结果');
+});
+
+test('AI call details poll only while open, keep expanded rows and paginate by chapter', async ({ page }) => {
+    const { f, state } = await auditionProject(page);
+    const seen: URLSearchParams[] = [];
+    await page.route('**/api/book/1/audio-studio/job/123/calls**', route => {
+        const params = new URL(route.request().url()).searchParams;
+        seen.push(params);
+        const next = params.get('before') === '58';
+        const calls = next ? [{ ...aiCall, id: 57, status: 'cached' }] :
+            seen.length === 1 ? [{ ...aiCall, status: 'started', duration_ms: null }, { ...aiCall, id: 57 }] :
+                [aiCall, { ...aiCall, id: 57 }];
+        return route.fulfill({ json: { err: 'ok', calls, next_before: next ? null : 58 } });
+    });
+    Object.assign(state.jobs[0], {
+        status: 'generating', chapter_selection: '7', plan: { chapters: [{ number: 1, title: '第七章' }] },
+    });
+    await page.reload();
+    await f.locator('#jobCalls-123').click();
+    const dialog = f.locator('#callLog');
+    const row = dialog.locator('.call-row').first();
+    await expect(row).toContainText('第 7 章');
+    await row.locator('summary').click();
+    await expect(row.locator('dl')).toBeVisible();
+    await expect(row).toContainText('287 ms');
+    await expect(row.locator('dl')).toBeVisible();
+    await expect(row).toContainText(aiCall.voice);
+    await expect(row).toContainText(aiCall.model);
+    await dialog.getByRole('combobox').selectOption('7');
+    await expect.poll(() => seen.at(-1)?.get('chapter')).toBe('7');
+    await dialog.getByRole('button', { name: '下一页' }).click();
+    await expect(row).toContainText('本次未请求语音服务');
+    await expect(row.locator('dd').filter({ hasText: aiCall.text })).toHaveText(aiCall.text);
+    expect(seen.at(-1)?.get('chapter')).toBe('7');
+    expect(seen.at(-1)?.get('before')).toBe('58');
+    await dialog.getByRole('button', { name: '上一页' }).click();
+    await expect(row).toContainText('287 ms');
+    expect(seen.at(-1)?.has('before')).toBe(false);
+    await dialog.getByRole('button', { name: '关闭' }).click();
+    await expect(dialog).toBeHidden();
+    const count = seen.length;
+    await page.waitForTimeout(1700);
+    expect(seen).toHaveLength(count);
+});

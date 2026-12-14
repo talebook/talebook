@@ -159,7 +159,7 @@ it('supplies both translations and preserves all parameters for studio controls'
             expect(parameters(translation), source).toEqual(parameters(source));
         }
     }
-    for (const file of ['studio.js', 'api.js', 'document.js', 'tag-picker.js']) {
+    for (const file of ['studio.js', 'api.js', 'document.js', 'tag-picker.js', 'call-log.js']) {
         for (const [, label] of read(file).matchAll(/\btr\('([^']+)'/g)) {
             expect(labels.has(label), label).toBe(true);
         }

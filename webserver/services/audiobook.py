@@ -40,6 +40,7 @@ from webserver.services.convert import ConvertService
 
 CONF = loader.get_settings()
 ACTIVE_JOB_STATUSES = {"queued", "inspecting", "awaiting_review", "generating", "finalizing"}
+CALL_TRACE_FILE = "calls.sqlite3"
 ROLE_COLUMNS = 9
 CHAPTER_HEADING = re.compile(r"^##\s+章节\s+(\d+)\s*\|\s*(.*?)(?:\s+#\s*(.+))?$")
 PLAN_PHASE_KEYS = ("queue", "inspect", "review", "generate", "finalize", "complete")
@@ -698,9 +699,13 @@ class VoicebookProcess:
             engines.extend(engine for engine, key in SPEECH_KEYS.items() if CONF.get(key))
         return engines
 
-    def environment(self, engine=None):
+    def environment(self, engine=None, *, trace_directory=None):
         # No credentials in argv, task metadata, or other engines' subprocesses.
-        env = {k: v for k, v in os.environ.items() if k not in SPEECH_KEYS.values()}
+        env = {k: v for k, v in os.environ.items() if k not in SPEECH_KEYS.values() and k != "VOICEBOOK_TRACE_PATH"}
+        if trace_directory is not None and self.builtin:
+            trace = trace_directory / CALL_TRACE_FILE
+            if not trace.is_symlink():
+                env["VOICEBOOK_TRACE_PATH"] = str(trace)
         if engine in SPEECH_KEYS:
             key = SPEECH_KEYS[engine]
             if not self.builtin or not CONF.get(key):
@@ -803,10 +808,16 @@ class VoicebookProcess:
                 command.extend(self.generation_options(engine))
             elif arguments[0] == "inspect" and (job.config or {}).get("studio") and self.builtin:
                 command.append("--casting-preview")
+        trace_dir = job_dir if engine and (getattr(job, "config", None) or {}).get("studio") else None
         with log_file.open("a", encoding="utf-8") as errors, events_file.open("a", encoding="utf-8") as events:
             try:
                 process = subprocess.Popen(
-                    command, stdout=subprocess.PIPE, stderr=errors, encoding="utf-8", bufsize=1, env=self.environment(engine)
+                    command,
+                    stdout=subprocess.PIPE,
+                    stderr=errors,
+                    encoding="utf-8",
+                    bufsize=1,
+                    env=self.environment(engine, trace_directory=trace_dir),
                 )
             except FileNotFoundError as exc:
                 raise RuntimeError("有声书生成工具不可用，请联系管理员检查 Voicebook 和 FFmpeg。") from exc
@@ -1027,7 +1038,7 @@ class AudiobookScheduler:
                 if not directory.is_dir():
                     continue
                 for path in directory.iterdir():
-                    if path.name not in {"events.jsonl", "stderr.log"}:
+                    if path.name not in {"events.jsonl", "stderr.log", CALL_TRACE_FILE}:
                         if path.is_dir():
                             shutil.rmtree(path)
                         else:

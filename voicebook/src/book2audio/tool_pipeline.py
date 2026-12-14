@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 import wave
+from contextlib import nullcontext
 from dataclasses import asdict, replace
 from pathlib import Path
 from threading import Event
@@ -25,6 +26,7 @@ from .audio import (
     write_wav_silence_like,
 )
 from .books import parse_chapter_selection, read_book, selected_chapters
+from .call_trace import CallTrace, SegmentTrace
 from .casting import build_profiles
 from .edge_budget import EdgeBudget
 from .edge_voices import EDGE_SPEAKABLE
@@ -476,11 +478,12 @@ def _concat_wavs(
         temporary.unlink(missing_ok=True)
 
 
-def _speak(synthesizer, chunk, assignment, engine, raw):
-    if engine in cloud_tts.MODELS and isinstance(synthesizer, CloudSynthesizer):
-        synthesizer.synthesize(chunk, assignment.voice, engine, raw, direction=assignment.direction)
-    else:
-        synthesizer.synthesize(chunk, assignment.voice, engine, raw)
+def _speak(synthesizer, chunk, assignment, engine, raw, trace, index):
+    with trace.call(chunk, index, assignment, raw) if trace else nullcontext():
+        if engine in cloud_tts.MODELS and isinstance(synthesizer, CloudSynthesizer):
+            synthesizer.synthesize(chunk, assignment.voice, engine, raw, direction=assignment.direction)
+        else:
+            synthesizer.synthesize(chunk, assignment.voice, engine, raw)
 
 
 def _render_logical_segment(
@@ -493,6 +496,7 @@ def _render_logical_segment(
     force: bool,
     cancel_file: Path | None = None,
     stop: Event | None = None,
+    trace: SegmentTrace | None = None,
 ) -> tuple[Path, str, bool]:
     def check_control():
         check_cancelled(cancel_file)
@@ -513,7 +517,7 @@ def _render_logical_segment(
             raw_suffix = ".wav" if engine in ("qwen3tts", "openai") else ".mp3"
             raw = temporary_dir / f"{index:04d}{raw_suffix}"
             normalized = temporary_dir / f"{index:04d}.normalized.wav"
-            _speak(synthesizer, chunk, assignment, engine, raw)
+            _speak(synthesizer, chunk, assignment, engine, raw, trace, index)
             check_control()
             _normalize_to_wav(raw, normalized, cancel_file=cancel_file, stop=stop)
             smooth_pcm16_wav_edges(normalized)
@@ -532,7 +536,7 @@ def _render_logical_segment(
 
 
 def _render_steps(text, assignment, engine, speed, cache_dir, synthesizer, force,
-                  cancel_file, stop, work):
+                  cancel_file, stop, work, trace):
     """Yield network-only operations; queueing and local processing stay on the coordinator."""
     def check_control():
         check_cancelled(cancel_file)
@@ -553,9 +557,9 @@ def _render_steps(text, assignment, engine, speed, cache_dir, synthesizer, force
             raw = temporary_dir / (f"{index:04d}.wav" if engine == "openai" else f"{index:04d}.mp3")
             normalized = temporary_dir / f"{index:04d}.normalized.wav"
 
-            def request(chunk=chunk, raw=raw):
+            def request(chunk=chunk, raw=raw, index=index):
                 check_control()
-                _speak(synthesizer, chunk, assignment, engine, raw)
+                _speak(synthesizer, chunk, assignment, engine, raw, trace, index)
 
             yield request
             check_control()
@@ -605,12 +609,26 @@ def _render_with_probe(
     retry_backoff: float,
     edge_budget: EdgeBudget | None,
     max_wait_seconds: float,
+    trace: CallTrace | None,
 ) -> list[tuple[Path, str, bool]]:
     rendered: dict[int, tuple[Path, str, bool]] = {}
     missing: dict[str, list[int]] = {}
     unit_ids = [_unit_id(chapter_number, index) for index in range(len(logical))]
+    traces = [
+        SegmentTrace(trace, engine, segment.character, chapter_number, index)
+        for index, (segment, _, _) in enumerate(logical)
+    ] if trace else []
+
+    def next_attempt(index):
+        if traces:
+            traces[index].attempt += 1
+            return traces[index]
 
     def completed(index, result):
+        # A duplicate fingerprint reuses a peer's result without starting its own request.
+        if traces and (result[2] or not traces[index].attempt):
+            segment, assignment, _ = logical[index]
+            traces[index].cached(segment.text, assignment)
         work.complete(
             unit_ids[index],
             chapter_number=chapter_number,
@@ -640,12 +658,13 @@ def _render_with_probe(
             force,
             cancel_file,
             stop,
+            next_attempt(index),
         )
 
     def steps(index, stop):
         segment, assignment, speed = logical[index]
         return _render_steps(segment.text, assignment, engine, speed, cache_dir,
-                             synthesizer, force, cancel_file, stop, work)
+                             synthesizer, force, cancel_file, stop, work, next_attempt(index))
 
     rendered.update(
         render_bounded(
@@ -885,6 +904,7 @@ def generate_audio(
     cache_dir.mkdir(parents=True, exist_ok=True)
     cover = _cover_path(script_path, script)
     synth = synthesizer or CloudSynthesizer()
+    trace = CallTrace.from_env()
     output_files: list[Path] = []
     chapter_records: list[dict] = []
     manifest_path = output_dir / "manifest.v2.json"
@@ -939,10 +959,14 @@ def generate_audio(
             if previous_record and previous_files:
                 chapter_records.append(previous_record)
                 output_files.append(previous_files[0])
-                for index in range(len(logical_by_number[chapter.number])):
+                for index, (segment, assignment, _) in enumerate(logical_by_number[chapter.number]):
                     unit = _unit_id(chapter.number, index)
                     work.states[unit] = "completed"
                     work.cached.add(unit)
+                    if trace:
+                        SegmentTrace(trace, engine, segment.character, chapter.number, index).cached(
+                            segment.text, assignment
+                        )
                 work.chapters_completed += 1
                 work.emit(
                     "chapter_completed",
@@ -981,6 +1005,7 @@ def generate_audio(
                 retry_backoff=retry_backoff,
                 edge_budget=edge_budget,
                 max_wait_seconds=max_wait_seconds,
+                trace=trace,
             )
             work.stage = "assembling"
             work.status = "running"

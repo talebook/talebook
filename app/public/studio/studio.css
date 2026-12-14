@@ -290,3 +290,39 @@ html:not(:lang(zh)) .role-form .role-attributes { grid-template-columns: minmax(
 .tag-choices button:hover:not(:disabled), .tag-choices button[aria-pressed=true] { color:#283962; background:#eaeefd; border-color:#cfd6ee; }
 #voiceTagMenu > button { margin-top:8px; width:100%; font-size:13px; border-radius:6px; padding:5px; }
 .tag-remove { color:#b02d2c; }
+
+/* Request details are independent of the job list, which refreshes during generation. */
+.calls-heading {margin-bottom:20px}
+.calls-heading h1, #callLog h2 {margin:0}
+#jobsDesk .desk-heading .btn {flex:none;gap:6px}
+#previewCalls {position:relative}
+#previewCalls.is-pending:after {content:"";position:absolute;right:3px;top:3px;width:7px;height:7px;border-radius:50%;background:#216555;border:1px solid white}
+#callLog {width:min(710px,calc(100vw - 28px));padding:20px 22px;font-size:13px}
+#callLog .icon-btn {flex:none}
+#callLog [hidden] {display:none}
+.call-toolbar, .call-footer {display:flex;align-items:center;gap:8px;line-height:1.4;color:var(--muted)}
+.call-toolbar {min-height:32px;margin:8px 0 14px}
+.call-toolbar select {margin-left:auto;max-width:55%;border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:white}
+.call-footer {padding-top:14px;font-size:12px}
+.call-footer span {margin-right:auto}
+.call-footer .btn {min-height:32px;padding:5px 10px;font-size:12px;font-weight:500;flex:none}
+.call-list {max-height:calc(85dvh - 196px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:11px;font-variant-numeric:tabular-nums}
+.call-empty {text-align:center;padding:36px 0}
+.call-row + .call-row {border-top:1px solid var(--line)}
+.call-row summary {display:grid;align-items:center;gap:12px;grid-template-columns:auto minmax(0,1fr) auto 80px 12px;padding:12px 16px;cursor:pointer}
+.call-row summary:focus-visible {outline:2px solid #7163be;outline-offset:-3px}
+.call-row summary::-webkit-details-marker {display:none}
+.call-row summary::after {content:"";width:6px;height:6px;border-bottom:1.5px solid var(--muted);border-right:1.5px solid var(--muted);transform:rotate(45deg);margin-top:-3px;justify-self:center}
+.call-row[open] summary::after {transform:rotate(225deg);margin-top:3px}
+.call-row[open] summary, .call-row summary:hover {background:var(--soft)}
+.call-row time, .call-duration, .call-summary span {font-size:12px;color:var(--muted)}
+.call-duration {text-align:right}
+.call-summary > * {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.call-summary strong {font-weight:550}
+.call-result {font-size:12px;padding:2px 8px;border-radius:20px;background:#eaeaec;color:#525359}
+.call-result.succeeded {background:#e6f5ee;color:#1d6349}
+.call-result.started {background:#e8effd;color:#24549a}
+.call-result.failed {background:#fce7e7;color:#a11a24}
+.call-row dl {display:grid;grid-template-columns:minmax(92px,23%) minmax(0,1fr);margin:0;padding:16px;gap:9px 16px;overflow-wrap:anywhere}
+.call-row dt {color:var(--muted)}
+.call-row dd {margin:0;white-space:pre-wrap;user-select:text}

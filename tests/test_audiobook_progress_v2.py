@@ -21,6 +21,7 @@ from tests.test_audiobook_reliability import (
 from webserver import models
 from webserver.handlers.audiobook import _job_dict
 from webserver.services.audiobook import (
+    CALL_TRACE_FILE,
     PROGRESS_SCHEMA,
     AudiobookStorage,
     VoicebookProcess,
@@ -430,6 +431,33 @@ def test_subprocess_receives_registered_identity_and_shared_options(running_job)
     assert args[args.index("--task-id") + 1] == f"talebook-job-{f.job.id}"
     assert args[args.index("--edge-budget-path") + 1] == str(f.storage.root / "rate-limits/edge-budget.sqlite3")
     assert not json.loads((f.storage.job_dir(f.job.id) / "events.jsonl").read_text()).get("snapshot")
+
+
+def test_trace_path_is_private_to_studio_generation_and_survives_temporary_cleanup(running_job):
+    f = running_job
+    process = VoicebookProcess(f.storage)
+    job_dir = f.storage.job_dir(f.job.id)
+    with (
+        mock.patch.dict(os.environ, {"VOICEBOOK_TRACE_PATH": "shared.sqlite3"}),
+        mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "voicebook-tool"}),
+        mock.patch("webserver.services.audiobook.subprocess.Popen") as popen,
+    ):
+        popen.return_value.poll.return_value = popen.return_value.wait.return_value = 0
+        for studio, action in [(False, "generate"), (True, "inspect"), (True, "generate")]:
+            f.job.config = {"studio": studio}
+            process.run(f.job, [action, "book.script"], lambda _event: None)
+            path = popen.call_args.kwargs["env"].get("VOICEBOOK_TRACE_PATH")
+            expected = str(job_dir / CALL_TRACE_FILE) if studio and action == "generate" else None
+            assert path == expected
+
+    f.job.status = "failed"
+    f.job.update_time = datetime.datetime.now() - datetime.timedelta(days=30)
+    f.session.commit()
+    (job_dir / CALL_TRACE_FILE).touch()
+    (job_dir / "temporary").touch()
+    f.scheduler._run_maintenance()
+    assert (job_dir / CALL_TRACE_FILE).is_file()
+    assert not (job_dir / "temporary").exists()
 
 
 def test_pinned_voicebook_generates_real_audio_and_host_publishes(running_job):

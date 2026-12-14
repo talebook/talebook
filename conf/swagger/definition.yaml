@@ -1587,6 +1587,58 @@ paths:
           description: 请求的音频字节范围
         '404':
           description: 版本不可用或没有制作权限
+  /api/book/{book_id}/audio-studio/job/{job_id}/calls:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    - name: job_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    get:
+      parameters:
+      - $ref: '#/components/parameters/AudiobookStudioProject'
+      - name: chapter
+        in: query
+        description: 原剧本章号，省略时查询所有章节。
+        schema: {type: integer, minimum: 1}
+      - name: before
+        in: query
+        description: 仅返回编号小于该值的调用。继续查询时传入上一页的 next_before。
+        schema: {type: integer, minimum: 1}
+      - name: limit
+        in: query
+        schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      tags:
+      - user - audiobook | 有声书
+      summary: 查看工作室生成任务的语音调用明细
+      description: 需要登录。限管理员或具有工作室权限且仍可阅读原书的项目所有者。任务必须属于指定书籍和项目。按调用编号倒序返回，未记录明细的任务返回空列表。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 查询成功或业务错误，任务不可访问时返回 not_found。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err: {type: string}
+                  msg: {type: string}
+                  calls:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AudiobookStudioCall'
+                  next_before:
+                    type: integer
+                    nullable: true
+                    description: 下一页游标，无更多记录时为空。
   /api/book/{book_id}/audio-studio/line/{line_id}/takes:
     parameters:
     - name: book_id
@@ -1651,6 +1703,11 @@ paths:
                     type: string
                   take:
                     $ref: '#/components/schemas/AudiobookStudioTake'
+                  calls:
+                    type: array
+                    description: 试听合成成功或失败时返回当次调用明细，不随历史录音保存。
+                    items:
+                      $ref: '#/components/schemas/AudiobookStudioCall'
       requestBody:
         required: true
         content:
@@ -21903,6 +21960,28 @@ components:
           type: object
           additionalProperties:
             type: string
+    AudiobookStudioCall:
+      type: object
+      description: 单次语音合成请求或缓存命中。角色和位置为本地元数据，不记录鉴权头、密钥或服务商原始响应。
+      properties:
+        id: {type: integer}
+        timestamp: {type: string, format: date-time}
+        status: {type: string, enum: [started, succeeded, failed, cached]}
+        engine: {type: string}
+        model: {type: string}
+        voice: {type: string}
+        role: {type: string}
+        chapter: {type: integer}
+        segment: {type: integer}
+        chunk: {type: integer}
+        attempt: {type: integer}
+        text: {type: string, description: 合成文本，豆包 3.0 保留行内语气标签。}
+        instructions: {type: string, description: 实际朗读指令}
+        inline: {type: boolean}
+        duration_ms: {type: integer, nullable: true}
+        audio_bytes: {type: integer, nullable: true}
+        error_code: {type: string, nullable: true}
+        http_status: {type: integer, nullable: true}
     AudiobookStudioTake:
       type: object
       properties:

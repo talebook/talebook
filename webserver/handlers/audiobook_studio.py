@@ -39,6 +39,7 @@ from webserver.models import (
 from webserver.services import audiobook_studio as studio
 from webserver.services.audiobook import (
     ACTIVE_JOB_STATUSES,
+    CALL_TRACE_FILE,
     AudiobookLeaseLost,
     AudiobookScheduler,
     AudiobookStorage,
@@ -290,6 +291,57 @@ class StudioDetail(StudioProjectHandler):
             return {"err": "script.invalid", "msg": str(exc)}
 
 
+def _read_calls(directory, **filters):
+    path = directory / CALL_TRACE_FILE
+    if path.is_symlink() or not path.is_file():
+        return {"calls": [], "next_before": None}
+    from book2audio.call_trace import read_calls
+
+    return read_calls(path, **filters)
+
+
+class StudioJobCalls(StudioProjectHandler):
+    @js
+    @auth
+    def get(self, book_id, job_id):
+        self.set_header("Cache-Control", "private, no-store")
+        project = self.project(book_id)
+        job = self.session.get(AudiobookJob, int(job_id)) if project and len(job_id) <= 18 else None
+        if (
+            not job
+            or job.book_id != project.book_id
+            or not (job.config or {}).get("studio")
+            or job.config.get("studio_project") != getattr(project, "project_key", None)
+            or not owns_studio(self, job.config, job.creator_id)
+        ):
+            return {"err": "not_found", "msg": "生成任务不存在"}
+
+        def positive_number(name, default=None, maximum=2**63 - 1):
+            value = self.get_argument(name, None)
+            if value is None:
+                return default
+            if not value.isdecimal() or len(value) > 19 or not 1 <= int(value) <= maximum:
+                raise ValueError()
+            return int(value)
+
+        try:
+            chapter = positive_number("chapter")
+            before = positive_number("before")
+            limit = positive_number("limit", 50, 100)
+        except ValueError:
+            return {"err": "params.invalid", "msg": "章节或分页参数无效"}
+        # A standalone chapter snapshot starts at 1. A revision uses the full book numbering.
+        selection = job.chapter_selection or ""
+        original = int(selection) if selection.isdecimal() and not (job.data or {}).get("revision") else None
+        if original and chapter and chapter != original:
+            return {"err": "ok", "calls": [], "next_before": None}
+        page = _read_calls(AudiobookStorage().job_dir(job.id), chapter=1 if original else chapter, before=before, limit=limit)
+        if original:
+            for call in page["calls"]:
+                call["chapter"] = original
+        return {"err": "ok", **page}
+
+
 class StudioAssets(StudioProjectHandler):
     @js
     @auth
@@ -477,6 +529,7 @@ class StudioTakes(StudioProjectHandler):
     @js
     @auth
     async def post(self, book_id, line_id):
+        self.set_header("Cache-Control", "private, no-store")
         project, row = self._line(book_id, line_id)
         if not row or not CONF.get("AUDIOBOOK_ENABLED", True):
             return {"err": "state.invalid", "msg": "段落不可生成"}
@@ -524,6 +577,7 @@ class StudioTakes(StudioProjectHandler):
         assets.mkdir(parents=True, exist_ok=True)
         self.session.rollback()
         _auditions.add(book_id)
+        calls = []
         try:
             with tempfile.TemporaryDirectory(dir=assets.parent) as directory:
                 from book2audio.script import (
@@ -560,7 +614,7 @@ class StudioTakes(StudioProjectHandler):
                     "--engine",
                     engine,
                     *runner.generation_options(engine),
-                    env=runner.environment(engine),
+                    env=runner.environment(engine, trace_directory=path),
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
                 )
@@ -571,6 +625,7 @@ class StudioTakes(StudioProjectHandler):
                     if proc.returncode is None:
                         proc.kill()
                         await proc.wait()
+                    calls = _read_calls(path, limit=100)["calls"]
                 # A deleted project cannot acquire new audio after a long-running audition.
                 if not self.project(book_id):
                     return {"err": "not_found", "msg": "项目不存在"}
@@ -588,15 +643,18 @@ class StudioTakes(StudioProjectHandler):
                     + (f"?project={project.project_key}" if getattr(project, "project_key", None) else ""),
                 }
                 if audition is not None:
-                    return {"err": "ok", "take": take}
+                    return {"err": "ok", "take": take, "calls": calls}
                 history = assets.parent / "takes" / line_id
                 history.mkdir(parents=True, exist_ok=True)
                 tmp = path / "take.json"
                 tmp.write_text(json.dumps(take, ensure_ascii=False), encoding="utf-8")
                 tmp.replace(history / (uuid.uuid4().hex + ".json"))
-                return {"err": "ok", "take": take}
+                return {"err": "ok", "take": take, "calls": calls}
         except (ValueError, OSError, TimeoutError) as exc:
-            return {"err": "voicebook.unavailable", "msg": str(exc) or "试听超时"}
+            if not self.project(book_id):
+                return {"err": "not_found", "msg": "项目不存在"}
+            msg = "试听超时" if isinstance(exc, TimeoutError) else "语音服务未能生成试听"
+            return {"err": "voicebook.unavailable", "msg": msg, "calls": calls}
         finally:
             _auditions.discard(book_id)
 
@@ -708,6 +766,7 @@ class StudioPreview(BaseHandler):
 def routes():
     return [
         (r"/api/book/([0-9]+)/audio-studio/line/([a-f0-9]{32})/takes", StudioTakes),
+        (r"/api/book/([0-9]+)/audio-studio/job/([0-9]+)/calls", StudioJobCalls),
         (r"/media/audio-studio/([0-9]+)/asset/([a-f0-9]{64})\.wav", StudioAssetAudio),
         (r"/media/audio-studio/([0-9]+)/book\.zip", StudioExport),
         (r"/api/audio-studios", StudioList),
