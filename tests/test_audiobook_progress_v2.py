@@ -455,7 +455,17 @@ def test_trace_path_is_private_to_studio_generation_and_survives_temporary_clean
     f.session.commit()
     (job_dir / CALL_TRACE_FILE).touch()
     (job_dir / "temporary").touch()
-    f.scheduler._run_maintenance()
+    # A fresh runner's monotonic clock may still be inside the maintenance interval.
+    with (
+        mock.patch.dict("webserver.services.audiobook.CONF", {"AUDIOBOOK_MAINTENANCE_SECONDS": 3600}),
+        mock.patch("webserver.services.audiobook.time", wraps=time) as clock,
+    ):
+        f.scheduler._last_maintenance = 5
+        clock.monotonic.return_value = 10
+        f.scheduler._run_maintenance()
+        assert (job_dir / "temporary").is_file()
+        clock.monotonic.return_value = 3605
+        f.scheduler._run_maintenance()
     assert (job_dir / CALL_TRACE_FILE).is_file()
     assert not (job_dir / "temporary").exists()
 
