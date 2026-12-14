@@ -114,7 +114,7 @@ test('design workflow persists a mix, auditions a selection, reuses an immutable
     await f.getByLabel('项目语音模型').selectOption({ label: 'Qwen3 TTS' });
     await f.locator('#modeMarkdown').click();
     const source = f.locator('#sourceText');
-    await source.fill((await source.inputValue()) + '\n[#空白 0.5s]\n[旁白] 工作室混音验收。');
+    await source.fill((await source.inputValue()) + '\n[#空白 0.5s]\n[@旁白] 工作室混音验收。');
     await f.locator('#applySource').click();
     await f.locator('#modeVisual').click();
     const row = f.locator('#script .line-copy').last();
@@ -460,6 +460,9 @@ test('native selection spans paragraphs in both directions and keeps controls ou
     const box = f.locator('#script');
     const rows = box.locator('.line-copy');
     await expect(rows).toHaveCount(6);
+    await page.keyboard.press('Tab');
+    await box.focus();
+    await expect(f.locator('#main')).toHaveCSS('outline-width', '2px');
     const point = async (i: number, offset: number) => {
         const rect = (await rows.nth(i).boundingBox())!;
         return [rect.x + offset * 16 + 1, rect.y + rect.height / 2] as const;
@@ -514,6 +517,7 @@ async function auditionProject(page: Page, language = 'zh-CN', phase = 'script',
     if (cloud) voices.push(
         { engine: 'openai', voice_id: 'cedar', label: 'Cedar', gender: '男' },
         { engine: 'openai', voice_id: 'marin', label: 'Marin', gender: '女' },
+        { engine: 'doubao3', voice_id: 'multi_female_tuanzi_v3_uranus_bigtts', label: '团子', gender: '女' },
         { engine: 'doubao', voice_id: 'zh_male_m191_uranus_bigtts', label: '云舟', gender: '男' },
     );
     await page.route('**/api/audio-voices?all_languages=1', route => route.fulfill({ json: { err: 'ok', catalog: { voices } } }));
@@ -653,11 +657,18 @@ for (const ui of [
         await f.getByRole('button', { name: ui.next }).click();
         await expect(f.getByRole('tab')).toHaveText([ui.script, ui.activity, ui.publishing]);
         await expect(f.locator('#bookCrumb')).toHaveText('夜雨');
-        const clipped = await f.locator('.rail button, .header-actions button, .studio-tabs button').evaluateAll(
+        const clipped = await f.locator('.rail button, .header-actions button, .studio-tabs button, .editbar').evaluateAll(
             nodes => nodes.filter(n => n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)
                 .map(n => n.textContent),
         );
         expect(clipped).toEqual([]);
+        await f.locator('#insertTag').click();
+        const tags = f.locator('#voiceTagMenu');
+        const cue = ui.locale === 'en-US' ? 'Sobs' : 'Всхлип';
+        await tags.getByRole('searchbox').fill(cue);
+        await expect(tags.getByRole('button', { name: cue })).toHaveAttribute('title', '[sobs]');
+        await page.keyboard.press('Escape');
+        await expect(tags).toBeHidden();
         const narrator = f.locator('.cast-row').first();
         await narrator.hover();
         await narrator.locator('.cast-actions button').first().click();
@@ -667,7 +678,7 @@ for (const ui of [
             name: '旁白', age_group: '老年', voice_overrides: { edgetts: 'zh-CN-YunxiNeural' },
         });
         await f.locator('#modeMarkdown').click();
-        await expect(f.locator('#sourceText')).toHaveValue(/\[旁白\] 雨停了。/);
+        await expect(f.locator('#sourceText')).toHaveValue(/\[@旁白\] 雨停了。/);
         await f.locator('#generate').click();
         await expect(f.getByRole('button', { name: ui.generate, exact: true })).toBeVisible();
         await f.locator('#closeDialog').click();
@@ -680,7 +691,7 @@ for (const ui of [
 
 test('switches GPT and Doubao without leaking a key or reusing an Edge sample', async ({ page }) => {
     const { f, requests, replies, state } = await auditionProject(page, 'zh-CN', 'script', true);
-    for (const [index, engine, voice] of [['2', 'openai', 'marin'], ['3', 'doubao', 'zh_male_m191_uranus_bigtts']]) {
+    for (const [index, engine, voice] of [['2', 'openai', 'marin'], ['3', 'doubao', 'zh_male_m191_uranus_bigtts'], ['4', 'doubao3', 'multi_female_tuanzi_v3_uranus_bigtts']]) {
         await f.locator('[data-panel="project"]').click();
         await f.getByLabel('项目语音模型').selectOption(index);
         await expect(f.getByText(/费用由站点承担/)).toBeVisible();
@@ -703,9 +714,9 @@ test('switches GPT and Doubao without leaking a key or reusing an Edge sample', 
     }
     await page.reload();
     await f.locator('[data-panel="project"]').click();
-    await expect(f.getByLabel('项目语音模型')).toHaveValue('3');
+    await expect(f.getByLabel('项目语音模型')).toHaveValue('4');
     expect(state.draft.characters[0]).toMatchObject({ voice_description: '这是选角备注', prompt: '低声朗读' });
-    expect(state.draft.characters[0].voice_overrides).toMatchObject({ openai: 'marin', doubao: 'zh_male_m191_uranus_bigtts' });
+    expect(state.draft.characters[0].voice_overrides).toMatchObject({ openai: 'marin', doubao: 'zh_male_m191_uranus_bigtts', doubao3: 'multi_female_tuanzi_v3_uranus_bigtts' });
     await f.getByLabel('项目语音模型').selectOption('2');
     await f.locator('[data-panel="roles"]').click();
     await expect(f.locator('.cast-row').first()).toContainText('Marin');
@@ -762,4 +773,102 @@ test('delivers the detected tone as a prompt for just one line and lets the edit
     await expect(paragraph).toHaveAttribute('placeholder', '平静讲述');
     await expect.poll(() => state.draft.chapters[0].lines[1].tag).toBe('杨间');
     await preview('他要走么？', '平静讲述');
+});
+
+test('Doubao 3.0 previews the detected cue inline and keeps explicit prompts separate', async ({ page }) => {
+    const { f, requests, replies } = await auditionProject(page, 'zh-CN', 'script', true, true);
+    await f.locator('[data-panel="project"]').click();
+    await f.getByLabel('项目语音模型').selectOption('4');
+    await f.locator('textarea[data-prompt-scope="project"]').fill('平静讲述');
+    await f.locator('#script .line-copy').filter({ hasText: '他要走么？' }).click();
+    await f.locator('#paragraphSettings').click();
+    const preview = async (text: string, prompt: string) => {
+        const i = requests.length;
+        await f.locator('#generateLine').click();
+        await expect.poll(() => requests[i]).toMatchObject({ engine: 'doubao3', text, prompt });
+        replies[i]();
+        await expect(f.locator('#generateLine')).toContainText('重新生成');
+    };
+    await preview('[惊讶]他要走么？', '平静讲述');
+    await f.locator('textarea[data-prompt-scope="paragraph"]').fill('小声追问');
+    await preview('他要走么？', '小声追问');
+});
+
+test('keeps the script header, cast and inline voice tags separate through edits and reloads', async ({ page }) => {
+    const { f, state } = await auditionProject(page, 'zh-CN', 'script', true, true);
+    const source = f.locator('#sourceText');
+    const visual = f.locator('#modeVisual');
+    const raw = f.locator('#modeMarkdown');
+    const tags = f.locator('#script .voice-tag');
+    await expect(tags).toHaveText(['[惊讶]']);
+    await raw.click();
+    const original = await source.inputValue();
+    expect(original).toMatch(/^---\nschema: voicebook-script\nversion: 2\n---\n\n/);
+    expect(original).toContain('[@杨间][惊讶] 他要走么？');
+    for (const invalid of [
+        original.replace('version: 2', 'version: 7'),
+        original.replace('[@杨间][惊讶]', '[抽泣]'),
+    ]) {
+        await source.fill(invalid);
+        await visual.click();
+        await expect(f.locator('#sourceError')).not.toBeEmpty();
+        await expect(source).toHaveAttribute('aria-invalid', 'true');
+        await expect(f.locator('#addSourceRoles')).toBeHidden();
+        await expect(source).toHaveValue(invalid);
+        await f.locator('#resetSource').click();
+        await f.getByRole('button', { name: '取消', exact: true }).click();
+        await expect(source).toHaveValue(invalid);
+        await f.locator('#resetSource').click();
+        await f.getByRole('button', { name: '放弃修改', exact: true }).click();
+        await expect(source).toHaveValue(original);
+        await expect(source).toHaveAttribute('aria-invalid', 'false');
+        expect(state.draft.chapters[0].lines[1].tag).toBe('杨间@惊讶');
+    }
+    await source.fill(original.replace('[@杨间] 我不知道。', '[@杨间@老年][抽泣]我[吸气]不知道。\\[惊讶\\]'));
+    await visual.click();
+    await expect(tags).toHaveText(['[惊讶]', '[抽泣]', '[吸气]']);
+    const selector = f.locator('#voiceTagMenu');
+    await tags.nth(1).click();
+    await selector.getByRole('searchbox').fill('sob');
+    await expect(selector.getByRole('searchbox')).toHaveCSS('outline-width', '2px');
+    await expect(selector.getByRole('button', { name: '抽泣' })).toHaveAttribute('aria-pressed', 'true');
+    await selector.getByRole('searchbox').fill('叹气');
+    await page.keyboard.press('Enter');
+    await expect(tags.nth(1)).toHaveText('[叹气]');
+    await tags.last().click();
+    await selector.getByRole('button', { name: '移除标签' }).click();
+    await expect(tags).toHaveText(['[惊讶]', '[叹气]']);
+    const finalLine = f.locator('#script .line-copy').last();
+    await finalLine.click();
+    await finalLine.evaluate((node) => node.ownerDocument.getSelection()!.collapse(node, node.childNodes.length));
+    await f.locator('#insertTag').click();
+    await selector.getByRole('button', { name: '抽泣', exact: true }).click();
+    const text = '[叹气]我不知道。\\[惊讶\\][抽泣]';
+    await expect(finalLine).toHaveText(text);
+    await page.keyboard.press('Backspace');
+    await expect(tags).toHaveText(['[惊讶]', '[叹气]']);
+    await page.keyboard.press('[');
+    await selector.getByRole('searchbox').fill('sobs');
+    await page.keyboard.press('Enter');
+    await expect(tags.last()).toHaveText('[抽泣]');
+    await expect.poll(() => state.draft.chapters[0].lines[2]).toMatchObject({ tag: '杨间@老年', text });
+    const to = await finalLine.evaluate((node) => {
+        const range = node.ownerDocument.createRange();
+        range.setStart(node.childNodes[1], 1);
+        range.collapse(true);
+        const box = node.getBoundingClientRect(), rect = range.getBoundingClientRect();
+        return { x: rect.left - box.left, y: 0.5 * box.height };
+    });
+    await tags.last().dragTo(finalLine, { targetPosition: to });
+    await expect(finalLine).toHaveText('[叹气]我[抽泣]不知道。\\[惊讶\\]');
+    await f.locator('#undo').click();
+    await expect(finalLine).toHaveText(text);
+    await expect.poll(() => state.draft.chapters[0].lines[2].text).toBe(text);
+    await page.reload();
+    await raw.click();
+    await expect(source).toHaveValue(/^---\nschema: voicebook-script/);
+    expect(await source.inputValue()).toContain('[@杨间@老年]' + text);
+    await source.fill(original.split('---\n\n')[1].replace('[@杨间][惊讶]', '[杨间@惊讶]'));
+    await visual.click();
+    await expect(tags).toHaveText(['[惊讶]']);
 });

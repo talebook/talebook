@@ -310,7 +310,7 @@ class AdminOwnerMode(BaseHandler):
 
 def _public_settings(values):
     result = dict(values)
-    for key in SPEECH_KEYS.values():
+    for key in set(SPEECH_KEYS.values()):
         result[key + "_CONFIGURED"] = bool(result.pop(key, ""))
     return result
 

@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_machine_options(inspect_parser, include_resume=False)
 
     generate_parser = subcommands.add_parser("generate", help="从 book.script 生成章节 MP3")
-    generate_parser.add_argument("script", type=Path, help="voicebook-script v1 文件")
+    generate_parser.add_argument("script", type=Path, help="voicebook-script v2 文件，兼容 v1")
     generate_parser.add_argument("-o", "--output", type=Path, required=True, help="输出目录")
     _add_generation_options(generate_parser)
 

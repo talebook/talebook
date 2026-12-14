@@ -25,6 +25,11 @@ class Transport:
         ]
         self.status = 200
         self.lines = [{"code": 0, "data": base64.b64encode(binary).decode()}, {"code": 20000000}]
+        self.events = [
+            {"event": "ready"},
+            {"event": "audio", "audio": base64.b64encode(binary).decode()},
+            {"event": "final", "is_final": True, "reason": "TTS_STREAM_FINAL_REASON_CLOSED"},
+        ]
 
     async def __aenter__(self):
         return self
@@ -47,14 +52,27 @@ class Transport:
 
     @asynccontextmanager
     async def post(self, url, headers, json, allow_redirects):
-        assert headers["X-Api-Key"] == "test-key" and headers["X-Api-Resource-Id"] == "seed-tts-2.0"
-        assert url.endswith("/api/v3/tts/unidirectional") and not allow_redirects
-        self.sent.append(json["req_params"])
-        self.content = self.stream()
+        assert headers["X-Api-Key"] == "test-key" and not allow_redirects
+        if "model_id" in json:
+            assert json["model_id"] == "doubao-seed-tts-3.0"
+            assert (
+                url
+                == "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/multi_female_tuanzi_v3_uranus_bigtts/streaming"
+            )
+            assert "X-Api-Resource-Id" not in headers and headers["X-Request-Id"]
+            assert json["output_format"]["format"] == "mp3"
+            assert json["voice_settings"]["fidelity_boost"] is False
+            self.sent.append(json)
+            self.content = self.stream(self.events)
+        else:
+            assert headers["X-Api-Resource-Id"] == "seed-tts-2.0"
+            assert url.endswith("/api/v3/tts/unidirectional")
+            self.sent.append(json["req_params"])
+            self.content = self.stream(self.lines)
         yield self
 
-    async def stream(self):
-        for part in self.lines:
+    async def stream(self, lines):
+        for part in lines:
             yield json.dumps(part).encode() + b"\n"
 
 
@@ -63,10 +81,8 @@ class Transport:
 def test_cloud_voice_and_direction_through_script_and_media(engine, monkeypatch, tmp_path):
     monkeypatch.setenv(cloud.KEYS[engine], "test-key")
     raw = b"\x00\x02" * 4800
-    if engine == "doubao":
-        raw = subprocess.check_output(
-            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=0.25", "-f", "mp3", "-"]
-        )
+    if engine != "openai":
+        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=0.25", "-f", "mp3", "-"])
     transport = Transport(raw)
     monkeypatch.setattr(cloud.aiohttp, "ClientSession", lambda **kwargs: transport)
     voice = cloud.VOICES[engine][0][0]
@@ -106,6 +122,13 @@ def test_cloud_voice_and_direction_through_script_and_media(engine, monkeypatch,
             assert request["audio"]["output"]["voice"] == voice
             assert request["conversation"] == "none"
             direction = request["instructions"].split("vocal delivery only: ", 1)[1]
+        elif engine == "doubao3":
+            text = request["text"]
+            (direction,) = request["voice_settings"]["instructions"]
+            if request["enable_inline_tag"]:
+                assert text == "[惊讶]下雪了。" and direction == "轻声慢读"
+                expected.remove("请用惊讶的语气朗读。")
+                continue
         else:
             text = request["text"]
             assert request["speaker"] == voice
@@ -141,7 +164,7 @@ def test_delivery_state_and_prompt_are_scoped_to_a_single_cloud_line(engine):
         return _segment_assignment(line, script.character_map(), cast, script, engine)[0]
 
     is_cloud = engine in cloud.MODELS
-    assert assignment("旁白@惊讶").direction == ("请用惊讶的语气朗读。" if is_cloud else "")
+    assert assignment("旁白@惊讶").direction == ("请用惊讶的语气朗读。" if engine in {"openai", "doubao"} else "")
     assert assignment("旁白@低语", "平静").direction == ("平静" if is_cloud else "")
     assert assignment("旁白@未知内容").direction == assignment("旁白").direction == ""
     script.prompt = "平静"
@@ -177,9 +200,59 @@ def test_no_secret_no_selection_fallback_or_partial_output(engine, monkeypatch, 
     monkeypatch.setenv(key, "test-key")
     transport = Transport(b"ab", status="incomplete")
     transport.lines[1] = {"code": 123, "message": "test-key private"}
+    transport.events[-1] = {"event": "error", "message": "test-key private"}
     monkeypatch.setattr(cloud.aiohttp, "ClientSession", lambda **kwargs: transport)
     run()
     transport.frames[1]["delta"] = ""
     transport.frames[2]["response"]["status"] = "completed"
     transport.lines.clear()
+    transport.events.pop()  # Deliberately missing the final event after a valid audio frame.
     run()
+
+
+@pytest.mark.parametrize("engine", cloud.MODELS)
+def test_inline_cues_follow_engine_capabilities(engine, monkeypatch, tmp_path):
+    monkeypatch.setenv(cloud.KEYS[engine], "test-key")
+    transport = Transport(b"\x10\x02")
+    monkeypatch.setattr(cloud.aiohttp, "ClientSession", lambda **kwargs: transport)
+    line = "[哭着说] 你……[抽泣]别走！[大喊]回来。"
+    output = tmp_path / "clip"
+    asyncio.run(cloud.synthesize(engine, line, cloud.VOICES[engine][0][0], output, "颤声"))
+    (request,) = transport.sent
+    if engine == "doubao3":
+        assert request["enable_inline_tag"] is True
+        assert request["text"] == "[边哭边说] 你……[抽泣]别走！[大喊]回来。"
+        assert request["voice_settings"]["instructions"] == ["颤声"]
+        assert output.read_bytes() == b"\x10\x02"
+        return
+    if engine == "openai":
+        text = request["input"][0]["content"][0]["text"]
+        instruction = request["instructions"]
+    else:
+        text = request["text"]
+        (instruction,) = json.loads(request["additions"])["context_texts"]
+    assert text == "你……别走！回来。"
+    assert "颤声" in instruction and "边哭边说" in instruction
+    assert "读完第3个字符后插入抽泣" in instruction and "读完第6个字符后转为大喊" in instruction
+
+
+def test_doubao3_rejects_legacy_voice_and_truncated_streams(monkeypatch, tmp_path):
+    monkeypatch.setenv(cloud.KEYS["doubao"], "test-key")
+    transport = Transport(b"part")
+    monkeypatch.setattr(cloud.aiohttp, "ClientSession", lambda **kwargs: transport)
+    output = tmp_path / "clip"
+
+    def run(voice):
+        with pytest.raises(cloud.NarrationError):
+            asyncio.run(cloud.synthesize("doubao3", "[抽泣]", voice, output))
+        assert not output.exists()
+
+    run(cloud.VOICES["doubao"][0][0])
+    assert not transport.sent
+    ready, audio, final = transport.events
+    for bad in ([audio, final], [ready, final], [ready, audio, {**final, "reason": "interrupted"}]):
+        transport.events = bad
+        run(cloud.VOICES["doubao3"][0][0])
+    transport.events = [ready, audio, audio, final]
+    asyncio.run(cloud.synthesize("doubao3", "[抽泣]", cloud.VOICES["doubao3"][0][0], output))
+    assert output.read_bytes() == b"partpart" and transport.sent[-1]["text"] == "[抽泣]"

@@ -6,6 +6,7 @@ import hashlib
 import re
 from dataclasses import replace
 
+from .inline_tags import escape_literal
 from .script import ScriptSegment, VoicebookScript
 
 
@@ -192,7 +193,9 @@ def prepare_new_script(
                 locator, mapped = _segment_locator(segment.locator, text, start, end)
                 if not mapped:
                     report["locator_unmapped_count"] += 1
-                prepared.append(replace(segment, text=piece, locator=locator))
+                # Both inspect paths enter here with verbatim book text. Escape only
+                # after calculating locators so offsets and hashes refer to the source.
+                prepared.append(replace(segment, text=escape_literal(piece), locator=locator))
         chapter.segments = prepared
     report["segments_after"] = sum(len(chapter.segments) for chapter in script.chapters)
     script.quality_report = report

@@ -3,10 +3,9 @@ from collections import Counter
 
 import pytest
 from book2audio.books import BookChapter, BookDocument
-from book2audio.machine import GenerationCancelled
-
-from scripts.benchmark_audiobook_roles import BOOKS, read_reference, review_candidates, score
 from book2audio.inspection import cast_roles, dialogue, inspect_book
+from book2audio.machine import GenerationCancelled
+from scripts.benchmark_audiobook_roles import BOOKS, read_reference, review_candidates, score
 
 
 def chapters(*bodies):
@@ -62,6 +61,10 @@ def test_inspection_keeps_speech_cue_out_of_spoken_dialogue(text, expected, tmp_
     monkeypatch.setattr("book2audio.inspection.read_book", lambda _: book)
     path = tmp_path / "book.script"
     inspect_book("test.epub", path)
+    raw = path.read_text(encoding="utf-8")
+    assert "[@杨间][惊讶] " in raw
+    assert "[@旁白] " in raw
+    assert "[杨间@惊讶]" not in raw
     script = parse_voicebook_script(path)
     assert [(seg.tag, seg.text) for seg in script.chapters[0].segments] == expected
 
@@ -171,7 +174,6 @@ def test_reference_lists_are_separate_and_aliases_count_once():
 
 def test_epub_duplicate_headings_and_page_continuations_keep_paragraph_locators():
     from book2audio.books import BookDocument, BookParagraph
-
     from book2audio.chapters import clean_book
 
     def section(index, source, title, *rows):

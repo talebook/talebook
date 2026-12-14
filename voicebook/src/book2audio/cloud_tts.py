@@ -7,12 +7,19 @@ import os
 import uuid
 import wave
 from pathlib import Path
+from urllib.parse import quote
 
 import aiohttp
 
+from .inline_tags import directed_text, native_text
 
-MODELS = {"openai": "gpt-realtime-2.1-mini", "doubao": "seed-tts-2.0"}
-KEYS = {"openai": "VOICEBOOK_OPENAI_API_KEY", "doubao": "VOICEBOOK_DOUBAO_API_KEY"}
+
+MODELS = {"openai": "gpt-realtime-2.1-mini", "doubao": "seed-tts-2.0", "doubao3": "doubao-seed-tts-3.0"}
+KEYS = {
+    "openai": "VOICEBOOK_OPENAI_API_KEY",
+    "doubao": "VOICEBOOK_DOUBAO_API_KEY",
+    "doubao3": "VOICEBOOK_DOUBAO_API_KEY",
+}
 # Voice, casting hint, label. GPT hints only guide automatic allocation.
 VOICES = {
     "openai": [
@@ -36,6 +43,21 @@ VOICES = {
         ("zh_male_taocheng_uranus_bigtts", "男", "小天"),
         ("zh_female_linjianvhai_uranus_bigtts", "女", "邻家女孩"),
         ("zh_male_linjiananhai_uranus_bigtts", "男", "邻家男孩"),
+    ],
+    # The 3.0 endpoint only accepts 3.0 voices. Keep the 2.0 choices intact for existing projects.
+    "doubao3": [
+        ("multi_female_tuanzi_v3_uranus_bigtts", "女", "团子"),
+        ("multi_male_taocheng_v3_uranus_bigtts", "男", "小天"),
+        ("multi_female_zhixingnv_v3_uranus_bigtts", "女", "知性女声"),
+        ("multi_male_m191_v3_uranus_bigtts", "男", "云舟"),
+        ("multi_female_xiaoxue_v3_uranus_bigtts", "女", "儿童绘本"),
+        ("multi_male_xuanyijieshuo_v3_uranus_bigtts", "男", "悬疑解说"),
+        ("multi_female_shaoergushi_v3_uranus_bigtts", "女", "少儿故事"),
+        ("multi_male_shenyeboke_v3_uranus_bigtts", "男", "深夜播客"),
+        ("multi_female_liuchangnv_v3_uranus_bigtts", "女", "流畅女声"),
+        ("multi_male_qingcang_v3_uranus_bigtts", "男", "擎苍"),
+        ("multi_female_qiaopinv_v3_uranus_bigtts", "女", "俏皮女声"),
+        ("multi_male_ruyayichen_v3_uranus_bigtts", "男", "儒雅逸辰"),
     ],
 }
 MAX_BYTES = 32 * 1024 * 1024
@@ -130,6 +152,46 @@ async def _doubao(session, key, text, voice, direction):
     return audio
 
 
+async def _doubao3(session, key, text, voice, direction):
+    text, inline = native_text(text)
+    # HTTP fidelity mode supports only a subset of the inline cues.
+    settings = {"fidelity_boost": False}
+    if direction:
+        settings["instructions"] = [direction]
+    params = {
+        "model_id": MODELS["doubao3"],
+        "text": text,
+        "voice_settings": settings,
+        "enable_inline_tag": inline,
+        "output_format": {"format": "mp3", "sample_rate": 24000, "bit_rate": 64000},
+    }
+    audio = bytearray()
+    ready = False
+    async with session.post(
+        f"https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{quote(voice, safe='')}/streaming",
+        headers={"X-Api-Key": key, "X-Request-Id": str(uuid.uuid4())},
+        json=params,
+        allow_redirects=False,
+    ) as response:
+        if response.status != 200:
+            raise NarrationError("Doubao", response.status)
+        async for line in response.content:
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            kind = event.get("event")
+            if kind == "ready" and not ready:
+                ready = True
+            elif kind == "audio" and ready:
+                _append(audio, event["audio"])
+            elif kind == "final" and event.get("reason") == "TTS_STREAM_FINAL_REASON_CLOSED" and audio:
+                return audio
+            else:
+                raise NarrationError("Doubao")
+    # A truncated stream can contain valid audio but cannot be reused as a complete take.
+    raise NarrationError("Doubao")
+
+
 async def synthesize(engine: str, text: str, voice: str, output: Path, direction: str = ""):
     key = os.environ.get(KEYS[engine], "").strip()
     if not key or voice not in {item[0] for item in VOICES[engine]}:
@@ -142,7 +204,9 @@ async def synthesize(engine: str, text: str, voice: str, output: Path, direction
                 read_bufsize=2**21,
             ) as session,
         ):
-            request = _openai if engine == "openai" else _doubao
+            request = {"openai": _openai, "doubao": _doubao, "doubao3": _doubao3}[engine]
+            if engine != "doubao3":
+                text, direction = directed_text(text, direction)
             audio = await request(session, key, text, voice, direction)
     except NarrationError:
         raise

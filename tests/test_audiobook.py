@@ -416,7 +416,18 @@ class TestAudiobookAPI(AudiobookFixture, test_main.TestWithAdminUser):
             self.assertNotIn("test-openai-credential", json.dumps(reply))
             voices = reply["catalog"]["voices"]
             self.assertEqual(10, sum(v["engine"] == "openai" for v in voices))
-            self.assertFalse(any(v["engine"] == "doubao" for v in voices))
+            self.assertFalse(any(v["engine"] in {"doubao", "doubao3"} for v in voices))
+        with mock.patch("webserver.handlers.audiobook.subprocess.run", return_value=result), mock.patch.dict(
+            "webserver.services.audiobook.CONF",
+            {"VOICEBOOK_COMMAND": "voicebook-tool", "VOICEBOOK_DOUBAO_API_KEY": "test-shared-doubao"},
+        ):
+            reply = self.json("/api/audio-voices?all_languages=1")
+            self.assertNotIn("test-shared-doubao", json.dumps(reply))
+            voices = reply["catalog"]["voices"]
+            v2 = {v["voice_id"] for v in voices if v["engine"] == "doubao"}
+            v3 = {v["voice_id"] for v in voices if v["engine"] == "doubao3"}
+            self.assertTrue(v2 and v3 and v2.isdisjoint(v3))
+            self.assertIn("multi_female_tuanzi_v3_uranus_bigtts", v3)
 
     def test_complete_edge_catalog_preserves_samples_and_legacy_view(self):
         voices = [

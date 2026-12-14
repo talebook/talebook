@@ -28,6 +28,7 @@ from .books import parse_chapter_selection, read_book, selected_chapters
 from .casting import build_profiles
 from .edge_budget import EdgeBudget
 from .edge_voices import EDGE_SPEAKABLE
+from .inline_tags import escape_literal, has_sound, plain_text
 from .machine import GenerationCancelled, ProgressEmitter, check_cancelled
 from .provider_errors import error_info, safe_error
 from .script import (
@@ -73,6 +74,17 @@ SPEAKABLE_RE = re.compile(r"[A-Za-z0-9一-龥]")
 
 def speakable_pattern(engine: str):
     return EDGE_SPEAKABLE if engine == "edgetts" or engine in cloud_tts.MODELS else SPEAKABLE_RE
+
+
+def is_speakable(text: str, engine: str) -> bool:
+    return bool(speakable_pattern(engine).search(plain_text(text))) or (engine == "doubao3" and has_sound(text))
+
+
+def _speech_chunks(text: str, engine: str, limit: int) -> list[str]:
+    if engine not in cloud_tts.MODELS:
+        return split_tts_text(plain_text(text), limit)
+    chunks = split_tts_text(text, 300, inline=True)
+    return [chunk for chunk in chunks if is_speakable(chunk, engine)]
 
 
 class Synthesizer(Protocol):
@@ -492,7 +504,7 @@ def _render_logical_segment(
     cached = cache_dir / f"{fingerprint}.wav"
     if cached.exists() and cached.stat().st_size > 44 and not force:
         return cached, fingerprint, True
-    chunks = split_tts_text(text, 300 if engine in cloud_tts.MODELS else 800)
+    chunks = _speech_chunks(text, engine, 800)
     temporary_dir = Path(tempfile.mkdtemp(prefix="render_", dir=cache_dir))
     chunk_wavs: list[Path] = []
     try:
@@ -533,7 +545,7 @@ def _render_steps(text, assignment, engine, speed, cache_dir, synthesizer, force
     if cached.exists() and cached.stat().st_size > 44 and not force:
         return cached, fingerprint, True
     temporary_dir = Path(tempfile.mkdtemp(prefix="render_", dir=cache_dir))
-    chunks = split_tts_text(text, 300 if engine in cloud_tts.MODELS else 600 if engine == "edgetts" else 800)
+    chunks = _speech_chunks(text, engine, 600 if engine == "edgetts" else 800)
     chunk_wavs = []
     try:
         for index, chunk in enumerate(chunks):
@@ -564,9 +576,14 @@ def _render_steps(text, assignment, engine, speed, cache_dir, synthesizer, force
 
 
 def _segment_fingerprint(text: str, assignment: CastAssignment, engine: str, speed: float) -> str:
+    if engine not in cloud_tts.MODELS:
+        text = plain_text(text)
     return _sha256_json({
         "version": AUDIO_FORMAT_VERSION,
-        "text": " ".join(text.split()),
+        # Spaces inside a cue are significant. Never reuse an old literal reading
+        # as an expressive take, or confuse [very fast] with [very  fast].
+        "text": text if "[" in text else " ".join(text.split()),
+        **({"inline": 2} if "[" in text and engine in cloud_tts.MODELS else {}),
         "engine": engine,
         "voice": assignment.voice,
         **({"model": cloud_tts.MODELS[engine], "direction": assignment.direction} if engine in cloud_tts.MODELS else {}),
@@ -772,10 +789,12 @@ def _segment_assignment(
         variant_cast = assign_cast([variant], [], engine, script.protagonist_voices.get(engine, {}))
         assignment = variant_cast[variant.name]
         speed = assignment.speed
-    elif state:
+    elif state and engine != "doubao3":
         speed *= STATE_SPEED.get(state, 1.0)
     if engine in cloud_tts.MODELS:
-        direction = normalize_prompt(segment.prompt) or state_prompt(state) or assignment.direction or script.prompt
+        # 3.0 receives the automatic state as a native leading cue instead.
+        cue = "" if engine == "doubao3" else state_prompt(state)
+        direction = normalize_prompt(segment.prompt) or cue or assignment.direction or script.prompt
         if direction != assignment.direction:
             # The same actor may speak adjacent lines with different delivery.
             assignment = replace(assignment, direction=direction)
@@ -846,16 +865,14 @@ def generate_audio(
     )
     logical_by_number = {}
     for chapter in chosen:
-        title = ScriptSegment("旁白", chapter.title)
+        title = ScriptSegment("旁白", escape_literal(chapter.title))
         logical = [(title, *_segment_assignment(title, character_map, base_cast, script, engine))]
-        logical.extend(
-            (
-                segment,
-                *_segment_assignment(segment, character_map, base_cast, script, engine),
-            )
-            for segment in chapter.segments
-            if speakable_pattern(engine).search(segment.text)
-        )
+        for segment in chapter.segments:
+            if not is_speakable(segment.text, engine):
+                continue
+            if engine == "doubao3" and state_prompt(segment.state) and not segment.prompt.strip():
+                segment = replace(segment, text=f"[{segment.state}]{segment.text}")
+            logical.append((segment, *_segment_assignment(segment, character_map, base_cast, script, engine)))
         logical_by_number[chapter.number] = logical
     emitter = progress or ProgressEmitter(stream=None, version=2)
     emitter.snapshot_path = output_dir / ".voicebook" / "progress.v2.json"
@@ -988,7 +1005,7 @@ def generate_audio(
                             "index": segment_index,
                             "start_ms": cursor_ms,
                             "end_ms": cursor_ms + duration_ms,
-                            "text": segment.text,
+                            "text": plain_text(segment.text),
                             "character": segment.character,
                             "voice": assignment.voice,
                             "speed": round(speed, 4),

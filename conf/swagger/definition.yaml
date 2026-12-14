@@ -1483,7 +1483,7 @@ paths:
                   type: integer
                 engine:
                   type: string
-                  enum: [edgetts, qwen3tts, openai, doubao]
+                  enum: [edgetts, qwen3tts, openai, doubao, doubao3]
                 chapter_number:
                   type: integer
                   nullable: true
@@ -1666,7 +1666,7 @@ paths:
                   required: [text, engine]
                   properties:
                     text: {type: string}
-                    engine: {type: string, enum: [edgetts, qwen3tts, openai, doubao]}
+                    engine: {type: string, enum: [edgetts, qwen3tts, openai, doubao, doubao3]}
                     voice: {type: string}
                     prompt: {type: string, maxLength: 500, description: GPT 和豆包临时试听使用的实际朗读提示词，留空不使用指令}
                     direction: {type: string, maxLength: 500, deprecated: true, description: 兼容旧客户端，优先读取 prompt}
@@ -1848,6 +1848,7 @@ paths:
                             - qwen3tts
                             - openai
                             - doubao
+                            - doubao3
                             default: edgetts
                           speed:
                             type: string
@@ -2031,6 +2032,7 @@ paths:
                   - qwen3tts
                   - openai
                   - doubao
+                  - doubao3
                   default: edgetts
                 speed:
                   type: string
@@ -2245,6 +2247,7 @@ paths:
                           - qwen3tts
                           - openai
                           - doubao
+                          - doubao3
                           default: edgetts
                       quality_options:
                         type: array
@@ -4961,7 +4964,7 @@ paths:
                   writeOnly: true
                   nullable: true
                   maxLength: 1024
-                  description: 豆包语音新版控制台密钥。省略或留空保留原值，null 移除。仅返回配置状态。
+                  description: 豆包语音 2.0 与 3.0 共用的新版控制台密钥。省略或留空保留原值，null 移除。仅返回配置状态。
                 AUDIOBOOK_BACKUP_RETENTION:
                   type: integer
                 MAX_CHUNK_COUNT:
@@ -15137,6 +15140,7 @@ paths:
                               - qwen3tts
                               - openai
                               - doubao
+                              - doubao3
                               default: edgetts
                             speed:
                               type: string
@@ -15336,6 +15340,7 @@ paths:
                             - qwen3tts
                             - openai
                             - doubao
+                            - doubao3
                             default: edgetts
                           speed:
                             type: string
@@ -15579,6 +15584,7 @@ paths:
                             - qwen3tts
                             - openai
                             - doubao
+                            - doubao3
                             default: edgetts
                           speed:
                             type: string
@@ -15770,7 +15776,7 @@ paths:
       - user - audiobook | 有声书
     patch:
       summary: 修改有声书脚本章节或角色
-      description: 需要登录。 仅仍有工作室和原书权限的任务所有者或管理员可编辑等待审查的脚本，revision 为读取脚本时获得的修订标识。
+      description: 需要登录。 仅仍有工作室和原书权限的任务所有者或管理员可编辑等待审查的脚本，revision 为读取脚本时获得的修订标识。v2 章节按 [@角色] 台词提交，可插入 [抽泣] 等行内语音标签。编辑旧版 Voicebook 章节时保留其他章节并升级文件头。
       security:
       - userCookie: []
         sessionTime: []
@@ -15920,6 +15926,7 @@ paths:
                             - qwen3tts
                             - openai
                             - doubao
+                            - doubao3
                             default: edgetts
                           speed:
                             type: string
@@ -16220,6 +16227,7 @@ paths:
                             - qwen3tts
                             - openai
                             - doubao
+                            - doubao3
                             default: edgetts
                           speed:
                             type: string
@@ -17285,6 +17293,7 @@ paths:
                               - qwen3tts
                               - openai
                               - doubao
+                              - doubao3
                               default: edgetts
                             model: {type: string, description: 已配置云端引擎的模型标识}
                             label: {type: string, description: 云端音色的显示名}
@@ -21769,8 +21778,10 @@ components:
           type: boolean
         tag:
           type: string
+          description: 结构化角色名，可带年龄或自动语气后缀。Markdown 文件行首使用 [@角色]。
         text:
           type: string
+          description: 台词可含行内语音标签，如 [抽泣]。未知标签保留，反斜杠可转义字面量。
         gap:
           type: number
           minimum: 0
@@ -21792,6 +21803,10 @@ components:
     AudiobookStudioDraft:
       type: object
       properties:
+        script_version:
+          type: integer
+          enum: [2]
+          description: 剧本语法版本。旧存量草稿在打开时兼容转换为 v2。
         prompt:
           type: string
           maxLength: 500
@@ -21891,6 +21906,10 @@ components:
     AudiobookStudioTake:
       type: object
       properties:
+        script_version:
+          type: integer
+          enum: [2]
+          description: 该段录音引用的剧本标记版本。
         asset:
           type: string
         voice_key:

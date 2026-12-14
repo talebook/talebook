@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { formatScriptRow, parseScriptRow, inlineTags, spokenText, voiceTags } from '../../public/studio/script-row.js';
 import { applyMarkdown, chapterMarkdown, engineLabelKey, newLine, studioJobPath, type StudioDraft } from '../../utils/audiobook-studio';
 
 it('labels generated editions and legacy jobs with the selected engine', () => {
     expect(engineLabelKey('openai')).toBe('audiobook.openaiTts');
+    expect(engineLabelKey('doubao3')).toBe('audiobook.doubao3Tts');
     expect(engineLabelKey('doubao')).toBe('audiobook.doubaoTts');
     expect(engineLabelKey('qwen3tts')).toBe('audiobook.qwenTts');
     expect(engineLabelKey('edgetts')).toBe('audiobook.edgeTts');
@@ -33,6 +35,78 @@ function draft(): StudioDraft {
     };
 }
 describe('studio Markdown', () => {
+    it('uses the same inline controls and aliases as Voicebook', () => {
+        const catalog = JSON.parse(readFileSync('../voicebook/src/book2audio/inline_tags.json', 'utf8'));
+        expect(voiceTags.map(({ zh, en, kind, aliases, ru }) => {
+            expect(ru.trim()).not.toBe('');
+            return { zh, en, kind, ...(aliases.length ? { aliases } : {}) };
+        })).toEqual(catalog);
+    });
+    it('keeps roles independent from age, delivery state, human sounds and literal brackets', () => {
+        const names = new Set(['旁白', '杨间']);
+        const lines = [
+            ['[@杨间][抽泣] 你回来了。[叹气]真好。', '杨间', '[抽泣] 你回来了。[叹气]真好。'],
+            ['[@杨间][惊讶][吸气]你回来了？', '杨间@惊讶', '[吸气]你回来了？'],
+            ['[@杨间@老年][惊讶] 你回来了？', '杨间@老年', '[惊讶] 你回来了？'],
+            ['[@杨间] [惊讶] 这是手动标签。', '杨间', '[惊讶] 这是手动标签。'],
+            ['[@音][抽泣]', '音', '[抽泣]'],
+            ['[@?] 谁？', '?', '谁？'],
+            ['[@旁白] 详见[图 1]。', '旁白', '详见[图 1]。'],
+        ];
+        for (const [row, tag, text] of lines) {
+            expect(parseScriptRow(row, names)).toMatchObject({ tag, text });
+            expect(formatScriptRow(tag, text)).toBe(row);
+        }
+        expect(parseScriptRow('[@新角色] 谁？', names)?.name).toBe('新角色');
+        for (const bad of ['[抽泣] 错误。', '[新角色] 谁？', '[@] 谁？', '[@杨间@] 走吧。', '[@杨间] 走。[@张伟] 停。']) {
+            expect(parseScriptRow(bad, names)).toBeNull();
+        }
+        const mixed = '\\[哭声\\] [sobs] 我[嗤笑]没事。[脚注]';
+        expect(Array.from(inlineTags(mixed), (t) => t.token)).toEqual(['[sobs]', '[嗤笑]']);
+        expect(spokenText(mixed)).toBe('[哭声]  我没事。[脚注]');
+        expect(parseScriptRow('[杨间] 屏幕上写着[抽泣]。', names)?.text).toBe('屏幕上写着\\[抽泣]。');
+    });
+    it('reads older role marks without losing a paragraph override', () => {
+        const doc = draft();
+        const line = doc.chapters[0].lines[0];
+        Object.assign(line, { tag: '旁白@惊讶', prompt: '轻声说' });
+        const old = chapterMarkdown(doc, 0).split('---\n\n')[1].replaceAll('[@旁白]', '[旁白]').replace('[旁白][惊讶]', '[旁白@惊讶]');
+        applyMarkdown(doc, 0, old);
+        applyMarkdown(doc, 0, '---\n格式: voicebook-script\n版本: 1\n---\n' + old);
+        expect(doc.chapters[0].lines[0]).toEqual(line);
+        expect(chapterMarkdown(doc, 0)).toContain('[@旁白][惊讶] 正文');
+    });
+    it('retains a locator through a changed tone but only reuses a take for the original performance', () => {
+        const doc = draft();
+        Object.assign(doc.chapters[0].lines[0], { locator: { start_char: 5 }, source_text: '正文' });
+        applyMarkdown(doc, 0, chapterMarkdown(doc, 0).replace('正文', '正[叹气]文'));
+        const line = doc.chapters[0].lines[0];
+        expect(line.locator).toEqual({ start_char: 5 });
+        expect(line.take).toBeUndefined();
+        applyMarkdown(doc, 0, chapterMarkdown(doc, 0).replace('正[叹气]文', '修改'));
+        expect(doc.chapters[0].lines[0].locator).toBeUndefined();
+    });
+    it('requires a valid chapter schema and version before mutating any text or audio', () => {
+        const doc = draft();
+        const original = structuredClone(doc);
+        const header = '---\nschema: voicebook-script\nversion: 2\n---\n\n';
+        const raw = chapterMarkdown(doc, 0);
+        expect(raw.startsWith(header)).toBe(true);
+        for (const invalid of [
+            raw.replace('voicebook-script', 'another-script'),
+            raw.replace('version: 2', 'version: 3'),
+            raw.replace('version: 2', 'version: 2\n版本: 1'),
+            raw.replace('version: 2\n---', 'version: 2'),
+            header + raw,
+            raw.replace('[@旁白]', '[旁白]'),
+        ]) {
+            expect(() => applyMarkdown(doc, 0, invalid)).toThrow();
+            expect(doc).toEqual(original);
+        }
+        applyMarkdown(doc, 0, raw.slice(header.length));
+        applyMarkdown(doc, 0, raw.replace('schema:', '格式:').replace('version:', '版本:'));
+        expect(doc).toEqual(original);
+    });
     it('round trips title casting, gap, stable take, escaped cue and gain', () => {
         const doc = draft();
         const original = structuredClone(doc);
@@ -55,7 +129,7 @@ describe('studio Markdown', () => {
         const original = structuredClone(doc);
         const source = chapterMarkdown(doc, 0);
         for (const invalid of [
-            source.replace('[旁白] 正文', '[陌生人] 正文'),
+            source.replace('[@旁白] 正文', '[@陌生人] 正文'),
             source.replace('bell.wav', 'missing.wav'),
         ]) {
             expect(() => applyMarkdown(doc, 0, invalid)).toThrow();
@@ -85,7 +159,7 @@ it('supplies both translations and preserves all parameters for studio controls'
             expect(parameters(translation), source).toEqual(parameters(source));
         }
     }
-    for (const file of ['studio.js', 'api.js', 'document.js']) {
+    for (const file of ['studio.js', 'api.js', 'document.js', 'tag-picker.js']) {
         for (const [, label] of read(file).matchAll(/\btr\('([^']+)'/g)) {
             expect(labels.has(label), label).toBe(true);
         }

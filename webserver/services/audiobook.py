@@ -21,6 +21,13 @@ from contextlib import closing
 from pathlib import Path, PurePosixPath
 
 from book2audio.cloud_tts import KEYS as SPEECH_KEYS
+from book2audio.script import (
+    ScriptSegment,
+    parse_segment_line,
+    parse_voicebook_script,
+    script_version,
+    write_voicebook_script,
+)
 from sqlalchemy import func
 from sqlalchemy.orm import object_session
 
@@ -35,7 +42,6 @@ CONF = loader.get_settings()
 ACTIVE_JOB_STATUSES = {"queued", "inspecting", "awaiting_review", "generating", "finalizing"}
 ROLE_COLUMNS = 9
 CHAPTER_HEADING = re.compile(r"^##\s+章节\s+(\d+)\s*\|\s*(.*?)(?:\s+#\s*(.+))?$")
-SCRIPT_LINE = re.compile(r"^\[([^\]]+)\]\s+(.+)$")
 PLAN_PHASE_KEYS = ("queue", "inspect", "review", "generate", "finalize", "complete")
 NORMALIZATION_REPORT_KEYS = (
     "version",
@@ -546,27 +552,48 @@ def save_script_chapter(path, chapter_number, text, revision):
     if not chapter:
         raise ValueError("章节不存在")
     names = {role["name"] for role in roles} | {"旁白", "?", "音"}
+    header = "\n".join(lines[: chapter["heading_index"]])
+    version = script_version(header)
     clean = []
     errors = []
     for line_number, raw in enumerate(str(text).replace("\r", "").split("\n"), start=1):
         line = raw.strip()
         if not line:
             continue
-        match = SCRIPT_LINE.fullmatch(line)
-        if not match:
-            errors.append({"line": line_number, "message": "每行必须使用 [角色] 正文"})
+        try:
+            tag, dialogue = parse_segment_line(line, 2 if line.startswith("[@") else version)
+            if not dialogue:
+                raise ValueError("台词不能为空")
+        except ValueError as exc:
+            errors.append({"line": line_number, "message": str(exc)})
             continue
-        tag = match.group(1).strip()
         if tag.split("@", 1)[0] not in names:
             errors.append({"line": line_number, "message": f"未定义角色：{tag}"})
             continue
-        clean.append(line)
+        clean.append((line, tag, dialogue))
     if errors:
         raise ScriptValidationError(errors)
     if not clean:
         raise ValueError("章节正文不能为空")
-    updated = lines[: chapter["start"]] + [""] + clean + [""] + lines[chapter["end"] :]
-    _atomic_text(Path(path), "\n".join(updated).rstrip() + "\n")
+    if version == 2 or re.search(r"^(?:格式|schema)\s*:", header, re.MULTILINE):
+        # Rewrite the whole document once so a chapter edit never leaves mixed syntaxes.
+        # Match surviving rows by content, not ordinal: a deleted line must not donate
+        # its locator or delivery prompt to the next speaker.
+        from collections import defaultdict, deque
+
+        script = parse_voicebook_script(Path(path))
+        target = next(c for c in script.chapters if c.number == chapter["number"])
+        existing = defaultdict(deque)
+        for row in target.segments:
+            existing[row.tag, row.text].append(row)
+        target.segments = [
+            existing[tag, body].popleft() if existing[tag, body] else ScriptSegment(tag, body) for _, tag, body in clean
+        ]
+        write_voicebook_script(script, Path(path))
+    else:
+        # Very old external tools own the file format and have no Voicebook schema.
+        updated = lines[: chapter["start"]] + [""] + [entry[0] for entry in clean] + [""] + lines[chapter["end"] :]
+        _atomic_text(Path(path), "\n".join(updated).rstrip() + "\n")
     return read_script_workspace(path)
 
 

@@ -549,10 +549,10 @@ def test_only_selected_builtin_provider_receives_credential(tmp_path):
     with mock.patch.dict("webserver.services.audiobook.CONF", {
         "VOICEBOOK_COMMAND": "voicebook-tool", openai: "openai-secret", doubao: "doubao-secret",
     }), mock.patch.dict(os.environ, {openai: "env-secret", doubao: "env-secret"}):
-        assert set(process.engines()) == {"edgetts", "qwen3tts", "openai", "doubao"}
-        for engine, sent, omitted in [("openai", openai, doubao), ("doubao", doubao, openai)]:
+        assert set(process.engines()) == {"edgetts", "qwen3tts", "openai", "doubao", "doubao3"}
+        for engine, sent, omitted in [("openai", openai, doubao), ("doubao", doubao, openai), ("doubao3", doubao, openai)]:
             env = process.environment(engine)
-            assert env[sent] == engine + "-secret" and omitted not in env
+            assert env[sent] == ("openai-secret" if sent == openai else "doubao-secret") and omitted not in env
             assert env[sent] not in str(process.generation_options(engine))
         assert not {openai, doubao}.intersection(process.environment("edgetts"))
         with mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "custom"}):

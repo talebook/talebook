@@ -459,7 +459,7 @@
                                 <div class="pane-heading">
                                     <div>
                                         <h2>{{ selectedChapter.title }}</h2>
-                                        <p>{{ t('audiobook.chapterEditorHint') }}</p>
+                                        <p>{{ t('audiobook.chapterEditorHint', { rolePrefix: '@' }) }}</p>
                                     </div>
                                     <v-btn
                                         v-if="workspace.editable"

@@ -213,6 +213,8 @@ dialog:has(.portrait-grid) .dialog-actions{margin-top:12px}
 dialog:has(.portrait-grid) .dialog-actions button:first-child{margin-right:auto}
 
 .script[contenteditable]{outline:none;caret-color:var(--ink);user-select:text;cursor:text}
+/* Keep the keyboard focus indicator inside the scrollport, even in a long chapter. */
+.main:has(.script[contenteditable]:focus-visible){outline:2px solid #7163be;outline-offset:-2px}
 .script [contenteditable=false]{user-select:none;-webkit-user-select:none}
 .line .line-copy{display:inline;white-space:pre-wrap;overflow-wrap:anywhere;font:400 16px/24px Inter,system-ui,sans-serif;border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;background:var(--speaker-wash)}
 .line.selected .line-copy{background:var(--speaker-active)}
@@ -257,3 +259,34 @@ html:not(:lang(zh)) .role-form .role-attributes { grid-template-columns: minmax(
 .prompt-emotion button{height:auto;min-height:26px;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
 .cast-detail .prompt-field{margin:14px 0}
 .history-prompt{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Keep inline cues in the same text flow and baseline as the surrounding dialogue. */
+.script .voice-tag {
+    display:inline-block; vertical-align:1px; margin:0 3px; padding:0 5px;
+    font:500 13px/21px Inter,system-ui,sans-serif; white-space:nowrap;
+    background:#eaeefd; color:#384375; border-radius:5px; cursor:pointer;
+}
+.script .voice-tag[data-kind=sound] { color:#43506b; background:#e7eef6; }
+.script .voice-tag.skipped { color:#595963; background:#efeff1; }
+.script .voice-tag[draggable=true] { cursor:grab; }
+.script .voice-tag[draggable=true]:active { cursor:grabbing; }
+.script .voice-tag:hover:not(:disabled), .script .voice-tag[aria-expanded=true] { background:#d4ddfb; color:#182749; }
+.script .voice-tag:disabled { opacity:1; color:#62636b; background:#ececef; }
+#voiceTagMenu {
+    position:fixed; inset:auto; margin:0; width:min(324px,calc(100vw - 16px)); padding:12px;
+    background:white; color:var(--ink); border:1px solid var(--line); border-radius:14px;
+    box-shadow:0 12px 38px #15172a1f,0 2px 5px #15172a0d;
+}
+#voiceTagMenu input {
+    width:100%; height:34px; padding:0 10px; border-radius:8px;
+    font:inherit; font-size:13px; border:1px solid #d8d8de;
+}
+#voiceTagMenu input:focus { outline:2px solid #575969; outline-offset:1px; }
+#voiceTagMenu p, .tag-choices h3 { color:#62636b; font-size:12px; font-weight:500; margin:8px 0 0; }
+.tag-choices { margin:8px 0 0; height:min(246px,36dvh); overflow:auto; padding:2px; overscroll-behavior:contain; font-size:13px; }
+.tag-choices h3 { margin:0 0 7px; }
+.tag-choices div { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 14px; }
+.tag-choices button { border:1px solid #e7e8ed; padding:3px 8px; border-radius:6px; }
+.tag-choices button:hover:not(:disabled), .tag-choices button[aria-pressed=true] { color:#283962; background:#eaeefd; border-color:#cfd6ee; }
+#voiceTagMenu > button { margin-top:8px; width:100%; font-size:13px; border-radius:6px; padding:5px; }
+.tag-remove { color:#b02d2c; }

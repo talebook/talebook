@@ -66,6 +66,53 @@ def test_existing_script_keeps_roles_order_sources_and_one_spoken_book_title(tmp
     assert [s.text for s in script.chapters[1].segments] == ["第一章", "正文"]
 
 
+def test_legacy_draft_preserves_literal_brackets_and_v2_takes_match_their_actual_delivery(tmp_path):
+    from book2audio.inline_tags import plain_text
+
+    old = draft_for(tmp_path)
+    old.pop("script_version")
+    original = old["chapters"][1]["lines"][0]
+    original.update(text="[抽泣] 是个标签。", source_text="[抽泣] 是个标签。")
+    migrated = studio.current_draft(old)
+    row = migrated["chapters"][1]["lines"][0]
+    assert migrated["script_version"] == 2
+    assert row["source_text"] == row["text"] == r"\[抽泣] 是个标签。"
+    assert plain_text(row["text"]) == original["text"]
+    assert studio.current_draft(migrated) is migrated
+    row.update(tag="林夏@惊讶", text="[抽泣] 你回来了？[吸气]我……")
+    row.update(source_text="你回来了？我……", locator={"paragraph": 2})
+    before = studio.voice_key(migrated, row, "doubao3")
+    migrated["characters"][1]["prompt"] = "轻柔"
+    assert studio.voice_key(migrated, row, "doubao3") != before
+    path = studio.write_snapshot(migrated, tmp_path / "v2")
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("---\nschema: voicebook-script\nversion: 2\n")
+    assert "[@林夏][惊讶][抽泣] 你回来了？[吸气]我……" in text
+    new = parse_voicebook_script(path).chapters[1].segments[-1]
+    assert (new.tag, new.text, new.locator) == (row["tag"], row["text"], row["locator"])
+    with pytest.raises(ValueError, match="版本"):
+        studio.validate({**migrated, "script_version": 42}, tmp_path)
+
+
+def test_legacy_workspace_migrates_the_entire_document_and_rejects_missing_speaker(tmp_path):
+    from webserver.services.audiobook import ScriptValidationError, read_script_workspace, save_script_chapter
+
+    draft_for(tmp_path)
+    path = tmp_path / "book.script"
+    old = path.read_text(encoding="utf-8").replace("schema: voicebook-script\nversion: 2", "格式: voicebook-script\n版本: 1")
+    old = old.replace("[@旁白] 正文", "[旁白] [惊讶] 是原文。").replace("[@林夏]", "[林夏]")
+    path.write_text(old, encoding="utf-8")
+    version = read_script_workspace(path)["revision"]
+    updated = save_script_chapter(path, 2, "[@林夏][抽泣] 回来了。[大喊]别走！", version)
+    saved = path.read_text(encoding="utf-8")
+    assert saved.startswith("---\nschema: voicebook-script\nversion: 2\n")
+    assert r"[@旁白] \[惊讶] 是原文。" in saved
+    assert updated["chapters"][1]["lines"] == ["[@林夏][抽泣] 回来了。[大喊]别走！"]
+    with pytest.raises(ScriptValidationError):
+        save_script_chapter(path, 2, "[抽泣] 不允许省略角色。", updated["revision"])
+    assert path.read_text(encoding="utf-8") == saved
+
+
 def test_detected_dialogue_keeps_its_prompt_from_source_to_frozen_studio(tmp_path):
     from book2audio.books import BookChapter, BookDocument
     from book2audio.inspection import inspect_book
@@ -105,7 +152,7 @@ def test_cloud_prompts_survive_reorder_and_chapter_only_snapshot(tmp_path):
     heading, sentence = script.chapters[0].segments
     assert heading.prompt == "郑重"
     assert (sentence.state, sentence.text, sentence.prompt) == ("惊讶", "对白", "轻声，\n略带迟疑。")
-    assert "[林夏@惊讶] 对白" in path.read_text(encoding="utf-8")
+    assert "[@林夏][惊讶] 对白" in path.read_text(encoding="utf-8")
     imported = studio.import_script(path)
     assert imported["prompt"] == doc["prompt"]
     assert imported["chapters"][0]["lines"][1]["prompt"] == sentence.prompt
@@ -186,6 +233,9 @@ def test_mix_uses_actual_time_and_is_identical_on_retry(tmp_path):
         assert [r["start_ms"] for r in segments] == [0, 100, 1700]
         return record
 
+    # Producer timelines contain spoken text only. A sound-only row is silent on Edge.
+    chapter["lines"][0]["text"] = "[紧张]За окном [抽泣]дождь."
+    chapter["lines"].append(studio.line("旁白", "[叹气]"))
     first = mix()
     assert mix() == first
     pcm = subprocess.check_output(
@@ -273,6 +323,7 @@ class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
             preview = {"text": "他要走么？", "voice": "marin", "engine": "openai", "prompt": "请用惊讶的语气朗读。"}
             assert post(preview={**preview, "prompt": "太" * 501})["err"] == "params.invalid"
             assert not scripts
+            assert post(preview={**preview, "text": "[抽泣]"})["err"] == "params.invalid"
             assert post(preview=preview)["err"] == "ok"
             script = scripts.pop()
             assert not script.prompt and not script.characters[0].prompt and not script.characters[0].voice_description

@@ -1,6 +1,6 @@
 import { locale as uiLocale, tr } from './i18n.js';
 // Keep indices stable. Lines, history and locked voices refer to these by number.
-export const engines = ['edgetts', 'qwen3tts', 'openai', 'doubao'];
+export const engines = ['edgetts', 'qwen3tts', 'openai', 'doubao', 'doubao3'];
 export const modelIndex = (engine) => Math.max(0, engines.indexOf(engine));
 
 export function modelOptions(catalog, labels, selected) {

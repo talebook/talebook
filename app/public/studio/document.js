@@ -1,4 +1,6 @@
 import { tr } from './i18n.js';
+import { engines } from './voices.js';
+import { deliveryCue } from './script-row.js';
 // Keep presentation-only data (such as portrait IDs) out of ScriptCharacter.
 export function roleProfile(role = {}, settings = {}) {
     return {
@@ -17,12 +19,6 @@ export function roleProfile(role = {}, settings = {}) {
     };
 }
 
-// Keep this allowlist in sync with book2audio.script.state_prompt. Age tags are not instructions.
-const deliveryCues = new Set(['虚弱', '愤怒', '冷淡', '低语', '悲伤', '急切', '惊讶', '喜悦', '恐惧', '疑惑']);
-export function deliveryCue(tagState) {
-    const state = tagState?.slice(1);
-    return deliveryCues.has(state) ? state : '';
-}
 export function cuePrompt(state) {
     if (!state) return '';
     return state === '低语' ? '请压低声音，像在耳语。' : '请用' + state + '的语气朗读。';
@@ -31,7 +27,8 @@ export function cuePrompt(state) {
 // Keep inheritance dynamic. Only explicit overrides belong in the script.
 export function narrationPrompt(line, profiles, settings) {
     if ((line.model ?? settings.model ?? 0) < 2) return '';
-    return line.prompt?.trim() || cuePrompt(deliveryCue(line.tagState)) ||
+    const native = engines[line.model ?? settings.model] === 'doubao3';
+    return line.prompt?.trim() || (!native && cuePrompt(deliveryCue(line.tagState))) ||
         profiles[line.role]?.prompt?.trim() || settings.prompt?.trim() || '';
 }
 
