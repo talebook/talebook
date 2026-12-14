@@ -1,27 +1,19 @@
 """Local studio inspection. Index speaker evidence once, then resolve dialogue in chapter order."""
 
-import argparse
 import json
 import re
 from collections import Counter, defaultdict
 from dataclasses import asdict
 from importlib.resources import files
-from pathlib import Path
 
 from book2audio.attribution import SFX_RE, SURNAMES, Attributor, Quote, plausible_name
 from book2audio.books import parse_chapter_selection, read_book, selected_chapters
 from book2audio.casting import build_profiles
-from book2audio.machine import GenerationCancelled, check_cancelled
+from book2audio.machine import check_cancelled
 from book2audio.script import ScriptChapter, ScriptCharacter, VoicebookScript, write_voicebook_script
 from book2audio.script_quality import prepare_new_script
-from book2audio.tool_pipeline import _detect_protagonists, _segments_from_quotes
 from book2audio.voice_casting import DEFAULT_PROTAGONISTS, enrich_character
-
-
-if __package__:
-    from .audiobook_chapters import clean_book
-else:
-    from audiobook_chapters import clean_book
+from book2audio.chapters import clean_book
 
 
 # Chinese dialogue often puts the speaking verb after the closing quote. A colon
@@ -520,7 +512,10 @@ def cast_roles(counts, appearances, contexts):
 
 
 def inspect_book(source, output, chapters=None, cancel=None, attempt=None):
+    from .tool_pipeline import _detect_protagonists, _segments_from_quotes
+
     check_cancelled(cancel)
+    output.parent.mkdir(parents=True, exist_ok=True)
     book = clean_book(read_book(source))
     chosen = selected_chapters(book.chapters, parse_chapter_selection(chapters, len(book.chapters)))
     quotes, counts, appearances, samples, contexts = dialogue(book.chapters, cancel, selected={c.number for c in chosen})
@@ -576,17 +571,3 @@ def inspect_book(source, output, chapters=None, cancel=None, attempt=None):
     check_cancelled(cancel)
     write_voicebook_script(script, output)
     return script
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("source", type=Path)
-    parser.add_argument("-o", type=Path, required=True)
-    parser.add_argument("--chapters")
-    parser.add_argument("--cancel-file", type=Path, required=True)
-    parser.add_argument("--attempt", required=True)
-    args = parser.parse_args()
-    try:
-        inspect_book(args.source, args.o, args.chapters, args.cancel_file, args.attempt)
-    except GenerationCancelled:
-        raise SystemExit(3) from None

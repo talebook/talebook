@@ -251,3 +251,20 @@ def test_workflow_resolves_annotated_tag_and_validates_manual_commit(tmp_path, e
         assert result.returncode == 0
         assert f"commit={commit}\n" in output.read_text()
         assert f"release_tag={VERSION}\n" in output.read_text()
+
+
+def test_installed_voicebook_fingerprint_detects_code_and_assets(tmp_path):
+    from fingerprint import voicebook_fingerprint
+
+    with pytest.raises(ValueError):
+        voicebook_fingerprint(tmp_path)
+    module = tmp_path / "__init__.py"
+    module.write_bytes(b"")
+    initial = voicebook_fingerprint(tmp_path)
+    (tmp_path / "entry.pyc").write_bytes(b"bytecode")
+    assert voicebook_fingerprint(tmp_path) == initial
+    module.write_bytes(b"VERSION = 2")
+    updated = voicebook_fingerprint(tmp_path)
+    assert updated != initial
+    (tmp_path / "edge_voices.json").write_bytes(b"{}")
+    assert voicebook_fingerprint(tmp_path) != updated

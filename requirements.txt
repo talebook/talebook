@@ -21,8 +21,8 @@ cryptography>=38.0.0
 psutil
 requests-toolbelt
 
-# Voicebook progress v2 with the reviewed Edge SDK update.
-voicebook-tool @ https://github.com/talebook/voicebook/archive/215739b3badf840e272f3731c3b7414eb438a3c9.tar.gz
+# Install from the repository root.
+./voicebook
 
 # WebDAV service (mount the book library over WebDAV)
 WsgiDAV>=4.0.0

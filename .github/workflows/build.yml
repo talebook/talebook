@@ -46,6 +46,7 @@ jobs:
             docker:
               - 'app/**'
               - 'webserver/**'
+              - 'voicebook/**'
               - 'conf/nginx/**'
               - 'conf/supervisor/**'
               - 'docker/**'
