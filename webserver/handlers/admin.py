@@ -18,7 +18,7 @@ from webserver.base.trash_manager import TrashManager
 from webserver.constants import DOWNLOAD_FILENAME_FORMATS
 from webserver.handlers.admin_opds_sources import AdminOpdsSources
 from webserver.handlers.base import BaseHandler, auth, is_admin, js, reader_identity_error
-from webserver.i18n import _
+from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import Item, Reader, ScanFile, is_duplicate_key_error
 from webserver.services.aliases import AliasService
 from webserver.services.autofill import AutoFillService
@@ -433,18 +433,20 @@ class AdminSettings(BaseHandler):
     @js
     @auth
     def post(self):
+        if not self.admin_user and not self.is_demo_fake_admin():
+            return {"err": "permission", "msg": _("无权访问此接口")}
+        data = tornado.escape.json_decode(self.request.body)
+        if data.get("site_default_locale", "") not in ("", *UI_LANGUAGES):
+            return {"err": "params.site_default_locale", "msg": _("请选择有效的站点默认语言")}
+
         if self.is_demo_fake_admin():
             # 演示模式下的“保存”只做参数校验，不写入 CONF、不落盘，
             # 让访客可以感受保存流程但不会影响真实运行配置。
-            data = tornado.escape.json_decode(self.request.body)
             return {
                 "err": "ok",
                 "rsp": data,
                 "msg": _("演示模式下设置不会真正保存"),
             }
-        if not self.admin_user:
-            return {"err": "permission", "msg": _("无权访问此接口")}
-        data = tornado.escape.json_decode(self.request.body)
         # 验证：如果启用了私人图书馆模式，访问码不能为空
         invite_mode = data.get("INVITE_MODE", False)
         invite_code = data.get("INVITE_CODE", "")
@@ -549,6 +551,7 @@ class AdminSettings(BaseHandler):
             "push_title",
             "push_content",
             "site_title",
+            "site_default_locale",
             "smtp_password",
             "smtp_server",
             "smtp_username",
@@ -774,11 +777,14 @@ class AdminInstall(BaseHandler):
         code = self.get_argument("code", "").strip()
         email = self.get_argument("email", "").strip().lower()
         title = self.get_argument("title", "").strip()
+        site_default_locale = self.get_argument("site_default_locale", "")
         invite = self.get_argument("invite", "").strip()
         username = self.get_argument("username", "").strip().lower()
         password = self.get_argument("password", "").strip()
         if not username or not password or not email or not title:
             return {"err": "params.invalid", "msg": _("填写的内容有误")}
+        if site_default_locale not in ("", *UI_LANGUAGES):
+            return {"err": "params.site_default_locale", "msg": _("请选择有效的站点默认语言")}
         if not Reader.is_valid_email(email):
             return {"err": "params.email.invalid", "msg": _("Email无效")}
         if len(username) < 2 or len(username) > 20 or not re.match(Reader.RE_USERNAME, username):
@@ -865,6 +871,7 @@ class AdminInstall(BaseHandler):
         # set a random secret
         args["cookie_secret"] = "%s" % uuid.uuid1()
         args["site_title"] = title
+        args["site_default_locale"] = site_default_locale
         if invite == "true" and code:
             args["INVITE_MODE"] = True
             args["INVITE_CODE"] = code

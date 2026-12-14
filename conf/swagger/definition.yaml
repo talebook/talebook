@@ -4087,7 +4087,7 @@ paths:
       security: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 installed、params.invalid、params.email.invalid、params.username.invalid、params.password.invalid、db.connect_failed、db.error、file.permission。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 installed、params.invalid、params.email.invalid、params.username.invalid、params.password.invalid、params.site_default_locale、db.connect_failed、db.error、file.permission。
           content:
             application/json:
               schema:
@@ -4104,6 +4104,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -4171,6 +4173,8 @@ paths:
                   format: password
                 title:
                   type: string
+                site_default_locale:
+                  $ref: '#/components/schemas/SiteDefaultLocale'
                 username:
                   type: string
                 password:
@@ -4217,6 +4221,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -4275,7 +4281,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.audiobook_backup_retention、params.download_filename_format、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.audiobook_backup_retention、params.download_filename_format、params.site_default_locale、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -4292,6 +4298,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -4333,6 +4341,8 @@ paths:
               properties:
                 site_title:
                   type: string
+                site_default_locale:
+                  $ref: '#/components/schemas/SiteDefaultLocale'
                 INVITE_MODE:
                   type: boolean
                 INVITE_CODE:
@@ -9136,6 +9146,26 @@ paths:
               - endpoint
       tags:
       - user - book_reading | 书籍阅读
+  /api/site/locale:
+    get:
+      summary: 读取站点默认语言
+      description: 访客可访问，包括未安装状态和私人书库的访问码页。
+      security: []
+      responses:
+        '200':
+          description: 站点的显示语言设置。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  site_default_locale:
+                    $ref: '#/components/schemas/SiteDefaultLocale'
+      tags:
+      - user - account | 账户
   /api/welcome:
     get:
       summary: 查询站点访问码状态
@@ -21004,6 +21034,11 @@ paths:
       tags:
       - user - theme | 主题
 components:
+  schemas:
+    SiteDefaultLocale:
+      type: string
+      description: 站点默认语言。空字符串表示跟随浏览器。
+      enum: ['', zh-CN, en-US, ru-RU]
   securitySchemes:
     basicAuth:
       type: http

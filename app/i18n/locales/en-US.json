@@ -1,5 +1,7 @@
 {
   "common": {
+    "siteDefaultLanguage": "Default site language",
+    "followBrowserLanguage": "Use browser language",
     "welcome": "Welcome",
     "home": "Home",
     "login": "Login",

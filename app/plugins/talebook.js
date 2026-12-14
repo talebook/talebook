@@ -7,7 +7,7 @@ export default defineNuxtPlugin((nuxtApp) => {
   // Capture request-scoped values while the plugin still has Nuxt context.
   const backendConfig = useRuntimeConfig();
   const backendHeaders = process.server
-    ? useRequestHeaders(['cookie', 'host', 'x-forwarded-for', 'x-forwarded-proto', 'x-scheme'])
+    ? useRequestHeaders(['cookie', 'host', 'x-forwarded-for', 'x-forwarded-proto', 'x-scheme', 'accept-language'])
     : {};
   const store = useMainStore();
   const activeRedirects = new Map();
@@ -104,6 +104,7 @@ export default defineNuxtPlugin((nuxtApp) => {
       // SSR 直接访问后端，转发浏览器会话和代理信息，供后端识别登录状态与对外地址。
       args.headers = {
         'cookie': headers.cookie,
+        'Accept-Language': headers['accept-language'] || '',
         'X-Forwarded-Host': headers.host,
         'X-Forwarded-For': headers['x-forwarded-for'],
         'X-Forwarded-Proto': headers['x-forwarded-proto'],

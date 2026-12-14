@@ -14,7 +14,7 @@ from webserver import demo_mode, loader, utils
 from webserver.base_path import public_url
 from webserver.handlers.base import BaseHandler, auth, js, reader_identity_error
 from webserver.handlers.captcha import check_captcha
-from webserver.i18n import _
+from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import Device, Item, Message, Reader, is_duplicate_key_error
 from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.services.mail import MailService
@@ -489,6 +489,14 @@ class UserInfo(BaseHandler):
         return rsp
 
 
+class SiteLocale(web.RequestHandler):
+    @js
+    def get(self):
+        self.set_header("Cache-Control", "no-store")
+        locale = CONF.get("site_default_locale")
+        return {"err": "ok", "site_default_locale": locale if locale in UI_LANGUAGES else ""}
+
+
 class Welcome(BaseHandler):
     def should_be_invited(self):
         pass
@@ -585,6 +593,7 @@ class UserDevices(BaseHandler):
 
 def routes():
     return [
+        (r"/api/site/locale", SiteLocale),
         (r"/api/welcome", Welcome),
         (r"/api/user/info", UserInfo),
         (r"/api/user/messages", UserMessages),

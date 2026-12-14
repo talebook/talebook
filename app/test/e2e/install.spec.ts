@@ -90,6 +90,10 @@ test.describe('Install Flow', () => {
     
         // Fill form
         await page.getByLabel('网站标题').fill('My TaleBook');
+        await page.getByRole('combobox', { name: '站点默认语言' }).press('Enter');
+        await page.getByRole('option', { name: 'English (US)', exact: true }).click();
+        await expect(page.getByText('安装 TaleBook', { exact: true })).toBeVisible();
+        await page.screenshot({ path: test.info().outputPath('install-site-language.png'), animations: 'disabled', fullPage: true });
         await page.getByLabel('管理员用户名').fill('admin');
         await page.getByLabel('管理员登录密码').fill('password123');
         await page.getByLabel('管理员Email').fill('admin@example.com');
@@ -107,6 +111,7 @@ test.describe('Install Flow', () => {
         // Should see homepage content
         // Mock server returns static title "Talebook Mock" regardless of what we submitted
         await expect(page.getByText('Talebook Mock').first()).toBeVisible();
+        await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
     });
 
     test('Can complete installation with private library enabled', async ({ page }) => {

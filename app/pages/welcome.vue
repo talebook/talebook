@@ -39,7 +39,7 @@
                                 v-for="localeItem in allLocales"
                                 :key="localeItem.code"
                                 :active="localeItem.code === locale"
-                                @click="setLocale(localeItem.code)"
+                                @click="$selectLocale(localeItem.code)"
                             >
                                 <template #prepend>
                                     <v-icon v-if="localeItem.code === locale">
@@ -138,7 +138,7 @@ import CaptchaWidget from '~/components/CaptchaWidget.vue';
 const router = useRouter();
 const route = useRoute();
 const store = useMainStore();
-const { t, locale, locales, setLocale } = useI18n();
+const { t, locale, locales } = useI18n();
 const { $backend } = useNuxtApp();
 
 // 多语言相关
