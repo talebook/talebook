@@ -404,6 +404,20 @@ class TestAudiobookAPI(AudiobookFixture, test_main.TestWithAdminUser):
         self.assertIn("`${API}/audio/${AUDIOBOOK_EDITION_ID}`", page)
         self.assertIn("`${API}/audio-session/${session_id}`", page)
 
+    def test_cloud_catalog_requires_configuration_and_never_returns_keys(self):
+        result = mock.Mock(stdout=json.dumps({"voices": []}))
+        with mock.patch("webserver.handlers.audiobook.subprocess.run", return_value=result), mock.patch.dict(
+            "webserver.services.audiobook.CONF",
+            {"VOICEBOOK_COMMAND": "voicebook-tool", "VOICEBOOK_OPENAI_API_KEY": "test-openai-credential",
+             "VOICEBOOK_DOUBAO_API_KEY": ""},
+        ):
+            reply = self.json("/api/audio-voices?all_languages=1")
+            self.assertEqual(reply["err"], "ok")
+            self.assertNotIn("test-openai-credential", json.dumps(reply))
+            voices = reply["catalog"]["voices"]
+            self.assertEqual(10, sum(v["engine"] == "openai" for v in voices))
+            self.assertFalse(any(v["engine"] == "doubao" for v in voices))
+
     def test_complete_edge_catalog_preserves_samples_and_legacy_view(self):
         voices = [
             {"engine": "edgetts", "voice_id": "zh-CN-YunxiNeural", "preview_path": "sample.mp3"},

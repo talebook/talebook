@@ -241,3 +241,7 @@ html:not(:lang(zh)) .role-form .role-attributes { grid-template-columns: minmax(
     html:not(:lang(zh)) .shell .header-actions .status { display: none; }
     html:not(:lang(zh)) .studio-tabs button { padding-inline: 7px; }
 }
+
+.creation-model{margin-top:24px;max-width:390px}
+.creation-model+.inspector-note{margin:8px 0 0;line-height:1.55}
+.creation-model+.inspector-note:empty{display:none}

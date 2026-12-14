@@ -26,6 +26,7 @@ from .audio import (
 from .books import parse_chapter_selection, read_book, selected_chapters
 from .casting import build_profiles
 from .edge_budget import EdgeBudget
+from . import cloud_tts
 from .edge_voices import EDGE_SPEAKABLE
 from .machine import GenerationCancelled, ProgressEmitter, check_cancelled
 from .provider_errors import error_info, safe_error
@@ -68,7 +69,7 @@ SPEAKABLE_RE = re.compile(r"[A-Za-z0-9一-龥]")
 
 
 def speakable_pattern(engine: str):
-    return EDGE_SPEAKABLE if engine == "edgetts" else SPEAKABLE_RE
+    return EDGE_SPEAKABLE if engine == "edgetts" or engine in cloud_tts.MODELS else SPEAKABLE_RE
 
 
 class Synthesizer(Protocol):
@@ -78,8 +79,11 @@ class Synthesizer(Protocol):
 class CloudSynthesizer:
     """现有云引擎的同步适配器；失败时保留原引擎错误，不静默切换。"""
 
-    def synthesize(self, text: str, voice: str, engine: str, output: Path) -> None:
+    def synthesize(self, text: str, voice: str, engine: str, output: Path, *, direction: str = "") -> None:
         output.parent.mkdir(parents=True, exist_ok=True)
+        if engine in cloud_tts.MODELS:
+            asyncio.run(cloud_tts.synthesize(engine, text, voice, output, direction))
+            return
         if engine == "qwen3tts":
             try:
                 asyncio.run(Qwen3TTSAIEngine(max_attempts=1).synth(text, VoiceSpec(voice), output))
@@ -457,6 +461,13 @@ def _concat_wavs(
         temporary.unlink(missing_ok=True)
 
 
+def _speak(synthesizer, chunk, assignment, engine, raw):
+    if engine in cloud_tts.MODELS and isinstance(synthesizer, CloudSynthesizer):
+        synthesizer.synthesize(chunk, assignment.voice, engine, raw, direction=assignment.direction)
+    else:
+        synthesizer.synthesize(chunk, assignment.voice, engine, raw)
+
+
 def _render_logical_segment(
     text: str,
     assignment: CastAssignment,
@@ -478,16 +489,16 @@ def _render_logical_segment(
     cached = cache_dir / f"{fingerprint}.wav"
     if cached.exists() and cached.stat().st_size > 44 and not force:
         return cached, fingerprint, True
-    chunks = split_tts_text(text, 800)
+    chunks = split_tts_text(text, 300 if engine in cloud_tts.MODELS else 800)
     temporary_dir = Path(tempfile.mkdtemp(prefix="render_", dir=cache_dir))
     chunk_wavs: list[Path] = []
     try:
         for index, chunk in enumerate(chunks):
             check_control()
-            raw_suffix = ".wav" if engine == "qwen3tts" else ".mp3"
+            raw_suffix = ".wav" if engine in ("qwen3tts", "openai") else ".mp3"
             raw = temporary_dir / f"{index:04d}{raw_suffix}"
             normalized = temporary_dir / f"{index:04d}.normalized.wav"
-            synthesizer.synthesize(chunk, assignment.voice, engine, raw)
+            _speak(synthesizer, chunk, assignment, engine, raw)
             check_control()
             _normalize_to_wav(raw, normalized, cancel_file=cancel_file, stop=stop)
             smooth_pcm16_wav_edges(normalized)
@@ -519,17 +530,17 @@ def _render_steps(text, assignment, engine, speed, cache_dir, synthesizer, force
     if cached.exists() and cached.stat().st_size > 44 and not force:
         return cached, fingerprint, True
     temporary_dir = Path(tempfile.mkdtemp(prefix="render_", dir=cache_dir))
-    chunks = split_tts_text(text, 600 if engine == "edgetts" else 800)
+    chunks = split_tts_text(text, 300 if engine in cloud_tts.MODELS else 600 if engine == "edgetts" else 800)
     chunk_wavs = []
     try:
         for index, chunk in enumerate(chunks):
             check_control()
-            raw = temporary_dir / f"{index:04d}.mp3"
+            raw = temporary_dir / (f"{index:04d}.wav" if engine == "openai" else f"{index:04d}.mp3")
             normalized = temporary_dir / f"{index:04d}.normalized.wav"
 
             def request(chunk=chunk, raw=raw):
                 check_control()
-                synthesizer.synthesize(chunk, assignment.voice, engine, raw)
+                _speak(synthesizer, chunk, assignment, engine, raw)
 
             yield request
             check_control()
@@ -555,6 +566,7 @@ def _segment_fingerprint(text: str, assignment: CastAssignment, engine: str, spe
         "text": " ".join(text.split()),
         "engine": engine,
         "voice": assignment.voice,
+        **({"model": cloud_tts.MODELS[engine], "direction": assignment.direction} if engine in cloud_tts.MODELS else {}),
         "speed": round(speed, 4),
     })
 
@@ -868,7 +880,7 @@ def generate_audio(
         "selected_chapters": numbers,
         "task_id": emitter.task_id,
         "attempt_id": emitter.attempt_id,
-        "cast": {name: asdict(assignment) for name, assignment in base_cast.items()},
+        "cast": {name: {k: v for k, v in asdict(assignment).items() if k != "direction"} for name, assignment in base_cast.items()},
     }
     resumed: dict[int, dict] = {}
     if resume and not force and manifest_path.is_file():

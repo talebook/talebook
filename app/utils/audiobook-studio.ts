@@ -53,6 +53,15 @@ export interface StudioDraft {
     assets: Record<string, string>;
 }
 
+export function engineLabelKey(engine?: string) {
+    switch (engine) {
+    case 'openai': return 'audiobook.openaiTts';
+    case 'doubao': return 'audiobook.doubaoTts';
+    case 'qwen3tts': return 'audiobook.qwenTts';
+    default: return 'audiobook.edgeTts';
+    }
+}
+
 export function newLine(text = '', tag = '旁白'): StudioLine {
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(
         '',

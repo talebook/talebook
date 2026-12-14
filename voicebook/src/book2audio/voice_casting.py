@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Iterable
 
+from .cloud_tts import VOICES
 from .edge_voices import edge_voices
 from .script import ScriptChapter, ScriptCharacter
 
@@ -28,6 +29,7 @@ class CastAssignment:
     speed: float
     reasons: list[str] = field(default_factory=list)
     candidates: list[str] = field(default_factory=list)
+    direction: str = ""
 
 
 def _voice(voice_id: str, gender: str, ages: str, **kwargs) -> VoiceProfile:
@@ -100,6 +102,8 @@ EDGE_VOICES: tuple[VoiceProfile, ...] = (
 
 
 CATALOGS = {"qwen3tts": QWEN_VOICES, "edgetts": EDGE_VOICES}
+for provider, options in VOICES.items():
+    CATALOGS[provider] = tuple(VoiceProfile(key, gender, (), descriptions=(label,)) for key, gender, label in options)
 DEFAULT_PROTAGONISTS = {
     "qwen3tts": {"男": "Andre", "女": "Serena"},
     "edgetts": {"男": "zh-CN-YunxiNeural", "女": "zh-CN-XiaoxiaoNeural"},
@@ -148,7 +152,7 @@ def _candidate_score(character: ScriptCharacter, voice: VoiceProfile) -> tuple[i
     if age in voice.ages:
         score += 30
         reasons.append("年龄匹配")
-    else:
+    elif voice.ages:
         distance = min(abs(AGE_ORDER.index(age) - AGE_ORDER.index(item)) for item in voice.ages if item in AGE_ORDER)
         if distance == 1:
             score += 10
@@ -246,7 +250,10 @@ def assign_cast(
             reasons = [part for part in reason.split("、") if part] or ["同声别确定性匹配"]
             if selected in adjacent_voices:
                 reasons.append("候选耗尽，存在邻接冲突")
-        result[character.name] = CastAssignment(selected, _automatic_speed(character), reasons, candidates)
+        result[character.name] = CastAssignment(
+            selected, _automatic_speed(character), reasons, candidates,
+            direction=character.voice_description[:500] if engine in VOICES else "",
+        )
     return result
 
 

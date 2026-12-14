@@ -1483,7 +1483,7 @@ paths:
                   type: integer
                 engine:
                   type: string
-                  enum: [edgetts, qwen3tts]
+                  enum: [edgetts, qwen3tts, openai, doubao]
                 chapter_number:
                   type: integer
                   nullable: true
@@ -1666,8 +1666,9 @@ paths:
                   required: [text, engine]
                   properties:
                     text: {type: string}
-                    engine: {type: string, enum: [edgetts, qwen3tts]}
+                    engine: {type: string, enum: [edgetts, qwen3tts, openai, doubao]}
                     voice: {type: string}
+                    direction: {type: string, maxLength: 500, description: GPT 和豆包试听的朗读指令}
                 selection:
                   type: string
   /media/audio-studio/{book_id}/cover:
@@ -1844,6 +1845,8 @@ paths:
                             enum:
                             - edgetts
                             - qwen3tts
+                            - openai
+                            - doubao
                             default: edgetts
                           speed:
                             type: string
@@ -2025,6 +2028,8 @@ paths:
                   enum:
                   - edgetts
                   - qwen3tts
+                  - openai
+                  - doubao
                   default: edgetts
                 speed:
                   type: string
@@ -2237,6 +2242,8 @@ paths:
                           enum:
                           - edgetts
                           - qwen3tts
+                          - openai
+                          - doubao
                           default: edgetts
                       quality_options:
                         type: array
@@ -4810,6 +4817,8 @@ paths:
                         type: boolean
                         default: true
                         description: 允许普通登录用户为可阅读的书创建、管理和发布自己的有声书项目。关闭后仅管理员可使用工作室。
+                      VOICEBOOK_OPENAI_API_KEY_CONFIGURED: {type: boolean, readOnly: true}
+                      VOICEBOOK_DOUBAO_API_KEY_CONFIGURED: {type: boolean, readOnly: true}
                       AUDIOBOOK_BACKUP_RETENTION:
                         type: integer
                       MAX_CHUNK_COUNT:
@@ -4890,6 +4899,8 @@ paths:
                         type: boolean
                         default: true
                         description: 允许普通登录用户为可阅读的书创建、管理和发布自己的有声书项目。关闭后仅管理员可使用工作室。
+                      VOICEBOOK_OPENAI_API_KEY_CONFIGURED: {type: boolean, readOnly: true}
+                      VOICEBOOK_DOUBAO_API_KEY_CONFIGURED: {type: boolean, readOnly: true}
                       AUDIOBOOK_BACKUP_RETENTION:
                         type: integer
                       MAX_CHUNK_COUNT:
@@ -4936,6 +4947,20 @@ paths:
                   type: boolean
                   default: true
                   description: 允许普通登录用户为可阅读的书创建、管理和发布自己的有声书项目。关闭后仅管理员可使用工作室。
+                VOICEBOOK_OPENAI_API_KEY:
+                  type: string
+                  format: password
+                  writeOnly: true
+                  nullable: true
+                  maxLength: 1024
+                  description: OpenAI API 密钥。省略或留空保留原值，null 移除。仅返回配置状态。
+                VOICEBOOK_DOUBAO_API_KEY:
+                  type: string
+                  format: password
+                  writeOnly: true
+                  nullable: true
+                  maxLength: 1024
+                  description: 豆包语音新版控制台密钥。省略或留空保留原值，null 移除。仅返回配置状态。
                 AUDIOBOOK_BACKUP_RETENTION:
                   type: integer
                 MAX_CHUNK_COUNT:
@@ -15109,6 +15134,8 @@ paths:
                               enum:
                               - edgetts
                               - qwen3tts
+                              - openai
+                              - doubao
                               default: edgetts
                             speed:
                               type: string
@@ -15306,6 +15333,8 @@ paths:
                             enum:
                             - edgetts
                             - qwen3tts
+                            - openai
+                            - doubao
                             default: edgetts
                           speed:
                             type: string
@@ -15547,6 +15576,8 @@ paths:
                             enum:
                             - edgetts
                             - qwen3tts
+                            - openai
+                            - doubao
                             default: edgetts
                           speed:
                             type: string
@@ -15886,6 +15917,8 @@ paths:
                             enum:
                             - edgetts
                             - qwen3tts
+                            - openai
+                            - doubao
                             default: edgetts
                           speed:
                             type: string
@@ -16184,6 +16217,8 @@ paths:
                             enum:
                             - edgetts
                             - qwen3tts
+                            - openai
+                            - doubao
                             default: edgetts
                           speed:
                             type: string
@@ -17247,7 +17282,11 @@ paths:
                               enum:
                               - edgetts
                               - qwen3tts
+                              - openai
+                              - doubao
                               default: edgetts
+                            model: {type: string, description: 已配置云端引擎的模型标识}
+                            label: {type: string, description: 云端音色的显示名}
                             voice_id:
                               type: string
                             locale:

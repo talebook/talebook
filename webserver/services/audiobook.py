@@ -20,6 +20,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path, PurePosixPath
 
+from book2audio.cloud_tts import KEYS as SPEECH_KEYS
 from sqlalchemy import func
 from sqlalchemy.orm import object_session
 
@@ -664,6 +665,22 @@ class VoicebookProcess:
             sys.platform == "win32" and command == [sys.executable, "-e", str(Path("C:/talebook/voicebook.py")), "--"]
         )
 
+    def engines(self):
+        engines = ["edgetts", "qwen3tts"]
+        if self.builtin:
+            engines.extend(engine for engine, key in SPEECH_KEYS.items() if CONF.get(key))
+        return engines
+
+    def environment(self, engine=None):
+        # No credentials in argv, task metadata, or other engines' subprocesses.
+        env = {k: v for k, v in os.environ.items() if k not in SPEECH_KEYS.values()}
+        if engine in SPEECH_KEYS:
+            key = SPEECH_KEYS[engine]
+            if not self.builtin or not CONF.get(key):
+                raise ValueError("语音服务未配置，请联系管理员")
+            env[key] = CONF[key]
+        return env
+
     def health(self):
         try:
             result = subprocess.run(
@@ -705,6 +722,8 @@ class VoicebookProcess:
 
     def generation_options(self, engine):
         """Every worker uses the same persistent Edge budget, including retries."""
+        if engine in SPEECH_KEYS:
+            return ["--concurrency", "2", "--max-retries", "0"]
         configured = str(CONF.get("VOICEBOOK_EDGE_BUDGET_PATH") or "")
         budget = Path(configured).expanduser() if configured else self.storage.root / "rate-limits/edge-budget.sqlite3"
         if not budget.is_absolute():
@@ -745,19 +764,23 @@ class VoicebookProcess:
         events_file = job_dir / "events.jsonl"
         log_file = job_dir / "stderr.log"
         command = self.command + arguments + ["--progress-format", "jsonl", "--cancel-file", str(cancel_file)]
+        engine = None
+        if arguments[0] == "generate":
+            engine = arguments[arguments.index("--engine") + 1] if "--engine" in arguments else "edgetts"
         invocation = (getattr(job, "data", None) or {}).get("voicebook_invocation") or {}
         if invocation.get("version") == 2:
             command.extend(
                 ("--progress-version", "2", "--task-id", invocation["task_id"], "--attempt-id", invocation["attempt_id"])
             )
             if arguments[0] == "generate":
-                engine = arguments[arguments.index("--engine") + 1] if "--engine" in arguments else "edgetts"
                 command.extend(self.generation_options(engine))
             elif arguments[0] == "inspect" and (job.config or {}).get("studio") and self.builtin:
                 command.append("--casting-preview")
         with log_file.open("a", encoding="utf-8") as errors, events_file.open("a", encoding="utf-8") as events:
             try:
-                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, encoding="utf-8", bufsize=1)
+                process = subprocess.Popen(
+                    command, stdout=subprocess.PIPE, stderr=errors, encoding="utf-8", bufsize=1, env=self.environment(engine)
+                )
             except FileNotFoundError as exc:
                 raise RuntimeError("有声书生成工具不可用，请联系管理员检查 Voicebook 和 FFmpeg。") from exc
             output = queue.Queue()

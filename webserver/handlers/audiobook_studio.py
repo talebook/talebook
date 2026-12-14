@@ -358,7 +358,7 @@ class StudioGenerate(StudioProjectHandler):
             if job.status in ACTIVE_JOB_STATUSES and job.status != "awaiting_review":
                 return {"err": "state.conflict", "msg": "请等待当前生成任务完成"}
             engine = body.get("engine", job.config["engine"])
-            if engine not in ("edgetts", "qwen3tts"):
+            if engine not in VoicebookProcess(AudiobookStorage()).engines():
                 return {"err": "state.invalid", "msg": "语音引擎无效"}
             prior = self.session.get(AudiobookEdition, job.edition_id)
             if job.status == "awaiting_review":
@@ -484,8 +484,9 @@ class StudioTakes(StudioProjectHandler):
             try:
                 phrase = studio._field(audition["text"], 5000)
                 voice = studio._field(audition.get("voice", ""), 128, empty=True)
+                direction = studio._field(audition.get("direction", ""), 500, empty=True)
                 engine = audition["engine"]
-                if engine not in ("edgetts", "qwen3tts") or any(c in voice for c in "|[]"):
+                if engine not in VoicebookProcess(AudiobookStorage()).engines() or any(c in voice for c in "|[]"):
                     raise ValueError()
             except (KeyError, ValueError):
                 return {"err": "params.invalid", "msg": "试听文本、音色或模型无效"}
@@ -495,6 +496,8 @@ class StudioTakes(StudioProjectHandler):
             return {"err": "params.invalid", "msg": "单段试听最多支持 5000 字，请先拆分段落"}
         job = self.session.get(AudiobookJob, project.latest_job_id)
         engine = audition["engine"] if audition is not None else job.config["engine"]
+        if engine not in VoicebookProcess(AudiobookStorage()).engines():
+            return {"err": "voicebook.unavailable", "msg": "语音服务未配置，请联系管理员"}
         if not isinstance(text, str) or not studio.speakable(engine).search(text) or text not in row["text"]:
             return {"err": "params.invalid", "msg": "请选择本段中最多 5000 字的文本"}
         if book_id in _auditions or len(_auditions) >= max(1, int(CONF.get("AUDIOBOOK_WORKERS", 1))):
@@ -502,7 +505,12 @@ class StudioTakes(StudioProjectHandler):
         draft = project.draft
         if audition is not None:
             narrator = next(r for r in draft["characters"] if r["name"] == "旁白")
-            draft = {**draft, "characters": [{**narrator, "voice_overrides": {engine: voice} if voice else {}}]}
+            draft = {
+                **draft,
+                "characters": [
+                    {**narrator, "voice_description": direction, "voice_overrides": {engine: voice} if voice else {}}
+                ],
+            }
         assets = self.asset_dir(project)
         if shutil.disk_usage(AudiobookStorage().root).free < float(CONF.get("AUDIOBOOK_MIN_FREE_GB", 5)) * 1024**3:
             return {"err": "audiobook.disk_low", "msg": "可用磁盘空间不足"}
@@ -540,6 +548,7 @@ class StudioTakes(StudioProjectHandler):
                     "--engine",
                     engine,
                     *runner.generation_options(engine),
+                    env=runner.environment(engine),
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
                 )

@@ -144,6 +144,41 @@
                             </template>
                         </template>
 
+                        <div v-if="card.key === 'audiobookSettings'">
+                            <h3 class="text-subtitle-1 font-weight-medium mb-1">
+                                {{ t('admin.settings.label.cloudNarration') }}
+                            </h3>
+                            <p class="text-body-2 text-medium-emphasis mb-4">
+                                {{ t('admin.settings.label.cloudBilling') }}
+                            </p>
+                            <div
+                                v-for="provider in speechProviders"
+                                :key="provider.key"
+                                class="d-flex align-start ga-2 mb-3"
+                            >
+                                <v-text-field
+                                    v-model="speechInput[provider.key]"
+                                    type="password"
+                                    autocomplete="new-password"
+                                    density="compact"
+                                    variant="outlined"
+                                    maxlength="1024"
+                                    :disabled="!!removeSpeech[provider.key]"
+                                    :label="t(provider.label)"
+                                    :hint="t(removeSpeech[provider.key] ? 'admin.settings.label.removePending' : settings[provider.key + '_CONFIGURED'] ? 'admin.settings.label.keepKey' : 'admin.settings.label.noKey')"
+                                    persistent-hint
+                                />
+                                <v-btn
+                                    v-if="settings[provider.key + '_CONFIGURED']"
+                                    variant="text"
+                                    :aria-label="t(removeSpeech[provider.key] ? 'admin.settings.label.undoRemove' : 'admin.settings.label.removeKey') + ' · ' + t(provider.label)"
+                                    @click="removeSpeech[provider.key] = !removeSpeech[provider.key]"
+                                >
+                                    {{ t(removeSpeech[provider.key] ? 'admin.settings.label.undoRemove' : 'admin.settings.label.removeKey') }}
+                                </v-btn>
+                            </div>
+                        </div>
+
                         <div
                             v-if="card.buttons && card.buttons.length"
                             class="mt-2 mb-2"
@@ -1000,15 +1035,33 @@ onBeforeUnmount(() => {
     if (scrollRaf) cancelAnimationFrame(scrollRaf);
 });
 
+const speechProviders = [
+    { key: 'VOICEBOOK_OPENAI_API_KEY', label: 'admin.settings.label.openaiSpeechKey' },
+    { key: 'VOICEBOOK_DOUBAO_API_KEY', label: 'admin.settings.label.doubaoSpeechKey' },
+];
+const speechInput = ref({});
+const removeSpeech = ref({});
+
 const save_settings = () => {
+    const updates = { ...settings.value };
+    for (const { key } of speechProviders) {
+        delete updates[key + '_CONFIGURED'];
+        if (removeSpeech.value[key]) updates[key] = null;
+        else if (speechInput.value[key]?.trim()) updates[key] = speechInput.value[key].trim();
+    }
     $backend('/admin/settings', {
         method: 'POST',
-        body: JSON.stringify(settings.value),
+        body: JSON.stringify(updates),
     })
         .then( rsp => {
             if ( rsp.err != 'ok' ) {
                 if ($alert) $alert('error', rsp.msg);
             } else {
+                for (const { key } of speechProviders) {
+                    if (key in updates) settings.value[key + '_CONFIGURED'] = !!rsp.rsp?.[key + '_CONFIGURED'];
+                }
+                speechInput.value = {};
+                removeSpeech.value = {};
                 if ($alert) $alert('success', t('admin.settings.message.saveSuccess'));
             }
         });

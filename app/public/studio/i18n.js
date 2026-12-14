@@ -45,6 +45,18 @@ export function studioError(message, code) {
 
 // Source strings double as the default Chinese labels. Each entry has English and Russian, in that order.
 const messages = {
+    "豆包语音 2.0": ["Doubao Speech 2.0", "Doubao Speech 2.0"],
+    "（未配置）": [" (not configured)", " (не настроено)"],
+    "试听和生成会将朗读文本与角色描述发送给服务商，费用由站点承担。": ["Previewing or generating audio sends the text and character descriptions to the provider. The site pays for usage.", "При прослушивании и создании аудио текст и описания персонажей передаются провайдеру. Услугу оплачивает владелец сайта."],
+    "此语音服务未配置，请切换模型或联系管理员。": ["This service is not configured. Choose another model or contact the administrator.", "Сервис не настроен. Выберите другую модель или обратитесь к администратору."],
+    "前 500 个字符用作朗读指令，例如「语速稍慢，轻声讲述」。": ["The first 500 characters guide delivery. Try “Speak softly, at a slower pace.”", "Первые 500 символов задают манеру чтения. Например, «Говори тихо и чуть медленнее»."],
+    "云舟": ["Yunzhou", "Юньчжоу"],
+    "小何": ["Xiaohe", "Сяохэ"],
+    "磁性解说": ["Deep narrator", "Бархатный голос"],
+    "爽快思思": ["Sisi", "Сысы"],
+    "小天": ["Xiaotian", "Сяотянь"],
+    "邻家女孩": ["Girl next door", "Девушка по соседству"],
+    "邻家男孩": ["Boy next door", "Парень по соседству"],
     "旁白": ["Narrator", "Рассказчик"],
     "正文": ["Body text", "Основной текст"],
     "标题 1": ["Heading 1", "Заголовок 1"],

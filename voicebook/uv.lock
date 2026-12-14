@@ -2032,6 +2032,7 @@ name = "voicebook-tool"
 version = "0.9.0"
 source = { editable = "." }
 dependencies = [
+    { name = "aiohttp" },
     { name = "edge-tts" },
     { name = "jieba" },
     { name = "pyyaml" },
@@ -2050,6 +2051,7 @@ kokoro = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = ">=3.10" },
     { name = "edge-tts", specifier = "==7.3.1" },
     { name = "huggingface-hub", marker = "extra == 'csi'", specifier = ">=1.8.0" },
     { name = "jieba", specifier = ">=0.42.1" },

@@ -159,3 +159,14 @@ voicebook-tool voices --format json --include-paths
 src/book2audio/   CLI、书籍解析、脚本、选角、TTS 与音频流水线
 tests/            单元与离线端到端测试
 ```
+
+## GPT 和豆包配音
+
+独立运行 CLI 时，在本地安全设置对应环境变量。工作室使用「系统设置 → 有声书」中的管理员密钥。请勿把密钥写进剧本或命令参数。
+
+| 引擎参数 | 模型与接口 | 命令行环境变量 |
+| --- | --- | --- |
+| `--engine openai` | OpenAI Realtime，gpt-realtime-2.1-mini | `VOICEBOOK_OPENAI_API_KEY` |
+| `--engine doubao` | 豆包语音合成 2.0，新版控制台 API Key | `VOICEBOOK_DOUBAO_API_KEY` |
+
+用 `voicebook-tool voices --engine openai` 或 `voicebook-tool voices --engine doubao` 列出内置候选。使用 `voicebook-tool generate book.script -o output/ --engine openai` 合成。服务商会收到所选朗读文本和角色描述的前 500 个字符，并可能收取费用。角色描述建议只写语速、语气等朗读指令。生成式语音可能改动原文，发布前请抽听核对。

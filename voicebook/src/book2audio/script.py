@@ -31,6 +31,8 @@ import yaml
 
 from .parser import Chapter
 
+from .cloud_tts import MODELS
+
 NARRATION_TAGS = {"旁白", "音", "?"}
 TAG_RE = re.compile(r"\[([^\]]*)\]\s?(.*)")
 
@@ -228,7 +230,7 @@ def _parse_overrides(value: str) -> dict[str, str]:
         if "=" not in token:
             raise ValueError(f"音色覆盖格式无效：{token}（应为 引擎=音色）")
         engine, voice = (part.strip() for part in token.split("=", 1))
-        if engine not in {"qwen3tts", "edgetts"} or not voice:
+        if engine not in {"qwen3tts", "edgetts", *MODELS} or not voice:
             raise ValueError(f"音色覆盖无效：{token}")
         overrides[engine] = voice
     return overrides

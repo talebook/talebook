@@ -180,6 +180,7 @@ export function toDocument(base, state) {
                           voice_description: profiles[i]?.description || '',
                           voice_overrides: {
                               ...(characters[i]?.voice_overrides || {}),
+                              ...profiles[i].voicesByEngine,
                               ...(voiceOptions[voices[i]]?.[engine]
                                   ? { [engine]: voiceOptions[voices[i]][engine] }
                                   : {}),

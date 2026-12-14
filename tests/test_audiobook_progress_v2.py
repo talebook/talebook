@@ -541,3 +541,21 @@ def test_studio_inspect_uses_same_script_and_cast_as_cli(tmp_path):
     assert preview["attempt_id"] == "test-74"
     assert {row["name"] for row in preview["characters"]} >= {"杨间", "旁白", "老妇人"}
     assert events[-1]["event"] == "completed"
+
+
+def test_only_selected_builtin_provider_receives_credential(tmp_path):
+    process = VoicebookProcess(AudiobookStorage(tmp_path))
+    openai, doubao = "VOICEBOOK_OPENAI_API_KEY", "VOICEBOOK_DOUBAO_API_KEY"
+    with mock.patch.dict("webserver.services.audiobook.CONF", {
+        "VOICEBOOK_COMMAND": "voicebook-tool", openai: "openai-secret", doubao: "doubao-secret",
+    }), mock.patch.dict(os.environ, {openai: "env-secret", doubao: "env-secret"}):
+        assert set(process.engines()) == {"edgetts", "qwen3tts", "openai", "doubao"}
+        for engine, sent, omitted in [("openai", openai, doubao), ("doubao", doubao, openai)]:
+            env = process.environment(engine)
+            assert env[sent] == engine + "-secret" and omitted not in env
+            assert env[sent] not in str(process.generation_options(engine))
+        assert not {openai, doubao}.intersection(process.environment("edgetts"))
+        with mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "custom"}):
+            assert "openai" not in process.engines()
+            with pytest.raises(ValueError):
+                process.environment("openai")

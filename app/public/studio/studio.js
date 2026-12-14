@@ -3,7 +3,7 @@ import { api, navigate, projectId, projectKey, initialScreen, assetUrl, realVoic
 import { toEditor, toDocument, roleProfile } from './document.js';
 import { collections, paintPortrait } from './portraits.js';
 import { readSelection, restoreSelection, selectedText } from './selection.js';
-import { bookVoices, matchesVoice, voiceGroup as localeLabel, voiceTitle } from './voices.js';
+import { bookVoices, engines, modelIndex, modelOptions, matchesVoice, voiceGroup as localeLabel, voiceTitle } from './voices.js';
 import { locale, localizeShell, studioError, tr } from './i18n.js';
 
 localizeShell();
@@ -71,7 +71,7 @@ function titleLine(type, text) {
 }
 let draft = [],
     published = [];
-const models = ['Edge TTS', 'Qwen3 TTS'],
+const models = ['Edge TTS', 'Qwen3 TTS', 'GPT Realtime 2.1 mini', tr('豆包语音 2.0')],
     paragraphKinds = [tr('正文'), tr('标题 1'), tr('标题 2')];
 const initialSettings = { volume: 1, fadeIn: 0, fadeOut: 0, kind: 0, role: 0, model: 0 };
 let projectSettings = { ...initialSettings };
@@ -171,7 +171,10 @@ function blank(seconds, channels = 1) {
     return decoder.createBuffer(channels, Math.max(1, Math.ceil(seconds * RATE)), RATE);
 }
 function lineVoice(l, vm) {
-    return l.lockedVoice ?? l.voice ?? vm[l.role];
+    const id = l.lockedVoice ?? l.voice ?? vm[l.role];
+    const model = l.model ?? projectSettings.model;
+    if (voiceOptions[id]?.[engines[model]]) return id;
+    return defaultVoice(profiles[l.role]?.gender, false, model);
 }
 function signature(l, vm) {
     return JSON.stringify([
@@ -182,6 +185,7 @@ function signature(l, vm) {
         l.stability ?? 50,
         l.tagState || '',
         l.model ?? projectSettings.model,
+        ...((l.model ?? projectSettings.model) >= 2 ? [profiles[l.role]?.description || ''] : []),
         l.recording || '',
         !!l.clean,
         l.volume ?? 1,
@@ -198,10 +202,19 @@ function isReady(c, l, vm) {
     return ready.has(regionId(c, l) + '/' + signature(l, vm));
 }
 let speechQueue = Promise.resolve();
-function sourceSpeech(text, voice, _chapter, model = projectSettings.model) {
-    const engine = model === 1 ? 'qwen3tts' : 'edgetts';
+function cloudNotice(model) {
+    if (model < 2) return '';
+    return voiceCatalog.some((v) => v.engine === engines[model])
+        ? tr('试听和生成会将朗读文本与角色描述发送给服务商，费用由站点承担。')
+        : tr('此语音服务未配置，请切换模型或联系管理员。');
+}
+function sourceSpeech(text, voice, _chapter, model = projectSettings.model, description = '') {
+    const engine = engines[model];
+    if (model >= 2 && !voiceCatalog.some((v) => v.engine === engine))
+        throw Error(tr('此语音服务未配置，请切换模型或联系管理员。'));
     const id = voiceOptions[voice]?.[engine] || '';
-    return memo(speechCache, JSON.stringify([text, engine, id]), () => {
+    const direction = model >= 2 ? description.replace(/[\r\n]+/g, ' ').trim().slice(0, 500) : '';
+    return memo(speechCache, JSON.stringify([text, engine, id, direction]), () => {
         const task = speechQueue.then(async () => {
             await saveTask;
             const state = remote.draft ? remote : await api(baseApi());
@@ -209,7 +222,7 @@ function sourceSpeech(text, voice, _chapter, model = projectSettings.model) {
             if (!row) throw Error(tr('剧本准备好后即可试听此音色。'));
             const res = await api('/book/' + projectId + '/audio-studio/line/' + row.id + '/takes', 'POST', {
                 revision: state.draft === remote.draft ? revision : state.revision,
-                preview: { text, voice: id, engine },
+                preview: { text, voice: id, engine, ...(direction ? { direction } : {}) },
             });
             return decodeUrl(assetUrl(projectId, res.take.asset));
         });
@@ -287,11 +300,11 @@ async function spoken(l, vm, c) {
             ...(l.cuts || []).filter((at) => at > 0 && at < l.text.length).map((at) => ({ at, seconds: 0 })),
         ];
         for (const br of boundaries.sort((a, b) => a.at - b.at)) {
-            if (br.at > pos) chunks.push(await sourceSpeech(l.text.slice(pos, br.at), lineVoice(l, vm), c, l.model));
+            if (br.at > pos) chunks.push(await sourceSpeech(l.text.slice(pos, br.at), lineVoice(l, vm), c, l.model, profiles[l.role]?.description));
             if (br.seconds) chunks.push(blank(br.seconds));
             pos = br.at;
         }
-        if (pos < l.text.length) chunks.push(await sourceSpeech(l.text.slice(pos), lineVoice(l, vm), c, l.model));
+        if (pos < l.text.length) chunks.push(await sourceSpeech(l.text.slice(pos), lineVoice(l, vm), c, l.model, profiles[l.role]?.description));
         return shapeDelivery(chunks.length === 1 ? chunks[0] : joinBuffers(chunks), l.stability ?? 50);
     });
     knownDurations.set(key, buffer.duration);
@@ -534,18 +547,18 @@ async function playBook(lines, vm, c, start, kind, editionMix) {
         }
     }
 }
-async function voiceSample(v) {
+async function voiceSample(v, direction) {
     const option = voiceOptions[v];
-    const sample = projectSettings.model === 1 ? option?.qwenSample : option?.sample;
+    const sample = projectSettings.model === 1 ? option?.qwenSample : projectSettings.model === 0 ? option?.sample : null;
     if (sample) return decodeUrl(sample);
     const example = voiceLanguage.code === 'zh' ? '你好，欢迎收听有声书。窗外的雨终于停了。' :
         (remote.draft?.opening?.text || bookName);
-    return sourceSpeech(example, v, chapter, projectSettings.model);
+    return sourceSpeech(example, v, chapter, projectSettings.model, direction);
 }
-function playSample(v, speed = 1) {
+function playSample(v, speed = 1, direction) {
     stopAudio();
     const token = playToken;
-    voiceSample(v)
+    voiceSample(v, direction)
         .then((b) => { if (playToken === token) listenBuffer(b, 1, speed); })
         .catch((e) => { if (playToken === token) sayStatus(e.message); });
 }
@@ -1581,6 +1594,8 @@ function roleDetail(box, r) {
     desc.maxLength = 1000;
     desc.value = profileDescription(p.description);
     field(tr('描述'), desc);
+    if (projectSettings.model >= 2)
+        desc.parentElement.append(el('p', 'inspector-note', tr('前 500 个字符用作朗读指令，例如「语速稍慢，轻声讲述」。')));
     const suggest = button('', 'suggest-voice', () => pickVoice(true), 'spark');
     suggest.type = 'button';
     suggest.title = tr('按描述推荐音色');
@@ -1691,7 +1706,7 @@ function roleDetail(box, r) {
         }
         try {
             await unlockAudio();
-            const b = await voiceSample(id);
+            const b = await voiceSample(id, desc.value);
             if (playToken === token)
                 await sound(shapeDelivery(b, +stability.value), 0, null, null, token, +volume.value / 100,
                     speechRate(speed.querySelector('select').value));
@@ -1705,7 +1720,7 @@ function roleDetail(box, r) {
     function pickVoice(suggested) {
         const body = modal(suggested ? tr('按描述选择音色') : tr('选择角色音色')),
             ordered = voiceLabels().flatMap((label, i) => label ? [i] : []);
-        const edge = projectSettings.model !== 1;
+        const edge = projectSettings.model === 0;
         if (edge) {
             const summary = el('div', 'voice-language', voiceLanguage.label + ' · ' + ordered.length + tr(' 个音色'));
             summary.append(el('span', null, 'Edge TTS'));
@@ -1728,7 +1743,7 @@ function roleDetail(box, r) {
                 orb = el('span', 'voice-face');
             orb.dataset.voice = id;
             orb.style.setProperty('--voice-hue', (id * 137) % 360 + 'deg');
-            item.title = edge ? option.edgetts : option.qwen3tts;
+            item.title = option[engines[projectSettings.model]];
             const pick = button('', 'choose-voice', async () => {
                 voice = id;
                 await commit();
@@ -1810,9 +1825,17 @@ function changeProject(key, value) {
         projectSettings[key] = value;
         if (key === 'role') return;
         if (key === 'model') {
-            voices = voices.map((id, i) =>
-                voiceOptions[id] && matchesVoice(voiceOptions[id], value, voiceLanguage.code)
-                    ? id : defaultVoice(profiles[i]?.gender, i !== 0));
+            voices = voices.map((id, i) => {
+                const profile = profiles[i];
+                const prior = voiceOptions[id]?.[engines[previous]];
+                if (prior) (profile.voicesByEngine ??= {})[engines[previous]] = prior;
+                const engine = engines[value];
+                const wanted = profile.voicesByEngine?.[engine] || baseCharacters[i]?.voice_overrides?.[engine];
+                const saved = wanted ? voiceOptions.findIndex((v) => v[engine] === wanted && matchesVoice(v, value, voiceLanguage.code)) : -1;
+                if (saved >= 0) return saved;
+                return voiceOptions[id] && matchesVoice(voiceOptions[id], value, voiceLanguage.code)
+                    ? id : defaultVoice(profile.gender, i !== 0, value, i);
+            });
         }
         for (const line of draft.flat()) {
             if (line.locked || line.overrides?.[key]) continue;
@@ -1894,13 +1917,18 @@ function projectPanel(box) {
     body.append(
         settingsSelect(tr('默认段落类型'), paragraphKinds, projectSettings.kind, (v) => changeProject('kind', v)),
         settingsSelect(tr('新段落默认角色'), activeRoleLabels(), projectSettings.role, (v) => changeProject('role', v)),
-        settingsSelect(tr('项目语音模型'), models, projectSettings.model, (v) => changeProject('model', v)),
+        settingsSelect(tr('项目语音模型'), modelOptions(voiceCatalog, models, projectSettings.model), projectSettings.model, (v) => {
+            changeProject('model', v);
+            renderPanel();
+            byId('projectSpeechModel')?.focus();
+        }, 'projectSpeechModel'),
         el(
             'p',
             'inspector-note',
             tr('项目设置用于各章。已分配的说话人和单段覆盖优先。模型选择会记入生成历史，试听使用所选语音模型。'),
         ),
     );
+    if (projectSettings.model >= 2) body.append(el('p', 'inspector-note', cloudNotice(projectSettings.model)));
 }
 function segmentLabel(lines, index) {
     const type = lines[index].heading;
@@ -1944,7 +1972,7 @@ function paragraphPanel(box) {
             editSettings(() => {
                 if (enabled) {
                     (l.overrides ??= {}).voice = true;
-                    l.voice = voices[l.role];
+                    l.voice = lineVoice(l, voices);
                 } else {
                     delete l.voice;
                     if (l.overrides) delete l.overrides.voice;
@@ -1952,7 +1980,7 @@ function paragraphPanel(box) {
             }),
         ),
     );
-    if (l.voice != null) fields.append(settingsSelect(tr('段落音色'), voiceLabels(l.model), l.voice, (v) => set('voice', v)));
+    if (l.voice != null) fields.append(settingsSelect(tr('段落音色'), voiceLabels(l.model), lineVoice(l, voices), (v) => set('voice', v)));
     fields.append(
         el('h3', null, tr('语音模型')),
         el('div', 'model-summary', tr('项目默认 · ') + models[projectSettings.model]),
@@ -1963,7 +1991,9 @@ function paragraphPanel(box) {
             }),
         ),
     );
-    if (l.overrides?.model) fields.append(settingsSelect(tr('段落语音模型'), models, l.model, (v) => set('model', v)));
+    if (l.overrides?.model) fields.append(settingsSelect(tr('段落语音模型'), modelOptions(voiceCatalog, models, l.model), l.model, (v) => set('model', v)));
+    if ((l.model ?? projectSettings.model) >= 2)
+        fields.append(el('p', 'inspector-note', cloudNotice(l.model ?? projectSettings.model)));
     if (Object.values(l.overrides || {}).some(Boolean))
         fields.append(
             button(tr('恢复继承设置'), 'btn', () =>
@@ -3749,7 +3779,7 @@ async function runGeneration(c, whole) {
     await flushDraft(true);
     const created = await api('/book/' + projectId + '/audio-studio/versions', 'POST', {
         revision,
-        engine: projectSettings.model === 1 ? 'qwen3tts' : 'edgetts',
+        engine: engines[projectSettings.model],
         ...(whole ? {} : { chapter_number: chapterOrder.indexOf(c) + 1 }),
     });
     revision = created.revision;
@@ -3773,7 +3803,9 @@ function generate() {
         'batchScope',
     );
     const note = el('p', 'remain');
-    body.append(scope, note);
+    const billing = el('p', 'inspector-note');
+    billing.setAttribute('role', 'status');
+    body.append(scope, note, billing);
     const go = action(
         tr('生成项目'),
         async () => {
@@ -3792,6 +3824,14 @@ function generate() {
             : releaseHistory.length
               ? tr('生成本章，其余章节沿用上一生成版本的音频。')
               : tr('首个版本将只包含当前章节。');
+        const used = new Set([projectSettings.model]);
+        for (const k of selectedScope(chapter, whole))
+            for (const line of draft[k]) if (line.model >= 2) used.add(line.model);
+        const cloud = [...used].filter((index) => index >= 2);
+        const unavailable = cloud.find((index) => !voiceCatalog.some((v) => v.engine === engines[index]));
+        billing.hidden = cloud.length === 0;
+        billing.textContent = cloud.length ? cloud.map((index) => models[index]).join(' · ') + ' — ' + cloudNotice(unavailable ?? cloud[0]) : '';
+        go.disabled = unavailable != null;
         go.textContent = whole ? tr('生成项目') : tr('生成当前章节');
     }
     update();
@@ -4659,7 +4699,19 @@ function setup() {
         });
     });
     submit.id = 'createJob';
-    body.append(form, creationFooter(submit));
+    body.append(form);
+    if (voiceCatalog.some((v) => modelIndex(v.engine) >= 2)) {
+        const billing = el('p', 'inspector-note');
+        billing.setAttribute('role', 'status');
+        const select = settingsSelect(tr('项目语音模型'), modelOptions(voiceCatalog, models), projectSettings.model, (value) => {
+            projectSettings.model = value;
+            billing.textContent = cloudNotice(value);
+        });
+        select.classList.add('creation-model');
+        billing.textContent = cloudNotice(projectSettings.model);
+        body.append(select, billing);
+    }
+    body.append(creationFooter(submit));
 }
 function inspection() {
     const body = entryPage('inspection', true);
@@ -4687,7 +4739,7 @@ function casting(preview) {
         baseCharacters = preview.characters;
         roleNames = baseCharacters.map((r) => r.name);
         profiles = baseCharacters.map((r) => roleProfile(r));
-        projectSettings.model = engineForJob() === 'qwen3tts' ? 1 : 0;
+        projectSettings.model = modelIndex(engineForJob());
         installVoices({}, preview.language);
         cast = Math.min(1, roleNames.length - 1);
     }
@@ -4812,7 +4864,7 @@ function casting(preview) {
         );
         info.append(
             identity, delivery,
-            button(tr('试听音色样例'), 'btn', () => playSample(voices[r], speechRate(profiles[r].speed)), 'play'),
+            button(tr('试听音色样例'), 'btn', () => playSample(voices[r], speechRate(profiles[r].speed), profiles[r].description), 'play'),
             el('p', null, profiles[r].description?.startsWith('共用音色')
                 ? profileDescription(profiles[r].description) + tr('。单独更换不会影响其他角色。')
                 : tr('这个音色用于该角色在全书中的所有段落。')),
@@ -4949,7 +5001,7 @@ function serialize() {
         mediaNames,
         history: historyState(),
         savedAt,
-        engine: projectSettings.model === 1 ? 'qwen3tts' : 'edgetts',
+        engine: engines[projectSettings.model],
         phase: firstPhase,
         signature,
     });
@@ -5049,21 +5101,25 @@ function voiceLabels(model = projectSettings.model) {
     return voiceOptions.map((option, id) => {
         if (!matchesVoice(option, model, voiceLanguage.code)) return null;
         const title = voiceName(id, model);
-        return model === 1 ? title : localeLabel(option.locale) + ' · ' + title;
+        return model !== 0 ? title : localeLabel(option.locale) + ' · ' + title;
     });
 }
-function defaultVoice(gender, deep = false) {
-    const model = projectSettings.model;
+function defaultVoice(gender, deep = false, model = projectSettings.model, role = 0) {
     const candidates = voiceOptions.filter((v) => matchesVoice(v, model, voiceLanguage.code));
+    if (model >= 2) {
+        const matching = candidates.filter((v) => v.gender === gender);
+        const pool = matching.length ? matching : candidates;
+        return pool.length ? voiceOptions.indexOf(pool[role % pool.length]) : -1;
+    }
     const preferred = model === 1
         ? (gender === '女' ? 'Vivian' : deep ? 'Dylan' : 'Ryan')
         : (gender === '女' ? 'zh-CN-XiaoxiaoNeural' : deep ? 'zh-CN-YunjianNeural' : 'zh-CN-YunyangNeural');
-    const best = candidates.find((v) => v[model === 1 ? 'qwen3tts' : 'edgetts'] === preferred)
+    const best = candidates.find((v) => v[engines[model]] === preferred)
         || candidates.find((v) => v.gender === gender) || candidates[0];
     return voiceOptions.indexOf(best);
 }
 function installVoices(settings, language) {
-    const engine = projectSettings.model === 1 ? 'qwen3tts' : 'edgetts';
+    const engine = engines[projectSettings.model];
     const { items, ...info } = bookVoices(voiceCatalog, language || source?.language, settings.voiceOptions);
     voiceOptions = items;
     voiceLanguage = info;
@@ -5077,7 +5133,7 @@ function installVoices(settings, language) {
         if (voiceOptions[saved] && matchesVoice(voiceOptions[saved], projectSettings.model, info.code)) return saved;
         const id = baseCharacters[i]?.voice_overrides?.[engine];
         const match = id ? voiceOptions.findIndex((v) => v[engine] === id && matchesVoice(v, projectSettings.model, info.code)) : -1;
-        return match >= 0 ? match : defaultVoice(baseCharacters[i]?.gender, i !== 0);
+        return match >= 0 ? match : defaultVoice(baseCharacters[i]?.gender, i !== 0, projectSettings.model, i);
     });
 }
 function installDraft(doc) {
@@ -5096,7 +5152,7 @@ function installDraft(doc) {
     metadata = e.metadata;
     Object.assign(defaultMetadata, metadata);
     const engine = engineForJob();
-    projectSettings = { ...initialSettings, model: engine === 'qwen3tts' ? 1 : 0, ...e.settings.settings };
+    projectSettings = { ...initialSettings, model: modelIndex(engine), ...e.settings.settings };
     installVoices(e.settings, doc.language);
     releasedOrder = [...chapterOrder];
     releasedTitles = [...chapterNames];
@@ -5221,7 +5277,7 @@ async function syncServer(state) {
             cached: g.cache_hits || 0,
             error: j.error_message && studioError(j.error_message, 'generation'),
             mode: j.mode === 'quick' ? tr('快速制作') : tr('高级制作'),
-            engine: j.config?.engine === 'qwen3tts' ? 'Qwen3 TTS' : 'Edge TTS',
+            engine: models[modelIndex(j.config?.engine)],
         };
     });
     jobRuns.splice(0, jobRuns.length, ...jobs);
@@ -5282,7 +5338,7 @@ async function beginCreation() {
     await api('/book/' + projectId + '/audio-jobs', 'POST', {
         mode: creationMode,
         studio: true,
-        engine: projectSettings.model === 1 ? 'qwen3tts' : 'edgetts',
+        engine: engines[projectSettings.model],
     });
     if (projectKey) sessionStorage.removeItem('studio-new-' + projectKey);
     firstPhase = 'inspecting';
@@ -5312,7 +5368,7 @@ async function showProject(state, fromPreview = false) {
             }
             for (const [name, option] of previewVoices) {
                 const r = roleNames.indexOf(name);
-                const key = projectSettings.model === 1 ? 'qwen3tts' : 'edgetts';
+                const key = engines[projectSettings.model];
                 const v = voiceOptions.findIndex((item) => item[key] === option[key]);
                 if (r >= 0 && v >= 0) voices[r] = v;
             }

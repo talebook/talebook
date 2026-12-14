@@ -138,6 +138,25 @@ def test_failed_invite_settings_save_preserves_current_grant_version(tmp_path):
     assert conf["INVITE_CODE"] == "old"
 
 
+@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file permissions")
+@pytest.mark.parametrize("key", ["VOICEBOOK_OPENAI_API_KEY", "VOICEBOOK_DOUBAO_API_KEY"])
+def test_speech_credentials_restrict_existing_config(tmp_path, key):
+    settings = loader.SettingsLoader()
+    settings.clear()
+    settings[key] = "test-secret"
+    path = tmp_path / "auto.py"
+    path.touch()
+    path.chmod(0o664)
+    previous = os.umask(0o002)
+    try:
+        with mock.patch.object(settings, "set_store_path", return_value=str(tmp_path)):
+            settings.dumpfile()
+    finally:
+        os.umask(previous)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert "test-secret" in path.read_text(encoding="utf-8")
+
+
 def test_settings_dumpfile_replace_failure_is_atomic(tmp_path):
     settings = loader.SettingsLoader()
     settings.clear()

@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { applyMarkdown, chapterMarkdown, newLine, studioJobPath, type StudioDraft } from '../../utils/audiobook-studio';
+import { applyMarkdown, chapterMarkdown, engineLabelKey, newLine, studioJobPath, type StudioDraft } from '../../utils/audiobook-studio';
+
+it('labels generated editions and legacy jobs with the selected engine', () => {
+    expect(engineLabelKey('openai')).toBe('audiobook.openaiTts');
+    expect(engineLabelKey('doubao')).toBe('audiobook.doubaoTts');
+    expect(engineLabelKey('qwen3tts')).toBe('audiobook.qwenTts');
+    expect(engineLabelKey('edgetts')).toBe('audiobook.edgeTts');
+    expect(engineLabelKey()).toBe('audiobook.edgeTts');
+});
 
 function draft(): StudioDraft {
     return {

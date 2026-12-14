@@ -506,11 +506,16 @@ test('native selection spans paragraphs in both directions and keeps controls ou
     await expect.poll(copy).toBe('跨段编辑\n第一章\n窗外的雨停了。\n片刻之后。\n替换整段\n门再一次打开。\n锁定的段落。');
 });
 
-async function auditionProject(page: Page, language = 'zh-CN', phase = 'script') {
+async function auditionProject(page: Page, language = 'zh-CN', phase = 'script', cloud = false) {
     const line = (id: string, text: string) => ({ id, text, tag: '旁白', gap: 0 });
     const catalog = JSON.parse(readFileSync(new URL('../../../voicebook/src/book2audio/edge_voices.json', import.meta.url), 'utf8'));
-    const voices = Object.keys(catalog).flatMap(locale => Object.keys(catalog[locale]).flatMap(gender =>
+    const voices: Record<string, string>[] = Object.keys(catalog).flatMap(locale => Object.keys(catalog[locale]).flatMap(gender =>
         catalog[locale][gender].map((id: string) => ({ engine: 'edgetts', locale, voice_id: id, gender: gender === 'Male' ? '男' : '女' }))));
+    if (cloud) voices.push(
+        { engine: 'openai', voice_id: 'cedar', label: 'Cedar', gender: '男' },
+        { engine: 'openai', voice_id: 'marin', label: 'Marin', gender: '女' },
+        { engine: 'doubao', voice_id: 'zh_male_m191_uranus_bigtts', label: '云舟', gender: '男' },
+    );
     await page.route('**/api/audio-voices?all_languages=1', route => route.fulfill({ json: { err: 'ok', catalog: { voices } } }));
     const state = {
         err: 'ok', revision: 2, jobs: [{ id: 123, mode: 'advanced', status: 'awaiting_review', config: {} }],
@@ -664,3 +669,43 @@ for (const ui of [
         }
     });
 }
+
+test('switches GPT and Doubao without leaking a key or reusing an Edge sample', async ({ page }) => {
+    const { f, requests, replies, state } = await auditionProject(page, 'zh-CN', 'script', true);
+    for (const [index, engine, voice] of [['2', 'openai', 'marin'], ['3', 'doubao', 'zh_male_m191_uranus_bigtts']]) {
+        await f.locator('[data-panel="project"]').click();
+        await f.getByLabel('项目语音模型').selectOption(index);
+        await expect(f.getByText(/费用由站点承担/)).toBeVisible();
+        await f.locator('[data-panel="roles"]').click();
+        const narrator = f.locator('.cast-row').first();
+        await narrator.hover();
+        await narrator.getByRole('button', { name: '旁白的角色设置' }).click();
+        await f.getByLabel('描述', { exact: true }).fill('低声朗读');
+        await f.getByRole('button', { name: '选择角色音色' }).click();
+        await expect(f.locator('.picker-row')).toHaveCount(index === '2' ? 2 : 1);
+        const chosen = f.locator(`.picker-row[title="${voice}"]`);
+        const i = requests.length;
+        await chosen.getByRole('button', { name: /^试听/ }).click();
+        await expect.poll(() => requests[i]).toMatchObject({ voice, engine, direction: '低声朗读' });
+        replies[i]();
+        await chosen.locator('.choose-voice').click();
+        await expect.poll(() => state.draft.characters[0].voice_overrides).toMatchObject({ [engine]: voice });
+    }
+    await page.reload();
+    await f.locator('[data-panel="project"]').click();
+    await expect(f.getByLabel('项目语音模型')).toHaveValue('3');
+    expect(state.draft.characters[0].voice_overrides).toMatchObject({ openai: 'marin', doubao: 'zh_male_m191_uranus_bigtts' });
+    await f.getByLabel('项目语音模型').selectOption('2');
+    await f.locator('[data-panel="roles"]').click();
+    await expect(f.locator('.cast-row').first()).toContainText('Marin');
+});
+
+test('discloses a paid paragraph override in the generation scope', async ({ page }) => {
+    const { f } = await auditionProject(page, 'zh-CN', 'script', true);
+    await f.locator('#paragraphSettings').click();
+    await f.getByText('为此段落覆盖模型', { exact: true }).click();
+    await f.getByLabel('段落语音模型').selectOption('2');
+    await expect(f.getByText(/费用由站点承担/)).toBeVisible();
+    await f.locator('#generate').click();
+    await expect(f.locator('#modal')).toContainText(/GPT.*费用由站点承担/);
+});
