@@ -398,6 +398,7 @@ class ImportSettings(BaseHandler):
             "scan_upload_path": path,
             "import_mode": normalize_import_mode(CONF.get("import_mode")),
             "auto_watch_enabled": bool(CONF.get("import_auto_watch_enabled", False)),
+            "series_from_folder": bool(CONF.get("import_series_from_folder", False)),
             "allowed_roots": _configured_allowed_roots(),
             "directory_check": directory_check or check_import_directory(path),
             "watch_status": ScanService().get_watch_status(),
@@ -437,6 +438,7 @@ class ImportSettings(BaseHandler):
         args["scan_upload_path"] = path
         args["import_mode"] = import_mode
         args["import_auto_watch_enabled"] = auto_watch_enabled
+        args["import_series_from_folder"] = req.get("series_from_folder", CONF.get("import_series_from_folder", False)) is True
 
         from webserver.handlers.admin import SettingsSaverLogic
 
