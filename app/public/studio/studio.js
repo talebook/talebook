@@ -1,6 +1,6 @@
 'use strict';
 import { api, navigate, projectId, projectKey, initialScreen, assetUrl, realVoices } from './api.js';
-import { toEditor, toDocument, roleProfile } from './document.js';
+import { toEditor, toDocument, roleProfile, narrationPrompt, deliveryCue, cuePrompt } from './document.js';
 import { collections, paintPortrait } from './portraits.js';
 import { readSelection, restoreSelection, selectedText } from './selection.js';
 import { bookVoices, engines, modelIndex, modelOptions, matchesVoice, voiceGroup as localeLabel, voiceTitle } from './voices.js';
@@ -70,13 +70,13 @@ function titleLine(type, text) {
     };
 }
 let draft = [],
-    published = [];
+    publishedAudio = [];
 const models = ['Edge TTS', 'Qwen3 TTS', 'GPT Realtime 2.1 mini', tr('豆包语音 2.0')],
     paragraphKinds = [tr('正文'), tr('标题 1'), tr('标题 2')];
-const initialSettings = { volume: 1, fadeIn: 0, fadeOut: 0, kind: 0, role: 0, model: 0 };
+const initialSettings = { volume: 1, fadeIn: 0, fadeOut: 0, kind: 0, role: 0, model: 0, prompt: '' };
 let projectSettings = { ...initialSettings };
 function paragraphDefaults() {
-    const { role, ...settings } = projectSettings;
+    const { role, prompt, ...settings } = projectSettings;
     return settings;
 }
 
@@ -176,6 +176,9 @@ function lineVoice(l, vm) {
     if (voiceOptions[id]?.[engines[model]]) return id;
     return defaultVoice(profiles[l.role]?.gender, false, model);
 }
+function linePrompt(l) {
+    return narrationPrompt(l, profiles, projectSettings);
+}
 function signature(l, vm) {
     return JSON.stringify([
         l.text,
@@ -185,7 +188,7 @@ function signature(l, vm) {
         l.stability ?? 50,
         l.tagState || '',
         l.model ?? projectSettings.model,
-        ...((l.model ?? projectSettings.model) >= 2 ? [profiles[l.role]?.description || ''] : []),
+        ...((l.model ?? projectSettings.model) >= 2 ? [{ prompt: linePrompt(l) }] : []),
         l.recording || '',
         !!l.clean,
         l.volume ?? 1,
@@ -205,16 +208,15 @@ let speechQueue = Promise.resolve();
 function cloudNotice(model) {
     if (model < 2) return '';
     return voiceCatalog.some((v) => v.engine === engines[model])
-        ? tr('试听和生成会将朗读文本与角色描述发送给服务商，费用由站点承担。')
+        ? tr('试听和生成会将朗读文本与提示词发送给服务商，费用由站点承担。')
         : tr('此语音服务未配置，请切换模型或联系管理员。');
 }
-function sourceSpeech(text, voice, _chapter, model = projectSettings.model, description = '') {
+function sourceSpeech(text, voice, _chapter, model = projectSettings.model, prompt = '') {
     const engine = engines[model];
     if (model >= 2 && !voiceCatalog.some((v) => v.engine === engine))
         throw Error(tr('此语音服务未配置，请切换模型或联系管理员。'));
     const id = voiceOptions[voice]?.[engine] || '';
-    const direction = model >= 2 ? description.replace(/[\r\n]+/g, ' ').trim().slice(0, 500) : '';
-    return memo(speechCache, JSON.stringify([text, engine, id, direction]), () => {
+    return memo(speechCache, JSON.stringify([text, engine, id, prompt]), () => {
         const task = speechQueue.then(async () => {
             await saveTask;
             const state = remote.draft ? remote : await api(baseApi());
@@ -222,7 +224,7 @@ function sourceSpeech(text, voice, _chapter, model = projectSettings.model, desc
             if (!row) throw Error(tr('剧本准备好后即可试听此音色。'));
             const res = await api('/book/' + projectId + '/audio-studio/line/' + row.id + '/takes', 'POST', {
                 revision: state.draft === remote.draft ? revision : state.revision,
-                preview: { text, voice: id, engine, ...(direction ? { direction } : {}) },
+                preview: { text, voice: id, engine, ...(model >= 2 ? { prompt } : {}) },
             });
             return decodeUrl(assetUrl(projectId, res.take.asset));
         });
@@ -267,7 +269,7 @@ function joinBuffers(parts, stereo = false) {
 const knownDurations = new Map();
 async function spoken(l, vm, c) {
     if (!l.text.trim()) throw Error(tr('请先填写空白段落。'));
-    const key = signature(l, vm);
+    const key = signature(l, vm), prompt = linePrompt(l), model = l.model ?? projectSettings.model;
     const id = regionId(c, l);
     const chosen = chosenTake.get(id);
     const cached = chosen?.sig === key ? chosen : takes.get(id)?.findLast((take) => take.sig === key);
@@ -300,13 +302,18 @@ async function spoken(l, vm, c) {
             ...(l.cuts || []).filter((at) => at > 0 && at < l.text.length).map((at) => ({ at, seconds: 0 })),
         ];
         for (const br of boundaries.sort((a, b) => a.at - b.at)) {
-            if (br.at > pos) chunks.push(await sourceSpeech(l.text.slice(pos, br.at), lineVoice(l, vm), c, l.model, profiles[l.role]?.description));
+            if (br.at > pos) chunks.push(await sourceSpeech(l.text.slice(pos, br.at), lineVoice(l, vm), c, model, prompt));
             if (br.seconds) chunks.push(blank(br.seconds));
             pos = br.at;
         }
-        if (pos < l.text.length) chunks.push(await sourceSpeech(l.text.slice(pos), lineVoice(l, vm), c, l.model, profiles[l.role]?.description));
+        if (pos < l.text.length) chunks.push(await sourceSpeech(l.text.slice(pos), lineVoice(l, vm), c, model, prompt));
         return shapeDelivery(chunks.length === 1 ? chunks[0] : joinBuffers(chunks), l.stability ?? 50);
     });
+    // Playback and selection generation use copies. Reject a late result if
+    // the user changed the original paragraph while the provider was busy.
+    const current = l.id && draft[c]?.find((row) => row.id === l.id);
+    if (signature(l, vm) !== key || (current && linePrompt(current) !== prompt))
+        throw Error(tr('朗读设置已更改，请重新生成。'));
     knownDurations.set(key, buffer.duration);
     return buffer;
 }
@@ -398,6 +405,8 @@ function snapshotTake(c, l, vm, buffer) {
         sig = signature(l, vm);
     const arr = takes.get(id) || [];
     const item = { n: (arr.at(-1)?.n || 0) + 1, when: new Date(), line: copy(l), voice: lineVoice(l, vm), sig, buffer };
+    item.line.model ??= projectSettings.model;
+    if (item.line.model >= 2) item.prompt = linePrompt(l);
     arr.push(item);
     takes.set(id, arr);
     chosenTake.set(id, item);
@@ -547,18 +556,18 @@ async function playBook(lines, vm, c, start, kind, editionMix) {
         }
     }
 }
-async function voiceSample(v, direction) {
+async function voiceSample(v, role) {
     const option = voiceOptions[v];
     const sample = projectSettings.model === 1 ? option?.qwenSample : projectSettings.model === 0 ? option?.sample : null;
     if (sample) return decodeUrl(sample);
     const example = voiceLanguage.code === 'zh' ? '你好，欢迎收听有声书。窗外的雨终于停了。' :
         (remote.draft?.opening?.text || bookName);
-    return sourceSpeech(example, v, chapter, projectSettings.model, direction);
+    return sourceSpeech(example, v, chapter, projectSettings.model, linePrompt({ role }));
 }
-function playSample(v, speed = 1, direction) {
+function playSample(v, speed = 1, role) {
     stopAudio();
     const token = playToken;
-    voiceSample(v, direction)
+    voiceSample(v, role)
         .then((b) => { if (playToken === token) listenBuffer(b, 1, speed); })
         .catch((e) => { if (playToken === token) sayStatus(e.message); });
 }
@@ -800,11 +809,14 @@ function sayStatus(message) {
 function dirtyChapters() {
     return chapterOrder.filter(
         (c) =>
-            JSON.stringify(draft[c].map(audioFields)) !== JSON.stringify((published[c] || []).map(audioFields)) ||
+            chapterAudioState(draft[c]) !== publishedAudio[c] ||
             JSON.stringify(mix[c]) !== JSON.stringify(releasedMix[c]),
     );
 }
-function audioFields(l) {
+function chapterAudioState(lines, castProfiles = profiles, settings = projectSettings) {
+    return JSON.stringify(lines.map((line) => audioFields(line, castProfiles, settings)));
+}
+function audioFields(l, castProfiles, settings) {
     return [
         l.role,
         l.text,
@@ -820,7 +832,8 @@ function audioFields(l) {
         l.specialTag || '',
         l.tagState || '',
         l.kind ?? 0,
-        l.model ?? 0,
+        l.model ?? settings.model ?? 0,
+        narrationPrompt(l, castProfiles, settings),
         l.recording || '',
         !!l.clean,
         l.overrides || {},
@@ -1244,7 +1257,7 @@ function setSpeaker(line, r) {
     line.role = r;
     delete line.defaultRole;
     delete line.specialTag;
-    delete line.tagState;
+    if (!deliveryCue(line.tagState)) delete line.tagState;
     delete line.voice;
     if (line.overrides) delete line.overrides.voice;
     Object.assign(line, deliveryFor(r));
@@ -1280,7 +1293,7 @@ function assignRole(r) {
     const focused = document.activeElement === field;
     const selection = markdownMode ? null : readSelection(scriptBox);
     const from = field.selectionStart, to = field.selectionEnd;
-    const delta = raw ? roleNames[r].length - scriptTag(line).length : 0;
+    const oldTag = raw ? scriptTag(line) : '';
     selected = i;
     editSettings(() => {
         for (const item of changed) setSpeaker(item, r);
@@ -1289,6 +1302,7 @@ function assignRole(r) {
     if (focused && selection) {
         restoreSelection(scriptBox, selection);
     } else if (markdownMode) {
+        const delta = raw ? scriptTag(line).length - oldTag.length : 0;
         const after = byId('sourceText');
         if (focused) after.focus({ preventScroll: true });
         after.setSelectionRange(
@@ -1591,11 +1605,10 @@ function roleDetail(box, r) {
     const desc = el('textarea');
     desc.setAttribute('aria-label', tr('描述'));
     desc.rows = 2;
-    desc.maxLength = 1000;
+    desc.maxLength = 500;
     desc.value = profileDescription(p.description);
     field(tr('描述'), desc);
-    if (projectSettings.model >= 2)
-        desc.parentElement.append(el('p', 'inspector-note', tr('前 500 个字符用作朗读指令，例如「语速稍慢，轻声讲述」。')));
+    if (projectSettings.model >= 2) desc.placeholder = tr('描述角色特点，供选角参考');
     const suggest = button('', 'suggest-voice', () => pickVoice(true), 'spark');
     suggest.type = 'button';
     suggest.title = tr('按描述推荐音色');
@@ -1631,6 +1644,7 @@ function roleDetail(box, r) {
     voiceBox.append(sampleRow, remix);
     voiceGroup.append(el('h3', null, tr('音色')), voiceBox);
     form.append(el('h2', 'role-edit-heading', tr('编辑语音')), voiceGroup);
+    if (projectSettings.model >= 2) form.append(promptField('role', { role: r }));
     const volWrap = el('div', 'role-field'),
         pair = el('div', 'range-pair'),
         volBox = el('span', 'volume-box'),
@@ -1706,7 +1720,7 @@ function roleDetail(box, r) {
         }
         try {
             await unlockAudio();
-            const b = await voiceSample(id, desc.value);
+            const b = await voiceSample(id, r);
             if (playToken === token)
                 await sound(shapeDelivery(b, +stability.value), 0, null, null, token, +volume.value / 100,
                     speechRate(speed.querySelector('select').value));
@@ -1909,6 +1923,80 @@ function playbackSettings(host, settings, change) {
     }
     host.append(group);
 }
+function promptField(scope, { role, line, castChange } = {}) {
+    const field = el('div', 'prompt-field');
+    const label = tr('朗读提示词（Prompt）');
+    const input = el('textarea');
+    input.dataset.promptScope = scope;
+    input.id = 'prompt-' + scope;
+    input.setAttribute('aria-label', label);
+    input.setAttribute('aria-describedby', input.id + '-source');
+    input.rows = 3;
+    input.maxLength = 500;
+    const owner = () => line ?? (role == null ? projectSettings : profiles[role]);
+    input.value = owner().prompt || '';
+    const caption = el('label', null, label);
+    caption.htmlFor = input.id;
+    const source = el('span');
+    source.id = input.id + '-source';
+    source.setAttribute('role', 'status');
+    const count = el('span', 'prompt-count');
+    const foot = el('div', 'prompt-footer');
+    foot.append(source, count);
+    const state = deliveryCue(line?.tagState);
+    const character = line && profiles[line.role]?.prompt?.trim();
+    const project = scope !== 'project' && projectSettings.prompt?.trim();
+    const inherited = state ? tr('使用识别语气') : character ? tr('沿用角色提示词') :
+        project ? tr('沿用项目提示词') : tr('使用模型默认语气');
+    const own = line ? tr('仅此段落') : role == null ? tr('全书默认') : tr('此角色的默认语气');
+    // The generated instruction stays identical across UI languages.
+    const cueLabel = state && locale !== 'zh-CN'
+        ? (state === '低语' ? tr('请压低声音，像在耳语。') : tr('请用{0}的语气朗读。', tr(state)))
+        : cuePrompt(state);
+    input.placeholder = cueLabel || character || project || tr('例如，放慢语速，轻声讲述。');
+    field.append(caption);
+    if (state) {
+        const cue = el('div', 'prompt-emotion');
+        const remove = button(tr('移除语气'), '', () => {
+            editSettings(() => { delete line.tagState; });
+            byId(input.id)?.focus();
+        });
+        remove.type = 'button';
+        cue.append(el('span', null, tr('识别语气 · {0}', tr(state))), remove);
+        field.append(cue);
+    }
+    const update = () => {
+        const text = input.value.trim() ? own : inherited;
+        if (source.textContent !== text) source.textContent = text;
+        count.textContent = input.value.length + ' / ' + input.maxLength;
+    };
+    // Never rebuild the sidebar while typing, including during IME composition.
+    let remembered = false;
+    input.onfocus = () => { remembered = false; };
+    input.oninput = () => {
+        stopAudio(false);
+        if (castChange) castChange('prompt', input.value);
+        else {
+            if (!remembered) remember();
+            remembered = true;
+            owner().prompt = input.value;
+            byId('saveStatus').textContent = tr('未保存');
+            checkpoint();
+            renderEditorStatus();
+        }
+        update();
+    };
+    input.onchange = (e) => {
+        e.stopPropagation();
+        if (!castChange) {
+            renderChapters();
+            renderTrack();
+        }
+    };
+    update();
+    field.append(input, foot);
+    return field;
+}
 function projectPanel(box) {
     box.append(el('div', 'pane-title', tr('项目设置')));
     const body = el('div', 'inspector-body');
@@ -1922,6 +2010,7 @@ function projectPanel(box) {
             renderPanel();
             byId('projectSpeechModel')?.focus();
         }, 'projectSpeechModel'),
+        ...(projectSettings.model >= 2 ? [promptField('project')] : []),
         el(
             'p',
             'inspector-note',
@@ -1944,6 +2033,7 @@ function paragraphPanel(box) {
     const fields = el('fieldset', 'paragraph-fields');
     fields.disabled = !!l.locked;
     body.append(fields);
+    if ((l.model ?? projectSettings.model) >= 2) fields.append(promptField('paragraph', { line: l }));
     const set = (key, value) =>
         editSettings(() => {
             (l.overrides ??= {})[key] = true;
@@ -1991,7 +2081,10 @@ function paragraphPanel(box) {
             }),
         ),
     );
-    if (l.overrides?.model) fields.append(settingsSelect(tr('段落语音模型'), modelOptions(voiceCatalog, models, l.model), l.model, (v) => set('model', v)));
+    if (l.overrides?.model) fields.append(settingsSelect(tr('段落语音模型'), modelOptions(voiceCatalog, models, l.model), l.model, (v) => {
+        set('model', v);
+        byId('paragraphSpeechModel')?.focus();
+    }, 'paragraphSpeechModel'));
     if ((l.model ?? projectSettings.model) >= 2)
         fields.append(el('p', 'inspector-note', cloudNotice(l.model ?? projectSettings.model)));
     if (Object.values(l.overrides || {}).some(Boolean))
@@ -1999,6 +2092,7 @@ function paragraphPanel(box) {
             button(tr('恢复继承设置'), 'btn', () =>
                 editSettings(() => {
                     for (const k of ['volume', 'fadeIn', 'fadeOut', 'kind', 'model']) l[k] = projectSettings[k];
+                    delete l.prompt;
                     delete l.voice;
                     delete l.overrides;
                 }),
@@ -2366,6 +2460,7 @@ function replaceScriptRange({ start, end }, value, join = false) {
         };
         if (!defaultRole && first.specialTag) row.specialTag = first.specialTag;
         if (!defaultRole && first.tagState) row.tagState = first.tagState;
+        if (!defaultRole && first.prompt) row.prompt = first.prompt;
         return row;
     });
     const offset = (parts.length === 1 ? left.length : 0) + parts.at(-1).length;
@@ -2722,6 +2817,7 @@ function takeDialog(c, l) {
             ),
             el('p', null, item.line.text),
         );
+        if (item.prompt) card.append(el('small', 'history-prompt', tr('朗读提示词（Prompt）') + ' · ' + item.prompt));
         buttons.append(
             button(tr('试听'), 'btn', () => listenBuffer(item.buffer), 'play'),
             button(tr('下载'), 'btn', async () => {
@@ -2736,14 +2832,15 @@ function takeDialog(c, l) {
             if (profiles[restored.role]?.removed) setSpeaker(restored, 0);
             restored.voice = item.voice;
             restored.gap = l.gap;
+            if (item.prompt && linePrompt(restored) !== item.prompt) restored.prompt = item.prompt;
             Object.keys(l).forEach((k) => delete l[k]);
             Object.assign(l, restored);
-            if (item.asset) {
+            if (item.asset && item.sig === signature(l, voices)) {
                 l.processedAsset = item.asset;
-                l.processedSignature = signature(l, voices);
+                l.processedSignature = item.sig;
             }
             chosenTake.set(regionId(c, l), item);
-            ready.add(regionId(c, l) + '/' + signature(l, voices));
+            ready.add(regionId(c, l) + '/' + item.sig);
             closeModal();
             refreshDraft();
             renderLines();
@@ -2804,6 +2901,8 @@ async function generateSelected() {
                 .sort((a, b) => a - b);
             const fragment = {
                 role: l.role,
+                prompt: l.prompt,
+                tagState: l.tagState,
                 stability: l.stability,
                 model: l.model,
                 clean: l.clean,
@@ -4569,7 +4668,7 @@ document.addEventListener('keydown', (e) => {
         studioTab !== 'editor' ||
         dialog.open ||
         generating ||
-        e.target.closest('#rawEditor,.role-form,.role-search')
+        e.target.closest('#rawEditor,.role-form,.role-search,.prompt-field')
     )
         return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -4864,7 +4963,8 @@ function casting(preview) {
         );
         info.append(
             identity, delivery,
-            button(tr('试听音色样例'), 'btn', () => playSample(voices[r], speechRate(profiles[r].speed), profiles[r].description), 'play'),
+            ...(projectSettings.model >= 2 ? [promptField('role', { role: r, castChange: change })] : []),
+            button(tr('试听音色样例'), 'btn', () => playSample(voices[r], speechRate(profiles[r].speed), r), 'play'),
             el('p', null, profiles[r].description?.startsWith('共用音色')
                 ? profileDescription(profiles[r].description) + tr('。单独更换不会影响其他角色。')
                 : tr('这个音色用于该角色在全书中的所有段落。')),
@@ -4932,6 +5032,7 @@ function openStudio(c = chapter, i = selected) {
     screenName = 'studio';
     window.frameElement?.dispatchEvent(new CustomEvent('studio-view', { detail: 'editor' }));
     byId('entry').hidden = true;
+    byId('entryBody').replaceChildren();
     document.querySelector('.shell').hidden = false;
     studioView('editor');
     roleScope = 'chapter';
@@ -5082,7 +5183,9 @@ async function materialize(c, whole) {
                 node.start();
                 b = await offline.startRendering();
             }
-            row.processedAsset = await uploadBuffer(b);
+            const asset = await uploadBuffer(b);
+            if (signature(row, vm) !== sig) throw Error(tr('朗读设置已更改，请重新生成。'));
+            row.processedAsset = asset;
             row.processedSignature = sig;
         }
 }
@@ -5156,7 +5259,7 @@ function installDraft(doc) {
     installVoices(e.settings, doc.language);
     releasedOrder = [...chapterOrder];
     releasedTitles = [...chapterNames];
-    published = copy(draft);
+    publishedAudio = draft.map((lines) => chapterAudioState(lines));
     releasedMix = copy(mix);
 
     chapter = chapterOrder[0];
@@ -5237,7 +5340,8 @@ async function syncServer(state) {
     const active = entries.find((e) => e.statusAtServer === 'published');
     version = active?.version || 0;
     if (active) {
-        published = active.lines;
+        const castProfiles = JSON.parse(active.cast)[1];
+        publishedAudio = active.lines.map((lines) => chapterAudioState(lines, castProfiles, active.settings));
         releasedMix = active.mix;
         releasedOrder = active.order;
         releasedTitles = active.titles;

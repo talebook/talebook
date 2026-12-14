@@ -9,7 +9,7 @@ from typing import Iterable
 
 from .cloud_tts import VOICES
 from .edge_voices import edge_voices
-from .script import ScriptChapter, ScriptCharacter
+from .script import ScriptChapter, ScriptCharacter, normalize_prompt
 
 
 @dataclass(frozen=True)
@@ -252,7 +252,7 @@ def assign_cast(
                 reasons.append("候选耗尽，存在邻接冲突")
         result[character.name] = CastAssignment(
             selected, _automatic_speed(character), reasons, candidates,
-            direction=character.voice_description[:500] if engine in VOICES else "",
+            direction=normalize_prompt(character.prompt) if engine in VOICES else "",
         )
     return result
 

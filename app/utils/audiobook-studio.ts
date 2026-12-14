@@ -9,6 +9,7 @@ export interface StudioTake {
     created_at: string;
 }
 export interface StudioLine {
+    prompt?: string;
     locked?: boolean;
     id: string;
     locator?: Record<string, unknown>;
@@ -36,12 +37,14 @@ export interface StudioChapter {
     tracks: StudioTrack[];
 }
 export interface StudioRole {
+    prompt?: string;
     name: string;
     speed: string;
     voice_overrides: Record<string, string>;
     voice_description: string;
 }
 export interface StudioDraft {
+    prompt?: string;
     default_role?: string;
     title: string;
     author: string;

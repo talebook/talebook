@@ -14,12 +14,15 @@ import wave
 from dataclasses import asdict
 from pathlib import Path
 
+from book2audio.cloud_tts import MODELS as CLOUD_MODELS
 from book2audio.script import (
     ScriptChapter,
     ScriptCharacter,
     ScriptSegment,
     VoicebookScript,
+    normalize_prompt,
     parse_voicebook_script,
+    state_prompt,
     write_voicebook_script,
 )
 from book2audio.tool_pipeline import speakable_pattern as speakable
@@ -57,6 +60,7 @@ def import_script(path, library_cover=None):
             pass
     return {
         "title": script.title,
+        **({"prompt": script.prompt} if script.prompt else {}),
         "author": script.author,
         "description": script.description,
         "cover": cover,
@@ -72,7 +76,11 @@ def import_script(path, library_cover=None):
                 "volume": chapter.volume or "",
                 "heading": line("旁白", chapter.title),
                 "lines": [
-                    {**line(seg.tag, seg.text), **({"locator": seg.locator, "source_text": seg.text} if seg.locator else {})}
+                    {
+                        **line(seg.tag, seg.text),
+                        **({"prompt": seg.prompt} if seg.prompt else {}),
+                        **({"locator": seg.locator, "source_text": seg.text} if seg.locator else {}),
+                    }
                     for seg in chapter.segments
                 ],
                 "tracks": [],
@@ -95,10 +103,16 @@ def asset_path(directory, digest):
     return directory / (digest + ".wav")
 
 
+def _normalize_prompt(fields):
+    if "prompt" in fields:
+        fields["prompt"] = normalize_prompt(fields["prompt"])
+
+
 def validate(draft, directory):
     try:
         if draft.get("include_opening", True) is not True:
             raise ValueError("完整草稿必须包含开篇书名")
+        _normalize_prompt(draft)
         _field(draft["title"], 512)
         _field(draft["author"], 512, empty=True)
         if not isinstance(draft["description"], str) or len(draft["description"]) > 16000:
@@ -113,6 +127,8 @@ def validate(draft, directory):
                 if cover.format != match[1].upper() or max(cover.size) > 8192:
                     raise ValueError("封面格式或尺寸无效")
                 cover.verify()
+        for fields in draft["characters"]:
+            _normalize_prompt(fields)
         roles = [ScriptCharacter(**role) for role in draft["characters"]]
         names = {role.name for role in roles}
         if "旁白" not in names or len(names) != len(roles):
@@ -154,6 +170,7 @@ def validate(draft, directory):
                 if not re.fullmatch(r"[a-f0-9]{32}", row["id"]) or row["id"] in line_ids:
                     raise ValueError("段落标识无效或重复")
                 line_ids.add(row["id"])
+                _normalize_prompt(row)
                 if type(row.get("locked", False)) is not bool:
                     raise ValueError("段落锁定状态无效")
                 if row.get("rendered_asset") and not asset_path(directory, row["rendered_asset"]).is_file():
@@ -197,10 +214,15 @@ def chapter_rows(draft, index):
 
 
 def voice_key(draft, row, engine):
-    role = next((r for r in draft["characters"] if r["name"] == row["tag"].split("@", 1)[0]), {})
-    return hashlib.sha256(
-        json.dumps([row["text"].strip(), row["tag"].strip(), role, engine], ensure_ascii=False, sort_keys=True).encode()
-    ).hexdigest()
+    name, _, state = row["tag"].strip().partition("@")
+    if engine in CLOUD_MODELS and name in {"?", "音"}:
+        name = "旁白"
+    role = next((r for r in draft["characters"] if r["name"] == name), {})
+    # Only effective delivery affects a saved take. Keep legacy non-cloud keys stable.
+    fields = [row["text"].strip(), row["tag"].strip(), {k: v for k, v in role.items() if k != "prompt"}, engine]
+    if engine in CLOUD_MODELS:
+        fields.append(row.get("prompt") or state_prompt(state) or role.get("prompt") or draft.get("prompt", ""))
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def extract_take(output, number=1):
@@ -226,7 +248,12 @@ def write_snapshot(draft, directory):
                 index + 1,
                 chapter["title"],
                 [
-                    ScriptSegment(r["tag"], r["text"], r.get("locator") if r.get("source_text") == r["text"] else None)
+                    ScriptSegment(
+                        r["tag"],
+                        r["text"],
+                        r.get("locator") if r.get("source_text") == r["text"] else None,
+                        prompt=r.get("prompt", ""),
+                    )
                     for r in rows
                 ],
                 volume=chapter.get("volume"),
@@ -236,6 +263,7 @@ def write_snapshot(draft, directory):
     script = VoicebookScript(
         draft["title"],
         description=draft["description"],
+        prompt=draft.get("prompt", ""),
         author=draft["author"],
         language=draft.get("language", "zh-CN"),
         characters=[ScriptCharacter(**role) for role in draft["characters"]],

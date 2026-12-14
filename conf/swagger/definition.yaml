@@ -1668,7 +1668,8 @@ paths:
                     text: {type: string}
                     engine: {type: string, enum: [edgetts, qwen3tts, openai, doubao]}
                     voice: {type: string}
-                    direction: {type: string, maxLength: 500, description: GPT 和豆包试听的朗读指令}
+                    prompt: {type: string, maxLength: 500, description: GPT 和豆包临时试听使用的实际朗读提示词，留空不使用指令}
+                    direction: {type: string, maxLength: 500, deprecated: true, description: 兼容旧客户端，优先读取 prompt}
                 selection:
                   type: string
   /media/audio-studio/{book_id}/cover:
@@ -21760,6 +21761,10 @@ components:
     AudiobookStudioLine:
       type: object
       properties:
+        prompt:
+          type: string
+          maxLength: 500
+          description: 段落朗读提示词。留空依次采用对白标签中的已知语气、角色提示词、项目提示词。
         locked:
           type: boolean
         tag:
@@ -21787,6 +21792,10 @@ components:
     AudiobookStudioDraft:
       type: object
       properties:
+        prompt:
+          type: string
+          maxLength: 500
+          description: 项目默认朗读提示词，仅对 GPT 与豆包生效。
         default_role:
           type: string
         title:
@@ -21862,6 +21871,11 @@ components:
                 type: string
               voice_description:
                 type: string
+                description: 选角描述，不作为模型指令。
+              prompt:
+                type: string
+                maxLength: 500
+                description: 该角色的朗读提示词。留空继承项目提示词。
               speed:
                 type: string
               voice_overrides:

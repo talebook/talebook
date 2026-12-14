@@ -2,7 +2,9 @@ import io
 import json
 import math
 import struct
+import tempfile
 import wave
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -62,6 +64,80 @@ def test_existing_script_keeps_roles_order_sources_and_one_spoken_book_title(tmp
     assert [s.text for s in script.chapters[0].segments] == ["试音", "第二章", "对白"]
     assert script.chapters[0].segments[0].tag == "林夏"
     assert [s.text for s in script.chapters[1].segments] == ["第一章", "正文"]
+
+
+def test_detected_dialogue_keeps_its_prompt_from_source_to_frozen_studio(tmp_path):
+    from book2audio.books import BookChapter, BookDocument
+    from book2audio.inspection import inspect_book
+    from book2audio.tool_pipeline import _segment_assignment
+    from book2audio.voice_casting import assign_cast
+
+    text = "杨间惊讶地说：他要走么？\n杨间说：“我不知道。”"
+    book = BookDocument("试读", chapters=[BookChapter(1, "第一章", text)])
+    source = tmp_path / "book.script"
+    with mock.patch("book2audio.inspection.read_book", return_value=book):
+        inspect_book("original.epub", source)
+    doc = studio.import_script(source)
+    studio.validate(doc, tmp_path)
+    script = parse_voicebook_script(studio.write_snapshot(doc, tmp_path / "version"))
+    segments = script.chapters[0].segments
+    assert [line.text for line in segments[-4:]] == ["杨间惊讶地说：", "他要走么？", "杨间说：", "我不知道。"]
+    for engine in ["openai", "doubao"]:
+        cast = assign_cast(script.characters, script.chapters, engine)
+        assert [_segment_assignment(line, script.character_map(), cast, script, engine)[0].direction
+                for line in segments[-4:]] == ["", "请用惊讶的语气朗读。", "", ""]
+
+
+def test_cloud_prompts_survive_reorder_and_chapter_only_snapshot(tmp_path):
+    doc = draft_for(tmp_path)
+    doc["prompt"] = "自然，舒缓。"
+    doc["characters"][1]["prompt"] = "声音清亮"
+    chapter = doc["chapters"][1]
+    chapter["heading"]["prompt"] = "郑重"
+    row = chapter["lines"][0]
+    row.update(tag="林夏@惊讶", prompt=" 轻声，\n略带迟疑。 ")
+    studio.validate(doc, tmp_path)
+    frozen = {**doc, "chapters": [chapter], "include_opening": False}
+    path = studio.write_snapshot(frozen, tmp_path / "partial")
+    script = parse_voicebook_script(path)
+    assert script.prompt == doc["prompt"]
+    assert script.characters[1].prompt == "声音清亮"
+    heading, sentence = script.chapters[0].segments
+    assert heading.prompt == "郑重"
+    assert (sentence.state, sentence.text, sentence.prompt) == ("惊讶", "对白", "轻声，\n略带迟疑。")
+    assert "[林夏@惊讶] 对白" in path.read_text(encoding="utf-8")
+    imported = studio.import_script(path)
+    assert imported["prompt"] == doc["prompt"]
+    assert imported["chapters"][0]["lines"][1]["prompt"] == sentence.prompt
+
+
+def test_saved_take_only_uses_effective_cloud_prompt(tmp_path):
+    doc = draft_for(tmp_path)
+    row = doc["chapters"][1]["lines"][0]
+    edge = studio.voice_key(doc, row, "edgetts")
+    raw = studio.voice_key(doc, row, "openai")
+    doc["prompt"] = "清晰"
+    project = studio.voice_key(doc, row, "openai")
+    doc["characters"][1]["prompt"] = "紧张"
+    role = studio.voice_key(doc, row, "openai")
+    assert len({raw, project, role}) == 3
+    assert studio.voice_key(doc, row, "edgetts") == edge
+    row["tag"] = "林夏@惊讶"
+    surprise = studio.voice_key(doc, row, "openai")
+    doc["characters"][1]["prompt"] = "冷静"
+    assert studio.voice_key(doc, row, "openai") == surprise
+    row["prompt"] = "像在耳语"
+    assert studio.voice_key(doc, row, "openai") != surprise
+
+
+@pytest.mark.parametrize("bad", [501 * "长", 123, None])
+def test_invalid_prompts_cannot_be_saved(tmp_path, bad):
+    doc = draft_for(tmp_path)
+    for target in (doc, doc["characters"][0], doc["opening"], doc["chapters"][0]["lines"][0]):
+        target["prompt"] = bad
+        with pytest.raises(ValueError, match="提示词"):
+            studio.validate(doc, tmp_path)
+        target.pop("prompt")
 
 
 @pytest.mark.parametrize("platform,bundled", [("win32", True), ("win32", False), ("linux", True)])
@@ -163,6 +239,49 @@ class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
 
     def edition_action(self, ident, action):
         return self.json(f"/api/audio/{ident}", method="PATCH", body=json.dumps({"action": action}))
+
+    def test_audition_script_respects_prompt_and_never_conflates_description(self):
+        session = test_main.get_db()
+        job = self.create_project()["job"]
+        project = models.studio_project_query(session, 1, job["config"].get("studio_project")).one()
+        with tempfile.TemporaryDirectory() as folder:
+            draft = draft_for(Path(folder))
+        draft["prompt"] = "平稳叙述"
+        draft["characters"][0].update(voice_description="私有选角备注", prompt="旁白专用")
+        row = draft["chapters"][1]["lines"][0]
+        row.update(tag="林夏@惊讶", prompt="放慢语速")
+        project.draft = draft
+        existing = session.get(models.AudiobookJob, job["id"])
+        existing.config = {**existing.config, "engine": "openai"}
+        session.commit()
+        endpoint = f"/api/book/1/audio-studio/line/{row['id']}/takes"
+        scripts = []
+
+        async def capture(*args, **kwargs):
+            scripts.append(parse_voicebook_script(Path(args[args.index("generate") + 1])))
+            return mock.Mock(returncode=0, wait=mock.AsyncMock(return_value=0))
+
+        def post(**extra):
+            return self.json(endpoint, method="POST", body=json.dumps({"revision": project.revision, **extra}))
+
+        settings = {"VOICEBOOK_COMMAND": "voicebook-tool", "VOICEBOOK_OPENAI_API_KEY": "fake", "AUDIOBOOK_MIN_FREE_GB": 0}
+        with (
+            mock.patch.dict(test_main.main.CONF, settings),
+            mock.patch("webserver.handlers.audiobook_studio.asyncio.create_subprocess_exec", side_effect=capture),
+            mock.patch.object(studio, "extract_take", return_value=wav([1] * 100)),
+        ):
+            preview = {"text": "他要走么？", "voice": "marin", "engine": "openai", "prompt": "请用惊讶的语气朗读。"}
+            assert post(preview={**preview, "prompt": "太" * 501})["err"] == "params.invalid"
+            assert not scripts
+            assert post(preview=preview)["err"] == "ok"
+            script = scripts.pop()
+            assert not script.prompt and not script.characters[0].prompt and not script.characters[0].voice_description
+            sentence = script.chapters[0].segments[0]
+            assert (sentence.text, sentence.prompt) == (preview["text"], preview["prompt"])
+            assert post(selection="白")["err"] == "ok"
+            original = scripts.pop()
+            assert original.prompt == draft["prompt"]
+            assert [(c.segments[0].tag, c.segments[0].prompt) for c in original.chapters] == [("林夏@惊讶", "放慢语速")] * 2
 
     def test_independent_readers_publish_and_restore_same_book(self):
         from webserver.services.audiobook import AudiobookStorage

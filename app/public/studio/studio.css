@@ -245,3 +245,15 @@ html:not(:lang(zh)) .role-form .role-attributes { grid-template-columns: minmax(
 .creation-model{margin-top:24px;max-width:390px}
 .creation-model+.inspector-note{margin:8px 0 0;line-height:1.55}
 .creation-model+.inspector-note:empty{display:none}
+.prompt-field{display:grid;min-width:0;gap:7px}
+.prompt-field label{font:550 13px/20px Inter,system-ui,sans-serif}
+.prompt-field textarea{display:block;width:100%;min-width:0;min-height:58px;padding:8px 11px;resize:vertical;border:1px solid #dedee1;border-radius:10px;background:white;font:400 14px/20px Inter,system-ui,sans-serif}
+.prompt-field textarea::placeholder{color:var(--muted);opacity:1}
+.prompt-footer,.prompt-emotion{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.prompt-footer{color:var(--muted)}
+.prompt-count{font-variant-numeric:tabular-nums;white-space:nowrap}
+.prompt-emotion{flex-wrap:wrap;gap:2px 8px}
+.prompt-emotion span{padding:3px 8px;border-radius:8px;color:var(--accent);background:#f0edfa}
+.prompt-emotion button{height:auto;min-height:26px;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.cast-detail .prompt-field{margin:14px 0}
+.history-prompt{white-space:pre-wrap;overflow-wrap:anywhere}

@@ -123,6 +123,13 @@ voicebook-tool voices --format json --include-paths
   qwen3tts:
     男: Andre
     女: Serena
+朗读提示词:
+  项目: 保持自然语速，注意停顿。
+  角色:
+    韩立: 语气沉稳克制。
+  段落:
+    1:
+      2: 放轻声音，略带疑惑。
 ---
 
 ## 角色表
@@ -169,4 +176,12 @@ tests/            单元与离线端到端测试
 | `--engine openai` | OpenAI Realtime，gpt-realtime-2.1-mini | `VOICEBOOK_OPENAI_API_KEY` |
 | `--engine doubao` | 豆包语音合成 2.0，新版控制台 API Key | `VOICEBOOK_DOUBAO_API_KEY` |
 
-用 `voicebook-tool voices --engine openai` 或 `voicebook-tool voices --engine doubao` 列出内置候选。使用 `voicebook-tool generate book.script -o output/ --engine openai` 合成。服务商会收到所选朗读文本和角色描述的前 500 个字符，并可能收取费用。角色描述建议只写语速、语气等朗读指令。生成式语音可能改动原文，发布前请抽听核对。
+用 `voicebook-tool voices --engine openai` 或 `voicebook-tool voices --engine doubao` 列出内置候选。使用 `voicebook-tool generate book.script -o output/ --engine openai` 合成。服务商会收到朗读文本和生效的朗读提示词，并可能收取费用。角色表的音色描述只用于选角。生成式语音可能改动原文，发布前请抽听核对。
+
+### 朗读提示词（Prompt）
+
+对白标为 `[杨间@惊讶] 下雪了。` 时，GPT 和豆包收到「请用惊讶的语气朗读。」作为单独的指令，朗读文本仍为「下雪了。」。支持虚弱、愤怒、冷淡、低语、悲伤、急切、惊讶、喜悦、恐惧和疑惑。年龄标签只影响选角和语速。
+
+可在 `book.script` 开头的 YAML 中填写「朗读提示词」，见上面的完整剧本示例。每项最多 500 个字符。按段落提示词、对白情绪标签、角色提示词、项目提示词的顺序取首个非空值。没有提示词时正常朗读。Edge 和 Qwen 保持原有的音色和语速规则。
+
+「段落」下的两个数字分别是章节编号、章内从 1 开始的带标签正文行序号。示例中的 1 和 2 指第 1 章的第 2 行「这里是什么地方？」。自动朗读的章节标题沿用旁白或项目提示词，不占正文序号。手工调整正文顺序后，请同步检查这些序号。

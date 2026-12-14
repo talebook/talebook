@@ -1099,7 +1099,7 @@
         "uploadChunkSize": "Size of each upload chunk (e.g. 4MB)",
         "maxChunkCount": "Max number of chunks allowed per upload (e.g. 4096)",
         "cloudNarration": "Cloud narration",
-        "cloudBilling": "All studio users can use enabled services. Previews and generation send text and character descriptions to the provider. Usage is billed to the site.",
+        "cloudBilling": "All studio users can use enabled services. Previews and generation send text and narration prompts to the provider. Usage is billed to the site.",
         "openaiSpeechKey": "OpenAI API key",
         "doubaoSpeechKey": "Doubao Speech API key (new console)",
         "keepKey": "Configured. Leave blank to keep the key or enter a replacement.",

@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 
 from book2audio.chapters import clean_draft
+from book2audio.script import normalize_prompt
 from sqlalchemy.orm import defer
 from tornado.web import HTTPError
 
@@ -310,7 +311,8 @@ def copy_baseline(storage, source, target, draft, number):
 
     def other_content(doc):
         return (
-            doc["characters"],
+            doc.get("prompt", ""),
+            [{**role, "prompt": role.get("prompt", "")} for role in doc["characters"]],
             doc["opening"] if number != 1 else None,
             doc.get("protagonist_voices"),
             [c["id"] for c in doc["chapters"]],
@@ -465,7 +467,7 @@ class StudioTakes(StudioProjectHandler):
         takes = [json.loads(p.read_text(encoding="utf-8")) for p in history.glob("*.json")]
         engine = self.session.get(AudiobookJob, project.latest_job_id).config["engine"]
         for take in takes:
-            take["applied_voice_key"] = studio.voice_key(project.draft, take, engine)
+            take["applied_voice_key"] = studio.voice_key(project.draft, {**take, "prompt": row.get("prompt", "")}, engine)
         return {"err": "ok", "takes": sorted(takes, key=lambda v: v["created_at"], reverse=True)}
 
     @js
@@ -484,13 +486,13 @@ class StudioTakes(StudioProjectHandler):
             try:
                 phrase = studio._field(audition["text"], 5000)
                 voice = studio._field(audition.get("voice", ""), 128, empty=True)
-                direction = studio._field(audition.get("direction", ""), 500, empty=True)
+                prompt = normalize_prompt(audition.get("prompt", audition.get("direction", "")))
                 engine = audition["engine"]
                 if engine not in VoicebookProcess(AudiobookStorage()).engines() or any(c in voice for c in "|[]"):
                     raise ValueError()
             except (KeyError, ValueError):
                 return {"err": "params.invalid", "msg": "试听文本、音色或模型无效"}
-            row = {**row, "text": phrase, "tag": "旁白"}
+            row = {**row, "text": phrase, "tag": "旁白", "prompt": prompt}
         text = body.get("selection") or row["text"]
         if len(row["text"]) > 5000:
             return {"err": "params.invalid", "msg": "单段试听最多支持 5000 字，请先拆分段落"}
@@ -507,8 +509,9 @@ class StudioTakes(StudioProjectHandler):
             narrator = next(r for r in draft["characters"] if r["name"] == "旁白")
             draft = {
                 **draft,
+                "prompt": "",
                 "characters": [
-                    {**narrator, "voice_description": direction, "voice_overrides": {engine: voice} if voice else {}}
+                    {**narrator, "prompt": "", "voice_description": "", "voice_overrides": {engine: voice} if voice else {}}
                 ],
             }
         assets = self.asset_dir(project)
@@ -528,11 +531,16 @@ class StudioTakes(StudioProjectHandler):
                 )
 
                 path = Path(directory)
-                chapters = [ScriptChapter(1, "试听", [ScriptSegment(row["tag"], row["text"])])]
+
+                def sample(phrase):
+                    return ScriptSegment(row["tag"], phrase, prompt=row.get("prompt", ""))
+
+                chapters = [ScriptChapter(1, "试听", [sample(row["text"])])]
                 if text != row["text"]:
-                    chapters.append(ScriptChapter(2, "选区", [ScriptSegment(row["tag"], text)]))
+                    chapters.append(ScriptChapter(2, "选区", [sample(text)]))
                 script = VoicebookScript(
                     "试听",
+                    prompt=draft.get("prompt", ""),
                     characters=[ScriptCharacter(**r) for r in draft["characters"]],
                     chapters=chapters,
                     protagonist_voices=draft.get("protagonist_voices", {}),

@@ -1119,7 +1119,7 @@
         "uploadChunkSize": "每个分片的大小 (例如 4MB)",
         "maxChunkCount": "分片上传允许的最大分片数量 (例如 4096)",
         "cloudNarration": "云端配音",
-        "cloudBilling": "保存密钥后，所有有工作室权限的用户均可使用。试听和生成会将朗读文本与角色描述发送给服务商，费用由站点承担。",
+        "cloudBilling": "保存密钥后，所有有工作室权限的用户均可使用。试听和生成会将朗读文本与提示词发送给服务商，费用由站点承担。",
         "openaiSpeechKey": "OpenAI API 密钥",
         "doubaoSpeechKey": "豆包语音 API 密钥（新版控制台）",
         "keepKey": "已配置。留空保留原密钥，输入新密钥可替换。",

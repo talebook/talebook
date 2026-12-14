@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict
 from importlib.resources import files
 
-from book2audio.attribution import SFX_RE, SURNAMES, Attributor, Quote, plausible_name
+from book2audio.attribution import DELIVERY, SFX_RE, SURNAMES, Attributor, Quote, plausible_name
 from book2audio.books import parse_chapter_selection, read_book, selected_chapters
 from book2audio.casting import build_profiles
 from book2audio.machine import check_cancelled
@@ -63,6 +63,12 @@ NARRATOR = "旁白"
 DIRECT = re.compile(
     r"^(?:[轻低大高小沉]声|微笑着|笑着)?(?:展示道|确认道|道|说|說|曰|喊|答|问|笑道|问道|说道|回答|解释|补充|答道|提醒|开口道|叫道|喝道|嘀咕道|打断道|回应道)$"
 )
+
+
+def direct_speech(suffix):
+    return DIRECT.fullmatch(suffix) or (SAY.search(suffix) and DELIVERY.fullmatch(suffix))
+
+
 # A second, independent class of evidence. A word frequently following a
 # quotation (e.g. "语气") is not necessarily a person.
 MENTION = re.compile(
@@ -158,6 +164,8 @@ def subject(clause):
     boundary = ACTION.search(value, 2)
     speech = SAY.search(value, 2)
     end = min(boundary.start() if boundary else len(value), speech.start() if speech else len(value))
+    if speech and end > 2 and (delivery := DELIVERY.search(value, 2)):
+        end = min(end, delivery.start())
     name = normalize(value[:end])
     if not name or name in {NARRATOR, "音"} or (NOT_NAME.match(name) and not GENERIC.fullmatch(name)):
         return ""
@@ -343,6 +351,15 @@ def dialogue(chapters, cancel=None, *, selected=None):
                 closing = None
             if label := LABEL.match(para):
                 name = normalize(label[1]).removeprefix("短片中")
+                # Keep an explicit reporting clause as narration, even without
+                # quotation marks. Interview labels below have no spoken lead-in.
+                if label[2][0] not in '“「"' and (speaker := subject(label[1])):
+                    clause = speaker_clause(label[1])
+                    if direct_speech(clause[len(speaker):]):
+                        candidates[speaker] += 1
+                        direct[speaker] += 1
+                        rows.append((Quote(label[2], index, label.span(2)), speaker, clause, True))
+                        continue
                 if (
                     TRANSCRIPT.fullmatch(name)
                     and not name.startswith(("我", "你", "想", "这", "致", "引用", "再看"))
@@ -382,7 +399,7 @@ def dialogue(chapters, cancel=None, *, selected=None):
                 if name:
                     candidates[name] += 1
                     clauses = map(speaker_clause, BREAK.split(hint))
-                    if any(DIRECT.fullmatch(part[len(name) :]) for part in clauses if part.startswith(name)):
+                    if any(direct_speech(part[len(name) :]) for part in clauses if part.startswith(name)):
                         direct[name] += 1
                 rows.append((q, name, hint, front))
         turns.append((paras, rows))
@@ -429,7 +446,7 @@ def dialogue(chapters, cancel=None, *, selected=None):
                 if (
                     name
                     and not front
-                    and not DIRECT.fullmatch(hint[len(name) :])
+                    and not direct_speech(hint[len(name) :])
                     and q.text.startswith((name + "，", name + "！", name + "？"))
                 ):
                     name = None
@@ -440,11 +457,11 @@ def dialogue(chapters, cancel=None, *, selected=None):
                 if not included:
                     previous = q
                     continue
-                q.state = Attributor.detect_state(paras, q)
+                q.state = Attributor.detect_state(paras, q, hint)
                 counts[name] += 1
                 target = (
                     signed_samples
-                    if q.method == "label" or (hint.startswith(name) and DIRECT.fullmatch(hint[len(name) :]))
+                    if q.method == "label" or (hint.startswith(name) and direct_speech(hint[len(name) :]))
                     else samples
                 )
                 if len(target[name]) < 2:

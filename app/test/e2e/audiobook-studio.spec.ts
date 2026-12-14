@@ -506,7 +506,7 @@ test('native selection spans paragraphs in both directions and keeps controls ou
     await expect.poll(copy).toBe('跨段编辑\n第一章\n窗外的雨停了。\n片刻之后。\n替换整段\n门再一次打开。\n锁定的段落。');
 });
 
-async function auditionProject(page: Page, language = 'zh-CN', phase = 'script', cloud = false) {
+async function auditionProject(page: Page, language = 'zh-CN', phase = 'script', cloud = false, emotion = false) {
     const line = (id: string, text: string) => ({ id, text, tag: '旁白', gap: 0 });
     const catalog = JSON.parse(readFileSync(new URL('../../../voicebook/src/book2audio/edge_voices.json', import.meta.url), 'utf8'));
     const voices: Record<string, string>[] = Object.keys(catalog).flatMap(locale => Object.keys(catalog[locale]).flatMap(gender =>
@@ -526,7 +526,15 @@ async function auditionProject(page: Page, language = 'zh-CN', phase = 'script',
             chapters: [{ id: 1, title: '第一章', heading: line('b', '第一章'), tracks: [], lines: [line('c', '雨停了。')] }],
         },
     };
-    const requests: {voice: string; text: string}[] = [];
+    if (emotion) {
+        state.draft.characters.push({ name: '杨间', voice_overrides: { edgetts: 'zh-CN-YunxiNeural' } });
+        state.draft.chapters[0].lines = [
+            line('c', '杨间惊讶地说：'),
+            { ...line('d', '他要走么？'), tag: '杨间@惊讶' },
+            { ...line('e', '我不知道。'), tag: '杨间' },
+        ];
+    }
+    const requests: {voice: string; text: string; prompt?: string}[] = [];
     const replies: ((success?: boolean) => void)[] = [];
     await page.route('**/api/book/1/audio-studio**', async route => {
         const req = route.request();
@@ -680,13 +688,15 @@ test('switches GPT and Doubao without leaking a key or reusing an Edge sample', 
         const narrator = f.locator('.cast-row').first();
         await narrator.hover();
         await narrator.getByRole('button', { name: '旁白的角色设置' }).click();
-        await f.getByLabel('描述', { exact: true }).fill('低声朗读');
+        await f.getByLabel('描述', { exact: true }).fill('这是选角备注');
+        await f.locator('textarea[data-prompt-scope="role"]').fill('低声朗读');
         await f.getByRole('button', { name: '选择角色音色' }).click();
         await expect(f.locator('.picker-row')).toHaveCount(index === '2' ? 2 : 1);
         const chosen = f.locator(`.picker-row[title="${voice}"]`);
         const i = requests.length;
         await chosen.getByRole('button', { name: /^试听/ }).click();
-        await expect.poll(() => requests[i]).toMatchObject({ voice, engine, direction: '低声朗读' });
+        await expect.poll(() => requests[i]).toMatchObject({ voice, engine, prompt: '低声朗读' });
+        expect(JSON.stringify(requests[i])).not.toContain('选角备注');
         replies[i]();
         await chosen.locator('.choose-voice').click();
         await expect.poll(() => state.draft.characters[0].voice_overrides).toMatchObject({ [engine]: voice });
@@ -694,6 +704,7 @@ test('switches GPT and Doubao without leaking a key or reusing an Edge sample', 
     await page.reload();
     await f.locator('[data-panel="project"]').click();
     await expect(f.getByLabel('项目语音模型')).toHaveValue('3');
+    expect(state.draft.characters[0]).toMatchObject({ voice_description: '这是选角备注', prompt: '低声朗读' });
     expect(state.draft.characters[0].voice_overrides).toMatchObject({ openai: 'marin', doubao: 'zh_male_m191_uranus_bigtts' });
     await f.getByLabel('项目语音模型').selectOption('2');
     await f.locator('[data-panel="roles"]').click();
@@ -708,4 +719,47 @@ test('discloses a paid paragraph override in the generation scope', async ({ pag
     await expect(f.getByText(/费用由站点承担/)).toBeVisible();
     await f.locator('#generate').click();
     await expect(f.locator('#modal')).toContainText(/GPT.*费用由站点承担/);
+});
+
+test('delivers the detected tone as a prompt for just one line and lets the editor override it', async ({ page }) => {
+    const { f, requests, replies, state } = await auditionProject(page, 'zh-CN', 'script', true, true);
+    await f.locator('[data-panel="project"]').click();
+    const project = f.locator('textarea[data-prompt-scope="project"]');
+    await expect(project).toHaveCount(0);
+    await f.getByLabel('项目语音模型').selectOption('2');
+    await project.fill('平静讲述');
+    const paragraph = f.locator('textarea[data-prompt-scope="paragraph"]');
+    const select = async (text: string) => {
+        await f.locator('#script .line-copy').filter({ hasText: text }).click();
+        await f.locator('#paragraphSettings').click();
+    };
+    const preview = async (text: string, prompt: string) => {
+        const i = requests.length;
+        await f.locator('#generateLine').click();
+        await expect.poll(() => requests[i]).toMatchObject({ engine: 'openai', text, prompt });
+        replies[i]();
+        await expect(f.locator('#generateLine')).toContainText('重新生成');
+    };
+    await select('他要走么？');
+    await expect(f.locator('.prompt-emotion')).toContainText('惊讶');
+    await expect(paragraph).toHaveAttribute('placeholder', '请用惊讶的语气朗读。');
+    await preview('他要走么？', '请用惊讶的语气朗读。');
+    await select('我不知道。');
+    await expect(f.locator('.prompt-emotion')).toHaveCount(0);
+    await preview('我不知道。', '平静讲述');
+    await select('他要走么？');
+    await paragraph.fill('先迟疑，\n然后提高音调。');
+    await preview('他要走么？', '先迟疑，\n然后提高音调。');
+    await expect.poll(() => state.draft.chapters[0].lines[1]).toMatchObject({
+        text: '他要走么？', tag: '杨间@惊讶', prompt: '先迟疑，\n然后提高音调。',
+    });
+    await page.reload();
+    await select('他要走么？');
+    await expect(paragraph).toHaveValue('先迟疑，\n然后提高音调。');
+    await paragraph.fill('');
+    await expect(f.locator('.prompt-footer')).toContainText('使用识别语气');
+    await f.getByRole('button', { name: '移除语气' }).click();
+    await expect(paragraph).toHaveAttribute('placeholder', '平静讲述');
+    await expect.poll(() => state.draft.chapters[0].lines[1].tag).toBe('杨间');
+    await preview('他要走么？', '平静讲述');
 });

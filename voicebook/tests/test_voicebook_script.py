@@ -7,6 +7,7 @@ from book2audio.script import (
     ScriptCharacter,
     ScriptSegment,
     VoicebookScript,
+    normalize_prompt,
     parse_voicebook_script,
     write_voicebook_script,
 )
@@ -35,8 +36,41 @@ class VoicebookScriptTests(unittest.TestCase):
 
         self.assertTrue(raw.startswith("---\n格式: voicebook-script"))
         self.assertIn("## 章节 0001 | 第一章", raw)
+        self.assertNotIn("朗读提示词", raw)
         self.assertFalse(any(line.endswith((" ", "\t")) for line in raw.splitlines()))
         self.assertEqual(value, parsed)
+
+    def test_prompts_round_trip_without_changing_the_role_table_or_dialogue(self):
+        value = VoicebookScript(
+            "试读",
+            characters=[ScriptCharacter("旁白", prompt="平静叙述"), ScriptCharacter("杨间", voice_description="青年")],
+            chapters=[
+                ScriptChapter(7, "试读", [
+                    ScriptSegment("旁白", "杨间惊讶地说："),
+                    ScriptSegment("杨间@惊讶", "下雪了。", prompt="低声说 | 别喊"),
+                ]),
+            ],
+            prompt="慢速朗读。\n---\n注意停顿。",
+            extra_meta={"自定义": 3},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "book.script"
+            write_voicebook_script(value, path)
+            self.assertEqual(value, parse_voicebook_script(path))
+            raw = path.read_text(encoding="utf-8")
+            self.assertIn("[杨间@惊讶] 下雪了。", raw)
+            self.assertNotIn("低声说", raw.split("## 角色表")[1])
+            for change in ("0: 低声说", "3: 低声说", "2: 17"):
+                path.write_text(raw.replace("2: 低声说 | 别喊", change), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "提示词"):
+                    parse_voicebook_script(path)
+
+    def test_prompt_limits_count_unicode_characters(self):
+        self.assertEqual(normalize_prompt("  \n "), "")
+        self.assertEqual(normalize_prompt("  " + "🎧" * 500), "🎧" * 500)
+        for invalid in (None, 12, [], "🎧" * 501):
+            with self.assertRaisesRegex(ValueError, "提示词"):
+                normalize_prompt(invalid)
 
     def test_rejects_unknown_role_and_invalid_speed(self):
         raw = """---

@@ -17,6 +17,7 @@ from pathlib import Path
 from threading import Event
 from typing import Protocol
 
+from . import cloud_tts
 from .attribution import Attributor
 from .audio import (
     change_pcm16_wav_tempo,
@@ -26,7 +27,6 @@ from .audio import (
 from .books import parse_chapter_selection, read_book, selected_chapters
 from .casting import build_profiles
 from .edge_budget import EdgeBudget
-from . import cloud_tts
 from .edge_voices import EDGE_SPEAKABLE
 from .machine import GenerationCancelled, ProgressEmitter, check_cancelled
 from .provider_errors import error_info, safe_error
@@ -35,7 +35,9 @@ from .script import (
     ScriptCharacter,
     ScriptSegment,
     VoicebookScript,
+    normalize_prompt,
     parse_voicebook_script,
+    state_prompt,
     write_voicebook_script,
 )
 from .script_quality import prepare_new_script
@@ -47,6 +49,7 @@ from .voice_casting import (
     enrich_character,
 )
 from .work import WorkProgress, render_bounded, retry_details
+
 
 DEFAULT_ENGINE = "edgetts"
 AUDIO_FORMAT_VERSION = "pcm24k-mono-v1"
@@ -771,6 +774,11 @@ def _segment_assignment(
         speed = assignment.speed
     elif state:
         speed *= STATE_SPEED.get(state, 1.0)
+    if engine in cloud_tts.MODELS:
+        direction = normalize_prompt(segment.prompt) or state_prompt(state) or assignment.direction or script.prompt
+        if direction != assignment.direction:
+            # The same actor may speak adjacent lines with different delivery.
+            assignment = replace(assignment, direction=direction)
     return assignment, min(1.5, max(0.75, speed))
 
 
@@ -838,14 +846,8 @@ def generate_audio(
     )
     logical_by_number = {}
     for chapter in chosen:
-        title_assignment = base_cast["旁白"]
-        logical = [
-            (
-                ScriptSegment("旁白", chapter.title),
-                title_assignment,
-                title_assignment.speed,
-            )
-        ]
+        title = ScriptSegment("旁白", chapter.title)
+        logical = [(title, *_segment_assignment(title, character_map, base_cast, script, engine))]
         logical.extend(
             (
                 segment,
@@ -874,6 +876,7 @@ def generate_audio(
         "format": "voicebook-project",
         "version": 2,
         "engine": engine,
+        **({"model": cloud_tts.MODELS[engine]} if engine in cloud_tts.MODELS else {}),
         "script_sha256": script_sha256,
         "title": script.title,
         "author": script.author,
@@ -891,6 +894,7 @@ def generate_audio(
         if (
             previous.get("version") == 2
             and previous.get("engine") == engine
+            and previous.get("model") == manifest_base.get("model")
             and previous.get("script_sha256") == script_sha256
         ):
             resumed = {int(record["number"]): record for record in previous.get("chapters", [])}
@@ -967,7 +971,7 @@ def generate_audio(
             for index, (
                 (segment, assignment, speed),
                 (audio, fingerprint, cache_hit),
-            ) in enumerate(zip(logical, rendered)):
+            ) in enumerate(zip(logical, rendered, strict=True)):
                 check_cancelled(cancel_file)
                 duration_ms = _wav_duration_ms(audio)
                 audio_parts.append(audio)

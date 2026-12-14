@@ -7,6 +7,7 @@ export function roleProfile(role = {}, settings = {}) {
         avatar: '',
         description: role.voice_description || '',
         ...settings,
+        prompt: role.prompt || '',
         position: role.position || (role.name === '旁白' ? '旁白' : '配角'),
         gender: role.gender || '未知',
         age_group: role.age_group || '未知',
@@ -14,6 +15,24 @@ export function roleProfile(role = {}, settings = {}) {
         character_type: role.character_type || '人类',
         speed: role.speed || '自动',
     };
+}
+
+// Keep this allowlist in sync with book2audio.script.state_prompt. Age tags are not instructions.
+const deliveryCues = new Set(['虚弱', '愤怒', '冷淡', '低语', '悲伤', '急切', '惊讶', '喜悦', '恐惧', '疑惑']);
+export function deliveryCue(tagState) {
+    const state = tagState?.slice(1);
+    return deliveryCues.has(state) ? state : '';
+}
+export function cuePrompt(state) {
+    if (!state) return '';
+    return state === '低语' ? '请压低声音，像在耳语。' : '请用' + state + '的语气朗读。';
+}
+
+// Keep inheritance dynamic. Only explicit overrides belong in the script.
+export function narrationPrompt(line, profiles, settings) {
+    if ((line.model ?? settings.model ?? 0) < 2) return '';
+    return line.prompt?.trim() || cuePrompt(deliveryCue(line.tagState)) ||
+        profiles[line.role]?.prompt?.trim() || settings.prompt?.trim() || '';
 }
 
 // The editor uses stable array positions for roles and chapters so that undo, drag
@@ -34,6 +53,7 @@ export function toEditor(doc) {
         const [name, ...state] = row.tag.split('@');
         return {
             ...row.editor,
+            ...(row.prompt != null ? { prompt: row.prompt } : {}),
             id: row.id,
             text: row.text,
             gap: row.gap || 0,
@@ -84,7 +104,7 @@ export function toEditor(doc) {
         mixes,
         sources,
         order,
-        settings,
+        settings: { ...settings, settings: { ...settings.settings, prompt: doc.prompt || '' } },
         metadata: { title: doc.title, author: doc.author, summary: doc.description, cover: doc.cover },
     };
 }
@@ -107,12 +127,14 @@ export function toDocument(base, state) {
         history,
         engine,
     } = state;
+    const { prompt: projectPrompt, ...editorSettings } = settings;
     const forLine = (row) => {
-        const { id, role, text, heading: autoHeading, gap, locked, locator, source_text, take, ...editor } = row;
+        const { id, role, text, heading: autoHeading, gap, locked, locator, source_text, take, prompt, ...editor } = row;
         const tag = (row.specialTag || names[role] || '旁白') + (row.tagState || '');
         if (editor.recording)
             editor.recording = editor.recordingFile = mediaNames.get(editor.recording) || editor.recording;
         const value = { id, tag, text, gap: gap || 0, locked: !!locked, editor };
+        if (prompt != null) value.prompt = prompt;
         if (locator) Object.assign(value, { locator, source_text });
         if (take) value.take = take;
         if (row.processedAsset && row.processedSignature === state.signature(row, voices))
@@ -156,6 +178,7 @@ export function toDocument(base, state) {
     if (!opening) throw Error(tr('开篇书名缺失'));
     return {
         ...base,
+        prompt: projectPrompt || '',
         title: meta.title,
         author: meta.author,
         description: meta.summary,
@@ -178,6 +201,7 @@ export function toDocument(base, state) {
                           region: profiles[i].region,
                           speed: profiles[i].speed,
                           voice_description: profiles[i]?.description || '',
+                          prompt: profiles[i].prompt || '',
                           voice_overrides: {
                               ...(characters[i]?.voice_overrides || {}),
                               ...profiles[i].voicesByEngine,
@@ -191,10 +215,10 @@ export function toDocument(base, state) {
         editor: {
             savedAt: state.savedAt,
             roleNames: names,
-            profiles,
+            profiles: profiles.map(({ prompt, ...profile }) => profile),
             voices,
             voiceOptions,
-            settings,
+            settings: editorSettings,
             history,
             phase: state.phase,
         },
