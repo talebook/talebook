@@ -16,6 +16,7 @@ for (const theme of themes) {
         await page.goto('/');
 
         const toolbar = page.locator('.v-app-bar .v-toolbar__content');
+        const toggle = toolbar.getByRole('button', { name: '切换侧边导航' });
         const title = toolbar.locator('.v-toolbar-title__placeholder, .tb-theme-brand-title');
         const desktopSearch = toolbar.locator('.search-wrapper, .tb-theme-search');
         const input = page.getByRole('combobox', { name: '搜索' });
@@ -24,6 +25,8 @@ for (const theme of themes) {
         for (const width of [640, 1440]) {
             await test.step(`${width}px viewport`, async () => {
                 await page.setViewportSize({ width, height: 900 });
+                await expect(toggle).toBeInViewport();
+                await expect(toggle).toHaveAttribute('aria-expanded', /^(true|false)$/);
                 await expect(desktopSearch).toBeInViewport();
                 await expect.poll(async () => {
                     const titleBox = (await title.boundingBox())!;

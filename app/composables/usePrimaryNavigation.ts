@@ -1,4 +1,4 @@
-import { computed } from 'vue';
+import { computed, inject, ref, type Ref } from 'vue';
 
 export interface PrimaryNavigationItem {
     key: string;
@@ -16,7 +16,25 @@ export interface PrimaryNavigationItem {
 
 export function isPrimaryNavigationItemActive(item: PrimaryNavigationItem, path: string): boolean | undefined {
     if (!item.activePrefix) return undefined;
+    if (item.key === 'audio-studio' && path.startsWith('/audio-job/')) return true;
     return path === item.activePrefix || path.startsWith(`${item.activePrefix}/`);
+}
+
+export function isManagementNavigationPath(path: string) {
+    return path === '/admin' || path.startsWith('/admin/');
+}
+
+// The layout sets the initial desktop width. Leaving it discards this local preference.
+export function useNavigationDrawer(desktop: Ref<boolean>) {
+    const compact = inject('compactNavigation', false);
+    const expanded = ref(false);
+    const sidebar = ref(desktop.value);
+    const rail = computed(() => compact && desktop.value && !expanded.value);
+    function toggleDrawer() {
+        if (compact && desktop.value) expanded.value = !expanded.value;
+        else sidebar.value = !sidebar.value;
+    }
+    return { sidebar, rail, toggleDrawer };
 }
 
 export function usePrimaryNavigation(store: ReturnType<typeof useMainStore>, t: (key: string) => string) {
@@ -35,10 +53,10 @@ export function usePrimaryNavigation(store: ReturnType<typeof useMainStore>, t: 
             });
         }
 
-        items.push(
-            { key: 'library', icon: 'mdi-book-open-page-variant', href: '/library/local', activePrefix: '/library', text: t('navigation.libraryBrowse') },
-            { key: 'audios', icon: 'mdi-book-music', href: '/audios', text: t('navigation.audiobooks'), badge: t('audiobook.beta') },
-        );
+        items.push({ key: 'library', icon: 'mdi-book-open-page-variant', href: '/library/local', activePrefix: '/library', text: t('navigation.libraryBrowse') });
+        if (store.user.can_use_audio_studio) {
+            items.push({ key: 'audio-studio', icon: 'mdi-playlist-music', href: '/audio-studio', activePrefix: '/audio-studio', text: t('studio.name') });
+        }
 
         if (store.user.is_admin) {
             items.push({
@@ -50,7 +68,6 @@ export function usePrimaryNavigation(store: ReturnType<typeof useMainStore>, t: 
                     { key: 'users', icon: 'mdi-human-greeting', href: '/admin/users', text: t('navigation.users') },
                     { key: 'books', icon: 'mdi-library-shelves', href: '/admin/books', text: t('navigation.books') },
                     { key: 'trash', icon: 'mdi-backup-restore', href: '/admin/trash', text: t('navigation.trash') },
-                    { key: 'audio-jobs', icon: 'mdi-playlist-music', href: '/audio-jobs', text: t('navigation.audiobookJobs') },
                     { key: 'imports', icon: 'mdi-import', href: '/admin/imports', text: t('navigation.import') },
                     { key: 'logs', icon: 'mdi-text-box-outline', href: '/admin/logs', text: t('navigation.systemLogs') },
                 ],

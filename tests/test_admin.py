@@ -243,6 +243,18 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
             conf["UPLOAD_CHUNK_THRESHOLD"] = prev_threshold
             conf["UPLOAD_CHUNK_SIZE"] = prev_size
 
+    def test_settings_studio_access_is_boolean_and_can_be_revoked(self):
+        conf = loader.get_settings()
+        key = "ALLOW_AUDIOBOOK_STUDIO"
+        with mock.patch.dict(conf), mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value="/tmp/"):
+            assert self.json("/api/admin/settings")["settings"][key] is True
+            for value in (False, True):
+                result = self.json("/api/admin/settings", method="POST", body=json.dumps({key: value}))
+                assert result["err"] == "ok" and result["rsp"][key] is value
+                assert self.json("/api/admin/settings")["settings"][key] is value
+            invalid = self.json("/api/admin/settings", method="POST", body=json.dumps({key: "false"}))
+            assert invalid["err"] == "params.audio_studio"
+
     def test_settings_update_validates_audiobook_backup_retention(self):
         """有声书备份数只能保存 0 到 20 的整数。"""
         conf = loader.get_settings()

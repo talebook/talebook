@@ -60,13 +60,13 @@ global.ResizeObserver = require('resize-observer-polyfill');
 
 import BuiltinThemeHeader from '@/components/themes/BuiltinThemeHeader.vue';
 
-function mountHeader(variant: 'light-gray' | 'minimal' | 'graphite' | 'brass' | 'warm-red') {
+function mountHeader(variant: 'light-gray' | 'minimal' | 'graphite' | 'brass' | 'warm-red', compactNavigation = false) {
     return mount({
         components: { BuiltinThemeHeader },
         data: () => ({ variant }),
         template: '<v-app><BuiltinThemeHeader :variant="variant" /></v-app>',
     }, {
-        global: { plugins: [vuetify] },
+        global: { plugins: [vuetify], provide: { compactNavigation } },
     });
 }
 
@@ -74,6 +74,18 @@ describe('BuiltinThemeHeader.vue search', () => {
     beforeEach(() => {
         pushMock.mockReset();
         storeState.sys.show_network_library = true;
+    });
+
+    it('keeps named icons available in the compact desktop layout even for a text-only theme', async () => {
+        const wrapper = mountHeader('minimal', true);
+        const menu = wrapper.get('.tb-theme-nav-toggle');
+        expect(menu.attributes('aria-expanded')).toBe('false');
+        expect(wrapper.find('.navigation-rail [aria-label="navigation.home"] .v-icon').exists()).toBe(true);
+        await menu.trigger('click');
+        expect(menu.attributes('aria-expanded')).toBe('true');
+        expect(wrapper.find('.navigation-rail').exists()).toBe(false);
+        expect(wrapper.get('.tb-theme-drawer__list').text()).toContain('navigation.home');
+        wrapper.unmount();
     });
 
     it('uses the search API name query parameter for every shared themed header', async () => {

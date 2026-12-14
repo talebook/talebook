@@ -1,74 +1,45 @@
 <template>
     <div class="jobs-page">
-        <header class="jobs-header">
-            <div>
-                <p class="eyebrow">
-                    {{ t('audiobook.productionDesk') }}
-                </p>
-                <div class="title-row">
-                    <h1>{{ t('audiobook.jobs') }}</h1>
-                    <v-chip
-                        color="amber-darken-3"
-                        variant="tonal"
-                        size="small"
-                        data-testid="audiobook-beta"
-                    >
-                        {{ t('audiobook.beta') }}
-                    </v-chip>
-                </div>
-                <p>{{ t('audiobook.jobsDescription') }}</p>
-            </div>
-            <div class="jobs-header-actions">
-                <v-btn
-                    prepend-icon="mdi-plus"
-                    color="primary"
-                    variant="flat"
-                    to="/audios/create"
-                    data-testid="create-audiobook-from-jobs"
-                >
-                    {{ t('audiobook.createAudiobook') }}
-                </v-btn>
-                <v-btn
-                    prepend-icon="mdi-book-music"
-                    variant="outlined"
-                    to="/audios"
-                >
-                    {{ t('audiobook.openLibrary') }}
-                </v-btn>
-            </div>
-        </header>
-
-        <div class="filter-row">
-            <v-chip-group
-                v-model="statusFilter"
-                selected-class="text-primary"
-                mandatory
+        <NuxtLink
+            class="studio-back"
+            to="/audio-studio"
+        >
+            <v-icon
+                icon="mdi-arrow-left"
+                size="small"
+            />
+            {{ t('studio.name') }}
+        </NuxtLink>
+        <div class="jobs-header">
+            <NuxtLink
+                v-if="currentBook"
+                class="job-book"
+                :to="`/book/${currentBook.id}/audios`"
+                :aria-label="t('audiobook.openBookJob', { title: currentBook.title })"
             >
-                <v-chip value="">
-                    {{ t('audiobook.statusAll') }}
-                </v-chip>
-                <v-chip value="queued">
-                    {{ t('audiobook.statusQueued') }}
-                </v-chip>
-                <v-chip value="generating">
-                    {{ t('audiobook.statusGenerating') }}
-                </v-chip>
-                <v-chip value="awaiting_review">
-                    {{ t('audiobook.statusAwaitingReview') }}
-                </v-chip>
-                <v-chip value="completed">
-                    {{ t('audiobook.statusCompleted') }}
-                </v-chip>
-                <v-chip value="failed">
-                    {{ t('audiobook.statusFailed') }}
-                </v-chip>
-            </v-chip-group>
+                <img
+                    :src="currentBook.thumb || currentBook.img"
+                    alt=""
+                >
+                <div>
+                    <h1>{{ currentBook.title }}</h1>
+                    <span>{{ currentBook.author }} · {{ t('studio.legacy') }}</span>
+                </div>
+                <v-icon
+                    icon="mdi-chevron-right"
+                    size="16"
+                />
+            </NuxtLink>
+            <h1 v-else>
+                {{ t('studio.legacy') }}
+            </h1>
             <v-btn
                 icon="mdi-refresh"
+                size="small"
                 variant="text"
                 :loading="pending"
                 :aria-label="t('common.refresh')"
-                @click="refresh"
+                @click="refresh()"
             />
         </div>
 
@@ -88,51 +59,18 @@
                 :data-job-id="job.id"
                 variant="flat"
             >
-                <div
-                    class="job-status-rail"
-                    :class="`rail-${job.status}`"
-                />
                 <v-card-text>
                     <div class="job-topline">
-                        <div>
-                            <span class="job-id">#{{ job.id }}</span>
-                            <v-chip
-                                size="small"
-                                :color="statusColor(job.status)"
-                                variant="tonal"
-                            >
-                                {{ statusLabel(job.status) }}
-                            </v-chip>
-                        </div>
+                        <span class="job-id">#{{ job.id }}</span>
                         <time>{{ formatDate(job.updated_at || job.created_at) }}</time>
                     </div>
-                    <div class="job-body">
-                        <NuxtLink
-                            v-if="job.book"
-                            class="job-book"
-                            :to="`/book/${job.book_id}/audios`"
-                            :aria-label="t('audiobook.openBookJob', { title: job.book.title })"
-                        >
-                            <img
-                                :src="job.book.thumb || job.book.img"
-                                :alt="job.book.title"
-                            >
-                            <span>
-                                <strong>{{ job.book.title }}</strong>
-                                <small>{{ job.book.author }}</small>
-                                <small>#{{ job.book_id }}</small>
-                            </span>
-                        </NuxtLink>
-                        <div
-                            v-else
-                            class="job-book deleted-book"
-                        >
-                            <span class="deleted-cover"><v-icon icon="mdi-book-remove-outline" /></span>
-                            <span>
-                                <strong>{{ t('audiobook.deletedBook', { id: job.book_id }) }}</strong>
-                                <small>{{ t('audiobook.deletedBookHint') }}</small>
-                            </span>
-                        </div>
+                    <p v-if="!job.book">
+                        {{ t('audiobook.deletedBook', { id: job.book_id }) }}
+                    </p>
+                    <div
+                        class="job-body"
+                        :class="{ compact: collapsedHistory(job) }"
+                    >
                         <button
                             type="button"
                             class="job-plan-toggle"
@@ -149,7 +87,7 @@
                             <v-progress-linear
                                 v-if="job.status === 'completed'"
                                 :model-value="100"
-                                color="amber-darken-2"
+                                color="currentColor"
                                 rounded
                             />
                             <span class="expand-label">
@@ -157,11 +95,12 @@
                                 <v-icon :icon="expandedJobId === job.id ? 'mdi-chevron-up' : 'mdi-chevron-down'" />
                             </span>
                         </button>
+                        <AudiobookGenerationProgress
+                            v-if="!collapsedHistory(job)"
+                            :job="job"
+                            :connection-error="Boolean(error)"
+                        />
                     </div>
-                    <AudiobookGenerationProgress
-                        :job="job"
-                        :connection-error="Boolean(error)"
-                    />
                     <p
                         v-if="job.error_message"
                         class="job-error"
@@ -285,7 +224,7 @@
                         v-if="job.status === 'completed'"
                         color="primary"
                         variant="text"
-                        :to="`/audio/${job.edition_id}`"
+                        :to="job.config?.studio ? studioJobPath(job) : `/audio/${job.edition_id}`"
                     >
                         {{ t('audiobook.viewAudiobook') }}
                     </v-btn>
@@ -318,26 +257,19 @@
                 </v-card-actions>
             </v-card>
         </div>
-        <v-empty-state
-            v-if="!pending && !filteredJobs.length"
-            icon="mdi-progress-clock"
-            :title="t('audiobook.noJobs')"
-            :text="t('audiobook.noJobsDescription')"
+        <p
+            v-if="!pending && !error && !filteredJobs.length"
             data-testid="audio-job-empty-state"
         >
-            <template #actions>
-                <v-btn
-                    color="primary"
-                    variant="flat"
-                    prepend-icon="mdi-plus"
-                    to="/audios/create"
-                    data-testid="open-library-to-create-job"
-                >
-                    {{ t('audiobook.createAudiobook') }}
-                </v-btn>
-            </template>
-        </v-empty-state>
-
+            {{ t('audiobook.noJobs') }}
+        </p>
+        <NuxtLink
+            v-if="data?.next_before"
+            class="more"
+            :to="{ query: { before: data.next_before } }"
+        >
+            {{ t('studio.moreJobs') }}
+        </NuxtLink>
         <v-dialog
             v-model="workspaceDialog"
             fullscreen
@@ -571,6 +503,7 @@
 </template>
 
 <script setup lang="ts">
+import { studioJobPath } from '@/utils/audiobook-studio';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
@@ -627,7 +560,7 @@ interface AudiobookJob {
     status: string;
     phase: string;
     progress: number;
-    config: { engine?: string; speed?: string };
+    config: { engine?: string; speed?: string; studio?: boolean; studio_project?: string };
     book: JobBook | null;
     plan: JobPlan;
     script_available?: boolean;
@@ -642,7 +575,11 @@ const { t, locale } = useI18n();
 const route = useRoute();
 const { $backend, $alert } = useNuxtApp();
 const store = useMainStore();
-const statusFilter = ref('');
+const legacyBook = String(route.params.bid || '');
+const jobId = String(route.params.jid || '');
+const params = new URLSearchParams(legacyBook ? { legacy_book_id: legacyBook } : { job_id: jobId });
+if (legacyBook && route.query.before) params.set('before', String(route.query.before));
+const endpoint = '/audio-jobs?' + params;
 const expandedJobId = ref<number | null>(null);
 const workspaceDialog = ref(false);
 const workspaceTab = ref('characters');
@@ -661,20 +598,23 @@ let previewAudio: HTMLAudioElement | null = null;
 store.setNavbar(true);
 
 const lastConfirmedJobs = ref<AudiobookJob[]>([]);
-const { data, pending, error, refresh } = await useAsyncData<{ jobs: AudiobookJob[] }>('audiobook-jobs', async () => {
-    const response = await $backend('/audio-jobs');
+const { data, pending, error, refresh } = await useAsyncData<{ jobs: AudiobookJob[]; next_before?: number }>(endpoint, async () => {
+    const response = await $backend(endpoint);
     if (response.err !== 'ok') throw new Error(response.msg || t('audiobook.loadFailed'));
-    lastConfirmedJobs.value = response.jobs || [];
-    return response;
+    const jobs = (response.jobs || []).filter((job: AudiobookJob) => legacyBook
+        ? String(job.book_id) === legacyBook && !job.config?.studio
+        : String(job.id) === jobId);
+    lastConfirmedJobs.value = jobs;
+    return { ...response, jobs };
 }, { default: () => ({ jobs: [] }) });
 // Hydration can use the SSR payload without invoking the request handler.
 lastConfirmedJobs.value = data.value?.jobs || [];
 
-const filteredJobs = computed(() => {
-    // useAsyncData resets data to its default on refresh errors; keep confirmed progress visible.
-    const jobs = error.value ? lastConfirmedJobs.value : (data.value?.jobs || []);
-    return statusFilter.value ? jobs.filter(job => job.status === statusFilter.value) : jobs;
-});
+const filteredJobs = computed(() => error.value ? lastConfirmedJobs.value : data.value.jobs);
+const currentBook = computed(() => filteredJobs.value[0]?.book);
+if (jobId && filteredJobs.value[0]?.config?.studio) {
+    await navigateTo(studioJobPath(filteredJobs.value[0]), { replace: true });
+}
 const voiceOptions = computed(() => voices.value.map(item => ({
     label: `${item.name} · ${item.gender === 'male' ? t('audiobook.male') : t('audiobook.female')} · ${item.engine}`,
     value: `${item.engine}=${item.voice_id}`,
@@ -683,10 +623,9 @@ const normalizationReport = computed(() => workspace.value?.normalization || {})
 const hasNormalizationReport = computed(() => Object.keys(normalizationReport.value).length > 0);
 
 watch(() => data.value?.jobs, (jobs) => {
-    const selected = String(route.params.jid || '');
-    if (selected && jobs?.some((job: any) => String(job.id) === selected && job.status === 'awaiting_review') && !workspaceDialog.value) {
-        void openWorkspace(jobs.find((job: any) => String(job.id) === selected));
-    }
+    const selected = jobId;
+    const job = jobs?.find(item => String(item.id) === selected);
+    if (job?.status === 'awaiting_review' && !job.config?.studio && !workspaceDialog.value) void openWorkspace(job);
 }, { immediate: true });
 
 onMounted(async () => {
@@ -700,6 +639,7 @@ onBeforeUnmount(() => {
 });
 
 async function openWorkspace(job: any) {
+    if (job.config?.studio) return navigateTo(studioJobPath(job));
     const response = await $backend(`/audio-job/${job.id}/workspace`);
     if (response.err !== 'ok') return $alert('error', response.msg);
     workspaceJob.value = response.job || job;
@@ -847,50 +787,49 @@ function formatBytes(bytes: number) {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function statusColor(status: string) {
-    return ({ completed: 'success', failed: 'error', cancelled: 'grey', awaiting_review: 'warning' } as Record<string, string>)[status] || 'info';
+function collapsedHistory(job: AudiobookJob) {
+    return Boolean(legacyBook && job.status === 'completed' && expandedJobId.value !== job.id);
 }
-function statusLabel(status: string) { return t(`audiobook.status_${status}`); }
 function phaseLabel(phase: string) { return t(`audiobook.phase_${String(phase || 'QUEUED').toLowerCase()}`); }
 function modeLabel(mode: string) { return mode === 'advanced' ? t('audiobook.advancedMode') : t('audiobook.quickMode'); }
 function engineLabel(engine: string) { return engine === 'qwen3tts' ? t('audiobook.qwenTts') : t('audiobook.edgeTts'); }
 function formatDate(value: string) { return value ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : ''; }
 
-useHead({ title: () => t('audiobook.jobs') });
+useHead({ title: () => currentBook.value?.title || t('studio.legacy') });
 </script>
 
 <style scoped>
 .jobs-page { max-width: 1160px; margin: 0 auto; padding: 24px 0 120px; }
-.jobs-header { margin-bottom: 24px; display: flex; align-items: end; justify-content: space-between; gap: 20px; }
-.jobs-header h1 { font: 700 clamp(2.2rem, 5vw, 4rem) Georgia, 'Noto Serif SC', serif; }
-.title-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 14px; }
-.jobs-header p:not(.eyebrow) { color: rgba(var(--v-theme-on-surface), .64); }
-.jobs-header-actions { max-width: 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
-.eyebrow { color: #9d6a13; font-size: .75rem; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
-.filter-row { margin-bottom: 18px; display: flex; align-items: center; justify-content: space-between; }
+.jobs-header { display: flex; align-items: center; gap: 12px; margin: 12px 0 28px; flex-wrap: wrap; }
+.jobs-header h1 { overflow-wrap: anywhere; font: 500 27px/1.4 system-ui, sans-serif; letter-spacing: -.035em; }
+.more { color: inherit; text-decoration: none; font-size: 14px; }
+.more:hover { text-decoration: underline; }
+.more { display: block; text-align: center; padding: 20px; }
+.studio-back { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 6px; color: rgb(var(--v-theme-on-surface)); text-decoration: none; }
+.studio-back:hover { text-decoration: underline; }
 .job-list { display: grid; gap: 14px; }
-.job-card { position: relative; overflow: hidden; border: 1px solid rgba(var(--v-border-color), .13); border-radius: 18px; }
-.job-status-rail { position: absolute; top: 0; bottom: 0; left: 0; width: 5px; background: #7292a7; }
-.rail-completed { background: #3f9b6c; }.rail-failed { background: #c94848; }.rail-awaiting_review { background: #d99a2b; }
-.job-topline { display: flex; justify-content: space-between; color: rgba(var(--v-theme-on-surface), .64); font-size: .76rem; }
-.job-topline > div { display: flex; align-items: center; gap: 8px; }
-.job-id { font: 700 .9rem monospace; }
-.job-body { margin-top: 18px; display: grid; grid-template-columns: minmax(250px, 38%) 1fr; align-items: stretch; gap: 26px; }
-.job-book { min-width: 0; display: flex; align-items: center; gap: 14px; color: inherit; text-decoration: none; border-radius: 12px; }
-.job-book:hover strong { color: #9d6a13; }
-.job-book img, .deleted-cover { width: 58px; height: 76px; flex: 0 0 auto; object-fit: cover; border-radius: 7px; background: rgba(var(--v-theme-on-surface), .06); box-shadow: 0 5px 16px rgba(35, 27, 18, .13); }
-.deleted-cover { display: grid; place-items: center; color: rgba(var(--v-theme-on-surface), .64); box-shadow: none; }
-.job-book > span:last-child { min-width: 0; display: grid; gap: 3px; }
-.job-book strong { overflow: hidden; font: 700 1.18rem Georgia, 'Noto Serif SC', serif; text-overflow: ellipsis; white-space: nowrap; transition: color .18s ease; }
-.job-book small { overflow: hidden; color: rgba(var(--v-theme-on-surface), .64); font-size: .76rem; text-overflow: ellipsis; white-space: nowrap; }
+.job-card { border: 1px solid rgba(var(--v-theme-on-surface), .14); border-radius: 12px; }
+.job-topline { display: flex; justify-content: space-between; color: rgba(var(--v-theme-on-surface), .65); font-size: 12px; }
+.job-id { font-variant-numeric: tabular-nums; }
+.job-body { margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: center; gap: 26px; }
+.job-body.compact { display: block; }
+.compact .job-plan-toggle { width: 100%; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 18px; }
+.compact .v-progress-linear { display: none; }
+.job-body .generation-progress { margin: 0; border: none; background: rgba(var(--v-theme-on-surface), .035); border-radius: 8px; }
+.job-book { min-width: 0; display: flex; align-items: center; gap: 14px; color: inherit; text-decoration: none; border-radius: 8px; }
+.job-book div { min-width: 0; }
+.job-book span { color: rgba(var(--v-theme-on-surface), .65); font-size: 13px; }
+.job-book:hover h1 { text-decoration: underline; text-underline-offset: 4px; }
+.job-book img { width: 48px; height: 72px; flex: 0 0 auto; object-fit: cover; border-radius: 4px; }
+.jobs-header > .v-btn { margin-left: auto; }
 .job-plan-toggle { min-width: 0; padding: 4px 2px; display: grid; align-content: center; gap: 8px; color: inherit; text-align: left; border-radius: 10px; }
-.job-plan-toggle:focus-visible { outline: 3px solid rgba(217,154,43,.42); outline-offset: 4px; }
+.job-plan-toggle:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
 .job-config { color: rgba(var(--v-theme-on-surface), .64); font-size: .76rem; }
 .phase-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: .82rem; }
-.phase-heading strong { color: #9d6a13; font: 800 1rem ui-monospace, SFMono-Regular, Menlo, monospace; }
-.expand-label { display: flex; align-items: center; justify-content: flex-end; color: #9d6a13; font-size: .72rem; font-weight: 700; }
+.phase-heading strong { color: rgb(var(--v-theme-on-surface)); font: 800 1rem ui-monospace, SFMono-Regular, Menlo, monospace; }
+.expand-label { display: flex; align-items: center; justify-content: flex-end; color: rgb(var(--v-theme-on-surface)); font-size: .72rem; font-weight: 700; }
 .job-error { color: rgb(var(--v-theme-error)) !important; }
-.job-plan { padding: 28px 28px 32px; background: rgba(157, 106, 19, .035); border-top: 1px solid rgba(var(--v-border-color), .12); border-bottom: 1px solid rgba(var(--v-border-color), .08); }
+.job-plan { padding: 28px 28px 32px; background: rgba(var(--v-theme-on-surface), .025); border-top: 1px solid rgba(var(--v-border-color), .12); border-bottom: 1px solid rgba(var(--v-border-color), .08); }
 .plan-heading { display: flex; align-items: end; justify-content: space-between; gap: 22px; }
 .plan-heading h3 { font: 700 1.55rem Georgia, 'Noto Serif SC', serif; }
 .plan-heading > span { max-width: 420px; color: rgba(var(--v-theme-on-surface), .64); font-size: .75rem; text-align: right; }
@@ -904,8 +843,8 @@ useHead({ title: () => t('audiobook.jobs') });
 .phase-list li { min-width: 0; padding: 15px; display: grid; grid-template-columns: 30px 1fr; gap: 10px; background: rgba(var(--v-theme-surface), .72); border: 1px solid rgba(var(--v-border-color), .1); border-radius: 12px; }
 .phase-icon { width: 28px; height: 28px; display: grid; place-items: center; color: rgba(var(--v-theme-on-surface), .64); background: rgba(var(--v-theme-on-surface), .06); border-radius: 50%; }
 .phase-done .phase-icon { color: #26734d; background: rgba(63,155,108,.15); }
-.phase-current { border-color: rgba(217,154,43,.52) !important; box-shadow: inset 3px 0 #d99a2b; }
-.phase-current .phase-icon { color: #9d6a13; background: rgba(217,154,43,.17); }
+.phase-current { border-color: rgba(var(--v-theme-on-surface), .35) !important; box-shadow: inset 3px 0 currentColor; }
+.phase-current .phase-icon { color: rgb(var(--v-theme-on-surface)); background: rgba(var(--v-theme-on-surface), .08); }
 .phase-failed .phase-icon { color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), .12); }
 .phase-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .phase-title-row strong { font-size: .86rem; }
@@ -918,7 +857,7 @@ useHead({ title: () => t('audiobook.jobs') });
 .chapter-progress-list { max-height: 360px; overflow: auto; background: rgb(var(--v-theme-surface)); border: 1px solid rgba(var(--v-border-color), .12); border-radius: 13px; }
 .chapter-progress-row { padding: 13px 16px; display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 12px; border-bottom: 1px solid rgba(var(--v-border-color), .08); }
 .chapter-progress-row:last-child { border-bottom: 0; }
-.chapter-number { color: #9d6a13; font: 750 .8rem ui-monospace, SFMono-Regular, Menlo, monospace; }
+.chapter-number { color: rgb(var(--v-theme-on-surface)); font: 750 .8rem ui-monospace, SFMono-Regular, Menlo, monospace; }
 .chapter-progress-row > div:nth-child(2) { min-width: 0; display: grid; gap: 2px; }
 .chapter-progress-row strong { overflow: hidden; font-size: .82rem; text-overflow: ellipsis; white-space: nowrap; }
 .chapter-progress-row > div:nth-child(2) span, .chapter-facts { color: rgba(var(--v-theme-on-surface), .64); font-size: .7rem; }
@@ -943,13 +882,12 @@ useHead({ title: () => t('audiobook.jobs') });
 .chapter-pane { display: grid; grid-template-columns: 260px 1fr; gap: 30px; }
 .chapter-pane aside { display: grid; align-content: start; gap: 6px; }
 .chapter-pane aside button { padding: 12px; display: flex; gap: 12px; text-align: left; border-radius: 10px; }
-.chapter-pane aside button span { color: #9d6a13; font: 700 .85rem monospace; }
+.chapter-pane aside button span { color: rgb(var(--v-theme-on-surface)); font: 700 .85rem monospace; }
 .chapter-pane aside button.active { background: rgba(217,154,43,.13); }
 .script-editor :deep(textarea) { font: .96rem/1.8 ui-monospace, SFMono-Regular, Menlo, monospace; }
 @media (max-width: 760px) {
-    .jobs-header, .job-body { align-items: start; grid-template-columns: 1fr; flex-direction: column; }
-    .jobs-header-actions { width: 100%; justify-content: flex-start; }
-    .jobs-header-actions :deep(.v-btn) { flex: 1 1 100%; min-width: 0; }
+    .compact .job-plan-toggle { grid-template-columns: 1fr; gap: 6px; }
+    .job-body { align-items: start; grid-template-columns: 1fr; flex-direction: column; }
     .job-body { gap: 16px; }
     .job-book, .job-plan-toggle { width: 100%; }
     .plan-heading { align-items: start; flex-direction: column; }

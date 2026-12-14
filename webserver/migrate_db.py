@@ -280,6 +280,20 @@ def ensure_reader_identity_indexes(engine):
     return False
 
 
+def ensure_studio_draft_capacity(engine):
+    if engine.dialect.name not in ("mysql", "mariadb"):
+        return
+    with engine.begin() as connection:
+        current = connection.execute(
+            text(
+                "SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'audiobook_studios' AND COLUMN_NAME = 'draft'"
+            )
+        ).scalar()
+        if current in {"tinytext", "text", "mediumtext"}:
+            connection.exec_driver_sql("ALTER TABLE audiobook_studios MODIFY COLUMN draft LONGTEXT NULL")
+
+
 def compare_and_migrate(engine):
     """Compare model definitions with database schema and perform migration"""
     logger.info("=" * 60)
@@ -328,6 +342,7 @@ def compare_and_migrate(engine):
         migrate_plugin_connection_unique_constraint(engine)
         ensure_scanfile_indexes(engine)
         ensure_model_indexes(engine)
+        ensure_studio_draft_capacity(engine)
         return True
 
     logger.info(f"Found {len(migrations_needed)} columns to migrate:")
@@ -364,6 +379,7 @@ def compare_and_migrate(engine):
         migrate_plugin_connection_unique_constraint(engine)
         ensure_scanfile_indexes(engine)
         ensure_model_indexes(engine)
+        ensure_studio_draft_capacity(engine)
 
     return error_count == 0
 
@@ -656,6 +672,7 @@ def migrate_data(source_url, target_url, force=False):
             target_engine.dispose()
             raise TargetNotEmptyError(total_existing)
 
+    ensure_studio_draft_capacity(target_engine)
     with source_engine.connect() as src:
         with target_engine.connect() as tgt:
             if is_mysql_target:

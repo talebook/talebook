@@ -654,6 +654,7 @@ const cards = computed(() => [
         key: 'userSettings',
         title: t('admin.settings.section.userSettings'),
         groups: [
+            { key: 'ALLOW_AUDIOBOOK_STUDIO', label: t('admin.settings.label.allowAudioStudio') },
             {
                 key: 'ALLOW_REGISTER',
                 label: t('admin.settings.label.allowRegister'),
