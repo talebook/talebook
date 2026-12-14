@@ -6,6 +6,7 @@ import io
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -24,6 +25,16 @@ from book2audio.script import (
 from book2audio.tool_pipeline import SPEAKABLE_RE
 
 from webserver.services.audiobook_voices import EDGE_SPEAKABLE
+
+
+def _ffmpeg_command():
+    # The Windows image adds FFmpeg to the Voicebook child's PATH only.
+    # The studio mixes in the server process, including after an SPA upgrade.
+    if sys.platform == "win32":
+        bundled = Path("C:/talebook/ffmpeg/ffmpeg.exe")
+        if bundled.is_file():
+            return str(bundled)
+    return "ffmpeg"
 
 
 def speakable(engine):
@@ -307,7 +318,7 @@ def _write_narration(source, target, segments, rows, check, assets, draft, engin
                         converted = target.parent / "segment.wav"
                         subprocess.run(
                             [
-                                "ffmpeg",
+                                _ffmpeg_command(),
                                 "-nostdin",
                                 "-loglevel",
                                 "error",
@@ -399,7 +410,7 @@ def render_mix(draft, output, assets, control):
             tmp_audio = Path(stage) / "out.mp3"
             with subprocess.Popen(
                 [
-                    "ffmpeg",
+                    _ffmpeg_command(),
                     "-nostdin",
                     "-v",
                     "error",

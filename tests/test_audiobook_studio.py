@@ -64,6 +64,16 @@ def test_existing_script_keeps_roles_order_sources_and_one_spoken_book_title(tmp
     assert [s.text for s in script.chapters[1].segments] == ["第一章", "正文"]
 
 
+@pytest.mark.parametrize("platform,bundled", [("win32", True), ("win32", False), ("linux", True)])
+def test_studio_resolves_windows_encoder_without_voicebook_child_path(platform, bundled):
+    with mock.patch.object(studio.sys, "platform", platform), mock.patch.object(studio.Path, "is_file", return_value=bundled):
+        command = studio._ffmpeg_command()
+    if platform == "win32" and bundled:
+        assert studio.Path(command).as_posix() == "C:/talebook/ffmpeg/ffmpeg.exe"
+    else:
+        assert command == "ffmpeg"
+
+
 def test_mix_uses_actual_time_and_is_identical_on_retry(tmp_path):
     import subprocess
 

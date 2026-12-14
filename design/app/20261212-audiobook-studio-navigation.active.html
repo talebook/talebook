@@ -298,4 +298,10 @@
 </tbody></table>
 <p>按前文六个领域复核。可访问性检查按钮名称、焦点、弹窗及进度条。布局检查菜单、角色侧栏、切换页签和底部轨道。用词核对原有制作入口、状态提示、角色属性、脚本帮助和本地化错误。排版检查长标题、俄文按钮和头像库换行。颜色核对角色占比与选中勾。控件核对创建、试听、生成、发布和回滚的入口与禁用状态。早前固定中文的 MEDIUM 问题已解决。无新增或回归的 HIGH、MEDIUM 问题。</p>
 <p>保留原剧本的旁白和空白标记，保证跨语言编辑可往返。保留按书稿筛选的中文音色，避免站点语言改变配音。既有用户内容、外部服务原始诊断不当作界面词条处理。未覆盖移动端或读屏器实机。本次改动未发现待处理的界面问题。</p>
+<p><strong>Approve</strong></p></section><section class="card"><h2>12 月 14 日 · Windows 成品混音</h2>
+<p>在本次 PR 尚未合并的验收中，Windows 的浏览器首次进入完整制作流程，生成作业报 WinError 2。镜像把 FFmpeg 放在独立目录，Voicebook 子进程会临时设置自己的 PATH，工作室在主进程中单独编码成品和转换录音，无法继承子进程修改。原生测试运行器额外把该目录加入 PATH，未复现生产环境的缺失。</p>
+<p>两种调用共用一个可执行文件解析函数。Windows 优先使用镜像自带 FFmpeg 的绝对路径，也适用于应用目录已切换的 SPA 升级版本。其他环境继续按 PATH 解析，不修改服务器的全局搜索路径。仅修复原定 Windows 制作能力，<code>spec/有声书.md</code> 的既有行为、接口及配置不变。</p>
+<p>修复后在隔离 Docker 中运行 <code>pytest -q tests/test_audiobook_studio.py</code>，11 项通过、1 项跳过，覆盖 Windows 镜像有无内置文件、Linux 继续按 PATH 调用、实际混音及重复生成。<code>pytest -q tests/test_swagger.py</code> 通过 2 项，<code>make pytest</code> 通过 2398 项、跳过 47 项。<code>make lint-py-fix</code>、<code>make lint-py</code>、<code>make check-spec</code> 和 <code>git diff --check</code> 均通过。Mac 本机无法运行 Windows 容器，原生 SSR 和 SPA 对同一条 TXT 生成、发布和音频播放链路的验证以最新提交的 CI 为准。</p>
+<p>补充执行临时配置 <code>playwright test --config=playwright.studio-locales.ts</code>，共 26 项通过。首次安装页混跑时，菜单项刚挂载，按键仍作用于语言按钮。改为校验菜单项可见且已获得焦点，再按回车，保留俄文标题、字段、Cookie 与刷新断言。键盘切换、窄屏安装和工作室进入向导的检查连续 4 轮通过。<code>playwright test --config=playwright.nav.cjs test/e2e/header-title.spec.ts</code> 复跑六种主题，全部通过。</p>
+<p>按 <code>interface-review full</code> 复核同一主分支基线至 36776196 的 17 次提交和未提交修改，合计 97 个文件。沿用上述排除项、五个消费者和六个领域。新增差异仅为测试、文档、后台编码器路径，界面无变动。原中文固定显示问题已经解决，未发现新的界面问题。</p>
 <p><strong>Approve</strong></p></section></main></div></body></html>
