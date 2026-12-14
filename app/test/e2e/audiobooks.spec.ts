@@ -212,7 +212,7 @@ test.describe('Audiobook production and playback', () => {
         await expect(page.getByTestId('submit-generation')).toHaveText('开始识别角色与对白');
         await page.getByTestId('submit-generation').click();
 
-        await expect(page.getByText('等待脚本确认')).toBeVisible({ timeout: 10_000 });
+        await expect(page.getByTestId('generation-state')).toHaveText('等待脚本确认', { timeout: 10_000 });
         // The concrete job route parameter opens the review workspace as
         // soon as inspection finishes; no second click should be necessary.
         await expect(page.getByText('角色配音表')).toBeVisible();
@@ -226,7 +226,7 @@ test.describe('Audiobook production and playback', () => {
         await editor.fill('[旁白] 海雾散开了。\n[林夏] 我们出发吧。');
         await page.getByTestId('save-chapter').click();
         await page.getByTestId('confirm-workspace').click();
-        await expect(page.getByText('已完成', { exact: true })).toBeVisible({ timeout: 10_000 });
+        await expect(page.locator('[data-job-id="1"]').getByRole('link', { name: '查看有声书' })).toBeVisible({ timeout: 10_000 });
     });
 
     test('shows real casting controls and manages candidate history', async ({ page, request }) => {
