@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>邮箱收书与附件审核 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 0 auto; padding: 1.5rem; font: 1rem/1.65 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.25; }
+    header { border-bottom: 1px solid; padding-bottom: 1rem; }
+    dt { font-weight: 700; }
+    dd { margin-inline-start: 0; margin-block-end: .75rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>邮箱收书与附件审核</h1>
+    <p>2026-12-13 · webserver · ACTIVE · TB-629</p>
+  </header>
+  <main>
+    <section>
+      <h2>原始诉求与目标</h2>
+      <p>管理员配置专用 IMAP 邮箱，将电子书附件交由导入管理页审核。拉取及导入失败可见并可重试，重复投递只形成一个有效结果。</p>
+    </section>
+    <section>
+      <h2>设计决策</h2>
+      <dl>
+        <dt>连接及轮询</dt>
+        <dd>实例配置一个专用邮箱。使用 TLS 验证服务器证书，以只读方式打开 INBOX。启用后周期性拉取，管理员也可立即拉取。凭据使用已有的加密存储机制，接口与日志使用固定错误信息。</dd>
+        <dt>拉取中断</dt>
+        <dd>以 UIDVALIDITY 和 UID 恢复进度。每封邮件的附件登记与游标同事务提交。邮件过大时在取正文前跳过，附件解码后再检查格式及大小。</dd>
+        <dt>审核及入库</dt>
+        <dd>附件暂存于隐藏目录，候选复用 ScanFile 的查询和入库服务。邮件内容指纹在拒绝或导入后继续参与去重。批准时，附件来源标识在写入书籍格式前随书目保存。即使审核记录回滚或服务重启，重试也能找到目标书目并核对格式，补写缺失文件或完成审核。</dd>
+        <dt>部分拉取的反馈</dt>
+        <dd>每封邮件的入队进度与附件记录同事务提交。管理页按已提交的入队进度刷新列表，成功时间与错误提示仍分别反映整轮拉取的结果。</dd>
+        <dt>内容冲突与列表刷新</dt>
+        <dd>批准附件时核对书库格式的内容指纹。若已有同名同格式文件且内容不同，保留库内文件和暂存附件，在失败列表标明冲突。列表仅应用最新请求的结果，翻页后仍显示当前页。</dd>
+      </dl>
+    </section>
+    <section>
+      <h2>影响范围</h2>
+      <p>导入管理页、管理员导入接口、邮箱配置与游标、扫描导入服务、Swagger 和 <a href="../../spec/书库.md">书库</a> 规格。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <ul>
+        <li>Windows Calibre 9.20 容器中，邮箱、Swagger、扫描和受管文档接口回归通过 56 项，跳过 1 项 Linux inotify 用例。真实书库验证了批量先写、邮件先写和字节相同三种情况。模拟 IMAP 和持久化 SQLite 继续覆盖断线续拉、部分入队和服务重启后的重试。</li>
+        <li>按 Linux CI 的测试收集顺序在本地容器执行到第 852 项。首个邮箱用例在存在前序遗留会话时通过。该前缀有 43 项其他失败，涉及语音、图书格式与元数据、文档检查。</li>
+        <li><code>npx playwright test -c test/scan-task.config.ts --timeout=180000</code> 在 Edge（Chromium）和模拟 API 上通过 4 项。覆盖扫描停止、邮箱设置与冲突提示、定时拉取部分失败后的列表刷新，以及页 1 请求晚于页 2 返回的情况。</li>
+        <li>按 interface-review 完整模式检查导入管理页。邮件配置对话框关闭后焦点回到入口。窄屏可滚动表单，操作区固定。定时拉取部分失败时，附件列表刷新后仍可从原入口查看失败状态。</li>
+        <li>Python 格式、Ruff、前端 ESLint、方案文档和书库规格校验通过。</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

@@ -420,6 +420,13 @@ class AuthorAlias(Base, SQLAlchemyMixin):
     canonical_normalized_name = Column(String(500), nullable=False, index=True)
 
 
+class EmailImportMailbox(Base, SQLAlchemyMixin):
+    __tablename__ = "email_import_mailbox"
+
+    id = Column(Integer, primary_key=True)
+    data = Column(MutableDict.as_mutable(JSONType), nullable=False)
+
+
 class ScanFile(Base, SQLAlchemyMixin):
     __tablename__ = "scanfiles"
     __table_args__ = (
@@ -459,6 +466,9 @@ class ScanFile(Base, SQLAlchemyMixin):
     DELETE_FAILED = "delete_failed"
     DOWNLOADING = "downloading"
     FAILED = "failed"
+    EMAIL_PENDING = "email_pending"
+    EMAIL_REJECTED = "email_rejected"
+    EMAIL_HASH_PREFIX = "email:sha256:"
 
     def __init__(self, path, hash_value, scan_id):
         super(ScanFile, self).__init__()
