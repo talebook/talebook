@@ -1,3 +1,4 @@
+import { studioError, tr } from './i18n.js';
 const params = new URLSearchParams(location.search);
 export const projectId = /^\d+$/.test(params.get('book') || '') ? Number(params.get('book')) : null;
 export const projectKey = /^[0-9a-f]{32}$/.test(params.get('project') || '') ? params.get('project') : null;
@@ -19,7 +20,7 @@ export async function api(path, method = 'GET', data) {
     const host = window.frameElement;
     if (!host) {
         location.replace(base + '/audio-studio' + (projectId ? '/' + projectId : '') + location.search + location.hash);
-        throw Error('正在打开工作室');
+        throw Error(tr('正在打开工作室'));
     }
     const options = { method, cache: 'no-store' };
     if (data !== undefined) {
@@ -30,7 +31,7 @@ export async function api(path, method = 'GET', data) {
         host.dispatchEvent(new CustomEvent('studio-request', { detail: { path, options, resolve, reject } })),
     );
     if (result.err !== 'ok') {
-        const e = new Error(result.msg || result.err);
+        const e = new Error(studioError(result.msg, result.err));
         e.code = result.err;
         throw e;
     }

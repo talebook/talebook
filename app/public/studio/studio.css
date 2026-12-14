@@ -220,3 +220,24 @@ dialog:has(.portrait-grid) .dialog-actions button:first-child{margin-right:auto}
 .line[data-kind="2"] .line-copy{font-size:20px;line-height:26px;font-weight:550}
 .line.locked .line-copy{color:#636365}
 .script ::selection{background:#bdd9fc;color:#101010}
+
+/* Longer labels in the English and Russian shells need room around the script. */
+html:not(:lang(zh)) .shell { --rail: 94px; }
+html:not(:lang(zh)) .rail { overflow-y: auto; gap: 7px; }
+html:not(:lang(zh)) .rail button { width: 100%; height: auto; min-height: 54px; flex: none; padding: 2px 0; }
+html:not(:lang(zh)) .rail .glyph { flex: none; }
+html:not(:lang(zh)) .shell header .crumb { display: block; text-align: left; }
+html:not(:lang(zh)) .timeline { --label: 148px; }
+html:not(:lang(zh)) .track-actions .btn { white-space: nowrap; }
+html:not(:lang(zh)) .cast-row:is(:hover,:focus-within,:has([aria-expanded=true])) .share-value { display: none; }
+html:not(:lang(zh)) .cast-name .default-role:has(+ .default-role) { display: none; }
+html:not(:lang(zh)) .portrait-tabs { display: grid; grid-template-columns: 1fr 1fr; }
+html:not(:lang(zh)) .portrait-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
+html:not(:lang(zh)) .portrait-choice small { white-space: normal; overflow-wrap: anywhere; }
+html:not(:lang(zh)) .tool-row, html:not(:lang(zh)) .role-form button { white-space: normal; height: auto; }
+html:not(:lang(zh)) .role-form .role-attributes { grid-template-columns: minmax(0,1fr); }
+@media (max-width: 1140px) {
+    html:not(:lang(zh)) .shell header { grid-template-columns: minmax(0,1fr) auto auto; gap: 8px; }
+    html:not(:lang(zh)) .shell .header-actions .status { display: none; }
+    html:not(:lang(zh)) .studio-tabs button { padding-inline: 7px; }
+}

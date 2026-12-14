@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { applyMarkdown, chapterMarkdown, newLine, studioJobPath, type StudioDraft } from '../../utils/audiobook-studio';
 
@@ -59,4 +60,26 @@ it('returns an execution to its own project when a book has multiple projects', 
     const key = 'a'.repeat(32);
     expect(studioJobPath({ book_id: 10 })).toBe('/audio-studio/10');
     expect(studioJobPath({ book_id: 10, config: { studio_project: key } })).toBe(`/audio-studio/10?project=${key}`);
+});
+
+it('supplies both translations and preserves all parameters for studio controls', () => {
+    const read = (file: string) => readFileSync(new URL('../../public/studio/' + file, import.meta.url), 'utf8');
+    const labels = new Set<string>();
+    const parameters = (text: string) => (text.match(/\{\d+\}/g) || []).sort();
+    for (const match of read('i18n.js').matchAll(/^    ("[^"]+"): (\[.*\]),$/gm)) {
+        const source = JSON.parse(match[1]);
+        const translations = JSON.parse(match[2]);
+        expect(labels.has(source), source).toBe(false);
+        labels.add(source);
+        expect(translations).toHaveLength(2);
+        for (const translation of translations) {
+            expect(translation.trim(), source).not.toBe('');
+            expect(parameters(translation), source).toEqual(parameters(source));
+        }
+    }
+    for (const file of ['studio.js', 'api.js', 'document.js']) {
+        for (const [, label] of read(file).matchAll(/\btr\('([^']+)'/g)) {
+            expect(labels.has(label), label).toBe(true);
+        }
+    }
 });

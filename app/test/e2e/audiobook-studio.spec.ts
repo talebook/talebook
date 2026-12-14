@@ -622,3 +622,45 @@ test('casting filters by manuscript language independently of UI language', asyn
     expect(options.some(label => label.includes('Aria'))).toBeTruthy();
     expect(options.some(label => label.includes('晓晓') || label.includes('Vivian') || label.includes('云希'))).toBeFalsy();
 });
+
+for (const ui of [
+    { locale: 'en-US', cast: 'Confirm characters and voices', next: 'Review script', narrator: 'Narrator',
+        script: 'Script', activity: 'Activity', publishing: 'Publishing', generate: 'Generate project', age: 'Older adult' },
+    { locale: 'ru-RU', cast: 'Проверьте персонажей и голоса', next: 'Перейти к сценарию', narrator: 'Рассказчик',
+        script: 'Сценарий', activity: 'Журнал', publishing: 'Публикации', generate: 'Озвучить проект', age: 'Пожилой' },
+]) {
+    test(`localizes the studio in ${ui.locale} without translating manuscript data`, async ({ page, context, baseURL }) => {
+        await context.addCookies([{ name: 'i18n_redirected', value: ui.locale, url: baseURL! }]);
+        await page.setViewportSize({ width: 1236, height: 780 });
+        const { f, state } = await auditionProject(page, 'zh-CN', 'cast');
+        await expect(f.locator('html')).toHaveAttribute('lang', ui.locale);
+        await expect(f.locator('h1:visible')).toHaveText(ui.cast);
+        await expect(f.locator('.cast-list')).toContainText(ui.narrator);
+        await expect(f.locator('#firstVoice')).toContainText('Yunxi');
+        await f.getByRole('button', { name: ui.next }).click();
+        await expect(f.getByRole('tab')).toHaveText([ui.script, ui.activity, ui.publishing]);
+        await expect(f.locator('#bookCrumb')).toHaveText('夜雨');
+        const clipped = await f.locator('.rail button, .header-actions button, .studio-tabs button').evaluateAll(
+            nodes => nodes.filter(n => n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)
+                .map(n => n.textContent),
+        );
+        expect(clipped).toEqual([]);
+        const narrator = f.locator('.cast-row').first();
+        await narrator.hover();
+        await narrator.locator('.cast-actions button').first().click();
+        const age = f.locator('.role-form [name=age_group]');
+        await age.selectOption({ label: ui.age });
+        await expect.poll(() => state.draft.characters[0]).toMatchObject({
+            name: '旁白', age_group: '老年', voice_overrides: { edgetts: 'zh-CN-YunxiNeural' },
+        });
+        await f.locator('#modeMarkdown').click();
+        await expect(f.locator('#sourceText')).toHaveValue(/\[旁白\] 雨停了。/);
+        await f.locator('#generate').click();
+        await expect(f.getByRole('button', { name: ui.generate, exact: true })).toBeVisible();
+        await f.locator('#closeDialog').click();
+        for (const [id, title] of [['jobs', ui.activity], ['releases', ui.publishing]]) {
+            await f.locator('#tab-' + id).click();
+            await expect(f.locator('#' + id + 'Desk h1')).toHaveText(title);
+        }
+    });
+}

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>从书库到有声书工作室 · WIP</title><style>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>从书库到有声书工作室 · ACTIVE</title><style>
       :root {
         color-scheme: light;
         --bg: #f6f7fb;
@@ -44,7 +44,6 @@
       .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
       .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
       .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
-      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
       .chip.active { color: var(--green); background: var(--green-soft); }
       .chip.superseded { color: var(--red); background: var(--red-soft); }
 
@@ -152,7 +151,7 @@
       </style></head><body><div class="page">
 <header class="hero">
 <h1>从书库到有声书工作室</h1><p>选书、制作、试听、发布，以项目为单位继续创作。</p>
-<div class="chips"><span class="chip wip">WIP</span><span class="chip">2026-12-12</span><span class="chip">app</span><span class="chip">来源 · PR #1153 本地体验反馈与 12 月 11 日交互稿</span></div></header>
+<div class="chips"><span class="chip active">ACTIVE</span><span class="chip">2026-12-12</span><span class="chip">app</span><span class="chip">来源 · PR #1153 本地体验反馈与 12 月 11 日交互稿</span></div></header>
 <main id="main-content">
 <section class="card"><h2>原始诉求与目标</h2>
 <p>原来从管理菜单打开的是制作任务列表。第一轮把该列表放在工作室首页的「执行记录」下，导致操作者遇到两个制作入口、两套创建表单。反馈要求按照交互稿重构整条制作流程，书库外框只在编辑项目时收起。</p>
@@ -184,7 +183,7 @@
 <section class="card"><h2>角色资料与原文去重</h2>
 <p>《神秘复苏》的封面与简介排在正文之前。校对时发现位置 4 的「第二章 临时讲课」在选角引用中多了「第四章」。编辑器在引用和 Markdown 标题直接显示原章名。拖动只移动开篇书名，重命名只同步未改写且未锁定的同章朗读标题。分章文件名用数字顺序前缀，避免重复合成章号。补充换序、改名和朗读验证。</p>
 <p>实书第 5、6 章在标题内用换行分隔章号和章名，又在下一段重复完整标题。Voicebook 将它们分别切章。对照原书目录和来源路径核对 1,994 个解析片段，375 个短片段只含章名，另有跨段重复标题和整章重复的情况。只在制作副本内清理，不写回 EPUB。按来源、顺序和文本三者判断，合并同文件连续重复标题时保留两侧正文。不同来源中相邻同标题且正文完整匹配的章节去重。实书第 657 章仅相差一个连续句号，允许在千字以上长章中折叠重复句号进行对照，不忽略其他标点或任何正文文字差异。保留不同内容的同名章、异名章和重复对白。历史草稿只清理未经编辑的冗余内容，保留正文定位、章节 ID、音轨、发布快照与手工修改。进入编辑后按原有保存流程生效。</p>
-<p>从旧版补回角色定位、性别、年龄、地域与语速，在确认角色页展示人物属性并可调整语速，在角色设置子页提供完整资料与音色、语速调整。地域用于匹配方言音色，是否带口音由实际音色决定。选角和校对之间按姓名传递修改，实际生成读角色字段。发言比例的颜色底条起点对齐名字，排除头像和间距。默认头像继续显示两个字，内置至少 100 张按常见小说类型分类的原创肖像。在确认角色与角色设置中从头像进入图库，可切换分类、选择或恢复文字头像。编辑元数据仅保存头像编号，不将图片写进剧本，页内所有角色标识同步。待验证选角、编辑、保存重开、长列表占比、真实 EPUB 及历史草稿保护。</p>
+<p>从旧版补回角色定位、性别、年龄、地域与语速，在确认角色页展示人物属性并可调整语速，在角色设置子页提供完整资料与音色、语速调整。地域用于匹配方言音色，是否带口音由实际音色决定。选角和校对之间按姓名传递修改，实际生成读角色字段。发言比例的颜色底条起点对齐名字，排除头像和间距。默认头像继续显示两个字，内置至少 100 张按常见小说类型分类的原创肖像。在确认角色与角色设置中从头像进入图库，可切换分类、选择或恢复文字头像。编辑元数据仅保存头像编号，不将图片写进剧本，页内所有角色标识同步。验证覆盖选角、编辑、保存重开、长列表占比、真实 EPUB 及历史草稿保护。</p>
 <p>正文改成整章共享一个浏览器可编辑区。原生选区在正文段落之间连续移动，段落、标题、角色和停顿仍单独维护。只复制选中文字和段落换行，支持正反向拖选、键盘扩选、批量标记角色、剪切、替换与撤销。禁止跨越锁定段落或书名章名边界的删除。测试覆盖跨段替换、输入法、锁定和原有选区试听。</p>
 <p>浏览器替换完整一段时可能移除文字容器，造成保存旧值。统一由正文选区逻辑处理这类替换，包括全选一段后输入带前后空格的文本。先完成角色定位再生成选角预览，使主角与重要角色在确认和校对时一致。</p>
 <p>实测《神秘复苏》第一章至第十章。经用户同意，仅发送这十章朗读文本给当前配置的微软 Edge TTS。在本地开发容器独立目录调用检查、剧本快照、Voicebook 生成和工作室混音，沿用服务全局限流，记录逐章耗时、重试与成品校验。测试不发布、不更新书库草稿。十章基准完成后，使用相同的第一章剧本单独对照两路并发且附加启动间隔为零的效果。使用独立的临时目录和冷缓存，保留错误退避和服务端要求的等待，不与其他任务并行，不修改站点配置。</p>
@@ -218,7 +217,7 @@
 <p>12 月 13 日，用户反馈《三国志演义》的 29,061 段待生成统计占满窗口。整本与当前章节两种范围都只显示版本号、范围、生成说明和操作按钮。打开窗口和切换范围时不再逐段汇总未生成的台词。实际生成仍校验正文，导出时仍保留原有统计。</p>
 <p>影响编辑台、浏览器用例与 <code>spec/有声书.md</code>，不改变生成接口、版本存储和发布行为。</p>
 <p id="version-confirm-results">Chrome DevTools MCP 核对真实开发库《三国志演义》项目的桌面浅色界面。完整项目、当前章节、切回整本三个状态都没有角色统计卡片，弹窗内容高度和可视高度均为 284 像素，说明及操作名称随范围更新。未提交真实生成任务。隔离环境执行 <code>playwright test --config=playwright.nav-offline.config.ts -g "design workflow persists"</code> 通过，覆盖完整生成和后续单章生成。<code>vitest run test/components/AudiobookStudioScript.spec.ts</code> 通过 4 项。<code>node --check app/public/studio/studio.js</code>、<code>git diff --check 23938141</code>、<code>make check-spec</code> 通过。<code>npm run lint</code> 无错误，576 个警告。</p>
-<p>复核 <code>interface-review full</code> 全分支及工作树，与下文范围相同。对照两端变更，检查弹窗的标题、焦点、生成范围、提示、主操作和导出入口。删除统计后没有移除操作或校验。原有编辑台界面语言问题仍为 MEDIUM，方案保持 WIP。</p></section><section class="card" id="draft-playback"><h2>十路生成与点击播放</h2>
+<p>复核 <code>interface-review full</code> 全分支及工作树，与下文范围相同。对照两端变更，检查弹窗的标题、焦点、生成范围、提示、主操作和导出入口。删除统计后没有移除操作或校验。当时发现的语言问题已在 12 月 14 日复核中解决。</p></section><section class="card" id="draft-playback"><h2>十路生成与点击播放</h2>
 <p>用户确认将并发用于制作，点击播放时直接生成试听。默认单书与全站 Edge 请求上限均设为 10，取消额外的 5 秒启动间隔。保持现有任务数、Qwen 参数、重试、共享冷却和窗口配额。显式配置优先。为避免旧站点因预算配置不一致而中断，仅对内置预算文件的原厂默认组合，在没有活动或排队请求时原位更新两个配置值，保留请求数、下一次允许启动的时刻、限流和冷却状态。自定义路径及参数不自动改写。开发环境真实试听发现基准测试产生的预算文件属于 root，已交还服务用户。已完成升级的预算只读取配置，读取或升级失败时给出权限与锁定提示。</p>
 <p>播放从播放头所在段开始。先用匹配当前脚本和音色的试听缓存或本地录音，缺少音频时显示生成中并允许停止。首段就绪即播，提前生成仅在播放时预取下一段。关闭提前生成或启用段落后暂停时不预取。停止、跳章或内容变化后，已发送的请求可以完成，不能恢复旧播放或触发后续段落。试听不创建发布版本。复用现有私有试听接口，沿用共享预算。</p>
 <p>影响 <code>spec/有声书.md</code>、工作室播放器、服务默认参数、旧预算兼容、使用文档和测试。播放沿用原有接口。计划检查新旧预算与多进程并发、首段启动、预取、缓存、停止、失败与多音轨时间位置。</p><h3>音色按书稿语言分组</h3>
@@ -253,14 +252,14 @@
 <p>验证日期为 2026 年 12 月 12 日。以下检查使用本工作树，临时测试运行在独立副本，避免占用用户的开发服务或书库。</p>
 <div class="table-wrap"><table><thead><tr><th>检查</th><th>执行方式</th><th>结果</th></tr></thead><tbody>
 <tr><td>真实书库</td><td>Docker 内 <code>curl -fsS http://127.0.0.1:8080/api/welcome</code>，Chrome DevTools 打开 <code>/audio-studio</code>，查看导航、切换视图，选中《西游记》</td><td>后端 200，工作室首页无全站记录入口，选书后可编辑项目名。该轮仅检查入口。在线合成另作独立计时。</td></tr>
-<tr><td>首屏与语言</td><td>独立 Chrome 会话打开开发站点，切换深浅主题和中、英、俄语言，从首页选择书籍，进入向导并返回</td><td>首页及创建弹窗跟随语言。向导仍显示中文，见下方审查。</td></tr>
+<tr><td>首屏与语言</td><td>独立 Chrome 会话打开开发站点，切换深浅主题和中、英、俄语言，从首页选择书籍，进入向导并返回</td><td>首页、创建弹窗、向导和编辑器均跟随站点语言，见下方复核。</td></tr>
 <tr><td>全程制作</td><td><code>playwright test --config=playwright.nav-offline.config.ts</code>，临时配置运行 <code>audiobook-offline.spec.ts</code> 和 <code>audiobook-studio.spec.ts</code></td><td>8 项通过。覆盖确认角色时的对白出处、换序改名时的朗读标题、制作页收拢和返回、头像选择、属性保存、正反向跨段选区、键盘扩选、全章复制、锁定、整段替换及撤销。隔离 Docker 服务使用 0.8.0 的 Voicebook 源码与包信息，使用离线音频供应商。验证按书合并、旧任务展开、MP3 播放、取消与重试、编辑、选区试听、混音、单章生成、版本切换、回滚和多项目隔离。1440 × 900 下对比原稿与编辑器的七个区域，位置、尺寸、字体与颜色一致。</td></tr>
 <tr><td>入口与兼容</td><td><code>playwright test --config=playwright.nav.cjs audiobooks.spec.ts</code>。临时配置连接测试服务，运行在 Chrome 中。</td><td>16 项通过。覆盖用户设置开关的保存、普通用户与游客直接访问、同书不同演绎的切换、旧链接、书籍详情、制作向导、历史稿件、发布、容量不足及播放恢复。</td></tr>
 <tr><td>格式与进度</td><td><code>playwright test --config=playwright.audiobook-progress.config.ts</code></td><td>7 项通过。覆盖 EPUB、TXT、MOBI、进度刷新、重试、超时和连接恢复。</td></tr>
 <tr><td>脚本与静态检查</td><td><code>vitest run test/components/{AudiobookStudioScript,AppHeader,BuiltinThemeHeader,Upload,RouteTabShell}.spec.ts</code>、<code>npm run lint</code>、<code>make lint-py-fix</code>、<code>make lint-py</code>、<code>make check-spec</code>、<code>git diff --check</code></td><td>组件 41 项通过，ESLint 0 错误、576 警告。后端格式检查通过，规格 25 篇通过。</td></tr>
 <tr><td>后端与接口</td><td><code>python3 -m pytest -q -rs tests/test_swagger.py tests/test_audiobook*.py tests/test_admin.py</code></td><td>201 项通过。用两个非管理员建立同书个人项目，检查互相隔离、同时发布、备份清理、回滚以及开关禁用。无独立 MySQL 8 测试库，跳过 1 项大草稿字段升级用例。识别专项 13 项通过。验证 51 条同书任务、跨页游标、重试版本去重、用户隔离及新项目排除。</td></tr>
 <tr><td>仓库全量与基线对照</td><td>在隔离镜像运行 <code>make pytest</code>。另从基线 <code>23938141</code> 导出原始文件，同镜像重跑初次失败的五个测试模块。</td><td>最终 2,375 项通过、47 项跳过，未失败，覆盖率 77%。站点和书库数据未变更。镜像原始结果为 2,357 项通过、47 项跳过、18 项失败。基线复现相同 18 项。临时容器加载项目锁定的 Tornado 6.5.10 并补齐 Git 后剩 1 项。Calibre 的 html5-parser 与外部 lxml 使用不同版本的 libxml2，优先加载 Calibre 自带的 lxml 后，长书名导入和两项 Swagger 测试通过。以修正后的依赖重跑全套通过。</td></tr>
-<tr><td>方案检查</td><td><code>make check-design</code></td><td>保留 WIP，合并检查未通过。结构与单文件资源通过。</td></tr>
+<tr><td>方案检查</td><td><code>make check-design</code></td><td>通过路径、状态、结构和单文件资源校验。</td></tr>
 </tbody></table></div>
 <p>多演绎用例首次未给首屏提供第二个版本，改用测试服务预置两种演绎后切换和回到指定版本均通过。两个套件并行运行会重置同一临时库，改为串行复测后全部通过。首次运行中，测试镜像的 Voicebook 命令报告 0.7.1，导致进度协议不一致，取消超时并影响后续排队任务。切换到开发环境使用的 0.8.0 后重跑通过。测试镜像的 Edge SDK 从 7.2.8 调整为项目锁定的 7.3.1 后，版本断言通过。历史页面合并重复状态，旧断言改为检查当前阶段和实际进度，重跑通过。</p>
 </section>
@@ -271,18 +270,32 @@
 <div class="table-wrap"><table><thead><tr><th>领域</th><th>证据</th><th>结论</th></tr></thead><tbody>
 <tr><td>可访问性</td><td>检查原生链接、搜索标签、视图切换的按下状态、弹窗名称、输入焦点和错误提示。</td><td>未发现阻断操作的问题</td></tr>
 <tr><td>布局</td><td>检查导航和应用栏进出项目时的状态、窗口边界、双视图和无项目状态。对照交互稿测量编辑区域。</td><td>通过</td></tr>
-<tr><td>用词</td><td>对照三种站点语言，检查创建、返回、错误提示、编辑和发布操作。</td><td>1 项待修正</td></tr>
+<tr><td>用词</td><td>对照三种站点语言，检查创建、返回、错误提示、编辑和发布操作。</td><td>已修正并复核</td></tr>
 <tr><td>排版</td><td>核对首页标题、搜索控件、卡片层次、长标题换行及编辑器文字尺寸。</td><td>通过</td></tr>
 <tr><td>颜色</td><td>浅深主题对照首页、选书和命名弹窗。核对编辑器浅色角色区域和选中状态。</td><td>通过</td></tr>
 <tr><td>控件</td><td>修复历史页返回箭头缺失、同书封面重复、完成状态重复及新建项目排在末尾等问题，复核截图和交互。</td><td>通过</td></tr>
 </tbody></table></div>
 <h3>发现</h3>
-<p><strong>MEDIUM · 用词 · Introduced</strong>　<code>app/public/studio/index.html</code> 和 <code>app/public/studio/studio.js</code> 中向导和编辑器固定为中文。文件入口第 2 行固定语言，脚本第 4611 行和第 4631 行分别写死制作方式和开始操作。英语、俄语会话从本地化的创建窗口进入后，下一步回到中文，影响理解制作和发布操作。应以站点语言提供相应控件、状态和校验提示。整项尚未解决，维持 WIP。</p>
+<p><strong>MEDIUM · 用词 · Introduced</strong>　<code>app/public/studio/index.html</code> 和 <code>app/public/studio/studio.js</code> 中向导和编辑器固定为中文。文件入口第 2 行固定语言，脚本第 4611 行和第 4631 行分别写死制作方式和开始操作。英语、俄语会话从本地化的创建窗口进入后，下一步回到中文，影响理解制作和发布操作。应以站点语言提供相应控件、状态和校验提示。此项已修复，验证见 12 月 14 日复核。</p>
 <h3>取舍与已有问题</h3>
 <p>在项目内保留「执行记录」用于逐章生成和故障处理，工作室首页只展示项目。旧任务未必有可编辑草稿，历史项目保留原始审查和重试能力，不凭空构造剧本。现有书架和播放器继续使用 Talebook 的配色。没有另外归因于既有代码的界面问题。</p>
 <h3>验证与结论</h3>
 <p>12 月 12 日按 <code>interface-review full</code> 复查本地分支和工作树。<code>git branch -r</code> 确认默认分支。<code>git merge-base HEAD origin/master</code> 和 <code>git log --format="%h %s" 23938141..HEAD</code> 确认范围。<code>git diff --name-status 23938141</code>、<code>git status --porcelain -uall</code> 与 <code>git ls-files --others --exclude-standard</code> 覆盖新增、迁移、删除及未跟踪文件。<code>git diff 23938141 --check</code> 在清理图册末行空行后通过。审查不写入 Git 引用。</p>
 <p>核对两端差异及其消费者。书库页签承接原有声书入口，旧链接保留查询参数。管理员和普通用户使用同一个侧栏条目。检查表单名称、焦点、开关保存、关闭后的直达路径、发布与回滚的说明、空列表和同书多种演绎的辨识。修正空列表重复创建按钮、用户设置复选框错位、从播放页返回时选错演绎、选角引用与朗读重复章号。Chrome DevTools 连接真实开发库，复核浅色桌面书库、工作室、用户设置、制作方式、确认角色。权限切换和双演绎使用自动化测试库，未更改开发库的开关。删除侧栏的有声书条目和编辑页隐藏上传按钮均与产品决策一致。移动端与辅助技术实机未验。未发现新增高风险界面阻断。</p>
-<p>按 full 范围复查了完整分支及本地新增的角色确认、任务轮询、进度、取消、长名单筛选、选区、内置头像和折叠导航。桌面 Chrome 浅色主题实测 56 像素图标栏，菜单展开为 240 像素，收回后工作区左边界由 256 回到 72 像素。内置极简主题通过组件挂载验证。另核对全局上传按钮和向导返回操作。在第 8 号书《三国志演义》制作方式页，两按钮顶边为 351 像素。第 12 号书角色确认页两按钮顶边为 582 像素。Chrome 实测返回工作室后导航宽度 240 像素，顶部应用栏高度 48 像素。首页、向导及角色确认页全局上传按钮数量均为零。自动化核对离开后恢复上传。核对进度条的无障碍名称、选中行及筛选按钮状态、搜索空结果、滚动容器、当前窗口底部操作和原框架。首轮名单撑高问题已修复。长书全量保存耗时另见四书实测。实际操作和自动检查列于上表。未验证生产 TTS 计费、所有外部主题、屏幕阅读器和手机全流程。界面审查结论为 <strong>Needs changes</strong>。</p>
-<p>最后一次 <code>interface-review full</code> 在本轮自动化结束后复核同一基线下的全部已提交、未提交和未跟踪内容。沿用上文 6 个领域的审查，对照移除的按钮、导航、表单、链接和替代入口。展开主应用栏、内置主题头、项目编辑容器、原书详情和书库页签 5 个消费者。新增检查语言分组、颜色与选中勾、按键名称、停止和错误提示、空列表、长列表、等待时计时区位置及录音持久化。修复同名变量导致的音色弹框空白。音色筛选依据书稿语言，站点语言不参与筛选。上述编辑器固定中文问题仍为 MEDIUM，未增加其他阻断项。<code>make check-design</code> 仅因本方案仍为 WIP 阻止合并。</p></section><section class="card"><h2>提交前整理</h2><p>12 月 13 日按用户要求移除工作室界面对照图册、索引、测量副本与方案内嵌截图。保留操作步骤、自动化对照、验收结论和交互稿本身所需的资源。仅整理文档，无产品行为或接口变化。</p><p>分支相对基线清理了 74 个 PNG、图册索引和测量文件，本文移除了 19 幅内嵌图片。交互稿与本文均通过 HTML 结构和离线资源检查。提交前复跑 <code>make lint-py-fix</code>、<code>make lint-py</code> 和 <code>make check-spec</code> 通过。<code>pytest -q tests/test_swagger.py</code> 通过 2 项，<code>make pytest</code> 通过 2,380 项，跳过 47 项。<code>npm run lint</code> 无错误，576 个警告。<code>vitest run test/components/</code> 通过 37 个文件的 173 项测试。<code>make check-design</code> 仍仅因本文为 WIP 阻止合并。</p></section><section class="card" id="header-merge"><h2>与站点标题布局兼容</h2><p>12 月 13 日提交后，主分支合入长标题与搜索框布局修复。默认主题和内置主题沿用主分支标题容器、截断和完整标题提示，菜单按钮保留工作室的收拢行为、无障碍名称和展开状态。不新增产品规则，沿用 <code>spec/有声书.md</code> 和主分支站点标题规范。只合入工作分支。</p><p id="header-check">以 <code>origin/master</code> 的 <code>1b47a4e4</code> 为基线，按 <code>interface-review full</code> 复核工作室 13 个提交及本地整合改动，共涉及 94 个文件。差异中无截图。上述界面覆盖及固定中文的 MEDIUM 结论不变。新增核对 <code>AppHeader.vue</code> 第 51 行和 <code>BuiltinThemeHeader.vue</code> 第 10 行周围的菜单按钮、标题截断、焦点和搜索区域。Chrome DevTools 在实际开发库验证首页 5 个项目、标题与搜索框分离，侧栏的展开状态可以切换并恢复。临时配置中执行 <code>playwright test --config=playwright.nav.cjs test/e2e/header-title.spec.ts</code>，6 种主题逐一验证 640 和 1440 像素，全部通过。</p>
-<p>整合后复跑 <code>vitest run test/components/</code> 通过 174 项，<code>npm run lint</code> 0 个错误、576 个警告。<code>pytest -q tests/test_swagger.py</code> 通过 2 项，<code>make pytest</code> 通过 2,382 项，跳过 47 项。后端格式、规格及差异检查通过。<code>make check-design</code> 仅剩本方案的 WIP 合并限制。</p></section></main></div></body></html>
+<p>按 full 范围复查了完整分支及本地新增的角色确认、任务轮询、进度、取消、长名单筛选、选区、内置头像和折叠导航。桌面 Chrome 浅色主题实测 56 像素图标栏，菜单展开为 240 像素，收回后工作区左边界由 256 回到 72 像素。内置极简主题通过组件挂载验证。另核对全局上传按钮和向导返回操作。在第 8 号书《三国志演义》制作方式页，两按钮顶边为 351 像素。第 12 号书角色确认页两按钮顶边为 582 像素。Chrome 实测返回工作室后导航宽度 240 像素，顶部应用栏高度 48 像素。首页、向导及角色确认页全局上传按钮数量均为零。自动化核对离开后恢复上传。核对进度条的无障碍名称、选中行及筛选按钮状态、搜索空结果、滚动容器、当前窗口底部操作和原框架。首轮名单撑高问题已修复。长书全量保存耗时另见四书实测。实际操作和自动检查列于上表。未验证生产 TTS 计费、所有外部主题、屏幕阅读器和手机全流程。此轮提出的用词问题在下文跟进。</p>
+<p>12 月 13 日的 <code>interface-review full</code> 在本轮自动化结束后复核同一基线下的全部已提交、未提交和未跟踪内容。沿用上文 6 个领域的审查，对照移除的按钮、导航、表单、链接和替代入口。展开主应用栏、内置主题头、项目编辑容器、原书详情和书库页签 5 个消费者。新增检查语言分组、颜色与选中勾、按键名称、停止和错误提示、空列表、长列表、等待时计时区位置及录音持久化。修复同名变量导致的音色弹框空白。音色筛选依据书稿语言，站点语言不参与筛选。此轮未发现其他阻断项。</p></section><section class="card"><h2>提交前整理</h2><p>12 月 13 日按用户要求移除工作室界面对照图册、索引、测量副本与方案内嵌截图。保留操作步骤、自动化对照、验收结论和交互稿本身所需的资源。仅整理文档，无产品行为或接口变化。</p><p>分支相对基线清理了 74 个 PNG、图册索引和测量文件，本文移除了 19 幅内嵌图片。交互稿与本文均通过 HTML 结构和离线资源检查。提交前复跑 <code>make lint-py-fix</code>、<code>make lint-py</code> 和 <code>make check-spec</code> 通过。<code>pytest -q tests/test_swagger.py</code> 通过 2 项，<code>make pytest</code> 通过 2,380 项，跳过 47 项。<code>npm run lint</code> 无错误，576 个警告。<code>vitest run test/components/</code> 通过 37 个文件的 173 项测试。</p></section><section class="card" id="header-merge"><h2>与站点标题布局兼容</h2><p>12 月 13 日提交后，主分支合入长标题与搜索框布局修复。默认主题和内置主题沿用主分支标题容器、截断和完整标题提示，菜单按钮保留工作室的收拢行为、无障碍名称和展开状态。不新增产品规则，沿用 <code>spec/有声书.md</code> 和主分支站点标题规范。只合入工作分支。</p><p id="header-check">以 <code>origin/master</code> 的 <code>1b47a4e4</code> 为基线，按 <code>interface-review full</code> 复核工作室 13 个提交及本地整合改动，共涉及 94 个文件。差异中无截图。本次复查涵盖相同的界面范围。新增核对 <code>AppHeader.vue</code> 第 51 行和 <code>BuiltinThemeHeader.vue</code> 第 10 行周围的菜单按钮、标题截断、焦点和搜索区域。Chrome DevTools 在实际开发库验证首页 5 个项目、标题与搜索框分离，侧栏的展开状态可以切换并恢复。临时配置中执行 <code>playwright test --config=playwright.nav.cjs test/e2e/header-title.spec.ts</code>，6 种主题逐一验证 640 和 1440 像素，全部通过。</p>
+<p>整合后复跑 <code>vitest run test/components/</code> 通过 174 项，<code>npm run lint</code> 0 个错误、576 个警告。<code>pytest -q tests/test_swagger.py</code> 通过 2 项，<code>make pytest</code> 通过 2,382 项，跳过 47 项。后端格式、规格及差异检查通过。</p></section><section class="card" id="studio-languages"><h2>12 月 14 日 · 英文、俄文与容器验收</h2>
+<p>用户要求补齐英文、俄文并确保 PR 的 CI 通过。工作室沿用站点语言，覆盖制作向导、角色与头像、剧本编辑、执行记录、发布管理、弹窗、键盘提示及错误反馈。保留书名、章节、角色原名和用户输入，旁白和角色属性仅翻译展示值，剧本标记与保存格式保持稳定。音色仍按原书语言筛选。影响范围包括 <code>spec/有声书.md</code> 、工作室静态资源和前端测试，接口保持不变。</p>
+<p>Windows SSR 与 SPA 在旧向导的 TXT 面板断言处失败。调整烟测，按新入口验证 TXT、引擎、生成和发布后播放，保留实际媒体请求。同步 master 至 b5f6f009，协调工具栏语言入口、书库分栏及导航行为。验证计划包括三语界面、保存往返、长文案布局、组件测试、离线端到端、仓库检查及全分支界面审查。</p>
+<h3>验证结果</h3>
+<p>Chrome DevTools 在连接 Docker 开发库的桌面 Chrome 中检查了《神秘复苏》的英俄制作方式、快速制作按钮，以及《三国志演义》的中文、英文、俄文编辑页。检查角色设置、头像库、模型、工具、音效和音乐、生成范围、执行记录、发布管理、导出和原始 Markdown。1236 像素宽时，俄语工具栏原有溢出，调整宽度和按钮高度后复核控件完整，长书名与章节允许省略。未向外部引擎发送书稿，未对开发库执行发布。验证完将站点语言恢复为简体中文。</p>
+<p>合入主分支后执行 <code>make lint-py-fix</code>、<code>make lint-py</code>、<code>make check-spec</code> 和 <code>git diff --check</code> 均通过。隔离 Docker 中 <code>pytest -q tests/test_swagger.py</code> 通过 2 项、<code>make pytest</code> 通过 2395 项，跳过 47 项。临时依赖目录中 <code>npm run lint</code> 无错误、573 个警告。最初缺少 Nuxt 生成的语言模块，在临时目录生成模板后 <code>vitest run test/components/</code> 通过 37 个文件、175 项，含双语消息和占位符完整性检查。</p>
+<p>首次启动容器时测试服务只监听容器内回环地址导致超时。在临时副本中改为容器内监听全部地址，宿主仅映射到本机回环，<code>playwright test --config=playwright.nav-offline.config.ts</code> 通过 14 项。覆盖真实离线生成、混音、发布与回滚。两项语言用例隔离模拟音色与草稿，检查 1236 像素布局、角色属性回写、原书音色与旁白标签。<code>playwright test --config=playwright.win-flow.ts</code> 用离线样书和本地 Chrome 复核 Windows 测试的新版操作路径，1 项通过。原生 Windows SSR 和 SPA 及 TXT 样书由远端 CI 执行。</p>
+<h3>12 月 14 日完整界面复核</h3>
+<table><thead><tr><th>目标</th><th>范围</th></tr></thead><tbody>
+<tr><td>interface-review full</td><td>默认分支 origin/master 共同祖先 b5f6f009fbab33ba0277a9fc9137b00e64b2cd1b 至本地 fc1b4bee，含 15 个提交、11 个工作树文件（含新语言文件），合计 96 个差异文件。</td></tr>
+<tr><td>取证范围</td><td>以 git merge-base、git diff --name-status、git ls-files --others --exclude-standard 和 git diff -U0 查看新增与删除两侧。排除二进制字体、图片与音频、第三方编码器及生成的音色目录。展开默认应用栏、主题应用栏、全屏容器、原书详情操作、书库页签五处消费者。</td></tr>
+</tbody></table>
+<p>按前文六个领域复核。可访问性检查按钮名称、焦点、弹窗及进度条。布局检查菜单、角色侧栏、切换页签和底部轨道。用词核对原有制作入口、状态提示、角色属性、脚本帮助和本地化错误。排版检查长标题、俄文按钮和头像库换行。颜色核对角色占比与选中勾。控件核对创建、试听、生成、发布和回滚的入口与禁用状态。早前固定中文的 MEDIUM 问题已解决。无新增或回归的 HIGH、MEDIUM 问题。</p>
+<p>保留原剧本的旁白和空白标记，保证跨语言编辑可往返。保留按书稿筛选的中文音色，避免站点语言改变配音。既有用户内容、外部服务原始诊断不当作界面词条处理。未覆盖移动端或读屏器实机。本次改动未发现待处理的界面问题。</p>
+<p><strong>Approve</strong></p></section></main></div></body></html>

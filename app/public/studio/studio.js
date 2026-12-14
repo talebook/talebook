@@ -4,6 +4,9 @@ import { toEditor, toDocument, roleProfile } from './document.js';
 import { collections, paintPortrait } from './portraits.js';
 import { readSelection, restoreSelection, selectedText } from './selection.js';
 import { bookVoices, matchesVoice, voiceGroup as localeLabel, voiceTitle } from './voices.js';
+import { locale, localizeShell, studioError, tr } from './i18n.js';
+
+localizeShell();
 const copy = (value) => JSON.parse(JSON.stringify(value));
 let remote = null,
     source = null,
@@ -69,7 +72,7 @@ function titleLine(type, text) {
 let draft = [],
     published = [];
 const models = ['Edge TTS', 'Qwen3 TTS'],
-    paragraphKinds = ['正文', '标题 1', '标题 2'];
+    paragraphKinds = [tr('正文'), tr('标题 1'), tr('标题 2')];
 const initialSettings = { volume: 1, fadeIn: 0, fadeOut: 0, kind: 0, role: 0, model: 0 };
 let projectSettings = { ...initialSettings };
 function paragraphDefaults() {
@@ -203,7 +206,7 @@ function sourceSpeech(text, voice, _chapter, model = projectSettings.model) {
             await saveTask;
             const state = remote.draft ? remote : await api(baseApi());
             const row = state.draft?.opening;
-            if (!row) throw Error('剧本准备好后即可试听此音色。');
+            if (!row) throw Error(tr('剧本准备好后即可试听此音色。'));
             const res = await api('/book/' + projectId + '/audio-studio/line/' + row.id + '/takes', 'POST', {
                 revision: state.draft === remote.draft ? revision : state.revision,
                 preview: { text, voice: id, engine },
@@ -217,7 +220,7 @@ function sourceSpeech(text, voice, _chapter, model = projectSettings.model) {
 async function decodeUrl(url) {
     return memo(decoded, url, async () => {
         const response = await fetch(url, { credentials: 'same-origin' });
-        if (!response.ok) throw Error('音频无法读取');
+        if (!response.ok) throw Error(tr('音频无法读取'));
         return decoder.decodeAudioData(await response.arrayBuffer());
     });
 }
@@ -250,7 +253,7 @@ function joinBuffers(parts, stereo = false) {
 }
 const knownDurations = new Map();
 async function spoken(l, vm, c) {
-    if (!l.text.trim()) throw Error('请先填写空白段落。');
+    if (!l.text.trim()) throw Error(tr('请先填写空白段落。'));
     const key = signature(l, vm);
     const id = regionId(c, l);
     const chosen = chosenTake.get(id);
@@ -274,7 +277,7 @@ async function spoken(l, vm, c) {
         }
         if (l.recording) {
             const audio = files.get(l.recording);
-            if (!audio) throw Error('本段的录音素材未能读取。');
+            if (!audio) throw Error(tr('本段的录音素材未能读取。'));
             return audio;
         }
         const chunks = [];
@@ -453,8 +456,8 @@ function stopAudio(redraw = true) {
     const sample = playback?.sampleButton;
     if (sample) {
         sample.setAttribute('aria-pressed', 'false');
-        sample.setAttribute('aria-label', '试听' + (sample.dataset.sample || '当前角色'));
-        sample.replaceChildren(icon('play'), sample.dataset.sample ? '' : '试听');
+        sample.setAttribute('aria-label', tr('试听') + (locale === 'zh-CN' ? '' : ' ') + (sample.dataset.sample || tr('当前角色')));
+        sample.replaceChildren(icon('play'), sample.dataset.sample ? '' : tr('试听'));
     }
     ++playToken;
     cancelAnimationFrame(animation);
@@ -549,10 +552,10 @@ function playSample(v, speed = 1) {
 let lookAhead = true,
     stopAfterParagraph = false;
 function playbackOptions() {
-    const body = modal('播放设置');
+    const body = modal(tr('播放设置'));
     for (const [label, value, update] of [
-        ['提前生成', lookAhead, (v) => (lookAhead = v)],
-        ['段落后暂停', stopAfterParagraph, (v) => (stopAfterParagraph = v)],
+        [tr('提前生成'), lookAhead, (v) => (lookAhead = v)],
+        [tr('段落后暂停'), stopAfterParagraph, (v) => (stopAfterParagraph = v)],
     ]) {
         const row = el('label', 'check-option'),
             check = el('input');
@@ -562,7 +565,7 @@ function playbackOptions() {
         row.append(check, label);
         body.append(row);
     }
-    action('完成', closeModal, true);
+    action(tr('完成'), closeModal, true);
 }
 async function playDraft() {
     stopAudio(false);
@@ -845,7 +848,7 @@ function goTo(c, i = 0, focus = false) {
 function refreshDraft() {
     stopAudio(false);
     checkpoint();
-    byId('saveStatus').textContent = '未保存';
+    byId('saveStatus').textContent = tr('未保存');
     updateHeader();
     renderChapters();
     renderPanel();
@@ -862,20 +865,20 @@ function renderChapters() {
         const row = el('div', 'chapter-row');
         row.dataset.chapter = c;
         const handle = button('', 'chapter-grip', () => {}, 'grip');
-        handle.title = '拖动排序，或用上下方向键移动';
-        handle.setAttribute('aria-label', '移动章节 ' + chapterNames[c]);
+        handle.title = tr('拖动排序，或用上下方向键移动');
+        handle.setAttribute('aria-label', tr('移动章节 ') + chapterNames[c]);
         const jump = button(chapterNames[c], 'chapter-name', () => goTo(c));
         jump.setAttribute('aria-current', String(chapter === c));
         jump.title = chapterNames[c];
         const more = button('', 'chapter-more', () => chapterMenu(c, more), 'dots');
-        more.setAttribute('aria-label', chapterNames[c] + ' 的章节操作');
+        more.setAttribute('aria-label', chapterNames[c] + tr(' 的章节操作'));
         more.setAttribute('aria-haspopup', 'menu');
         row.append(handle, jump);
         if (c === chapter) {
             const tick = el('span', 'tickmark');
             tick.append(icon('check'));
             row.append(tick);
-        } else if (dirty.includes(c)) jump.title += ' · 已修改';
+        } else if (dirty.includes(c)) jump.title += tr(' · 已修改');
         row.append(more);
         list.append(row);
         handle.onkeydown = (e) => {
@@ -938,7 +941,7 @@ function moveChapter(c, target) {
     moveOpeningTitle(previousFirst);
     goTo(chapter, currentLines().indexOf(line));
     refreshDraft();
-    sayStatus('已移至第 ' + (target + 1) + ' 章');
+    sayStatus(tr('已移至第 {0} 章', target + 1));
 }
 function chapterMenu(c, anchor) {
     const menu = byId('chapterMenu');
@@ -954,17 +957,17 @@ function chapterMenu(c, anchor) {
         menu.append(b);
     }
     const i = chapterOrder.indexOf(c);
-    item('重命名', () => chapterTitleForm(c));
-    item('上移', () => moveChapter(c, i - 1), i === 0);
-    item('下移', () => moveChapter(c, i + 1), i === chapterOrder.length - 1);
+    item(tr('重命名'), () => chapterTitleForm(c));
+    item(tr('上移'), () => moveChapter(c, i - 1), i === 0);
+    item(tr('下移'), () => moveChapter(c, i + 1), i === chapterOrder.length - 1);
     item(
-        '移除',
+        tr('移除'),
         () => {
-            const b = modal('移除「' + chapterNames[c] + '」？');
-            b.append(el('p', null, '将此章移出有声书。可用撤销恢复正文和音轨。'));
-            action('取消', closeModal);
+            const b = modal(tr('移除「{0}」？', chapterNames[c]));
+            b.append(el('p', null, tr('将此章移出有声书。可用撤销恢复正文和音轨。')));
+            action(tr('取消'), closeModal);
             action(
-                '移除章节',
+                tr('移除章节'),
                 () => {
                     const previousFirst = chapterOrder[0],
                         line = currentLines()[selected];
@@ -990,21 +993,21 @@ function chapterMenu(c, anchor) {
     menu.querySelector('button').focus();
 }
 function chapterTitleForm(c = null) {
-    const b = modal(c === null ? '添加章节' : '重命名章节'),
-        label = el('label', 'config-row', '章节名称'),
+    const b = modal(c === null ? tr('添加章节') : tr('重命名章节')),
+        label = el('label', 'config-row', tr('章节名称')),
         input = el('input');
     input.required = true;
     input.maxLength = 100;
     input.value = c === null ? '' : chapterNames[c];
     label.append(input);
     b.append(label);
-    action('取消', closeModal);
+    action(tr('取消'), closeModal);
     const apply = action(
-        c === null ? '添加' : '保存',
+        c === null ? tr('添加') : tr('保存'),
         () => {
             const name = input.value.trim();
             if (!name) {
-                input.setCustomValidity('请输入章节名称');
+                input.setCustomValidity(tr('请输入章节名称'));
                 input.reportValidity();
                 return;
             }
@@ -1055,7 +1058,7 @@ function rolePalette(r) {
 }
 const nameCharacters = new Intl.Segmenter('zh', { granularity: 'grapheme' });
 function roleAvatar(r, id = profiles[r]?.avatar) {
-    const characters = Array.from(nameCharacters.segment(roleNames[r]), (part) => part.segment);
+    const characters = Array.from(nameCharacters.segment(roleLabel(r)), (part) => part.segment);
     const face = el('span', 'role-avatar', characters.slice(0, 2).join(''));
     face.style.setProperty('--role-ink', rolePalette(r)[1]);
     paintPortrait(face, id);
@@ -1065,12 +1068,12 @@ function roleAvatar(r, id = profiles[r]?.avatar) {
 function avatarPicker(r, change) {
     const trigger = button('', 'avatar-picker', open);
     trigger.type = 'button';
-    trigger.setAttribute('aria-label', '更换角色头像');
+    trigger.setAttribute('aria-label', tr('更换角色头像'));
     trigger.setAttribute('aria-haspopup', 'dialog');
-    trigger.title = '更换角色头像';
+    trigger.title = tr('更换角色头像');
     trigger.append(roleAvatar(r), icon('edit'));
     function open() {
-        const body = modal('选择角色头像');
+        const body = modal(tr('选择角色头像'));
         const tabs = el('div', 'portrait-tabs');
         const grid = el('div', 'portrait-grid');
         const current = profiles[r].avatar;
@@ -1083,13 +1086,13 @@ function avatarPicker(r, change) {
                     selected = entry.id;
                     for (const b of grid.children) b.setAttribute('aria-pressed', String(b === item));
                 });
-                item.append(roleAvatar(r, entry.id), el('small', null, entry.name));
+                item.append(roleAvatar(r, entry.id), el('small', null, tr(entry.name)));
                 item.setAttribute('aria-pressed', String(selected === entry.id));
                 grid.append(item);
             }
         }
         for (const group of collections) {
-            const tab = button(group.title, '', () => draw(group));
+            const tab = button(tr(group.title), '', () => draw(group));
             tab.dataset.group = group.key;
             tabs.append(tab);
         }
@@ -1102,9 +1105,9 @@ function avatarPicker(r, change) {
             }
             trigger.focus();
         }
-        action('恢复文字头像', () => apply('')).disabled = !current;
-        action('取消', closeModal);
-        action('确定', () => apply(selected), true);
+        action(tr('恢复文字头像'), () => apply('')).disabled = !current;
+        action(tr('取消'), closeModal);
+        action(tr('确定'), () => apply(selected), true);
         draw(collections.find((g) => current?.startsWith(g.key + '-')) || collections[0]);
     }
     return trigger;
@@ -1117,7 +1120,7 @@ function roleChoice(key, title, options, value) {
     select.name = key;
     select.setAttribute('aria-label', title);
     for (const item of new Set([...options, value])) {
-        select.add(new Option(key === 'speed' && item.startsWith('x') ? item.slice(1) + '×' : item, item));
+        select.add(new Option(key === 'speed' && item.startsWith('x') ? item.slice(1) + '×' : tr(item), item));
     }
     select.value = value;
     field.append(el('span', null, title), select);
@@ -1126,12 +1129,12 @@ function roleChoice(key, title, options, value) {
 function roleAttributes(r) {
     const p = profiles[r];
     const fields = el('div', 'role-attributes');
-    if (r) fields.append(roleChoice('position', '定位', ['主角', '重要角色', '配角', '群体', '未知'], p.position));
+    if (r) fields.append(roleChoice('position', tr('定位'), ['主角', '重要角色', '配角', '群体', '未知'], p.position));
     fields.append(
-        roleChoice('gender', '性别', ['未知', '男', '女', '中性'], p.gender),
-        roleChoice('age_group', '年龄段', ['未知', '童年', '少年', '青年', '中年', '老年', '幼体', '成年', '古老'], p.age_group),
-        roleChoice('character_type', '类型', ['人类', '神明', '鬼魂', '妖怪', '灵兽', '怪兽', '机器人', '其他非人类'], p.character_type),
-        roleChoice('region', '地域', ['未知', '中原', '北京', '上海', '东北', '天津', '南京/江淮', '陕西/西北山区',
+        roleChoice('gender', tr('性别'), ['未知', '男', '女', '中性'], p.gender),
+        roleChoice('age_group', tr('年龄段'), ['未知', '童年', '少年', '青年', '中年', '老年', '幼体', '成年', '古老'], p.age_group),
+        roleChoice('character_type', tr('类型'), ['人类', '神明', '鬼魂', '妖怪', '灵兽', '怪兽', '机器人', '其他非人类'], p.character_type),
+        roleChoice('region', tr('地域'), ['未知', '中原', '北京', '上海', '东北', '天津', '南京/江淮', '陕西/西北山区',
             '闽南/福建/台湾', '四川/重庆/西南山区', '广东/香港/岭南', '山区', '海外·英语区', '海外·西班牙/拉美'], p.region),
     );
     return fields;
@@ -1143,12 +1146,26 @@ function showOpeningLink() {
     if (!line || chapter === first) return;
     byId('openingText').textContent = line.text;
     byId('openingMarker').replaceChildren(roleAvatar(line.role));
-    byId('openingMarker').title = '开篇书名 · ' + scriptTag(line);
+    byId('openingMarker').title = tr('开篇书名 · ') + speakerLabel(line);
     byId('openingText').onclick = byId('openingMarker').onclick = () => {
         clearRoleRoute();
         showPanel('roles');
         goTo(first, draft[first].indexOf(line), true);
     };
+}
+// Display names never flow back into script tags, character keys or voice overrides.
+function roleLabel(index) {
+    return index === 0 && roleNames[index] === '旁白' ? tr('旁白') : roleNames[index];
+}
+function activeRoleLabels() {
+    return activeRoleNames().map((name, i) => name == null ? null : roleLabel(i));
+}
+function speakerLabel(line) {
+    return (line.specialTag || roleLabel(line.role)) + (line.tagState || '');
+}
+function profileDescription(description) {
+    if (!description?.startsWith('共用音色 · ')) return description;
+    return description.split(' · ').map((part) => tr(part)).join(' · ');
 }
 function activeRoleNames() {
     return roleNames.map((name, r) => (profiles[r]?.removed ? null : name));
@@ -1233,7 +1250,7 @@ function rawRoleTarget() {
 function assignRole(r) {
     const raw = markdownMode ? rawRoleTarget() : null;
     if (markdownMode && (!raw || rawDirty)) {
-        sayStatus('请把光标放在已应用的正文行中');
+        sayStatus(tr('请把光标放在已应用的正文行中'));
         return;
     }
     const i = raw ? raw.index : selected,
@@ -1243,7 +1260,7 @@ function assignRole(r) {
     const unlocked = targets.filter((l) => !l.locked),
         changed = unlocked.filter((l) => l.role !== r || l.specialTag);
     if (!changed.length) {
-        sayStatus(unlocked.length ? '所选段落已使用该角色' : '所选段落已锁定');
+        sayStatus(unlocked.length ? tr('所选段落已使用该角色') : tr('所选段落已锁定'));
         return;
     }
     const field = markdownMode ? byId('sourceText') : scriptBox;
@@ -1272,25 +1289,25 @@ function assignRole(r) {
     }
     const locked = targets.length - unlocked.length;
     sayStatus(
-        '已将 ' + changed.length + ' 个片段分配给' + roleNames[r] + (locked ? '，跳过 ' + locked + ' 个锁定片段' : ''),
+        tr('已将 {0} 个片段分配给{1}', changed.length, roleLabel(r)) + (locked ? tr('，跳过 {0} 个锁定片段', locked) : ''),
     );
 }
 function addRole() {
-    const body = modal('添加角色'),
+    const body = modal(tr('添加角色')),
         name = el('input'),
         wrap = el('label', 'field');
     name.maxLength = 48;
     name.required = true;
-    wrap.append(el('span', null, '角色名称'), name);
+    wrap.append(el('span', null, tr('角色名称')), name);
     body.append(wrap);
     name.oninput = () => name.setCustomValidity('');
-    action('取消', closeModal);
+    action(tr('取消'), closeModal);
     action(
-        '添加',
+        tr('添加'),
         () => {
             const n = name.value.trim();
             if (!n || activeRoleNames().includes(n) || ['?', '音'].includes(n) || /[@|\]\r\n]/.test(n)) {
-                name.setCustomValidity('请使用唯一且可写入剧本标签的角色名称');
+                name.setCustomValidity(tr('请使用唯一且可写入剧本标签的角色名称'));
                 name.reportValidity();
                 return;
             }
@@ -1312,10 +1329,10 @@ function addRole() {
 function removeRole(r) {
     if (!r) return;
     const lines = draft.flat().filter((l) => l.role === r);
-    const body = modal('移除角色「' + roleNames[r] + '」？');
+    const body = modal(tr('移除角色「{0}」？', roleLabel(r)));
     if (lines.some((l) => l.locked)) {
-        body.append(el('p', null, '此角色有已锁定的段落，请先解锁再移除。'));
-        action('返回', closeModal, true);
+        body.append(el('p', null, tr('此角色有已锁定的段落，请先解锁再移除。')));
+        action(tr('返回'), closeModal, true);
         return;
     }
     body.append(
@@ -1323,13 +1340,13 @@ function removeRole(r) {
             'p',
             null,
             lines.length
-                ? '全书 ' + lines.length + ' 个片段将改由旁白朗读。可用撤销恢复。'
-                : '这个角色没有片段。可用撤销恢复。',
+                ? tr('全书 {0} 个片段将改由旁白朗读。可用撤销恢复。', lines.length)
+                : tr('这个角色没有片段。可用撤销恢复。'),
         ),
     );
-    action('取消', closeModal);
+    action(tr('取消'), closeModal);
     action(
-        '移除角色',
+        tr('移除角色'),
         () => {
             closeModal();
             editSettings(() => {
@@ -1339,7 +1356,7 @@ function removeRole(r) {
                 selectedRoleClips.clear();
                 cast = currentLines()[selected].role;
             });
-            sayStatus('已移除角色「' + roleNames[r] + '」');
+            sayStatus(tr('已移除角色「{0}」', roleLabel(r)));
         },
         true,
     );
@@ -1361,7 +1378,7 @@ function roleMenu(r, anchor) {
         return b;
     }
     item(
-        '选择所有片段',
+        tr('选择所有片段'),
         () => {
             if (markdownMode) setEditorMode(false);
             selectLine(currentLines().indexOf(matches[0]));
@@ -1370,22 +1387,22 @@ function roleMenu(r, anchor) {
             renderTrack();
             renderPanel();
             byId('script').children[selected].scrollIntoView({ block: 'nearest' });
-            sayStatus('已选择本章' + roleNames[r] + '的 ' + matches.length + ' 个片段');
+            sayStatus(tr('已选择本章{0}的 {1} 个片段', roleLabel(r), matches.length));
         },
         !matches.length,
-    ).title = '选择当前章节中该角色的所有片段';
+    ).title = tr('选择当前章节中该角色的所有片段');
     item(
-        '设为默认',
+        tr('设为默认'),
         () => {
             changeProject('role', r);
-            sayStatus('新段落默认使用' + roleNames[r]);
+            sayStatus(tr('新段落默认使用') + roleLabel(r));
         },
         projectSettings.role === r,
     );
-    const remove = item('移除角色', () => removeRole(r), r === 0);
+    const remove = item(tr('移除角色'), () => removeRole(r), r === 0);
     remove.className = 'remove-role';
     remove.prepend(icon('trash'));
-    if (!r) remove.title = '旁白是全书固定角色';
+    if (!r) remove.title = tr('旁白是全书固定角色');
     menu.ontoggle = () => anchor.setAttribute('aria-expanded', String(menu.matches(':popover-open')));
     menu.onkeydown = (e) => {
         const buttons = [...menu.querySelectorAll('button:not(:disabled)')],
@@ -1424,18 +1441,18 @@ function roleList(box) {
         .map((_, r) => r)
         .filter((r) => !profiles[r].removed && (roleScope === 'all' || present.has(r)))
         .sort((a, b) => (a === 0 ? -1 : b === 0 ? 1 : counts[b] - counts[a] || a - b));
-    const title = el('div', 'pane-title', '角色');
+    const title = el('div', 'pane-title', tr('角色'));
     const add = button('', 'icon-btn', addRole, 'plus');
-    add.setAttribute('aria-label', '添加角色');
+    add.setAttribute('aria-label', tr('添加角色'));
     title.append(add);
     box.append(title);
     const section = el('section', 'panel-section role-section'),
         tabs = el('div', 'role-tabs');
     tabs.setAttribute('role', 'group');
-    tabs.setAttribute('aria-label', '角色范围');
+    tabs.setAttribute('aria-label', tr('角色范围'));
     for (const [scope, label] of [
-        ['chapter', '当前章节'],
-        ['all', '全部角色'],
+        ['chapter', tr('当前章节')],
+        ['all', tr('全部角色')],
     ]) {
         const b = button(label, '', () => {
             roleScope = scope;
@@ -1447,23 +1464,23 @@ function roleList(box) {
     }
     const search = el('input', 'role-search');
     search.type = 'search';
-    search.placeholder = '搜索角色…';
-    search.setAttribute('aria-label', '搜索角色');
+    search.placeholder = tr('搜索角色…');
+    search.setAttribute('aria-label', tr('搜索角色'));
     search.value = roleQuery;
     const list = el('div', 'cast-rows');
-    list.setAttribute('aria-label', '角色列表');
+    list.setAttribute('aria-label', tr('角色列表'));
     function draw() {
         list.replaceChildren();
         for (const r of ids.filter((r) =>
-            roleNames[r].toLocaleLowerCase().includes(roleQuery.trim().toLocaleLowerCase()),
+            roleLabel(r).toLocaleLowerCase().includes(roleQuery.trim().toLocaleLowerCase()),
         )) {
             const row = el('div', 'cast-row'),
-                name = roleNames[r];
+                name = roleLabel(r);
             const assign = button('', 'cast-assign', () => assignRole(r));
             assign.dataset.assign = r;
             assign.setAttribute('aria-pressed', String(currentSpeaker() === r));
-            assign.setAttribute('aria-label', '分配角色 ' + name);
-            assign.title = '将所选片段分配给' + name;
+            assign.setAttribute('aria-label', tr('分配角色 ') + name);
+            assign.title = tr('将所选片段分配给') + name;
             assign.onmousedown = (e) => {
                 if (e.button === 0) e.preventDefault();
             };
@@ -1471,37 +1488,37 @@ function roleList(box) {
             const body = el('span', 'cast-summary'),
                 top = el('span', 'cast-name'),
                 pct = total ? (100 * counts[r]) / total : 0;
-            top.append(el('strong', null, roleNames[r]));
-            if (!r) top.append(el('small', 'default-role', '固定'));
-            if (r === projectSettings.role) top.append(el('small', 'default-role', '默认'));
+            top.append(el('strong', null, roleLabel(r)));
+            if (!r) top.append(el('small', 'default-role', tr('固定')));
+            if (r === projectSettings.role) top.append(el('small', 'default-role', tr('默认')));
             top.append(el('small', 'share-value', Number(pct.toFixed(1)) + '%'));
             const meter = el('span', 'share-meter'),
                 fill = el('i');
             fill.style.width = pct + '%';
             meter.append(fill);
             meter.setAttribute('role', 'meter');
-            meter.setAttribute('aria-label', roleNames[r] + '的发言字数占比');
+            meter.setAttribute('aria-label', roleLabel(r) + tr('的发言字数占比'));
             meter.setAttribute('aria-valuemin', '0');
             meter.setAttribute('aria-valuemax', '100');
             meter.setAttribute('aria-valuenow', pct.toFixed(1));
-            const tone = el('small', 'cast-tone', '由 ' + voiceName(voices[r]) + ' 配音');
-            assign.setAttribute('aria-description', tone.textContent + '，发言占比 ' + Number(pct.toFixed(1)) + '%');
+            const tone = el('small', 'cast-tone', tr('由 {0} 配音', voiceName(voices[r])));
+            assign.setAttribute('aria-description', tone.textContent + tr('，发言占比 ') + Number(pct.toFixed(1)) + '%');
             body.append(top, tone);
             assign.append(roleAvatar(r), body);
             const controls = el('div', 'cast-actions'),
                 settings = button('', '', () => openRole(r), 'tune');
-            settings.setAttribute('aria-label', name + '的角色设置');
-            settings.title = '角色设置';
+            settings.setAttribute('aria-label', name + tr('的角色设置'));
+            settings.title = tr('角色设置');
             const more = button('', '', () => roleMenu(r, more), 'dots');
-            more.setAttribute('aria-label', name + '的更多操作');
+            more.setAttribute('aria-label', name + tr('的更多操作'));
             more.setAttribute('aria-haspopup', 'menu');
             more.setAttribute('aria-expanded', 'false');
-            more.title = '更多操作';
+            more.title = tr('更多操作');
             controls.append(settings, more);
             row.append(meter, assign, controls);
             list.append(row);
         }
-        if (!list.children.length) list.append(el('p', 'remain', '没有匹配的角色'));
+        if (!list.children.length) list.append(el('p', 'remain', tr('没有匹配的角色')));
     }
     search.oninput = () => {
         roleQuery = search.value;
@@ -1510,13 +1527,13 @@ function roleList(box) {
     section.append(tabs);
     section.append(search);
     if (selectedRoleClips.size) {
-        const selection = el('div', 'cast-selection', '本章已选 ' + selectedRoleClips.size + ' 个片段');
-        selection.append(button('取消选择', '', () => selectLine(selected, false)));
+        const selection = el('div', 'cast-selection', tr('本章已选 ') + selectedRoleClips.size + tr(' 个片段'));
+        selection.append(button(tr('取消选择'), '', () => selectLine(selected, false)));
         section.append(selection);
     }
     section.append(
         list,
-        el('small', 'share-caption', '发言占比按' + (roleScope === 'all' ? '全书' : '本章') + '台词字数统计'),
+        el('small', 'share-caption', roleScope === 'all' ? tr('发言占比按全书台词字数统计') : tr('发言占比按本章台词字数统计')),
     );
     box.append(section);
     draw();
@@ -1524,22 +1541,22 @@ function roleList(box) {
 function roleDetail(box, r) {
     const p = profiles[r],
         title = el('nav', 'pane-title role-crumb'),
-        back = button('角色', '', backToRoles),
-        current = el('span', null, roleNames[r]);
+        back = button(tr('角色'), '', backToRoles),
+        current = el('span', null, roleLabel(r));
     back.id = 'roleBack';
-    title.setAttribute('aria-label', '角色配置导航');
+    title.setAttribute('aria-label', tr('角色配置导航'));
     current.setAttribute('aria-current', 'page');
     title.append(back, icon('right'), current);
     box.append(title);
     const form = el('form', 'role-form');
-    form.setAttribute('aria-label', '角色配置');
+    form.setAttribute('aria-label', tr('角色配置'));
     function field(label, control) {
         const item = el('label', 'role-field');
         item.append(el('span', null, label), control);
         form.append(item);
     }
     const name = el('input');
-    name.value = roleNames[r];
+    name.value = roleLabel(r);
     name.required = true;
     name.maxLength = 48;
     name.readOnly = r === 0;
@@ -1550,23 +1567,23 @@ function roleDetail(box, r) {
         renderLines();
         checkpoint();
     });
-    field('名称', name);
+    field(tr('名称'), name);
     identity.append(picture, name.parentElement);
     form.append(identity);
     const traits = roleAttributes(r);
-    const speed = roleChoice('speed', '语速', speedChoices, p.speed);
+    const speed = roleChoice('speed', tr('语速'), speedChoices, p.speed);
     traits.append(speed);
     form.append(traits);
-    if (!r) name.title = '旁白是全书固定角色';
+    if (!r) name.title = tr('旁白是全书固定角色');
     const desc = el('textarea');
-    desc.setAttribute('aria-label', '描述');
+    desc.setAttribute('aria-label', tr('描述'));
     desc.rows = 2;
     desc.maxLength = 1000;
-    desc.value = p.description;
-    field('描述', desc);
+    desc.value = profileDescription(p.description);
+    field(tr('描述'), desc);
     const suggest = button('', 'suggest-voice', () => pickVoice(true), 'spark');
     suggest.type = 'button';
-    suggest.title = '按描述推荐音色';
+    suggest.title = tr('按描述推荐音色');
     suggest.setAttribute('aria-label', suggest.title);
     desc.parentElement.append(suggest);
     let voice = voices[r];
@@ -1577,9 +1594,9 @@ function roleDetail(box, r) {
         stamp = el('span', 'voice-stamp'),
         chosen = el('strong');
     card.type = 'button';
-    card.setAttribute('aria-label', '选择角色音色');
+    card.setAttribute('aria-label', tr('选择角色音色'));
     card.setAttribute('aria-haspopup', 'dialog');
-    stamp.append(chosen, el('small', null, '当前选中的音色'));
+    stamp.append(chosen, el('small', null, tr('当前选中的音色')));
     card.append(face, stamp, icon('right'));
     function updateVoice() {
         chosen.textContent = voiceName(voice);
@@ -1587,18 +1604,18 @@ function roleDetail(box, r) {
         face.style.setProperty('--voice-hue', (voice * 137) % 360 + 'deg');
     }
     updateVoice();
-    const remix = button('创建新音色或重混现有音色', 'voice-remix', null, 'spark');
+    const remix = button(tr('创建新音色或重混现有音色'), 'voice-remix', null, 'spark');
     remix.disabled = true;
-    remix.title = '需要连接音色服务';
-    const sample = button('试听', 'audition-role', () => audition(voice, sample), 'play');
+    remix.title = tr('需要连接音色服务');
+    const sample = button(tr('试听'), 'audition-role', () => audition(voice, sample), 'play');
     sample.type = 'button';
-    sample.setAttribute('aria-label', '试听当前角色');
+    sample.setAttribute('aria-label', tr('试听当前角色'));
     sample.setAttribute('aria-pressed', 'false');
     const sampleRow = el('div', 'role-sample');
     sampleRow.append(card, sample);
     voiceBox.append(sampleRow, remix);
-    voiceGroup.append(el('h3', null, '音色'), voiceBox);
-    form.append(el('h2', 'role-edit-heading', '编辑语音'), voiceGroup);
+    voiceGroup.append(el('h3', null, tr('音色')), voiceBox);
+    form.append(el('h2', 'role-edit-heading', tr('编辑语音')), voiceGroup);
     const volWrap = el('div', 'role-field'),
         pair = el('div', 'range-pair'),
         volBox = el('span', 'volume-box'),
@@ -1615,19 +1632,19 @@ function roleDetail(box, r) {
     function paint(control) {
         control.style.setProperty('--fill', (control.value / control.max) * 100 + '%');
     }
-    const volume = slider('音色音量', Math.round(p.volume * 100), 200);
+    const volume = slider(tr('音色音量'), Math.round(p.volume * 100), 200);
     number.type = 'number';
     number.min = 0;
     number.max = 200;
     number.value = volume.value;
-    number.setAttribute('aria-label', '音色音量百分比');
+    number.setAttribute('aria-label', tr('音色音量百分比'));
     volBox.append(number, el('span', null, '%'));
     pair.append(volume, volBox);
-    volWrap.append(el('h3', null, '音色音量'), pair);
+    volWrap.append(el('h3', null, tr('音色音量')), pair);
     form.append(volWrap);
     const settings = el('section', 'role-field'),
         controls = el('div', 'generation-controls');
-    settings.append(el('h3', null, '生成设置'), controls);
+    settings.append(el('h3', null, tr('生成设置')), controls);
     form.append(settings);
     function addSetting(label, value, low, high, disabled) {
         const group = el('div', 'setting'),
@@ -1638,14 +1655,14 @@ function roleDetail(box, r) {
         group.append(el('strong', null, label), ends, range);
         if (disabled) {
             group.classList.add('unavailable');
-            group.title = '需要使用克隆音色';
+            group.title = tr('需要使用克隆音色');
         }
         controls.append(group);
         paint(range);
         return range;
     }
-    const stability = addSetting('稳定性', p.stability, '创意', '稳健', false);
-    addSetting('克隆强度', 0, '低', '高', true);
+    const stability = addSetting(tr('稳定性'), p.stability, tr('创意'), tr('稳健'), false);
+    addSetting(tr('克隆强度'), 0, tr('低'), tr('高'), true);
     paint(volume);
     volume.oninput = () => {
         number.value = volume.value;
@@ -1669,8 +1686,8 @@ function roleDetail(box, r) {
         playback = { kind: 'sample', sampleButton: control };
         if (control) {
             control.setAttribute('aria-pressed', 'true');
-            control.replaceChildren(icon('stop'), control.dataset.sample ? '' : '停止');
-            control.setAttribute('aria-label', '停止角色试听');
+            control.replaceChildren(icon('stop'), control.dataset.sample ? '' : tr('停止'));
+            control.setAttribute('aria-label', tr('停止角色试听'));
         }
         try {
             await unlockAudio();
@@ -1686,11 +1703,11 @@ function roleDetail(box, r) {
         }
     }
     function pickVoice(suggested) {
-        const body = modal(suggested ? '按描述选择音色' : '选择角色音色'),
+        const body = modal(suggested ? tr('按描述选择音色') : tr('选择角色音色')),
             ordered = voiceLabels().flatMap((label, i) => label ? [i] : []);
         const edge = projectSettings.model !== 1;
         if (edge) {
-            const summary = el('div', 'voice-language', voiceLanguage.label + ' · ' + ordered.length + ' 个音色');
+            const summary = el('div', 'voice-language', voiceLanguage.label + ' · ' + ordered.length + tr(' 个音色'));
             summary.append(el('span', null, 'Edge TTS'));
             body.append(summary);
             ordered.sort((a, b) => voiceOptions[a].locale.localeCompare(voiceOptions[b].locale));
@@ -1723,12 +1740,12 @@ function roleDetail(box, r) {
             pick.append(orb, el('span', null, voiceName(id)));
             if (id === voice) pick.append(icon('check'));
             const listen = button('', 'icon-btn', () => audition(id, listen), 'play');
-            listen.setAttribute('aria-label', '试听' + voiceName(id));
+            listen.setAttribute('aria-label', tr('试听') + (locale === 'zh-CN' ? '' : ' ') + voiceName(id));
             listen.dataset.sample = voiceName(id);
             item.append(pick, listen);
             body.append(item);
         }
-        if (!ordered.length) body.append(el('p', null, '此语言暂无可选音色。'));
+        if (!ordered.length) body.append(el('p', null, tr('此语言暂无可选音色。')));
     }
     function commit() {
         const n = r === 0 ? '旁白' : name.value.trim();
@@ -1738,14 +1755,14 @@ function roleDetail(box, r) {
             ['?', '音'].includes(n) ||
             /[@|\]\r\n]/.test(n)
         ) {
-            name.setCustomValidity('请使用唯一且可写入剧本标签的角色名称');
+            name.setCustomValidity(tr('请使用唯一且可写入剧本标签的角色名称'));
             name.reportValidity();
             return;
         }
         const updated = {
             ...profiles[r],
             ...Object.fromEntries(Array.from(traits.querySelectorAll('select'), (s) => [s.name, s.value])),
-            description: desc.value.trim(),
+            description: desc.value === profileDescription(p.description) ? p.description : desc.value.trim(),
             volume: Number(volume.value) / 100,
             stability: Number(stability.value),
         };
@@ -1755,7 +1772,7 @@ function roleDetail(box, r) {
             return;
         remember();
         roleNames[r] = n;
-        current.textContent = n;
+        current.textContent = roleLabel(r);
         profiles[r] = updated;
         picture.firstElementChild.replaceWith(roleAvatar(r));
         voices[r] = voice;
@@ -1827,11 +1844,11 @@ function settingsSwitch(title, checked, change) {
 }
 function playbackSettings(host, settings, change) {
     const group = el('section', 'settings-group');
-    group.append(el('h3', null, '播放'));
+    group.append(el('h3', null, tr('播放')));
     for (const [key, title, max, unit] of [
-        ['volume', '音量', 200, '%'],
-        ['fadeIn', '淡入', 10, 's'],
-        ['fadeOut', '淡出', 10, 's'],
+        ['volume', tr('音量'), 200, '%'],
+        ['fadeIn', tr('淡入'), 10, 's'],
+        ['fadeOut', tr('淡出'), 10, 's'],
     ]) {
         const factor = key === 'volume' ? 100 : 1,
             row = el('div', 'play-setting'),
@@ -1850,7 +1867,7 @@ function playbackSettings(host, settings, change) {
         meter.max = num.max = max;
         meter.step = num.step = key === 'volume' ? '1' : '0.1';
         meter.setAttribute('aria-label', title);
-        num.setAttribute('aria-label', title + '数值');
+        num.setAttribute('aria-label', title + tr('数值'));
         paint(value);
         meter.oninput = () => paint(meter.value);
         meter.onchange = () => change(key, Number(meter.value) / factor);
@@ -1862,7 +1879,7 @@ function playbackSettings(host, settings, change) {
             key === 'volume'
                 ? button('', 'gain-button', () => change(key, value === 0 ? 1 : 0), value === 0 ? 'mute' : 'speaker')
                 : el('span', 'fade-glyph', key === 'fadeIn' ? '▂▄▆' : '▆▄▂');
-        if (key === 'volume') glyph.setAttribute('aria-label', value === 0 ? '取消静音' : '静音');
+        if (key === 'volume') glyph.setAttribute('aria-label', value === 0 ? tr('取消静音') : tr('静音'));
         valueBox.append(num, el('span', null, unit));
         row.append(el('span', null, title), glyph, meter, valueBox);
         group.append(row);
@@ -1870,30 +1887,30 @@ function playbackSettings(host, settings, change) {
     host.append(group);
 }
 function projectPanel(box) {
-    box.append(el('div', 'pane-title', '项目设置'));
+    box.append(el('div', 'pane-title', tr('项目设置')));
     const body = el('div', 'inspector-body');
     box.append(body);
     playbackSettings(body, projectSettings, changeProject);
     body.append(
-        settingsSelect('默认段落类型', paragraphKinds, projectSettings.kind, (v) => changeProject('kind', v)),
-        settingsSelect('新段落默认角色', activeRoleNames(), projectSettings.role, (v) => changeProject('role', v)),
-        settingsSelect('项目语音模型', models, projectSettings.model, (v) => changeProject('model', v)),
+        settingsSelect(tr('默认段落类型'), paragraphKinds, projectSettings.kind, (v) => changeProject('kind', v)),
+        settingsSelect(tr('新段落默认角色'), activeRoleLabels(), projectSettings.role, (v) => changeProject('role', v)),
+        settingsSelect(tr('项目语音模型'), models, projectSettings.model, (v) => changeProject('model', v)),
         el(
             'p',
             'inspector-note',
-            '项目设置用于各章。已分配的说话人和单段覆盖优先。模型选择会记入生成历史，试听使用所选语音模型。',
+            tr('项目设置用于各章。已分配的说话人和单段覆盖优先。模型选择会记入生成历史，试听使用所选语音模型。'),
         ),
     );
 }
 function segmentLabel(lines, index) {
     const type = lines[index].heading;
-    if (type) return type === 'book' ? '书名' : '章名';
-    return '第' + lines.slice(0, index + 1).filter((l) => !l.heading).length + '段';
+    if (type) return type === 'book' ? tr('书名') : tr('章名');
+    return tr('第{0}段', lines.slice(0, index + 1).filter((l) => !l.heading).length);
 }
 function paragraphPanel(box) {
     const l = currentLines()[selected],
         body = el('div', 'inspector-body'),
-        title = el('div', 'pane-title', '编辑当前段落');
+        title = el('div', 'pane-title', tr('编辑当前段落'));
     title.append(el('span', null, segmentLabel(currentLines(), selected)));
     box.append(title, body);
     const fields = el('fieldset', 'paragraph-fields');
@@ -1905,12 +1922,12 @@ function paragraphPanel(box) {
             l[key] = value;
         });
     playbackSettings(fields, l, set);
-    fields.append(settingsSelect('段落类型', paragraphKinds, l.kind || 0, (v) => set('kind', v)));
-    const options = [...activeRoleNames(), '? · 待确认', '音 · 拟声'],
+    fields.append(settingsSelect(tr('段落类型'), paragraphKinds, l.kind || 0, (v) => set('kind', v)));
+    const options = [...activeRoleLabels(), tr('? · 待确认'), tr('音 · 拟声')],
         value = l.specialTag ? roleNames.length + (l.specialTag === '音' ? 1 : 0) : l.role;
     fields.append(
         settingsSelect(
-            '说话人',
+            tr('说话人'),
             options,
             value,
             (v) =>
@@ -1923,7 +1940,7 @@ function paragraphPanel(box) {
         ),
     );
     fields.append(
-        settingsSwitch('覆盖音色设置', l.voice != null, (enabled) =>
+        settingsSwitch(tr('覆盖音色设置'), l.voice != null, (enabled) =>
             editSettings(() => {
                 if (enabled) {
                     (l.overrides ??= {}).voice = true;
@@ -1935,21 +1952,21 @@ function paragraphPanel(box) {
             }),
         ),
     );
-    if (l.voice != null) fields.append(settingsSelect('段落音色', voiceLabels(l.model), l.voice, (v) => set('voice', v)));
+    if (l.voice != null) fields.append(settingsSelect(tr('段落音色'), voiceLabels(l.model), l.voice, (v) => set('voice', v)));
     fields.append(
-        el('h3', null, '语音模型'),
-        el('div', 'model-summary', '项目默认 · ' + models[projectSettings.model]),
-        settingsSwitch('为此段落覆盖模型', !!l.overrides?.model, (enabled) =>
+        el('h3', null, tr('语音模型')),
+        el('div', 'model-summary', tr('项目默认 · ') + models[projectSettings.model]),
+        settingsSwitch(tr('为此段落覆盖模型'), !!l.overrides?.model, (enabled) =>
             editSettings(() => {
                 (l.overrides ??= {}).model = enabled;
                 l.model = projectSettings.model;
             }),
         ),
     );
-    if (l.overrides?.model) fields.append(settingsSelect('段落语音模型', models, l.model, (v) => set('model', v)));
+    if (l.overrides?.model) fields.append(settingsSelect(tr('段落语音模型'), models, l.model, (v) => set('model', v)));
     if (Object.values(l.overrides || {}).some(Boolean))
         fields.append(
-            button('恢复继承设置', 'btn', () =>
+            button(tr('恢复继承设置'), 'btn', () =>
                 editSettings(() => {
                     for (const k of ['volume', 'fadeIn', 'fadeOut', 'kind', 'model']) l[k] = projectSettings[k];
                     delete l.voice;
@@ -1959,28 +1976,28 @@ function paragraphPanel(box) {
         );
     const history = el('section', 'settings-group'),
         items = takes.get(regionId(chapter, l)) || [];
-    history.append(el('h3', null, '生成历史'));
+    history.append(el('h3', null, tr('生成历史')));
     if (items.length)
-        history.append(button('查看 ' + items.length + ' 次生成', 'btn wide', () => takeDialog(chapter, l), 'history'));
+        history.append(button(tr('查看 {0} 次生成', items.length), 'btn wide', () => takeDialog(chapter, l), 'history'));
     else {
         const empty = el('div', 'history-empty');
-        empty.append(el('strong', null, '未找到生成内容'), el('small', null, '片段尚未生成。'));
+        empty.append(el('strong', null, tr('未找到生成内容')), el('small', null, tr('片段尚未生成。')));
         history.append(empty);
     }
     body.append(history);
 }
 const studioTools = [
-    ['优化文本', '整理标点与空格，校对朗读文本', 'tools', '#e76e24'],
-    ['去除背景音', '试听并减弱录音中的低频噪声', 'sound', '#9255d5'],
-    ['使用变声器', '用不同音色试读当前段落', 'cast', '#4679d3'],
-    ['用你的音色直接说话', '录制或导入自己的朗读', 'mic', '#339868'],
+    [tr('优化文本'), tr('整理标点与空格，校对朗读文本'), 'tools', '#e76e24'],
+    [tr('去除背景音'), tr('试听并减弱录音中的低频噪声'), 'sound', '#9255d5'],
+    [tr('使用变声器'), tr('用不同音色试读当前段落'), 'cast', '#4679d3'],
+    [tr('用你的音色直接说话'), tr('录制或导入自己的朗读'), 'mic', '#339868'],
 ];
 function toolsPanel(box) {
-    box.append(el('div', 'pane-title', '工具'));
+    box.append(el('div', 'pane-title', tr('工具')));
     const body = el('div', 'inspector-body'),
         list = el('div', 'tools-list');
     const l = currentLines()[selected];
-    body.append(el('small', 'tool-note', segmentLabel(currentLines(), selected) + ' · ' + scriptTag(l)), list);
+    body.append(el('small', 'tool-note', segmentLabel(currentLines(), selected) + ' · ' + speakerLabel(l)), list);
     studioTools.forEach(([title, desc, symbol, color], i) => {
         const item = button('', 'tool-row', () => openTool(i, l)),
             badge = el('span', 'tool-icon'),
@@ -1990,7 +2007,7 @@ function toolsPanel(box) {
         label.append(el('strong', null, title), el('small', null, desc));
         item.append(badge, label);
         item.disabled = !!l.locked;
-        if (l.locked) item.title = '先解锁当前段落';
+        if (l.locked) item.title = tr('先解锁当前段落');
         list.append(item);
     });
     box.append(body);
@@ -1998,7 +2015,7 @@ function toolsPanel(box) {
 function openTool(i, l) {
     const body = modal(studioTools[i][0]),
         c = chapter;
-    const context = el('p', 'tool-note', segmentLabel(currentLines(), selected) + ' · ' + scriptTag(l));
+    const context = el('p', 'tool-note', segmentLabel(currentLines(), selected) + ' · ' + speakerLabel(l));
     body.append(context);
     function apply(label, change) {
         return action(
@@ -2029,24 +2046,24 @@ function openTool(i, l) {
     }
     if (i === 0) {
         const text = el('textarea', 'tool-text');
-        text.setAttribute('aria-label', '优化后的文本');
+        text.setAttribute('aria-label', tr('优化后的文本'));
         text.value = l.text
             .trim()
             .replace(/[ \t]+/g, ' ')
             .replace(/ *([，。！？；：、]) */g, '$1');
-        body.append(el('p', 'remain', '已在本地整理标点与空格，可继续修改。'), text);
-        const save = apply('应用到段落', () => updateLineText(l, text.value.trim()));
+        body.append(el('p', 'remain', tr('已在本地整理标点与空格，可继续修改。')), text);
+        const save = apply(tr('应用到段落'), () => updateLineText(l, text.value.trim()));
         text.oninput = () => (save.disabled = !text.value.trim());
         save.disabled = !text.value.trim();
         return;
     }
     if (i === 1) {
         body.append(
-            el('p', 'remain', '离线预览可减弱低频杂音。人声分离需要在线模型。'),
-            listen('试听原音', { ...l, clean: false }),
-            listen('试听处理后', { ...l, clean: true }),
+            el('p', 'remain', tr('离线预览可减弱低频杂音。人声分离需要在线模型。')),
+            listen(tr('试听原音'), { ...l, clean: false }),
+            listen(tr('试听处理后'), { ...l, clean: true }),
         );
-        apply(l.clean ? '恢复原音' : '应用降噪', () => {
+        apply(l.clean ? tr('恢复原音') : tr('应用降噪'), () => {
             if (l.clean) delete l.clean;
             else l.clean = true;
         });
@@ -2054,10 +2071,10 @@ function openTool(i, l) {
     }
     if (i === 2) {
         let voice = lineVoice(l, voices);
-        const select = makeSelect('目标音色', voiceLabels(), voice, (v) => (voice = v), 'toolVoice');
-        body.append(el('p', 'remain', '按本段文字试听所选音色，应用后仅覆盖本段。'), select);
+        const select = makeSelect(tr('目标音色'), voiceLabels(), voice, (v) => (voice = v), 'toolVoice');
+        body.append(el('p', 'remain', tr('按本段文字试听所选音色，应用后仅覆盖本段。')), select);
         const preview = button(
-            '试听',
+            tr('试听'),
             'btn',
             async () => {
                 try {
@@ -2071,7 +2088,7 @@ function openTool(i, l) {
             'play',
         );
         body.append(preview);
-        apply('应用音色', () => {
+        apply(tr('应用音色'), () => {
             delete l.recording;
             (l.overrides ??= {}).voice = true;
             l.voice = voice;
@@ -2109,7 +2126,7 @@ function recordingTool(body, l, apply) {
         status.textContent = file.name;
     }
     const record = button(
-        '开始录音',
+        tr('开始录音'),
         'btn',
         async () => {
             if (recorder?.state === 'recording') {
@@ -2131,18 +2148,18 @@ function recordingTool(body, l, apply) {
                 recorder.onstop = () => {
                     stopMic();
                     if (!active) return;
-                    record.textContent = '重新录音';
+                    record.textContent = tr('重新录音');
                     const type = recorder.mimeType;
-                    use(new File(chunks, '段落录音.' + (type.includes('mp4') ? 'm4a' : 'webm'), { type }));
+                    use(new File(chunks, tr('段落录音.') + (type.includes('mp4') ? 'm4a' : 'webm'), { type }));
                 };
                 recorder.start();
-                record.textContent = '停止录音';
-                status.textContent = '录音中';
+                record.textContent = tr('停止录音');
+                status.textContent = tr('录音中');
                 save.disabled = true;
                 player.pause();
             } catch {
                 stopMic();
-                status.textContent = '麦克风不可用，可导入本地录音。';
+                status.textContent = tr('麦克风不可用，可导入本地录音。');
             } finally {
                 record.disabled = false;
             }
@@ -2152,12 +2169,12 @@ function recordingTool(body, l, apply) {
     input.onchange = () => {
         if (input.files[0]) use(input.files[0]);
     };
-    const upload = button('导入录音', 'btn', () => {
+    const upload = button(tr('导入录音'), 'btn', () => {
         if (recorder?.state !== 'recording') input.click();
     });
-    body.append(el('p', 'remain', '试听后可将录音用于当前段落。'), record, upload, input, status, player);
+    body.append(el('p', 'remain', tr('试听后可将录音用于当前段落。')), record, upload, input, status, player);
     const save = action(
-        '使用这段录音',
+        tr('使用这段录音'),
         async () => {
             save.disabled = true;
             try {
@@ -2169,14 +2186,14 @@ function recordingTool(body, l, apply) {
                     delete l.clean;
                 });
             } catch {
-                status.textContent = '无法读取音频，请选择可播放的录音文件。';
+                status.textContent = tr('无法读取音频，请选择可播放的录音文件。');
                 save.disabled = false;
             }
         },
         true,
     );
     save.disabled = true;
-    if (l.recording) apply('恢复文字配音', () => delete l.recording);
+    if (l.recording) apply(tr('恢复文字配音'), () => delete l.recording);
     dialog.addEventListener(
         'close',
         () => {
@@ -2215,14 +2232,14 @@ function renderPanel() {
         else roleDetail(box, detailRole);
         return;
     }
-    const title = el('div', 'pane-title', panel === 'sfx' ? '音效库' : '音乐库');
-    title.append(el('span', null, '待开发'));
+    const title = el('div', 'pane-title', panel === 'sfx' ? tr('音效库') : tr('音乐库'));
+    title.append(el('span', null, tr('待开发')));
     const section = el('section', 'panel-section');
     section.append(
         el(
             'p',
             'remain',
-            '可在时间轴添加' + (panel === 'sfx' ? '音效轨' : '音乐轨') + '，导入本地音频或使用示例素材。',
+            tr('可在时间轴添加{0}，导入本地音频或使用示例素材。', panel === 'sfx' ? tr('音效轨') : tr('音乐轨')),
         ),
     );
     box.append(title, section);
@@ -2299,8 +2316,8 @@ scriptBox.ondrop = (event) => event.preventDefault();
 function replaceScriptRange({ start, end }, value, join = false) {
     const lines = currentLines(), first = lines[start.index], last = lines[end.index];
     const affected = lines.slice(start.index, end.index + 1);
-    if (affected.some((line) => line.locked)) return sayStatus('选区包含锁定段落，解锁后再修改。');
-    if (first !== last && affected.some((line) => line.heading)) return sayStatus('书名和章名请单独编辑。');
+    if (affected.some((line) => line.locked)) return sayStatus(tr('选区包含锁定段落，解锁后再修改。'));
+    if (first !== last && affected.some((line) => line.heading)) return sayStatus(tr('书名和章名请单独编辑。'));
     const parts = value.replace(/\r\n?/g, '\n').split('\n');
     const left = first.text.slice(0, start.offset);
     const right = last.text.slice(end.offset);
@@ -2424,8 +2441,8 @@ function renderLines() {
     showOpeningLink();
     let dialogue = 0;
     currentLines().forEach((l, i) => {
-        const heading = l.heading === 'book' ? '书名' : l.heading === 'chapter' ? '章名' : null;
-        const label = heading || '第' + ++dialogue + '段';
+        const heading = l.heading === 'book' ? tr('书名') : l.heading === 'chapter' ? tr('章名') : null;
+        const label = heading || tr('第{0}段', ++dialogue);
         const row = el('section', 'line');
         row.dataset.index = String(i);
         row.classList.toggle('locked', !!l.locked);
@@ -2458,32 +2475,32 @@ function renderLines() {
         role.append(l.specialTag || roleAvatar(l.role));
         if (!l.specialTag && !profiles[l.role]?.avatar && Array.from(nameCharacters.segment(roleNames[l.role])).length > 2)
             role.firstElementChild.append('…');
-        role.title = l.specialTag || l.locked ? '编辑当前段落' : '编辑角色 ' + scriptTag(l);
-        role.setAttribute('aria-label', label + '说话人 ' + scriptTag(l));
-        if (heading) role.title = '选择' + heading + '的配音角色';
-        if (l.locked) role.title = '已锁定 · ' + scriptTag(l);
+        role.title = l.specialTag || l.locked ? tr('编辑当前段落') : tr('编辑角色 ') + speakerLabel(l);
+        role.setAttribute('aria-label', label + tr('说话人 ') + speakerLabel(l));
+        if (heading) role.title = tr('选择{0}的配音角色', heading);
+        if (l.locked) role.title = tr('已锁定 · ') + speakerLabel(l);
         const gap = el('button', 'gap-handle');
         gap.append(el('span', 'gap-label'));
         gap.setAttribute('role', 'separator');
         gap.setAttribute('aria-orientation', 'horizontal');
-        gap.setAttribute('aria-label', label + '前的间隔');
+        gap.setAttribute('aria-label', tr('{0}前的间隔', label));
         gap.setAttribute('aria-valuemin', '0');
         gap.setAttribute('aria-valuemax', String(maxGapSeconds));
-        gap.setAttribute('aria-description', '上下拖动调整，方向键微调，Home 清零');
+        gap.setAttribute('aria-description', tr('上下拖动调整，方向键微调，Home 清零'));
         bindGap(gap, l);
         paintGap(row, gap, l.gap || 0);
         role.contentEditable = gap.contentEditable = 'false';
         const textBox = el(heading ? (l.heading === 'book' ? 'h1' : 'h2') : 'div', 'line-copy');
-        textBox.setAttribute('aria-label', heading ? heading + '朗读文本' : label + '对白');
+        textBox.setAttribute('aria-label', heading ? heading + tr('朗读文本') : label + tr('对白'));
         textBox.textContent = l.text;
         if (!l.text) textBox.append(el('br'));
         row.append(role, gap, textBox);
         (l.breaks || []).forEach((br, k) => {
-            const b = button('停顿 ' + br.seconds + ' s', 'break-chip', () => {
+            const b = button(tr('停顿 ') + br.seconds + ' s', 'break-chip', () => {
                 selectLine(i);
                 breakDialog(k);
             });
-            b.title = '位于第 ' + br.at + ' 字后';
+            b.title = tr('位于第 {0} 字后', br.at);
             b.contentEditable = 'false';
             row.append(b);
         });
@@ -2497,18 +2514,18 @@ function renderEditorStatus() {
     const done = isReady(chapter, l, voices),
         range = selectionEnd > caret;
     byId('generateLine').lastElementChild.textContent = selectedRoleClips.size
-        ? '生成 ' + selectedRoleClips.size + ' 个片段'
+        ? tr('生成 ') + selectedRoleClips.size + tr(' 个片段')
         : range
-          ? '生成选区'
+          ? tr('生成选区')
           : done
-            ? '重新生成'
-            : '生成';
+            ? tr('重新生成')
+            : tr('生成');
     byId('generateLine').disabled = selectedRoleClips.size
         ? currentLines().every((line) => !selectedRoleClips.has(line.id) || line.locked)
         : !!l.locked;
     byId('insertBreak').disabled = !!l.locked || selectedRoleClips.size > 0;
     byId('lockLine').setAttribute('aria-pressed', String(!!l.locked));
-    byId('lockLine').title = l.locked ? '解锁段落' : '锁定段落';
+    byId('lockLine').title = l.locked ? tr('解锁段落') : tr('锁定段落');
     [...byId('script').children].forEach((r, i) => {
         const line = currentLines()[i];
         if (line) r.classList.toggle('generated', isReady(chapter, line, voices));
@@ -2517,9 +2534,9 @@ function renderEditorStatus() {
 function updateHeader() {
     byId('timelineGrip').setAttribute('aria-valuenow', String(byId('trackDrawer').clientHeight));
     byId('timelineGrip').setAttribute('aria-valuemax', String(Math.floor(innerHeight * 0.56)));
-    byId('generate').textContent = generating ? '生成中…' : '生成版本';
+    byId('generate').textContent = generating ? tr('生成中…') : tr('生成版本');
     byId('chapterJump').querySelector('strong').textContent = metadata.title || bookName;
-    byId('edition').textContent = '编辑草稿';
+    byId('edition').textContent = tr('编辑草稿');
     syncUndo();
 }
 function render() {
@@ -2548,9 +2565,9 @@ const maxGapSeconds = Math.floor((0xffffffff / RATE) * 1000) / 1000;
 function paintGap(row, b, seconds) {
     row.style.setProperty('--gap-space', seconds * gapPixelsPerSecond + 'px');
     b.classList.toggle('has-gap', seconds > 0);
-    b.firstElementChild.textContent = seconds ? '间隔 ' + seconds + '秒' : '拖动添加间隔';
+    b.firstElementChild.textContent = seconds ? tr('间隔 ') + seconds + tr('秒') : tr('拖动添加间隔');
     b.setAttribute('aria-valuenow', String(seconds));
-    b.setAttribute('aria-valuetext', seconds + ' 秒');
+    b.setAttribute('aria-valuetext', seconds + tr(' 秒'));
 }
 function bindGap(b, line) {
     let originY, original;
@@ -2611,12 +2628,12 @@ function breakDialog(k = null) {
     const l = currentLines()[selected];
     if (l.locked) return;
     const at = k === null ? caret : l.breaks[k].at,
-        body = modal('段内停顿');
-    body.append(el('p', null, '在第 ' + at + ' 字后插入停顿。'));
-    const n = fieldNumber('停顿时长（秒）', k === null ? 1 : l.breaks[k].seconds, 0.1, 3, 0.1);
+        body = modal(tr('段内停顿'));
+    body.append(el('p', null, tr('在第 ') + at + tr(' 字后插入停顿。')));
+    const n = fieldNumber(tr('停顿时长（秒）'), k === null ? 1 : l.breaks[k].seconds, 0.1, 3, 0.1);
     body.append(n.wrap);
     if (k !== null)
-        action('移除', () => {
+        action(tr('移除'), () => {
             remember();
             l.breaks.splice(k, 1);
             closeModal();
@@ -2624,7 +2641,7 @@ function breakDialog(k = null) {
             renderLines();
         });
     action(
-        '应用',
+        tr('应用'),
         () => {
             if (!n.input.value || !n.input.reportValidity()) return;
             remember();
@@ -2640,10 +2657,10 @@ function breakDialog(k = null) {
     );
 }
 function downloadLink(name, blob) {
-    const a = el('a', 'btn download', '下载 ' + name.split('.').pop().toUpperCase());
+    const a = el('a', 'btn download', tr('下载 ') + name.split('.').pop().toUpperCase());
     a.href = URL.createObjectURL(blob);
     a.download = name;
-    a.addEventListener('click', () => sayStatus('已请求下载 ' + name));
+    a.addEventListener('click', () => sayStatus(tr('已请求下载 ') + name));
     return a;
 }
 function listenBuffer(buffer, level = 1, speed = 1) {
@@ -2653,37 +2670,37 @@ function listenBuffer(buffer, level = 1, speed = 1) {
     sound(buffer, 0, null, null, token, level, speed).catch((e) => sayStatus(e.message));
 }
 function takeDialog(c, l) {
-    const body = modal('段落生成历史'),
+    const body = modal(tr('段落生成历史')),
         arr = takes.get(regionId(c, l)) || [];
     for (const item of [...arr].reverse()) {
         const card = el('div', 'history-entry'),
             buttons = el('div', 'small-actions');
         card.append(
-            el('strong', null, '第 ' + item.n + ' 次生成'),
+            el('strong', null, tr('第 {0} 次生成', item.n)),
             el(
                 'small',
                 null,
-                item.when.toLocaleTimeString() +
+                item.when.toLocaleTimeString(locale) +
                     ' · ' +
-                    roleNames[item.line.role] +
+                    roleLabel(item.line.role) +
                     ' · ' +
                     models[item.line.model || 0] +
                     ' · ' +
                     item.buffer.duration.toFixed(1) +
-                    ' 秒' +
-                    (item.range ? ' · 选区生成' : ''),
+                    tr(' 秒') +
+                    (item.range ? tr(' · 选区生成') : ''),
             ),
             el('p', null, item.line.text),
         );
         buttons.append(
-            button('试听', 'btn', () => listenBuffer(item.buffer), 'play'),
-            button('下载', 'btn', async () => {
-                const link = downloadLink('段落-' + item.n + '.wav', await encodeFile(item.buffer, 'wav'));
+            button(tr('试听'), 'btn', () => listenBuffer(item.buffer), 'play'),
+            button(tr('下载'), 'btn', async () => {
+                const link = downloadLink(tr('段落-') + item.n + '.wav', await encodeFile(item.buffer, 'wav'));
                 link.click();
                 setTimeout(() => URL.revokeObjectURL(link.href), 1000);
             }),
         );
-        const restore = button('恢复此版', 'btn', () => {
+        const restore = button(tr('恢复此版'), 'btn', () => {
             remember();
             const restored = copy(item.line);
             if (profiles[restored.role]?.removed) setSpeaker(restored, 0);
@@ -2705,12 +2722,12 @@ function takeDialog(c, l) {
         buttons.append(restore);
         if (chosenTake.get(regionId(c, l)) !== item) {
             buttons.append(
-                button('移除', 'btn', () => {
-                    const note = modal('移除第 ' + item.n + ' 次生成？');
-                    note.append(el('p', null, '这条录音将从段落生成历史中移除。'));
-                    action('返回', () => takeDialog(c, l));
+                button(tr('移除'), 'btn', () => {
+                    const note = modal(tr('移除第 {0} 次生成？', item.n));
+                    note.append(el('p', null, tr('这条录音将从段落生成历史中移除。')));
+                    action(tr('返回'), () => takeDialog(c, l));
                     action(
-                        '移除记录',
+                        tr('移除记录'),
                         () => {
                             arr.splice(arr.indexOf(item), 1);
                             if (!arr.some((t) => t.sig === item.sig)) ready.delete(regionId(c, l) + '/' + item.sig);
@@ -2733,7 +2750,7 @@ async function generateSelected() {
         c = chapter,
         label = segmentLabel(currentLines(), selected);
     if (!l.text.trim()) {
-        sayStatus('请先填写这段对白。');
+        sayStatus(tr('请先填写这段对白。'));
         return;
     }
     try {
@@ -2744,7 +2761,7 @@ async function generateSelected() {
             renderPanel();
             renderTrack();
             renderEditorStatus();
-            sayStatus('已生成 ' + items.length + ' 个片段');
+            sayStatus(tr('已生成 ') + items.length + tr(' 个片段'));
             return;
         }
         if (selectionEnd > caret) {
@@ -2775,7 +2792,7 @@ async function generateSelected() {
             take.range = [start, end];
             refreshDraft();
             listenBuffer(part, l.roleVolume ?? 1);
-            sayStatus('选区已生成，完整段落已保存到生成历史。');
+            sayStatus(tr('选区已生成，完整段落已保存到生成历史。'));
             return;
         }
         const snapshot = copy(l),
@@ -2788,7 +2805,7 @@ async function generateSelected() {
             renderEditorStatus();
         }
         listenBuffer(b, l.roleVolume ?? 1);
-        sayStatus('已生成' + label);
+        sayStatus(tr('已生成') + label);
     } catch (e) {
         sayStatus(e.message);
     }
@@ -2816,11 +2833,11 @@ function updateCursor() {
     head.style.left = offset + cursor * zoomScale + 'px';
     head.firstElementChild.textContent = formatTime(cursor);
     const status = byId('playStatus');
-    const waiting = playback?.preparing ? '正在生成试听…' : '';
+    const waiting = playback?.preparing ? tr('正在生成试听…') : '';
     if (status.textContent !== waiting) status.textContent = waiting;
     byId('clock').textContent = waiting ? '' : formatTime(cursor) + ' / ' + formatTime(spanSeconds);
     byId('play').replaceChildren(icon(playback?.kind === 'draft' ? 'stop' : 'play'));
-    byId('play').setAttribute('aria-label', playback?.kind === 'draft' ? '停止混音试听' : '从播放头试听多轨混音');
+    byId('play').setAttribute('aria-label', playback?.kind === 'draft' ? tr('停止混音试听') : tr('从播放头试听多轨混音'));
 }
 function drawWave(clip, buf, peaks) {
     const wave = el('span', 'wave');
@@ -2890,7 +2907,7 @@ function bindNarrationDrag(button, line, index) {
         }
         dragging = false;
     };
-    button.title = line.text + ' · 拖动调整段前间隔';
+    button.title = line.text + tr(' · 拖动调整段前间隔');
 }
 function renderTrack() {
     if (screenName !== 'studio') return;
@@ -2919,7 +2936,7 @@ function renderTrack() {
         selectLine(Math.max(0, i), false);
         updateCursor();
     };
-    ruler.append(el('div', 'lane-label', '时间'), s);
+    ruler.append(el('div', 'lane-label', tr('时间')), s);
     const rows = byId('lanes');
     rows.replaceChildren();
     function lane(name, t, main) {
@@ -2932,7 +2949,7 @@ function renderTrack() {
             () => editTrack(t, main),
             main ? 'sound' : t.type === 'music' ? 'music' : 'spark',
         );
-        settings.title = '设置' + name;
+        settings.title = tr('设置') + name;
         const mute = button(
             '',
             'icon-btn',
@@ -2943,7 +2960,7 @@ function renderTrack() {
             },
             t.muted ? 'mute' : 'speaker',
         );
-        mute.setAttribute('aria-label', (t.muted ? '取消静音 ' : '静音 ') + name);
+        mute.setAttribute('aria-label', (t.muted ? tr('取消静音 ') : tr('静音 ')) + name);
         mute.setAttribute('aria-pressed', String(t.muted));
         label.append(settings, mute);
         row.append(label, area);
@@ -2960,7 +2977,7 @@ function renderTrack() {
         area.append(b);
         return b;
     }
-    const main = lane('有声书', cfg, true);
+    const main = lane(tr('有声书'), cfg, true);
     lines.forEach((line, i) => {
         const p = currentLayout[i],
             done = isReady(chapter, line, voices);
@@ -2979,8 +2996,8 @@ function renderTrack() {
         bindNarrationDrag(b, line, i);
     });
     for (const t of cfg.tracks) {
-        const area = lane(t.name, t, false),
-            b = region(area, t.start, t.length, t.label, t.type);
+        const area = lane(trackName(t), t, false),
+            b = region(area, t.start, t.length, trackLabel(t), t.type);
         b.setAttribute('aria-disabled', String(t.muted));
         drawWave(b, files.get(t.asset));
         trackDrag(b, t);
@@ -2993,11 +3010,17 @@ function invalidateMix() {
     stopAudio(false);
     refreshDraft();
 }
+function trackName(track) {
+    return track.name.replace(/^(音乐|音效)(?= \d)/, (type) => tr(type)).replaceAll(' 副本', tr(' 副本'));
+}
+function trackLabel(track) {
+    return ['港口钟声', '夜航旋律'].includes(track.label) ? tr(track.label) : track.label;
+}
 function trackDrag(b, t) {
     let from,
         origin,
         drag = false;
-    b.title = t.label + ' · 拖动定位，点击设置';
+    b.title = trackLabel(t) + tr(' · 拖动定位，点击设置');
     b.onpointerdown = (e) => {
         if (e.button !== 0) return;
         from = e.clientX;
@@ -3063,8 +3086,8 @@ async function importMedia(file) {
     return { key, buffer };
 }
 function addTrack() {
-    const body = modal('添加音轨'),
-        type = makeSelect('类型', ['音效轨', '音乐轨'], 0, () => setDefaults(), 'trackType'),
+    const body = modal(tr('添加音轨')),
+        type = makeSelect(tr('类型'), [tr('音效轨'), tr('音乐轨')], 0, () => setDefaults(), 'trackType'),
         choice = el('div', 'chooser');
     const input = el('input');
     input.type = 'file';
@@ -3110,7 +3133,7 @@ function addTrack() {
     function setDefaults() {
         demo.replaceChildren(
             icon('plus'),
-            byId('trackType').value === '0' ? '使用示例 · 港口钟声' : '使用示例 · 夜航旋律',
+            byId('trackType').value === '0' ? tr('使用示例 · 港口钟声') : tr('使用示例 · 夜航旋律'),
         );
     }
     input.onchange = async () => {
@@ -3120,34 +3143,34 @@ function addTrack() {
             const { key, buffer } = await importMedia(f);
             if (dialog.open && byId('trackType')) append(key, buffer, f.name);
         } catch {
-            sayStatus('不能解码这个音频，请选一个可播放的音频文件。');
+            sayStatus(tr('不能解码这个音频，请选一个可播放的音频文件。'));
         }
     };
     choice.append(
         demo,
-        button('导入本地音频…', 'btn', () => input.click(), 'music'),
+        button(tr('导入本地音频…'), 'btn', () => input.click(), 'music'),
         input,
     );
-    body.append(type, el('p', 'remain', '新片段从播放头开始，可以在时间轴上拖动。'), choice);
+    body.append(type, el('p', 'remain', tr('新片段从播放头开始，可以在时间轴上拖动。')), choice);
     setDefaults();
 }
 function editTrack(t, main) {
-    const body = modal(main ? '有声书主音轨' : t.name + ' · ' + t.label);
-    const gain = fieldNumber('音量（%）', Math.round(t.volume * 100), 0, 150, 1);
+    const body = modal(main ? tr('有声书主音轨') : trackName(t) + ' · ' + trackLabel(t));
+    const gain = fieldNumber(tr('音量（%）'), Math.round(t.volume * 100), 0, 150, 1);
     body.append(gain.wrap);
     let start, trim, len;
     if (!main) {
-        start = fieldNumber('时间轴起点（秒）', t.start.toFixed(2), 0, null, 'any');
-        trim = fieldNumber('素材起点（秒）', t.offset.toFixed(3), 0, files.get(t.asset).duration, 'any');
-        len = fieldNumber('片段时长（秒）', t.length, 0.01, files.get(t.asset).duration, 'any');
+        start = fieldNumber(tr('时间轴起点（秒）'), t.start.toFixed(2), 0, null, 'any');
+        trim = fieldNumber(tr('素材起点（秒）'), t.offset.toFixed(3), 0, files.get(t.asset).duration, 'any');
+        len = fieldNumber(tr('片段时长（秒）'), t.length, 0.01, files.get(t.asset).duration, 'any');
         body.append(start.wrap, trim.wrap, len.wrap);
-        action('移除轨道', () => {
+        action(tr('移除轨道'), () => {
             remember();
             mix[chapter].tracks = mix[chapter].tracks.filter((v) => v.id !== t.id);
             closeModal();
             invalidateMix();
         });
-        action('复制轨道', () => {
+        action(tr('复制轨道'), () => {
             remember();
             mix[chapter].tracks.push({ ...t, id: nextId++, name: t.name + ' 副本', start: t.start + t.length });
             closeModal();
@@ -3155,12 +3178,12 @@ function editTrack(t, main) {
         });
     }
     action(
-        '应用',
+        tr('应用'),
         () => {
             if ([gain, start, trim, len].filter(Boolean).some((v) => !v.input.value || !v.input.reportValidity()))
                 return;
             if (!main && Number(trim.input.value) + Number(len.input.value) > files.get(t.asset).duration + 0.001) {
-                sayStatus('素材起点和时长之和超出了音频长度。');
+                sayStatus(tr('素材起点和时长之和超出了音频长度。'));
                 return;
             }
             remember();
@@ -3198,13 +3221,13 @@ function closeModal() {
 function coverArt(meta, cls = 'mini-art') {
     const art = el('span', cls);
     art.setAttribute('role', 'img');
-    art.setAttribute('aria-label', meta.title + '封面');
+    art.setAttribute('aria-label', meta.title + tr('封面'));
     const cover = meta.cover || source?.img || source?.thumb;
     if (cover) art.style.backgroundImage = 'url(' + JSON.stringify(cover) + ')';
     return art;
 }
 function coverPanel(box) {
-    box.append(el('div', 'pane-title', '封面'));
+    box.append(el('div', 'pane-title', tr('封面')));
     const form = el('div', 'cover-form'),
         stage = el('div', 'cover-stage'),
         controls = el('div', 'cover-buttons');
@@ -3213,14 +3236,14 @@ function coverPanel(box) {
     upload.type = 'file';
     upload.accept = 'image/png,image/jpeg,image/webp';
     upload.hidden = true;
-    upload.setAttribute('aria-label', '选择封面文件');
+    upload.setAttribute('aria-label', tr('选择封面文件'));
     controls.append(
-        button('更换封面', 'btn', () => upload.click()),
+        button(tr('更换封面'), 'btn', () => upload.click()),
         upload,
     );
     if (metadata.cover)
         controls.append(
-            button('恢复原封面', 'btn', () => {
+            button(tr('恢复原封面'), 'btn', () => {
                 metadata.cover = '';
                 markDraft();
                 renderPanel();
@@ -3245,14 +3268,14 @@ function coverPanel(box) {
             markDraft();
             renderPanel();
         } catch {
-            sayStatus('无法读取这张图片，请选择 PNG、JPEG 或 WebP 封面。');
+            sayStatus(tr('无法读取这张图片，请选择 PNG、JPEG 或 WebP 封面。'));
         }
     };
     form.append(stage, controls);
     for (const [key, label] of [
-        ['title', '有声书名称'],
-        ['author', '作者'],
-        ['summary', '简介'],
+        ['title', tr('有声书名称')],
+        ['author', tr('作者')],
+        ['summary', tr('简介')],
     ]) {
         const wrap = el('label', null, label),
             field = el(key === 'summary' ? 'textarea' : 'input');
@@ -3270,7 +3293,7 @@ function coverPanel(box) {
     box.append(form);
 }
 function markDraft() {
-    byId('saveStatus').textContent = '未保存';
+    byId('saveStatus').textContent = tr('未保存');
     checkpoint();
 }
 async function saveDraft() {
@@ -3278,7 +3301,7 @@ async function saveDraft() {
         studioView('editor');
         showPanel('cover');
         byId('panelBody').querySelector('input[required]').focus();
-        sayStatus('请填写有声书名称');
+        sayStatus(tr('请填写有声书名称'));
         return;
     }
     if (rawDirty && !applySource()) return;
@@ -3291,8 +3314,8 @@ async function saveDraft() {
         sayStatus(e.message);
         return;
     }
-    byId('saveStatus').textContent = '草稿已保存';
-    sayStatus('草稿已保存');
+    byId('saveStatus').textContent = tr('草稿已保存');
+    sayStatus(tr('草稿已保存'));
 }
 function studioMenu() {
     const menu = byId('studioMenu'),
@@ -3310,24 +3333,24 @@ function studioMenu() {
         b.setAttribute('role', 'menuitem');
         menu.append(b);
     };
-    item('返回有声书工作室', () => leaveProject('/audio-studio'));
-    item('返回书籍详情', () => leaveProject('/book/' + projectId));
+    item(tr('返回有声书工作室'), () => leaveProject('/audio-studio'));
+    item(tr('返回书籍详情'), () => leaveProject('/book/' + projectId));
     menu.append(el('hr'));
-    item('项目设置', () => {
+    item(tr('项目设置'), () => {
         studioView('editor');
         showPanel('project');
     });
-    item('版本历史', () => studioView('releases', true));
-    item('导出音频', () => outputPanel());
+    item(tr('版本历史'), () => studioView('releases', true));
+    item(tr('导出音频'), () => outputPanel());
     menu.append(el('hr'));
-    item('快捷键', () => {
-        const d = modal('快捷键');
+    item(tr('快捷键'), () => {
+        const d = modal(tr('快捷键'));
         d.append(
-            el('p', null, '⌘ / Ctrl + S　保存草稿'),
-            el('p', null, '⌘ / Ctrl + Z　撤销'),
-            el('p', null, '空格　播放或暂停'),
+            el('p', null, tr('⌘ / Ctrl + S　保存草稿')),
+            el('p', null, tr('⌘ / Ctrl + Z　撤销')),
+            el('p', null, tr('空格　播放或暂停')),
         );
-        action('关闭', closeModal, true);
+        action(tr('关闭'), closeModal, true);
     });
     const r = anchor.getBoundingClientRect();
     menu.style.left = r.left + 'px';
@@ -3392,7 +3415,7 @@ function deskCard(parent, heading) {
     return card;
 }
 function localTime(time) {
-    return time ? new Date(time).toLocaleString('zh-CN', { hour12: false }) : '早期记录';
+    return time ? new Date(time).toLocaleString(locale, { hour12: false }) : tr('早期记录');
 }
 function jobCounts(job) {
     return job.rows.reduce(
@@ -3409,15 +3432,15 @@ function updateJobCard(job) {
     if (!card) return;
     const n = jobCounts(job);
     card.querySelector('[data-count]').textContent =
-        '章节 ' +
+        tr('章节 ') +
         n.chapters +
         ' / ' +
         job.rows.length +
-        '　·　音频分段 ' +
+        tr('　·　音频分段 ') +
         n.done +
         ' / ' +
         n.total +
-        '　·　缓存命中 ' +
+        tr('　·　缓存命中 ') +
         job.cached;
     const bar = card.querySelector('progress');
     bar.max = n.total || 1;
@@ -3428,37 +3451,37 @@ function updateJobCard(job) {
         if (label)
             label.textContent =
                 (row.done === row.total
-                    ? '已完成'
-                    : job.status === '生成中' && i === n.chapters
-                      ? '生成中'
-                      : '待生成') +
+                    ? tr('已完成')
+                    : job.status === 'generating' && i === n.chapters
+                      ? tr('生成中')
+                      : tr('待生成')) +
                 '　' +
                 row.done +
                 ' / ' +
                 row.total +
-                ' 段';
+                tr(' 段');
     });
 }
 function drawJobs() {
     const desk = byId('jobsDesk');
-    desk.replaceChildren(el('h1', null, '执行记录'));
+    desk.replaceChildren(el('h1', null, tr('执行记录')));
     if (!jobRuns.length) {
-        const card = deskCard(desk, '尚无音频生成任务');
+        const card = deskCard(desk, tr('尚无音频生成任务'));
         card.append(
-            el('p', null, '当前剧本共 ' + chapterOrder.length + ' 章。发起生成后，可在这里查看每章已完成的语音分段。'),
-            button('选择生成范围', 'btn', generate),
+            el('p', null, tr('当前剧本共 ') + chapterOrder.length + tr(' 章。发起生成后，可在这里查看每章已完成的语音分段。')),
+            button(tr('选择生成范围'), 'btn', generate),
         );
         return;
     }
     for (const job of [...jobRuns].reverse()) {
         const card = deskCard(
             desk,
-            '任务 #' +
+            tr('任务 #') +
                 job.id +
                 ' · ' +
                 job.scope +
                 ' · ' +
-                job.status +
+                (statusNames[job.status] || job.status) +
                 (job.targetVersion ? ' · v' + job.targetVersion : ''),
         );
         card.id = 'job-' + job.id;
@@ -3470,15 +3493,15 @@ function drawJobs() {
                 job.engine +
                 ' · ' +
                 localTime(job.at) +
-                (job.finished ? ' 至 ' + localTime(job.finished) : ''),
+                (job.finished ? tr(' 至 ') + localTime(job.finished) : ''),
         );
         const count = el('p');
         count.dataset.count = '';
         const bar = el('progress');
-        bar.setAttribute('aria-label', '已生成音频分段');
+        bar.setAttribute('aria-label', tr('已生成音频分段'));
         const details = el('details');
         details.open = job === jobRuns.at(-1);
-        details.append(el('summary', null, '逐章生成明细'));
+        details.append(el('summary', null, tr('逐章生成明细')));
         for (const row of job.rows) {
             const item = el('div', 'desk-chapter'),
                 amount = el('span');
@@ -3489,21 +3512,21 @@ function drawJobs() {
         card.append(engine, count, bar, details);
         updateJobCard(job);
         if (job.error) card.append(el('p', null, job.error));
-        if (['生成中', '排队中', '识别中', '正在整理成品'].includes(job.status) && !job.cancelRequested)
-            card.append(button('取消任务', 'btn', () => jobAction(job, 'cancel')));
+        if (['generating', 'pending', 'queued', 'inspecting', 'finalizing'].includes(job.status) && !job.cancelRequested)
+            card.append(button(tr('取消任务'), 'btn', () => jobAction(job, 'cancel')));
         if (job.version)
             card.append(
-                button('查看版本 v' + job.version, 'btn', () => {
+                button(tr('查看版本 v') + job.version, 'btn', () => {
                     viewedRelease = job.version;
                     studioView('releases', true);
                 }),
             );
         else if (
-            ['失败', '已中断'].includes(job.status) &&
+            ['failed', 'cancelled'].includes(job.status) &&
             !generating &&
             (job.whole || chapterOrder.includes(job.chapter))
         ) {
-            card.append(button('按当前草稿重试', 'btn', () => jobAction(job, 'retry')));
+            card.append(button(tr('按当前草稿重试'), 'btn', () => jobAction(job, 'retry')));
         }
     }
 }
@@ -3518,21 +3541,21 @@ function editionRoles(edition, c) {
 }
 function selectPublished(edition) {
     if (!remote.can_publish) return;
-    const body = modal('将 v' + edition.version + ' 设为已发布？');
+    const body = modal(tr('将 v') + edition.version + tr(' 设为已发布？'));
     body.append(
         el(
             'p',
             null,
-            '书库将提供此版本的 ' +
+            tr('书库将提供此版本的 ') +
                 edition.order.length +
-                ' 章音频。同书其他项目的发布状态保持不变。' +
-                (edition.statusAtServer === 'partial' ? '此版本仅包含已生成的章节。' : '') +
-                (version ? '本项目当前发布的是 v' + version + '。' : ''),
+                tr(' 章音频。同书其他项目的发布状态保持不变。') +
+                (edition.statusAtServer === 'partial' ? tr('此版本仅包含已生成的章节。') : '') +
+                (version ? tr('本项目当前发布的是 v') + version + tr('。') : ''),
         ),
     );
-    action('取消', closeModal);
+    action(tr('取消'), closeModal);
     const submit = action(
-        '确认发布',
+        tr('确认发布'),
         async () => {
             submit.disabled = true;
             try {
@@ -3554,12 +3577,12 @@ function selectPublished(edition) {
 function compareEdition(edition) {
     const baseline = releaseHistory.find((v) => v.version === version);
     if (!baseline) return;
-    const body = modal('对比已发布 v' + version + ' 与 v' + edition.version),
+    const body = modal(tr('对比已发布 v') + version + tr(' 与 v') + edition.version),
         controls = el('div', 'compare-controls');
     let c = edition.order[0];
     body.append(
         makeSelect(
-            '试听章节',
+            tr('试听章节'),
             edition.order.map((k) => edition.titles[k]),
             0,
             (n) => {
@@ -3575,7 +3598,7 @@ function compareEdition(edition) {
         controls.replaceChildren();
         for (const e of [baseline, edition]) {
             const b = button(
-                '试听 v' + e.version,
+                tr('试听 v') + e.version,
                 'btn',
                 () => {
                     if (b.getAttribute('aria-pressed') === 'true') {
@@ -3593,22 +3616,22 @@ function compareEdition(edition) {
         }
     }
     draw();
-    action('关闭', closeModal);
+    action(tr('关闭'), closeModal);
 }
 function drawReleases() {
     const desk = byId('releasesDesk');
-    desk.replaceChildren(el('h1', null, '发布管理'));
-    const history = deskCard(desk, '版本历史');
-    history.append(el('p', null, version ? '本项目已发布 v' + version + '。' : '尚未选择已发布版本。'));
+    desk.replaceChildren(el('h1', null, tr('发布管理')));
+    const history = deskCard(desk, tr('版本历史'));
+    history.append(el('p', null, version ? tr('本项目已发布 v') + version + tr('。') : tr('尚未选择已发布版本。')));
     const edition = releaseHistory.find((v) => v.version === viewedRelease) || releaseHistory.at(-1);
     const records = [
         ...releaseHistory,
         ...jobRuns
             .filter((j) => j.targetVersion && !releaseHistory.some((v) => v.version === j.targetVersion))
-            .map((j) => ({ version: j.targetVersion, status: j.status, at: j.at })),
+            .map((j) => ({ version: j.targetVersion, status: statusNames[j.status] || j.status, at: j.at })),
     ].sort((a, b) => b.version - a.version);
     for (const item of records) {
-        const title = 'v' + item.version + ' · ' + (item.status || (item.version === version ? '已发布' : '未发布'));
+        const title = 'v' + item.version + ' · ' + (item.status || (item.version === version ? tr('已发布') : tr('未发布')));
         const b = button('', 'edition-item', () => {
             if (item.status) {
                 studioView('jobs', true);
@@ -3623,19 +3646,19 @@ function drawReleases() {
             byId('release-' + item.version).focus();
         });
         b.id = 'release-' + item.version;
-        b.append(el('span', null, title + '　' + (item.reason || '执行记录')), el('small', null, localTime(item.at)));
+        b.append(el('span', null, title + '　' + (item.reason || tr('执行记录'))), el('small', null, localTime(item.at)));
         b.setAttribute('aria-pressed', String(edition === item));
         history.append(b);
     }
     if (!edition) {
         if (!records.length)
             history.append(
-                el('p', null, '生成草稿后，可在这里试听版本并发布。'),
-                button('选择生成范围', 'btn', generate),
+                el('p', null, tr('生成草稿后，可在这里试听版本并发布。')),
+                button(tr('选择生成范围'), 'btn', generate),
             );
         return;
     }
-    const card = deskCard(desk, 'v' + edition.version + ' · 版本详情'),
+    const card = deskCard(desk, 'v' + edition.version + tr(' · 版本详情')),
         meta = edition.metadata || defaultMetadata,
         info = el('div', 'version-meta'),
         text = el('div');
@@ -3647,23 +3670,23 @@ function drawReleases() {
             'p',
             null,
             edition.order.length +
-                ' 章 · ' +
+                tr(' 章 · ') +
                 edition.order.reduce((n, c) => n + edition.lines[c].length, 0) +
-                ' 个语音分段' +
-                (edition.jobId ? ' · 执行记录 #' + edition.jobId : ''),
+                tr(' 个语音分段') +
+                (edition.jobId ? tr(' · 执行记录 #') + edition.jobId : ''),
         ),
     );
     if (edition.version !== version && remote.can_publish) {
         const buttons = el('div', 'cover-buttons');
-        buttons.append(button('设为已发布', 'btn primary', () => selectPublished(edition)));
-        if (version) buttons.append(button('对比已发布版本', 'btn', () => compareEdition(edition)));
+        buttons.append(button(tr('设为已发布'), 'btn primary', () => selectPublished(edition)));
+        if (version) buttons.append(button(tr('对比已发布版本'), 'btn', () => compareEdition(edition)));
         card.append(buttons);
     }
     for (const [i, c] of edition.order.entries()) {
         const details = el('details');
         details.append(el('summary', null, i + 1 + '　' + edition.titles[c]));
         const listen = button(
-            '试听本章',
+            tr('试听本章'),
             'btn',
             () => {
                 if (playback?.kind === 'edition' && listen.getAttribute('aria-pressed') === 'true') {
@@ -3694,10 +3717,10 @@ function pendingInfo(chapters) {
     for (const c of chapters) for (const l of draft[c]) if (!isReady(c, l, voices)) counts[l.role]++;
     const total = counts.reduce((a, b) => a + b, 0),
         p = el('div', 'edition-box');
-    p.append(el('strong', null, '待生成 ' + total + ' 个段落'));
+    p.append(el('strong', null, tr('待生成 {0} 个段落', total)));
     if (total)
-        p.append(el('p', 'remain', counts.flatMap((n, r) => (n ? [roleNames[r] + ' ' + n + ' 段'] : [])).join('　')));
-    else p.append(el('p', 'remain', '可直接使用已生成的人声。'));
+        p.append(el('p', 'remain', counts.flatMap((n, r) => (n ? [roleLabel(r) + ' ' + n + tr(' 段')] : [])).join('　')));
+    else p.append(el('p', 'remain', tr('可直接使用已生成的人声。')));
     return p;
 }
 function setEditing(lock) {
@@ -3714,7 +3737,7 @@ function setEditing(lock) {
 function validateText(chapters) {
     for (const c of chapters) {
         const i = draft[c].findIndex((l) => !l.text.trim());
-        if (i !== -1) throw Error('「' + chapterNames[c] + '」的' + segmentLabel(draft[c], i) + '为空，请先填写朗读文本。');
+        if (i !== -1) throw Error(tr('「{0}」的{1}为空，请先填写朗读文本。', chapterNames[c], segmentLabel(draft[c], i)));
     }
 }
 async function runGeneration(c, whole) {
@@ -3739,12 +3762,12 @@ function generate() {
         studioView('jobs', true);
         return;
     }
-    const body = modal('生成版本 v' + nextVersion());
+    const body = modal(tr('生成版本 v') + nextVersion());
     const changed = releaseHistory.length ? dirtyChapters() : [];
     const def = changed.length === 1 && changed[0] === chapter ? 1 : 0;
     const scope = makeSelect(
-        '生成范围',
-        ['完整项目', '当前章节 · ' + chapterNames[chapter]],
+        tr('生成范围'),
+        [tr('完整项目'), tr('当前章节 · ') + chapterNames[chapter]],
         def,
         update,
         'batchScope',
@@ -3752,7 +3775,7 @@ function generate() {
     const note = el('p', 'remain');
     body.append(scope, note);
     const go = action(
-        '生成项目',
+        tr('生成项目'),
         async () => {
             try {
                 await runGeneration(chapter, byId('batchScope').value === '0');
@@ -3765,29 +3788,29 @@ function generate() {
     function update() {
         const whole = byId('batchScope').value === '0';
         note.textContent = whole
-            ? '保存整本草稿的音频快照，生成后可在发布管理中选择发布。'
+            ? tr('保存整本草稿的音频快照，生成后可在发布管理中选择发布。')
             : releaseHistory.length
-              ? '生成本章，其余章节沿用上一生成版本的音频。'
-              : '首个版本将只包含当前章节。';
-        go.textContent = whole ? '生成项目' : '生成当前章节';
+              ? tr('生成本章，其余章节沿用上一生成版本的音频。')
+              : tr('首个版本将只包含当前章节。');
+        go.textContent = whole ? tr('生成项目') : tr('生成当前章节');
     }
     update();
 }
 let exportBusy = false;
-function outputPanel(tab = '导出') {
-    const body = modal('作品输出'),
+function outputPanel(tab = 'export') {
+    const body = modal(tr('作品输出')),
         tabs = el('div', 'tabs');
     tabs.setAttribute('role', 'tablist');
-    for (const t of ['导出', '导出记录']) {
-        const b = button(t, '', () => outputPanel(t));
+    for (const [key, label] of [['export', tr('导出')], ['history', tr('导出记录')]]) {
+        const b = button(label, '', () => outputPanel(key));
         b.setAttribute('role', 'tab');
-        b.setAttribute('aria-selected', String(t === tab));
+        b.setAttribute('aria-selected', String(key === tab));
         tabs.append(b);
     }
     body.append(tabs);
-    if (tab === '导出记录') {
+    if (tab === 'history') {
         if (!exportsLog.length) {
-            body.append(el('p', 'remain', exportBusy ? '正在合成，完成后可以在这里下载。' : '暂无导出记录。'));
+            body.append(el('p', 'remain', exportBusy ? tr('正在合成，完成后可以在这里下载。') : tr('暂无导出记录。')));
             return;
         }
         for (const run of [...exportsLog].reverse()) {
@@ -3797,10 +3820,10 @@ function outputPanel(tab = '导出') {
                 el(
                     'small',
                     null,
-                    run.when.toLocaleTimeString() +
+                    run.when.toLocaleTimeString(locale) +
                         ' · ' +
                         run.seconds.toFixed(1) +
-                        ' 秒 · ' +
+                        tr(' 秒 · ') +
                         Math.ceil(run.blob.size / 1024) +
                         ' KB',
                 ),
@@ -3812,7 +3835,7 @@ function outputPanel(tab = '导出') {
                 player.src = run.url;
                 card.append(player);
             }
-            const a = el('a', 'btn download', '下载 ' + run.name.split('.').pop().toUpperCase());
+            const a = el('a', 'btn download', tr('下载 ') + run.name.split('.').pop().toUpperCase());
             a.href = run.url;
             a.download = run.name;
             card.append(a);
@@ -3820,13 +3843,13 @@ function outputPanel(tab = '导出') {
         }
         return;
     }
-    const scope = makeSelect('导出范围', ['完整项目', '当前章节 · ' + chapterNames[chapter]], 0, update, 'exportScope');
-    const structure = makeSelect('文件结构', ['单个文件', '章节 ZIP'], 0, update, 'exportStructure');
-    const format = makeSelect('音频格式', ['MP3', 'WAV'], 0, () => {}, 'exportFormat'),
+    const scope = makeSelect(tr('导出范围'), [tr('完整项目'), tr('当前章节 · ') + chapterNames[chapter]], 0, update, 'exportScope');
+    const structure = makeSelect(tr('文件结构'), [tr('单个文件'), tr('章节 ZIP')], 0, update, 'exportStructure');
+    const format = makeSelect(tr('音频格式'), ['MP3', 'WAV'], 0, () => {}, 'exportFormat'),
         info = el('div');
-    body.append(scope, el('small', null, '媒体类型 · 音频'), structure, format, info);
+    body.append(scope, el('small', null, tr('媒体类型 · 音频')), structure, format, info);
     const go = action(
-        '生成并导出',
+        tr('生成并导出'),
         async () => {
             if (exportBusy) return;
             const whole = byId('exportScope').value === '0',
@@ -3845,7 +3868,7 @@ function outputPanel(tab = '导出') {
             }
             exportBusy = true;
             go.disabled = true;
-            go.textContent = '正在合成…';
+            go.textContent = tr('正在合成…');
             for (const field of [scope, structure, format]) field.querySelector('select').disabled = true;
             try {
                 const buffers = [],
@@ -3868,7 +3891,7 @@ function outputPanel(tab = '导出') {
                 const name =
                     (metadata.title || bookName) +
                     '-' +
-                    (whole ? '全书' : chapterNames[c]) +
+                    (whole ? tr('全书') : chapterNames[c]) +
                     '-' +
                     (exportsLog.length + 1) +
                     '.' +
@@ -3876,14 +3899,14 @@ function outputPanel(tab = '导出') {
                 const entry = { name, blob, seconds, when: new Date() };
                 exportsLog.push({ ...entry, url: URL.createObjectURL(blob) });
                 putExport(entry).catch((e) => sayStatus(e.message));
-                if (dialog.open && go.isConnected) outputPanel('导出记录');
-                else sayStatus('合成完成，可在导出历史中下载。');
+                if (dialog.open && go.isConnected) outputPanel('history');
+                else sayStatus(tr('合成完成，可在导出历史中下载。'));
                 renderTrack();
                 renderEditorStatus();
                 renderPanel();
             } catch (e) {
                 sayStatus(e.message);
-                if (dialog.open && go.isConnected) action('重新设置', () => outputPanel(), true);
+                if (dialog.open && go.isConnected) action(tr('重新设置'), () => outputPanel(), true);
             } finally {
                 exportBusy = false;
                 if (studioTab === 'releases') drawReleases();
@@ -3898,7 +3921,7 @@ function outputPanel(tab = '导出') {
             tracks = chapters.reduce((n, k) => n + mix[k].tracks.length, 0);
         info.replaceChildren(
             pendingInfo(chapters),
-            el('p', 'remain', '混音包含有声书主音轨和 ' + tracks + ' 条附加音轨。静音轨不参与合成。'),
+            el('p', 'remain', tr('混音包含有声书主音轨和 ') + tracks + tr(' 条附加音轨。静音轨不参与合成。')),
         );
     }
     update();
@@ -3992,7 +4015,7 @@ function readCues(source) {
     const unescape = (value) => value.replace(/\\(.)/g, (_, v) => (v === 'n' ? '\n' : v === 'r' ? '\r' : v));
     for (const [i, raw] of source.replace(/\r\n?/g, '\n').split('\n').entries()) {
         const value = raw.trim(),
-            where = '第 ' + (i + 1) + ' 行';
+            where = tr('第 ') + (i + 1) + tr(' 行');
         if (type && value === fence) {
             type = '';
             continue;
@@ -4007,18 +4030,18 @@ function readCues(source) {
             continue;
         }
         if (!value) continue;
-        if (!type) throw Error(where + '需要使用音效或音乐代码块，正文应放在代码块之前。');
+        if (!type) throw Error(where + tr('需要使用音效或音乐代码块，正文应放在代码块之前。'));
         const m = value.match(/^\[(\d+):([0-5]\d(?:\.\d{1,3})?)\]\s+\(((?:\\.|[^)\\])+)\)\[((?:\\.|[^\]\\])+)\]$/u);
-        if (!m) throw Error(where + '应写成 [00:11] (爆炸音)[boom.mp3]。');
+        if (!m) throw Error(where + tr('应写成 [00:11] (爆炸音)[boom.mp3]。'));
         const start = Number(m[1]) * 60 + Number(m[2]),
             label = unescape(m[3]),
             file = unescape(m[4]),
             asset = assets.get(file);
-        if (!Number.isSafeInteger(Math.round(start * 1000))) throw Error(where + '的起点超出范围。');
-        if (!asset) throw Object.assign(Error(where + '找不到音频文件「' + file + '」，请导入同名文件。'), { file });
+        if (!Number.isSafeInteger(Math.round(start * 1000))) throw Error(where + tr('的起点超出范围。'));
+        if (!asset) throw Object.assign(Error(where + tr('找不到音频文件「') + file + tr('」，请导入同名文件。')), { file });
         cues.push({ type, start, label, asset });
     }
-    if (type) throw Error('末尾的音轨代码块缺少结束标记 ' + fence + '。');
+    if (type) throw Error(tr('末尾的音轨代码块缺少结束标记 ') + fence + tr('。'));
     return { body: body.join('\n'), cues };
 }
 function applyCues(cues, old, next) {
@@ -4137,27 +4160,27 @@ function decodeChapter(source, c) {
             if (gapTag.test(value)) {
                 const time = value.match(/^\[#空白\s+(\d+(?:\.\d{1,3})?)s\]$/u);
                 if (!time)
-                    throw Error('第 ' + (i + 1) + ' 行的间隔应单独写成 [#空白 1.5s]，时长用非负秒数，最多三位小数。');
+                    throw Error(tr('第 ') + (i + 1) + tr(' 行的间隔应单独写成 [#空白 1.5s]，时长用非负秒数，最多三位小数。'));
                 gapMs += Math.round(Number(time[1]) * 1000);
                 gapRow = i + 1;
-                if ((gapMs * RATE) / 1000 > 0xffffffff) throw Error('第 ' + gapRow + ' 行的间隔超出音频可表示的时长。');
+                if ((gapMs * RATE) / 1000 > 0xffffffff) throw Error(tr('第 ') + gapRow + tr(' 行的间隔超出音频可表示的时长。'));
                 return;
             }
             const match = value.match(scriptRow);
-            if (!match) throw Error('第 ' + (i + 1) + ' 行需要写成 [角色] 正文，标签后留一个空格。');
+            if (!match) throw Error(tr('第 ') + (i + 1) + tr(' 行需要写成 [角色] 正文，标签后留一个空格。'));
             const tag = match[1].trim(),
                 cut = tag.indexOf('@'),
                 name = cut < 0 ? tag : tag.slice(0, cut),
                 suffix = cut < 0 ? '' : tag.slice(cut);
-            if (!name || name.includes('|')) throw Error('第 ' + (i + 1) + ' 行的角色名无效。');
+            if (!name || name.includes('|')) throw Error(tr('第 ') + (i + 1) + tr(' 行的角色名无效。'));
             const special = name === '?' || name === '音';
             if (!special && !activeNames.includes(name)) missing.add(name);
             rows.push({ tag, name, suffix, special, text: match[2].trim(), gap: gapMs / 1000, number: i + 1 });
             gapMs = 0;
             gapRow = 0;
         });
-    if (gapRow) throw Error('第 ' + gapRow + ' 行的间隔后需要一段正文。');
-    if (!rows.length) throw Error('本章至少需要一行 [角色] 正文。');
+    if (gapRow) throw Error(tr('第 ') + gapRow + tr(' 行的间隔后需要一段正文。'));
+    if (!rows.length) throw Error(tr('本章至少需要一行 [角色] 正文。'));
     const names = [...activeNames, ...missing],
         old = draft[c],
         matches = previousParagraphs(rows, old);
@@ -4166,7 +4189,7 @@ function decodeChapter(source, c) {
         const prev = old[matches[i]],
             role = r.special ? 0 : names.indexOf(r.name);
         if (prev?.locked && (r.tag !== scriptTag(prev) || r.text !== scriptText(prev)))
-            throw Error('第 ' + r.number + ' 行已锁定，请先在可视化中解锁。');
+            throw Error(tr('第 ') + r.number + tr(' 行已锁定，请先在可视化中解锁。'));
         const l = prev
             ? copy(prev)
             : { id: crypto.randomUUID().replaceAll('-', ''), role, text: r.text, ...paragraphDefaults() };
@@ -4186,7 +4209,7 @@ function decodeChapter(source, c) {
         return l;
     });
     const kept = new Set(matches);
-    if (old.some((l, i) => l.locked && !kept.has(i))) throw Error('请先在可视化中解锁要移除的段落。');
+    if (old.some((l, i) => l.locked && !kept.has(i))) throw Error(tr('请先在可视化中解锁要移除的段落。'));
     return { lines, next, missing: [...missing], firstMissing: rows.find((r) => missing.has(r.name))?.number };
 }
 const rawKey = 'talebook-studio-markdown' + storageSuffix;
@@ -4291,7 +4314,7 @@ function applySource(addMissing = false) {
         const mixEdit = applyCues(cues, mix[chapter].tracks, result.next);
         if (result.missing.length && addMissing !== true) {
             byId('addSourceRoles').hidden = false;
-            throw Error('第 ' + result.firstMissing + ' 行引用了角色表中尚未定义的角色：' + result.missing.join('、'));
+            throw Error(tr('第 ') + result.firstMissing + tr(' 行引用了角色表中尚未定义的角色：') + result.missing.join(locale === 'zh-CN' ? '、' : ', '));
         }
         remember();
         for (const name of result.missing) {
@@ -4312,7 +4335,7 @@ function applySource(addMissing = false) {
         refreshDraft();
         render();
         checkpoint();
-        sayStatus('本章剧本已应用');
+        sayStatus(tr('本章剧本已应用'));
         return true;
     } catch (e) {
         byId('sourceError').textContent = e.message;
@@ -4359,14 +4382,14 @@ byId('referenceFile').onchange = async (e) => {
     e.target.value = '';
     if (!file) return;
     if (file.name !== expected) {
-        byId('sourceError').textContent = '请选择引用的文件「' + expected + '」。';
+        byId('sourceError').textContent = tr('请选择引用的文件「{0}」。', expected);
         return;
     }
     try {
         await importMedia(file);
         applySource();
     } catch {
-        byId('sourceError').textContent = '不能解码这个音频，请选择可播放的文件。';
+        byId('sourceError').textContent = tr('不能解码这个音频，请选择可播放的文件。');
     }
 };
 byId('sourceText').oninput = (e) => {
@@ -4497,7 +4520,7 @@ for (const [id, delta] of [
 byId('collapse').onclick = () => {
     const a = byId('trackDrawer');
     a.hidden = !a.hidden;
-    byId('collapse').setAttribute('aria-label', a.hidden ? '展开时间轴' : '收起时间轴');
+    byId('collapse').setAttribute('aria-label', a.hidden ? tr('展开时间轴') : tr('收起时间轴'));
     if (!a.hidden) renderTrack();
 };
 document.addEventListener('keydown', (e) => {
@@ -4548,7 +4571,7 @@ function stepBar(labels, active, changeMode) {
         const step = el(editable ? 'button' : 'span', i === active ? 'now' : '');
         step.append(el('b', null, i + 1), label);
         if (editable) {
-            step.title = '修改制作方式';
+            step.title = tr('修改制作方式');
             step.setAttribute('aria-label', step.title);
             step.onclick = changeMode;
         }
@@ -4567,7 +4590,7 @@ function sourceBook() {
             [
                 metadata.author,
                 (source?.available_formats || source?.files?.map((f) => f.format) || []).join(' / '),
-                originalTitles.length ? '原书 ' + originalTitles.length + ' 章' : '',
+                originalTitles.length ? tr('原书 ') + originalTitles.length + tr(' 章') : '',
             ]
                 .filter(Boolean)
                 .join(' · '),
@@ -4582,36 +4605,36 @@ function returnToBook() {
 function creationFooter(...actions) {
     const foot = el('div', 'wizard-foot');
     const back = projectKey
-        ? button('有声书工作室', 'back', () => leaveProject('/audio-studio'), 'right')
-        : button('书籍详情', 'back', returnToBook, 'right');
+        ? button(tr('有声书工作室'), 'back', () => leaveProject('/audio-studio'), 'right')
+        : button(tr('书籍详情'), 'back', returnToBook, 'right');
     foot.append(back, ...actions);
     return foot;
 }
 function showUnavailable(reason) {
     const body = entryPage('setup', true);
     const messages = {
-        'format.not_supported': '这本书需要先转换为 EPUB，才能创建有声书。',
-        'disk.low': '可用磁盘空间不足，请清理空间后重试。',
-        disabled: '有声书功能当前未启用。',
-        permission: '当前账号不能创建这本书的有声书。',
+        'format.not_supported': tr('这本书需要先转换为 EPUB，才能创建有声书。'),
+        'disk.low': tr('可用磁盘空间不足，请清理空间后重试。'),
+        disabled: tr('有声书功能当前未启用。'),
+        permission: tr('当前账号不能创建这本书的有声书。'),
     };
-    body.append(el('h1', null, '创建有声书'), sourceBook());
-    body.append(el('p', 'intro', messages[reason] || '当前状态暂不能创建有声书。'));
+    body.append(el('h1', null, tr('创建有声书')), sourceBook());
+    body.append(el('p', 'intro', messages[reason] || tr('当前状态暂不能创建有声书。')));
     const foot = creationFooter();
     if (reason === 'format.not_supported')
-        foot.append(button('转换为 EPUB 后创建', 'btn primary', () => navigate('/book/' + projectId + '?convert=epub')));
+        foot.append(button(tr('转换为 EPUB 后创建'), 'btn primary', () => navigate('/book/' + projectId + '?convert=epub')));
     body.append(foot);
 }
 function setup() {
     firstPhase = 'setup';
     checkpoint();
     const body = entryPage('setup', true);
-    body.append(el('h1', null, '创建有声书'), sourceBook());
+    body.append(el('h1', null, tr('创建有声书')), sourceBook());
     const form = el('fieldset', 'mode-options');
-    form.append(el('legend', null, '制作方式'));
+    form.append(el('legend', null, tr('制作方式')));
     const modes = [
-        ['advanced', '高级制作', '确认角色与音色，逐段校对后生成。'],
-        ['quick', '快速制作', '使用默认配音，直接生成整本。'],
+        ['advanced', tr('高级制作'), tr('确认角色与音色，逐段校对后生成。')],
+        ['quick', tr('快速制作'), tr('使用默认配音，直接生成整本。')],
     ];
     for (const [id, name, desc] of modes) {
         const label = el('label', 'mode-option'),
@@ -4623,12 +4646,12 @@ function setup() {
         radio.onchange = () => {
             creationMode = id;
             const submit = byId('createJob');
-            submit.textContent = id === 'advanced' ? '开始识别角色' : '开始生成整本';
+            submit.textContent = id === 'advanced' ? tr('开始识别角色') : tr('开始生成整本');
         };
         label.append(radio, el('strong', null, name), el('small', null, desc));
         form.append(label);
     }
-    const submit = button(creationMode === 'advanced' ? '开始识别角色' : '开始生成整本', 'btn primary', () => {
+    const submit = button(creationMode === 'advanced' ? tr('开始识别角色') : tr('开始生成整本'), 'btn primary', () => {
         submit.disabled = true;
         beginCreation().catch((e) => {
             submit.disabled = false;
@@ -4641,14 +4664,14 @@ function setup() {
 function inspection() {
     const body = entryPage('inspection', true);
     body.append(
-        stepBar(['制作方式', '确认角色', '校对剧本'], 1),
-        el('h1', null, '正在识别角色'),
+        stepBar([tr('制作方式'), tr('确认角色'), tr('校对剧本')], 1),
+        el('h1', null, tr('正在识别角色')),
         sourceBook(),
     );
     const card = el('div', 'job-progress'),
         p = el('div', 'progress-host');
-    p.setAttribute('aria-label', '识别角色中');
-    card.append(el('p', 'intro', '正在按章节整理旁白与对白。'), p);
+    p.setAttribute('aria-label', tr('识别角色中'));
+    card.append(el('p', 'intro', tr('正在按章节整理旁白与对白。')), p);
     body.append(card, creationFooter());
     window.frameElement?.dispatchEvent(new CustomEvent('studio-progress', { detail: p }));
 }
@@ -4670,18 +4693,13 @@ function casting(preview) {
     }
     const body = entryPage('cast', true);
     body.append(
-        stepBar(['制作方式', '确认角色', '校对剧本'], 1, preview ? null : setup),
-        el('h1', null, '确认角色与音色'),
+        stepBar([tr('制作方式'), tr('确认角色'), tr('校对剧本')], 1, preview ? null : setup),
+        el('h1', null, tr('确认角色与音色')),
         el(
             'p',
             'intro',
-            '已从《' +
-                bookName +
-                '》的 ' +
-                (preview?.chapter_count ?? chapterOrder.length) +
-                ' 章中识别出 ' +
-                activeRoleNames().filter(Boolean).length +
-                ' 位角色。',
+            tr('已从《{0}》的 {1} 章中识别出 {2} 位角色。', bookName,
+                preview?.chapter_count ?? chapterOrder.length, activeRoleNames().filter(Boolean).length),
         ),
     );
     const box = el('div', 'casting'),
@@ -4693,16 +4711,16 @@ function casting(preview) {
     if (roleNames.length > 8 || sharedCount) {
         const search = el('input', 'cast-search');
         search.type = 'search';
-        search.placeholder = '搜索角色';
-        search.setAttribute('aria-label', '搜索角色');
+        search.placeholder = tr('搜索角色');
+        search.setAttribute('aria-label', tr('搜索角色'));
         sidebar.append(search);
-        const filter = button('共用音色 · ' + sharedCount, 'cast-filter', () => {
+        const filter = button(tr('共用音色 · ') + sharedCount, 'cast-filter', () => {
             filter.setAttribute('aria-pressed', String(filter.getAttribute('aria-pressed') !== 'true'));
             applyFilter();
         });
         filter.setAttribute('aria-pressed', 'false');
         if (sharedCount) sidebar.append(filter);
-        const empty = el('p', 'cast-empty', '没有匹配的角色');
+        const empty = el('p', 'cast-empty', tr('没有匹配的角色'));
         empty.hidden = true;
         sidebar.append(empty);
         const applyFilter = () => {
@@ -4711,7 +4729,7 @@ function casting(preview) {
             let first;
             for (const row of list.children) {
                 const i = Number(row.dataset.role);
-                row.hidden = (sharedOnly && !shared[i]) || !roleNames[i].toLowerCase().includes(term);
+                row.hidden = (sharedOnly && !shared[i]) || !roleLabel(i).toLowerCase().includes(term);
                 if (!row.hidden) first ??= i;
             }
             list.scrollTop = 0;
@@ -4733,8 +4751,8 @@ function casting(preview) {
         });
         b.dataset.role = String(i);
         b.setAttribute('aria-current', 'false');
-        b.title = name;
-        b.append(roleAvatar(i), el('span', 'cast-name', name));
+        b.title = roleLabel(i);
+        b.append(roleAvatar(i), el('span', 'cast-name', roleLabel(i)));
         list.append(b);
     });
     function show(r) {
@@ -4757,11 +4775,11 @@ function casting(preview) {
         const summary = el('summary');
         function describe() {
             const p = profiles[r];
-            summary.textContent = [p.position, p.gender, p.age_group, p.region === '未知' ? '地域未知' : p.region]
-                .filter(Boolean).join(' · ');
+            summary.textContent = [p.position, p.gender, p.age_group, p.region === '未知' ? tr('地域未知') : p.region]
+                .filter(Boolean).map((value) => tr(value)).join(' · ');
         }
         describe();
-        summary.setAttribute('aria-label', '编辑角色资料');
+        summary.setAttribute('aria-label', tr('编辑角色资料'));
         const traits = roleAttributes(r);
         traits.onchange = (event) => {
             change(event.target.name, event.target.value);
@@ -4769,17 +4787,17 @@ function casting(preview) {
         };
         details.append(summary, traits);
         const heading = el('div');
-        heading.append(el('h2', null, roleNames[r]), details);
+        heading.append(el('h2', null, roleLabel(r)), details);
         identity.append(avatarPicker(r, (id) => {
             change('avatar', id);
             entry.firstElementChild.replaceWith(roleAvatar(r));
         }), heading);
         const delivery = el('div', 'cast-delivery');
-        const speed = roleChoice('speed', '语速', speedChoices, profiles[r].speed);
+        const speed = roleChoice('speed', tr('语速'), speedChoices, profiles[r].speed);
         speed.onchange = (event) => change('speed', event.target.value);
         delivery.append(
             makeSelect(
-                '全书音色',
+                tr('全书音色'),
                 voiceLabels(),
                 voices[r],
                 (v) => {
@@ -4794,11 +4812,11 @@ function casting(preview) {
         );
         info.append(
             identity, delivery,
-            button('试听音色样例', 'btn', () => playSample(voices[r], speechRate(profiles[r].speed)), 'play'),
+            button(tr('试听音色样例'), 'btn', () => playSample(voices[r], speechRate(profiles[r].speed)), 'play'),
             el('p', null, profiles[r].description?.startsWith('共用音色')
-                ? profiles[r].description + '。单独更换不会影响其他角色。'
-                : '这个音色用于该角色在全书中的所有段落。'),
-            el('h3', 'section-label', '书中对白'),
+                ? profileDescription(profiles[r].description) + tr('。单独更换不会影响其他角色。')
+                : tr('这个音色用于该角色在全书中的所有段落。')),
+            el('h3', 'section-label', tr('书中对白')),
         );
         if (preview) {
             const samples = preview.samples[roleNames[r]] || [];
@@ -4807,7 +4825,7 @@ function casting(preview) {
                 quote.append(el('small', null, title), el('span', null, text));
                 info.append(quote);
             }
-            if (!samples.length) info.append(el('p', null, '暂无对白示例'));
+            if (!samples.length) info.append(el('p', null, tr('暂无对白示例')));
             return;
         }
         let count = 0;
@@ -4819,17 +4837,17 @@ function casting(preview) {
             info.append(quote);
             if (++count === 2) break;
         }
-        if (!count) info.append(el('p', null, '暂无对白示例'));
+        if (!count) info.append(el('p', null, tr('暂无对白示例')));
     }
     show(Math.min(cast, roleNames.length - 1));
-    const next = button('继续校对剧本', 'btn primary', async () => {
+    const next = button(tr('继续校对剧本'), 'btn primary', async () => {
         if (preview) {
             next.disabled = true;
-            note.textContent = '正在载入剧本…';
+            note.textContent = tr('正在载入剧本…');
             try {
                 const state = await api(baseApi());
                 if (state.jobs[0]?.id !== previewJob || !state.draft || state.revision !== remote.revision)
-                    throw Error('项目已更新，请重新载入');
+                    throw Error(tr('项目已更新，请重新载入'));
                 await showProject(state, true);
             } catch (e) {
                 next.disabled = false;
@@ -4848,7 +4866,7 @@ function casting(preview) {
         next.disabled = !!generating;
         note.id = 'castProgress';
         note.setAttribute('role', 'status');
-        if (generating) note.textContent = '正在整理剧本，可先试听和选择音色。';
+        if (generating) note.textContent = tr('正在整理剧本，可先试听和选择音色。');
     }
     body.append(creationFooter(note, next));
 }
@@ -4857,7 +4875,7 @@ function openStudio(c = chapter, i = selected) {
         history.replaceState(null, '', '#studio');
     if (rawBackup && chapterOrder.includes(rawBackup.chapter)) c = rawBackup.chapter;
     if (!chapterOrder.includes(c)) c = chapterOrder[0];
-    document.title = (metadata.title || bookName) + ' · 有声书工作室';
+    document.title = (metadata.title || bookName) + tr(' · 有声书工作室');
     parent.postMessage({ type: 'studio-title', title: document.title }, location.origin);
     screenName = 'studio';
     window.frameElement?.dispatchEvent(new CustomEvent('studio-view', { detail: 'editor' }));
@@ -4873,36 +4891,36 @@ function openStudio(c = chapter, i = selected) {
         byId('sourceText').value = rawBackup.text;
         setSourceDirty(true);
     }
-    if (!version) byId('edition').textContent = '首次制作 · 全书';
+    if (!version) byId('edition').textContent = tr('首次制作 · 全书');
 }
 let pendingAuditions = new Map(),
     pollTimer,
     exportStore;
 const baseApi = () => '/book/' + projectId + '/audio-studio';
 const statusNames = {
-    pending: '排队中',
-    queued: '排队中',
-    inspecting: '识别中',
-    awaiting_review: '待校对',
-    generating: '生成中',
-    finalizing: '正在整理成品',
-    completed: '已完成',
-    failed: '失败',
-    cancelled: '已中断',
-    cancelling: '正在取消',
-    paused: '已暂停',
+    pending: tr('排队中'),
+    queued: tr('排队中'),
+    inspecting: tr('识别中'),
+    awaiting_review: tr('待校对'),
+    generating: tr('生成中'),
+    finalizing: tr('正在整理成品'),
+    completed: tr('已完成'),
+    failed: tr('失败'),
+    cancelled: tr('已中断'),
+    cancelling: tr('正在取消'),
+    paused: tr('已暂停'),
 };
 const isWorking = (j) =>
     j && ['pending', 'queued', 'inspecting', 'generating', 'finalizing', 'cancelling'].includes(j.status);
 const engineForJob = () => remote?.jobs?.[0]?.config?.engine || 'edgetts';
 function showError(error) {
-    const body = modal('有声书工作室');
-    body.append(el('p', null, error.message || '无法打开工作室。'));
-    action('返回工作室', () => navigate('/audio-studio'));
-    action('重新载入', () => location.reload(), true);
+    const body = modal(tr('有声书工作室'));
+    body.append(el('p', null, error.message || tr('无法打开工作室。')));
+    action(tr('返回工作室'), () => navigate('/audio-studio'));
+    action(tr('重新载入'), () => location.reload(), true);
 }
 function storageIssue() {
-    sayStatus('浏览器无法暂存当前操作。');
+    sayStatus(tr('浏览器无法暂存当前操作。'));
 }
 async function uploadBuffer(buffer) {
     return (await api(baseApi() + '/assets', 'POST', await encodeFile(buffer, 'wav'))).asset;
@@ -4945,7 +4963,7 @@ function checkpoint() {
 async function persist() {
     if (pendingAuditions.size) await Promise.all([...pendingAuditions.values()]);
     if (!hasDraft || conflict) {
-        if (conflict) throw Error('草稿已被另一窗口修改，请保留当前修改后重新载入。');
+        if (conflict) throw Error(tr('草稿已被另一窗口修改，请保留当前修改后重新载入。'));
         return;
     }
     for (const k of chapterOrder)
@@ -4962,12 +4980,12 @@ async function persist() {
             lastSaved = fingerprint;
         } catch (error) {
             if (error.code === 'revision.conflict') conflict = true;
-            byId('saveStatus').textContent = '未保存';
+            byId('saveStatus').textContent = tr('未保存');
             throw error;
         }
     }
     savePending = JSON.stringify(serialize()) !== lastSaved;
-    if (!savePending) byId('saveStatus').textContent = '草稿已保存';
+    if (!savePending) byId('saveStatus').textContent = tr('草稿已保存');
 }
 function flushDraft() {
     clearTimeout(saveTimer);
@@ -5025,7 +5043,7 @@ function setBook(book) {
     Object.assign(defaultMetadata, metadata);
 }
 function voiceName(id, model = projectSettings.model) {
-    return voiceTitle(voiceOptions[id], model) || '自动选角';
+    return voiceTitle(voiceOptions[id], model) || tr('自动选角');
 }
 function voiceLabels(model = projectSettings.model) {
     return voiceOptions.map((option, id) => {
@@ -5128,7 +5146,7 @@ function makeRemoteEdition(v, detail) {
         id: v.id,
         version: v.revision_number,
         jobId: remote.jobs.find((j) => j.edition_id === v.id)?.id,
-        reason: selectedChapter(remote.jobs.find((j) => j.edition_id === v.id)) ? '单章生成' : '整本生成',
+        reason: selectedChapter(remote.jobs.find((j) => j.edition_id === v.id)) ? tr('单章生成') : tr('整本生成'),
         statusAtServer: v.status,
         at: v.updated_at,
         order: e.order,
@@ -5192,17 +5210,17 @@ async function syncServer(state) {
             id: j.id,
             at: j.created_at,
             finished: isWorking(j) ? null : j.updated_at,
-            status: statusNames[j.status] || j.status,
+            status: j.status,
             cancelRequested: j.cancel_requested,
             version: j.status === 'completed' ? v?.revision_number : null,
             targetVersion: j.status === 'awaiting_review' ? null : v?.revision_number,
             whole: !selectedChapter(j),
             chapter: chapterOrder[(selectedChapter(j) || 1) - 1],
-            scope: selectedChapter(j) ? '单章' : '整本',
+            scope: selectedChapter(j) ? tr('单章') : tr('整本'),
             rows,
             cached: g.cache_hits || 0,
-            error: j.error_message,
-            mode: j.mode === 'quick' ? '快速制作' : '高级制作',
+            error: j.error_message && studioError(j.error_message, 'generation'),
+            mode: j.mode === 'quick' ? tr('快速制作') : tr('高级制作'),
             engine: j.config?.engine === 'qwen3tts' ? 'Qwen3 TTS' : 'Edge TTS',
         };
     });
@@ -5226,7 +5244,7 @@ function schedulePoll() {
             if (hasDraft) return;
             const job = state.jobs[0];
             if (previewJob && (previewJob !== job?.id || job.cancel_requested))
-                return showError(Error('识别任务已变更，请重新载入'));
+                return showError(Error(tr('识别任务已变更，请重新载入')));
             if (state.casting && !previewJob) casting(state.casting);
             if (previewJob && job?.status === 'awaiting_review') {
                 byId('castContinue').disabled = false;
@@ -5234,7 +5252,7 @@ function schedulePoll() {
             } else if (!previewJob && state.revision) {
                 await showProject(await api(baseApi()));
             } else if (!generating) {
-                showError(Error(job?.error_message || (job?.status === 'cancelled' ? '角色识别已取消' : '角色识别失败')));
+                showError(Error(job?.error_message ? studioError(job.error_message, 'generation') : (job?.status === 'cancelled' ? tr('角色识别已取消') : tr('角色识别失败'))));
             }
         } catch (e) {
             sayStatus(e.message);
@@ -5310,7 +5328,7 @@ async function showProject(state, fromPreview = false) {
             casting();
             return;
         }
-        if (!chapterOrder.length) throw Error('没有可编辑的章节');
+        if (!chapterOrder.length) throw Error(tr('没有可编辑的章节'));
         openStudio(chapter, selected);
         restoreRoleRoute();
         if (generating || (creationMode === 'quick' && !releaseHistory.length)) studioView('jobs');
@@ -5321,7 +5339,7 @@ async function showProject(state, fromPreview = false) {
             inspection();
             return;
         }
-        showError(Error(state.jobs[0]?.error_message || '制作任务尚无可编辑的剧本'));
+        showError(Error(state.jobs[0]?.error_message ? studioError(state.jobs[0].error_message, 'generation') : tr('制作任务尚无可编辑的剧本')));
     }
 }
 async function putExport(entry) {

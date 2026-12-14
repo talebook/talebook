@@ -1,3 +1,4 @@
+import { locale as uiLocale, tr } from './i18n.js';
 // Keep indices stable. Lines, history and locked voices refer to these by number.
 const presets = [
     ['zh-CN-YunyangNeural', 'Ryan', '男'],
@@ -13,8 +14,8 @@ const accents = {
     'zh-CN': '普通话', 'zh-CN-liaoning': '东北话', 'zh-CN-shaanxi': '陕西话',
     'zh-HK': '粤语（香港）', 'zh-TW': '普通话（台湾）',
 };
-const languages = new Intl.DisplayNames(['zh-CN'], { type: 'language' });
-const regions = new Intl.DisplayNames(['zh-CN'], { type: 'region' });
+const languages = new Intl.DisplayNames([uiLocale], { type: 'language' });
+const regions = new Intl.DisplayNames([uiLocale], { type: 'region' });
 
 function languageOf(value) {
     const code = String(value || 'zh').trim().replaceAll('_', '-').split('-')[0].toLowerCase();
@@ -32,17 +33,18 @@ function localeOf(v) {
 
 export function voiceGroup(locale) {
     if (!locale) return '';
-    if (accents[locale]) return accents[locale];
+    if (accents[locale]) return tr(accents[locale]);
     const region = locale.split('-').find((part) => /^[A-Z]{2}$/.test(part));
     return region ? regions.of(region) : locale;
 }
 
-export function voiceTitle(option, model) {
+export function voiceTitle(option, model, language = uiLocale) {
     if (!option) return '';
     if (model === 1) return option.qwen3tts || option.name;
     const id = option.edgetts;
     if (!id) return option.name;
     const stem = id.split('-').at(-1).replace(/Neural$/, '');
+    if (language !== 'zh-CN') return [stem, option.gender && tr(option.gender)].filter(Boolean).join(' · ');
     return [chinese[stem] || stem, option.gender && option.gender + '声'].filter(Boolean).join(' · ');
 }
 
@@ -80,7 +82,7 @@ export function bookVoices(catalog, language, saved = []) {
         if (!byKey.has(qwen3tts)) insert({ qwen3tts });
     for (const item of items) {
         if (item.edgetts) item.locale ||= localeOf({ voice_id: item.edgetts });
-        item.name = voiceTitle(item, item.edgetts ? 0 : 1);
+        item.name = voiceTitle(item, item.edgetts ? 0 : 1, 'zh-CN');
     }
     return { items, code, label: languages.of(code) };
 }

@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 // Keep presentation-only data (such as portrait IDs) out of ScriptCharacter.
 export function roleProfile(role = {}, settings = {}) {
     return {
@@ -121,7 +122,7 @@ export function toDocument(base, state) {
     const chapters = order.map((k) => {
         const rows = lines[k];
         const header = rows.find((l) => l.heading === 'chapter');
-        if (!header) throw Error('章节标题缺失');
+        if (!header) throw Error(tr('章节标题缺失'));
         return {
             ...(sources[k] || {
                 id: Math.max(0, ...sources.filter(Boolean).map((s) => s.id)) + k + 1,
@@ -152,7 +153,7 @@ export function toDocument(base, state) {
         };
     });
     const opening = lines[order[0]].find((l) => l.heading === 'book');
-    if (!opening) throw Error('开篇书名缺失');
+    if (!opening) throw Error(tr('开篇书名缺失'));
     return {
         ...base,
         title: meta.title,
