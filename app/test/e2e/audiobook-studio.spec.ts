@@ -508,7 +508,7 @@ test('native selection spans paragraphs in both directions and keeps controls ou
 
 async function auditionProject(page: Page, language = 'zh-CN', phase = 'script') {
     const line = (id: string, text: string) => ({ id, text, tag: '旁白', gap: 0 });
-    const catalog = JSON.parse(readFileSync(new URL('../../../webserver/services/edge_voices.json', import.meta.url), 'utf8'));
+    const catalog = JSON.parse(readFileSync(new URL('../../../voicebook/src/book2audio/edge_voices.json', import.meta.url), 'utf8'));
     const voices = Object.keys(catalog).flatMap(locale => Object.keys(catalog[locale]).flatMap(gender =>
         catalog[locale][gender].map((id: string) => ({ engine: 'edgetts', locale, voice_id: id, gender: gender === 'Male' ? '男' : '女' }))));
     await page.route('**/api/audio-voices?all_languages=1', route => route.fulfill({ json: { err: 'ok', catalog: { voices } } }));

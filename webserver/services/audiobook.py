@@ -657,10 +657,12 @@ class VoicebookProcess:
         command = CONF.get("VOICEBOOK_COMMAND", "voicebook-tool")
         return list(command) if isinstance(command, (list, tuple)) else shlex.split(str(command))
 
-    def generation_command(self, engine):
-        if engine == "edgetts" and self.command == ["voicebook-tool"]:
-            return [sys.executable, str(Path(__file__).with_name("audiobook_voices.py"))]
-        return self.command
+    @property
+    def builtin(self):
+        command = self.command
+        return command == ["voicebook-tool"] or (
+            sys.platform == "win32" and command == [sys.executable, "-e", str(Path("C:/talebook/voicebook.py")), "--"]
+        )
 
     def health(self):
         try:
@@ -750,18 +752,9 @@ class VoicebookProcess:
             )
             if arguments[0] == "generate":
                 engine = arguments[arguments.index("--engine") + 1] if "--engine" in arguments else "edgetts"
-                command[: len(self.command)] = self.generation_command(engine)
                 command.extend(self.generation_options(engine))
-            elif arguments[0] == "inspect" and (job.config or {}).get("studio") and self.command == ["voicebook-tool"]:
-                command = [
-                    sys.executable,
-                    str(Path(__file__).with_name("audiobook_inspect.py")),
-                    *arguments[1:],
-                    "--cancel-file",
-                    str(cancel_file),
-                    "--attempt",
-                    invocation["attempt_id"],
-                ]
+            elif arguments[0] == "inspect" and (job.config or {}).get("studio") and self.builtin:
+                command.append("--casting-preview")
         with log_file.open("a", encoding="utf-8") as errors, events_file.open("a", encoding="utf-8") as events:
             try:
                 process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, encoding="utf-8", bufsize=1)

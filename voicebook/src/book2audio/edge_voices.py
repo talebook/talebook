@@ -1,4 +1,4 @@
-"""Offline Edge catalogue and the built-in Voicebook generation entry point."""
+"""Offline Edge catalogue for manual casting."""
 
 import json
 import re
@@ -30,23 +30,3 @@ def complete_catalog(voices):
             existing[voice["voice_id"]].update(voice)
         else:
             voices.append({**voice, "preview_available": False})
-
-
-def enable_manual_voices():
-    """Called only in the generation subprocess, never in the web server."""
-    from book2audio import tool_pipeline
-    from book2audio.voice_casting import CATALOGS, VoiceProfile, all_voice_ids
-
-    tool_pipeline.SPEAKABLE_RE = EDGE_SPEAKABLE
-    # In Voicebook 0.8 only chinese_qa profiles enter automatic casting.
-    known = all_voice_ids("edgetts")
-    CATALOGS["edgetts"] += tuple(
-        VoiceProfile(v["voice_id"], v["gender"], (), chinese_qa=False) for v in edge_voices() if v["voice_id"] not in known
-    )
-
-
-if __name__ == "__main__":
-    from book2audio.cli import main
-
-    enable_manual_voices()
-    raise SystemExit(main())

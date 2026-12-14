@@ -312,30 +312,27 @@ def test_cancel_at_publication_boundary_does_not_complete(running_job):
 
 
 def test_extended_edge_catalog_is_manual_only(tmp_path):
-    from book2audio import tool_pipeline
+    from book2audio.edge_voices import edge_voices
     from book2audio.script import ScriptCharacter
-    from book2audio.voice_casting import CATALOGS, assign_cast
-
-    from webserver.services.audiobook_voices import edge_voices, enable_manual_voices
+    from book2audio.tool_pipeline import speakable_pattern
+    from book2audio.voice_casting import EDGE_VOICES, assign_cast
 
     role = ScriptCharacter(name="旁白")
-    before = assign_cast([role], [], "edgetts")
-    with mock.patch.dict(CATALOGS), mock.patch.object(tool_pipeline, "SPEAKABLE_RE"):
-        enable_manual_voices()
-        assert tool_pipeline.SPEAKABLE_RE.search("Добрый день")
-        assert tool_pipeline.SPEAKABLE_RE.search("مرحبًا")
-        assert not tool_pipeline.SPEAKABLE_RE.search("……？！ — _")
-        assert assign_cast([role], [], "edgetts") == before
-        for item in edge_voices():
-            role.voice_overrides = {"edgetts": item["voice_id"]}
-            assert assign_cast([role], [], "edgetts")["旁白"].voice == item["voice_id"]
-        role.voice_overrides = {"edgetts": "unknown"}
-        with pytest.raises(ValueError):
-            assign_cast([role], [], "edgetts")
+    assert assign_cast([role], [], "edgetts")["旁白"].voice in {v.voice_id for v in EDGE_VOICES}
+    pattern = speakable_pattern("edgetts")
+    assert pattern.search("Добрый день") and pattern.search("مرحبًا")
+    assert not pattern.search("……？！ — _")
+    for item in edge_voices():
+        role.voice_overrides = {"edgetts": item["voice_id"]}
+        assert assign_cast([role], [], "edgetts")["旁白"].voice == item["voice_id"]
+    role.voice_overrides = {"edgetts": "unknown"}
+    with pytest.raises(ValueError):
+        assign_cast([role], [], "edgetts")
     process = VoicebookProcess(AudiobookStorage(tmp_path))
     with mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "voicebook-tool"}):
-        assert process.generation_command("edgetts")[-1].endswith("audiobook_voices.py")
-        assert process.generation_command("qwen3tts") == process.command
+        assert process.builtin
+    with mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": ["external", "tool"]}):
+        assert not process.builtin
 
 
 def test_edge_default_admits_ten_simultaneous_segments_and_preserves_budget(tmp_path):
@@ -522,3 +519,25 @@ else:
     assert not admission["admitted"]
     assert admission["reason"] in {"request_interval", "global_concurrency"}
     assert "configuration-rejected" in result.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows packages the Calibre wrapper instead of the console script")
+def test_studio_inspect_uses_same_script_and_cast_as_cli(tmp_path):
+    book = tmp_path / "dialogue.txt"
+    book.write_text("第一章 来客\n杨间说道：“屋里有人吗？”\n老妇人回答：“在这里。”\n杨间道：“谢谢。”", encoding="utf-8")
+    storage = AudiobookStorage(tmp_path)
+    job = SimpleNamespace(
+        id=74,
+        config={"studio": True},
+        data={"voicebook_invocation": {"version": 2, "task_id": "review", "attempt_id": "test-74"}},
+    )
+    events = []
+    cli, studio = tmp_path / "cli/book.script", tmp_path / "studio/book.script"
+    subprocess.run(["voicebook-tool", "inspect", str(book), "-o", str(cli)], check=True)
+    with mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "voicebook-tool"}):
+        VoicebookProcess(storage).run(job, ["inspect", str(book), "-o", str(studio)], events.append)
+    assert cli.read_bytes() == studio.read_bytes()
+    preview = json.loads((storage.job_dir(74) / "casting.json").read_bytes())
+    assert preview["attempt_id"] == "test-74"
+    assert {row["name"] for row in preview["characters"]} >= {"杨间", "旁白", "老妇人"}
+    assert events[-1]["event"] == "completed"

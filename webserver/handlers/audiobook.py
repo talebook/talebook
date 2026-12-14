@@ -22,6 +22,7 @@ from xml.sax.saxutils import escape
 
 import tornado.escape
 import tornado.web
+from book2audio.edge_voices import complete_catalog
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 
@@ -65,7 +66,6 @@ from webserver.services.audiobook import (
     stable_site_uuid,
     utcnow,
 )
-from webserver.services.audiobook_voices import complete_catalog
 
 
 CONF = loader.get_settings()
@@ -1822,7 +1822,7 @@ class AudiobookVoices(BaseHandler):
                 "msg": _("音色列表暂不可用，请联系管理员检查 Voicebook 和 FFmpeg。"),
                 "catalog": {"voices": [], "scene_definitions": []},
             }
-        if self.get_argument("all_languages", "") == "1" and process.command == ["voicebook-tool"]:
+        if self.get_argument("all_languages", "") == "1" and process.builtin:
             complete_catalog(catalog["voices"])
         for voice in catalog.get("voices", []):
             preview_path = voice.pop("preview_path", None)

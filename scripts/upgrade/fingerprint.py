@@ -23,11 +23,26 @@ def database_fingerprint(root):
     ).hexdigest()
 
 
+def voicebook_fingerprint(package):
+    """Hash installed sources and assets even if the package version did not change."""
+    files = {
+        p.relative_to(package).as_posix(): digest(p)
+        for p in sorted(package.rglob("*"))
+        if p.is_file() and "__pycache__" not in p.parts and p.suffix not in (".pyc", ".pyo")
+    }
+    if "__init__.py" not in files:
+        raise ValueError("Missing installed Voicebook package")
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
 def main():
+    import book2audio
+
     root, output, arch, version, sequence, commit = sys.argv[1:]
     root = Path(root)
     runtime = {
         "protocol": 1,
+        "voicebook": voicebook_fingerprint(Path(book2audio.__file__).parent),
         "python": sys.version,
         "machine": platform.machine(),
         "packages": sorted((d.metadata["Name"], d.version) for d in importlib.metadata.distributions()),

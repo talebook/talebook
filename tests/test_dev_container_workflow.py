@@ -96,6 +96,7 @@ def test_build_workflow_filters_docker_jobs_to_image_inputs():
         "docker": [
             "app/**",
             "webserver/**",
+            "voicebook/**",
             "conf/nginx/**",
             "conf/supervisor/**",
             "docker/**",
