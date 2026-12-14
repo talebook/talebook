@@ -356,6 +356,8 @@
   },
   "navigation": {
     "toggle": "Toggle sidebar",
+    "switchTheme": "Switch theme",
+    "notifications": "Notifications",
     "home": "Home",
     "library": "Library",
     "recent": "Recent",

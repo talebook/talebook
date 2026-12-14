@@ -28,6 +28,7 @@ def routes():
         theme,
         upgrade,
         user,
+        wap,
     )
 
     routes = []
@@ -41,6 +42,7 @@ def routes():
     routes += kosync.routes()
     routes += comic.routes()
     routes += user.routes()
+    routes += wap.routes()
     routes += meta.routes()
     routes += booksource_admin.routes()
     routes += network_library.routes()

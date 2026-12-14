@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>移动端页头搜索修复 · ACTIVE</title>
+    <style>
+      body { margin: 0; color: #1f2937; background: #f6f7fb; font: 1rem/1.65 system-ui, sans-serif; }
+      main { max-width: 48rem; margin: auto; padding: 2rem 1rem; }
+      section { margin-block: 1rem; padding: 1rem 1.25rem; border-radius: .75rem; background: #fff; }
+      h2 { margin-block: 0 .5rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>移动端页头搜索修复</h1>
+      <p>2026-12-12 · app · ACTIVE · TB-619</p>
+      <section>
+        <h2>原始诉求</h2>
+        <p>移动端页头搜索框展开后颜色异常，输入框与按钮错位。移动端应沿用桌面的半透明底色，并对照验证浅色和深色下聚焦前后的效果。</p>
+      </section>
+      <section>
+        <h2>目标与方案</h2>
+        <p>默认页头的桌面和移动搜索共用半透明白色和圆角，透出当前主题的导航栏底色。移动端沿用主题前景色，聚焦时以描边标示。输入框、放大镜和提交按钮沿同一水平中心线排列。</p>
+        <p>沿用移动搜索已有的展开、聚焦、联想与提交逻辑。适用范围为默认页头的小屏搜索行，以及与桌面共用的底色和圆角。<code>spec/书库.md</code> 中定义的搜索入口、联想、提交和结果规则均不受样式调整影响，无需同步领域规格。</p>
+      </section>
+      <section>
+        <h2>测试结果</h2>
+        <p><code>npm run build</code> 和 <code>npm run lint -- --quiet</code> 通过。<code>npx vitest run --maxWorkers=1 test/components/AppHeader.spec.ts test/components/HeaderSearch.spec.ts</code> 的 13 项断言通过，测试初始化仍有已知的 Vuetify i18n 日志。</p>
+        <p>使用 Playwright、生产构建和模拟 API 运行 <code>search-suggestions.spec.ts</code> 与 <code>header-title.spec.ts</code>，Edge 和 Chrome for Testing 各通过 14 项。在 1024 × 768 桌面和 390 × 844 移动视口核对浅色、深色的聚焦前后底色与对齐，同时验证移动端提交。对照图位于 <code>.github/pr-screenshots/</code>。</p>
+        <h3>Chrome DevTools MCP 实际渲染</h3>
+        <p>使用 Chrome for Testing、生产构建和模拟 API，在书库首页验证浅色、深色以及 320 × 800、390 × 844、1024 × 768 三种视口。移动端输入框、图标和按钮在聚焦前后均保持对齐，输入框和按钮完整可见。用键盘展开搜索、自动聚焦输入框、Tab 到提交按钮并通过搜索图标关闭，关闭后焦点回到图标。桌面端验证了聚焦前后的半透明底色和图标对齐。</p>
+        <h3>界面审查</h3>
+        <p>按 <code>interface-review full</code> 执行。使用 <code>git merge-base origin/master HEAD</code> 定位基线 <code>1b47a4e4</code>，用 <code>git diff 1b47a4e4...HEAD</code> 和工作区差异审查 PR 全部改动，排除两张二进制截图。审查了默认页头、搜索表单以及经 <code>ThemeRuntimeProvider.vue</code> 渲染该页头的应用入口，覆盖可访问性、布局、文案、排版、颜色和界面细节。</p>
+        <p>移动输入文字在浅色和深色下的对比度分别为 7.36:1、8.40:1，聚焦描边相对输入框底色分别为 3.59:1、3.83:1。320 px 下提交按钮仍有 64 × 48 px 的点击区域，输入字号为 16 px。沿用半透明底和按钮内在宽度已满足可读性与窄屏适配，评估后保留这两项方案。</p>
+        <p>桌面浅色搜索的白字对比度约 2.48:1，基线已有同一前景色和半透明底色。审查结论为 <code>Approve</code>，本次变更无新增或回归的高、中严重度问题。</p>
+      </section>
+    </main>
+  </body>
+</html>

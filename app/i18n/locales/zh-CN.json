@@ -361,6 +361,8 @@
   },
   "navigation": {
     "toggle": "切换侧边导航",
+    "switchTheme": "切换主题",
+    "notifications": "消息",
     "home": "首页",
     "library": "书库",
     "recent": "最近",

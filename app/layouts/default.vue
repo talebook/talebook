@@ -10,12 +10,18 @@
         <v-main v-show="themeRuntimeReady">
             <v-container
                 fluid
-                :class="{ 'pa-0': fullscreen }"
+                :class="{ 'pa-0': fullscreen, 'has-library-footer': showNavigation }"
             >
                 <slot />
                 <template v-if="showNavigation && themeRuntimeReady">
                     <ClientOnly>
                         <component :is="dynamicFooter" />
+                        <footer
+                            v-if="externalFooter"
+                            class="text-center pb-4"
+                        >
+                            <WapModeLink />
+                        </footer>
                     </ClientOnly>
                 </template>
             </v-container>
@@ -76,6 +82,7 @@ import { useDisplay } from 'vuetify';
 import Loading from '@/components/Loading.vue';
 import AudiobookPlayer from '@/components/AudiobookPlayer.vue';
 import LoginPrompt from '@/components/LoginPrompt.vue';
+import WapModeLink from '@/components/WapModeLink.vue';
 
 const props = defineProps({ fullscreen: Boolean });
 const store = useMainStore();
@@ -86,6 +93,7 @@ const route = useRoute();
 const {
     dynamicFooter,
     dynamicHeader,
+    externalFooter,
     ready: themeRuntimeReady,
 } = useThemeRuntime();
 
@@ -100,3 +108,14 @@ onMounted(() => {
 
 watch(themeRuntimeReady, value => store.setLoading(!value), { immediate: true });
 </script>
+
+<style scoped>
+@media (max-width: 400px) {
+    .has-library-footer::after {
+        /* Keep the footer links clear of the fixed upload button. */
+        content: '';
+        display: block;
+        height: 64px;
+    }
+}
+</style>
