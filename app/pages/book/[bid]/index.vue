@@ -842,6 +842,12 @@
                     @delete-book="delete_book"
                 />
 
+                <BookVersions
+                    v-if="book.id"
+                    :key="book.id"
+                    :book="book"
+                />
+
                 <!-- Zone 4: Introduction and annotations -->
                 <section
                     class="book-introduction"
@@ -892,6 +898,7 @@ import BookCards_Small from '~/components/BookCards_Small.vue';
 import BookConvertDialog from '~/components/BookConvertDialog.vue';
 import BookDetailActions from '~/components/BookDetailActions.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
+import BookVersions from '~/components/BookVersions.vue';
 import { READING_STATE, useBookReadingState } from '~/composables/useBookReadingState';
 import { readerPathForBook } from '~/utils/comic-reader';
 

@@ -1,15 +1,12 @@
 import json
-import os
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlencode
-from uuid import uuid4
 
 import pytest
 from social_sqlalchemy.storage import SQLAlchemyMixin
 from sqlalchemy import create_engine, inspect, select, text
-from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.schema import CreateTable
@@ -131,26 +128,6 @@ def test_legacy_conflicts_preserve_accounts_and_relationships(sqlite_engine, cap
     assert_duplicate_rejected(sqlite_engine, username="READER")
     with sqlite_engine.connect() as connection:
         assert connection.execute(text("SELECT reader_id, note FROM reader_notes")).all() == [(7, "keep this note")]
-
-
-@pytest.fixture
-def mysql_engine():
-    test_url = os.environ.get("TALEBOOK_TEST_MYSQL_URL")
-    if not test_url:
-        pytest.skip("set TALEBOOK_TEST_MYSQL_URL to a MySQL 8 test server with CREATE DATABASE permission")
-    url = make_url(test_url)
-    database = f"talebook_reader_test_{uuid4().hex}"
-    server = create_engine(url)
-    with server.begin() as connection:
-        connection.exec_driver_sql(f"CREATE DATABASE {database} CHARACTER SET utf8mb4")
-    engine = create_engine(url.set(database=database))
-    try:
-        yield engine
-    finally:
-        engine.dispose()
-        with server.begin() as connection:
-            connection.exec_driver_sql(f"DROP DATABASE {database}")
-        server.dispose()
 
 
 @pytest.mark.parametrize(

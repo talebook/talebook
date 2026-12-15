@@ -124,6 +124,33 @@
     "retry": "Retry",
     "kindle": "Kindle"
   },
+  "bookVersions": {
+    "title": "Editions",
+    "current": "Current edition · {type}",
+    "manage": "Manage editions",
+    "retry": "Retry",
+    "typeFor": "Edition type for {title}",
+    "saveTypeFor": "Save edition type for {title}",
+    "removeFor": "Unlink {title}",
+    "remove": "Unlink",
+    "confirmRemove": "Unlink “{title}” from this group? It will stay in the library.",
+    "searchLabel": "Search by title or author",
+    "search": "Search library",
+    "noBooks": "No books available to link",
+    "results": "Select a book to link",
+    "currentType": "Current book’s edition type",
+    "selectedType": "Selected book’s edition type",
+    "add": "Link book",
+    "close": "Close",
+    "loadError": "Could not load editions.",
+    "searchError": "Could not search the library.",
+    "saveError": "Could not save the edition link.",
+    "types": {
+      "original": "Original",
+      "translation": "Translation",
+      "reprint": "Reprint"
+    }
+  },
   "book": {
     "publisher": "Publisher",
     "download": "Download",
