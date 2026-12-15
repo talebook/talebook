@@ -1,79 +1,159 @@
 <template>
     <div>
-        <v-btn
-            class="upload-btn"
-            color="pink"
-            icon="mdi-upload"
-            size="large"
-            elevation="4"
-            :aria-label="$t('messages.uploadBooks')"
-            @click="dialog = !dialog"
-        />
         <v-dialog
             v-model="dialog"
-            persistent
-            transition="dialog-bottom-transition"
-            width="300"
+            aria-labelledby="book-upload-title"
+            max-width="640"
+            scrollable
         >
+            <template #activator="{ props }">
+                <v-btn
+                    v-bind="props"
+                    class="upload-btn"
+                    color="pink"
+                    icon="mdi-upload"
+                    size="large"
+                    elevation="4"
+                    :aria-label="t('messages.uploadBooks')"
+                />
+            </template>
             <v-card>
                 <v-toolbar
                     flat
                     density="compact"
                     color="primary"
                 >
-                    <v-toolbar-title>{{ $t('messages.uploadBooks') }}</v-toolbar-title>
+                    <v-toolbar-title id="book-upload-title">
+                        {{ t('messages.uploadBooks') }}
+                    </v-toolbar-title>
                     <v-spacer />
                     <v-btn
                         variant="text"
                         @click="dialog = false"
                     >
-                        {{ $t('messages.dialogClose') }}
+                        {{ t('messages.dialogClose') }}
                     </v-btn>
                 </v-toolbar>
                 <v-card-text>
-                    <p>{{ $t('messages.uploadNotice') }}</p>
-                    <p class="text-caption text-medium-emphasis mb-3">
-                        {{ $t('book.supportedFormatsUpload') }}
+                    <p v-if="uploadSettings?.chunk_enabled !== false">
+                        {{ t('messages.uploadNotice') }}
                     </p>
-                    <v-form
-                        ref="form"
-                        @submit.prevent="do_upload"
+                    <p class="text-caption mb-4">
+                        {{ t('book.supportedFormatsUpload') }}
+                    </p>
+                    <input
+                        ref="fileInput"
+                        type="file"
+                        accept=".epub,.mobi,.azw,.azw3,.pdf,.txt,.djvu,.uvz,.cbz,.zip,.cbr,.rar"
+                        :multiple="maxBooks > 1"
+                        hidden
+                        @change="selectFiles"
                     >
-                        <v-file-input
-                            v-model="ebooks"
-                            :label="$t('messages.selectEbook')"
-                            accept=".epub,.mobi,.azw,.azw3,.pdf,.txt,.djvu,.uvz,.cbz,.zip,.cbr,.rar"
-                        />
-                    </v-form>
-                    <v-progress-linear
-                        v-if="loading && progress > 0"
-                        :model-value="progress"
-                        :color="stage === 'merging' ? 'amber-darken-2' : 'primary'"
-                        height="20"
-                        rounded
-                        :striped="stage === 'uploading'"
-                        :indeterminate="stage === 'merging'"
+                    <div class="d-flex flex-wrap align-center ga-3 mb-2">
+                        <v-btn
+                            ref="selectButton"
+                            variant="outlined"
+                            prepend-icon="mdi-plus"
+                            :disabled="loading"
+                            @click="fileInput?.click()"
+                        >
+                            {{ t('messages.selectEbook') }}
+                        </v-btn>
+                        <span class="text-body-2">{{ t('messages.uploadBatchLimit', { count: maxBooks }) }}</span>
+                    </div>
+                    <p
+                        v-if="selectionError"
+                        class="text-error text-body-2"
+                        role="alert"
                     >
-                        <template #default>
-                            <strong v-if="stage === 'merging'">
-                                {{ $t('messages.uploadMerging') }}
-                            </strong>
-                            <strong v-else>
-                                {{ $t('messages.uploadProgress', { percent: progress }) }}
-                            </strong>
-                        </template>
-                    </v-progress-linear>
+                        {{ t('messages.uploadTooManyFiles', { count: maxBooks }) }}
+                    </p>
+                    <ul
+                        v-if="queue.length"
+                        class="upload-list"
+                        role="list"
+                    >
+                        <li
+                            v-for="entry in queue"
+                            :key="entry.id"
+                            class="upload-row"
+                        >
+                            <v-icon
+                                icon="mdi-file-document-outline"
+                                aria-hidden="true"
+                            />
+                            <div class="upload-file">
+                                <div class="font-weight-medium">
+                                    {{ entry.file.name }}
+                                </div>
+                                <div class="text-body-2">
+                                    {{ formatFileSize(entry.file.size) }} ·
+                                    <template v-if="entry.status === 'uploading' && entry.progress !== null">
+                                        {{ t('messages.uploadProgress', { percent: entry.progress }) }}
+                                    </template>
+                                    <template v-else-if="entry.status === 'merging'">
+                                        {{ t('messages.uploadMerging') }}
+                                    </template>
+                                    <template v-else>
+                                        {{ t('messages.uploadStatus.' + entry.status) }}
+                                    </template>
+                                </div>
+                                <p
+                                    v-if="entry.status === 'failed'"
+                                    class="text-error text-body-2"
+                                >
+                                    {{ entry.error }}
+                                </p>
+                                <v-progress-linear
+                                    v-if="['uploading', 'merging', 'success'].includes(entry.status)"
+                                    class="upload-progress mt-2"
+                                    :model-value="entry.progress ?? 0"
+                                    :indeterminate="entry.status === 'merging' || entry.progress === null"
+                                    :aria-label="entry.file.name"
+                                    color="primary"
+                                    height="4"
+                                    rounded
+                                />
+                            </div>
+                            <v-btn
+                                v-if="entry.status === 'pending' && !loading"
+                                variant="text"
+                                icon="mdi-close"
+                                density="comfortable"
+                                :aria-label="t('messages.removeUploadFile', { name: entry.file.name })"
+                                @click="removeFile(entry.id)"
+                            />
+                            <v-btn
+                                v-else-if="entry.bookId"
+                                variant="text"
+                                icon="mdi-book-open-outline"
+                                density="comfortable"
+                                :to="'/book/' + entry.bookId"
+                                :aria-label="t('messages.openUploadedBook', { name: entry.file.name })"
+                                @click="dialog = false"
+                            />
+                        </li>
+                    </ul>
                 </v-card-text>
-                <v-card-actions>
+                <v-card-actions class="px-6">
+                    <span
+                        class="text-body-2"
+                        role="status"
+                    >
+                        <template v-if="completed">
+                            {{ t('messages.uploadBatchSummary', { done: completed, total: queue.length, failed: failures }) }}
+                        </template>
+                    </span>
                     <v-spacer />
                     <v-btn
-                        :loading="loading"
+                        variant="flat"
                         color="primary"
-                        @click="do_upload"
+                        :loading="loading"
+                        :disabled="!pendingCount || pendingCount > maxBooks"
+                        @click="uploadQueue"
                     >
-                        {{ $t('actions.upload') }}
+                        {{ t('actions.upload') }}
                     </v-btn>
-                    <v-spacer />
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -81,28 +161,60 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
 
 const { $backend, $alert } = useNuxtApp();
-const { t } = useI18n();
+const { t, n } = useI18n();
 const router = useRouter();
 const store = useMainStore();
 
 const loading = ref(false);
 const dialog = ref(false);
-const ebooks = ref(null);
-const progress = ref(0);
-// 上传阶段状态：uploading（分片上传中）/ merging（分片已传完，正在合并）
-const stage = ref(null);
+const fileInput = ref(null);
+const selectButton = ref(null);
+const queue = ref([]);
+const selectionError = ref(false);
+let nextEntryId = 0;
 
-// 是否启用分片上传，及分片阈值/分片大小，均可在管理后台自定义（webserver 通过 sys.upload 下发）
-const CHUNK_ENABLED = computed(() => store.sys?.upload?.chunk_enabled ?? true);
-// 超过该大小的文件才走分片上传，避免小文件多一次网络往返
-const CHUNK_THRESHOLD = computed(() => store.sys?.upload?.chunk_threshold ?? 8 * 1024 * 1024);
-// 单个分片大小，需小于反代（如 Cloudflare 免费版）100MB 的单请求体积限制
-const CHUNK_SIZE = computed(() => store.sys?.upload?.chunk_size ?? 4 * 1024 * 1024);
+const uploadSettings = computed(() => store.sys?.upload);
+const maxBooks = computed(() => uploadSettings.value?.max_books ?? 10);
+const pendingCount = computed(() => queue.value.filter(entry => entry.status === 'pending').length);
+const completed = computed(() => queue.value.filter(entry => ['success', 'existing', 'failed'].includes(entry.status)).length);
+const failures = computed(() => queue.value.filter(entry => entry.status === 'failed').length);
+
+function formatFileSize(bytes) {
+    if (bytes < 1024) return n(bytes) + ' B';
+    const unit = bytes >= 1024 * 1024 ? 'MB' : 'KB';
+    const divisor = unit === 'MB' ? 1024 * 1024 : 1024;
+    return n(bytes / divisor, { maximumFractionDigits: 1 }) + ' ' + unit;
+}
+
+function selectFiles(event) {
+    const input = event.target;
+    const files = Array.from(input.files);
+    input.value = '';
+    if (loading.value || !files.length) return;
+    selectionError.value = pendingCount.value + files.length > maxBooks.value;
+    if (selectionError.value) return;
+
+    if (!pendingCount.value) queue.value = [];
+    queue.value.push(...files.map(file => ({
+        id: nextEntryId++,
+        file,
+        status: 'pending',
+        progress: null,
+        error: '',
+        bookId: null,
+    })));
+}
+
+function removeFile(id) {
+    queue.value = queue.value.filter(entry => entry.id !== id);
+    selectionError.value = false;
+    selectButton.value?.$el.focus();
+}
 
 function generateUploadId() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -114,90 +226,85 @@ function generateUploadId() {
 function uploadWhole(file) {
     const data = new FormData();
     data.append('ebook', file, encodeURIComponent(file.name || 'upload.bin'));
-    return $backend('/book/upload', {
-        method: 'POST',
-        body: data,
-    });
+    return $backend('/book/upload', { method: 'POST', body: data });
 }
 
-async function uploadInChunks(file) {
-    const chunkSize = CHUNK_SIZE.value;
+async function uploadInChunks(entry, chunkSize) {
+    const file = entry.file;
     const uploadId = generateUploadId();
     const totalChunks = Math.ceil(file.size / chunkSize);
+    entry.progress = 0;
 
-    stage.value = 'uploading';
     for (let index = 0; index < totalChunks; index++) {
         const start = index * chunkSize;
         const end = Math.min(start + chunkSize, file.size);
-        const chunk = file.slice(start, end);
         const data = new FormData();
-        data.append('chunk', chunk);
+        data.append('chunk', file.slice(start, end));
         data.append('upload_id', uploadId);
         data.append('chunk_index', index);
         data.append('total_chunks', totalChunks);
 
-        const rsp = await $backend('/book/upload/chunk', {
-            method: 'POST',
-            body: data,
-        });
-        if (rsp.err !== 'ok') {
-            return rsp;
-        }
-        // 按已上传字节数计算进度，比按分片序号更准确
-        progress.value = Math.min(100, Math.round((end / file.size) * 100));
+        const rsp = await $backend('/book/upload/chunk', { method: 'POST', body: data });
+        if (rsp.err !== 'ok') return rsp;
+        entry.progress = Math.floor((end / file.size) * 100);
     }
 
-    // 分片已全部上传完成，进入合并阶段：进度条切换为不确定动画并显示“正在合并”
-    stage.value = 'merging';
-    progress.value = 100;
+    entry.status = 'merging';
     const data = new FormData();
     data.append('upload_id', uploadId);
     data.append('filename', encodeURIComponent(file.name || 'upload.bin'));
     data.append('total_chunks', totalChunks);
-    return $backend('/book/upload/complete', {
-        method: 'POST',
-        body: data,
-    });
+    return $backend('/book/upload/complete', { method: 'POST', body: data });
 }
 
-function do_upload() {
-    let file = null;
-    if (ebooks.value) {
-        file = Array.isArray(ebooks.value) ? ebooks.value[0] : ebooks.value;
-    }
-
-    if (!file) {
-        $alert('error', t('messages.selectFileToUpload'));
-        return;
-    }
+async function uploadQueue() {
+    if (loading.value || !pendingCount.value) return;
+    selectionError.value = pendingCount.value > maxBooks.value;
+    if (selectionError.value) return;
 
     loading.value = true;
-    progress.value = 0;
-    stage.value = null;
-    const useChunks = CHUNK_ENABLED.value && file.size > CHUNK_THRESHOLD.value;
-    const uploadPromise = useChunks ? uploadInChunks(file) : uploadWhole(file);
+    const {
+        chunk_enabled: chunkEnabled = true,
+        chunk_threshold: chunkThreshold = 8 * 1024 * 1024,
+        chunk_size: chunkSize = 4 * 1024 * 1024,
+    } = uploadSettings.value ?? {};
 
-    uploadPromise
-        .then(rsp => {
-            dialog.value = false;
-            if (rsp.err === 'ok') {
-                $alert('success', t('messages.uploadSuccess'), '/book/' + rsp.book_id);
-                router.push('/book/' + rsp.book_id);
-            } else if (rsp.err === 'samebook') {
-                $alert('error', rsp.msg, '/book/' + rsp.book_id);
-                router.push('/book/' + rsp.book_id);
-            } else {
-                $alert('error', rsp.msg);
+    try {
+        for (const entry of queue.value) {
+            entry.status = 'uploading';
+            try {
+                const rsp = chunkEnabled && entry.file.size > chunkThreshold
+                    ? await uploadInChunks(entry, chunkSize)
+                    : await uploadWhole(entry.file);
+                if (rsp.err === 'ok' || rsp.err === 'samebook') {
+                    entry.status = rsp.err === 'ok' ? 'success' : 'existing';
+                    entry.progress = 100;
+                    entry.bookId = rsp.book_id;
+                    if (rsp.err === 'samebook') entry.error = rsp.msg || '';
+                } else {
+                    entry.status = 'failed';
+                    entry.error = rsp.msg || t('messages.uploadFileError');
+                }
+            } catch {
+                entry.status = 'failed';
+                entry.error = t('messages.uploadFileError');
             }
-        })
-        .catch(() => {
-            // $backend 已在网络/HTTP异常场景下弹出提示，这里仅需终止流程
-        })
-        .finally(() => {
-            loading.value = false;
-            progress.value = 0;
-            stage.value = null;
-        });
+        }
+    } finally {
+        loading.value = false;
+    }
+
+    const [entry] = queue.value;
+    if (queue.value.length === 1 && entry.bookId && dialog.value) {
+        const path = '/book/' + entry.bookId;
+        dialog.value = false;
+        if (entry.status === 'success') {
+            $alert('success', t('messages.uploadSuccess'), path);
+        } else {
+            $alert('error', entry.error || t('messages.uploadStatus.existing'), path);
+        }
+        router.push(path);
+    }
 }
 </script>
 
@@ -207,5 +314,30 @@ function do_upload() {
     bottom: 16px;
     right: 16px;
     z-index: 100;
+}
+
+.upload-list {
+    list-style: none;
+    padding: 0;
+}
+
+.upload-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+    padding: 12px 0;
+}
+
+.upload-file {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .upload-progress :deep(.v-progress-linear__indeterminate > *) {
+        animation: none;
+    }
 }
 </style>

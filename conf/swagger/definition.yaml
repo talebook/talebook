@@ -4814,6 +4814,9 @@ paths:
                         type: integer
                       MAX_CHUNK_COUNT:
                         type: integer
+                      MAX_UPLOAD_BOOKS:
+                        type: integer
+                        minimum: 1
                       MAX_UPLOAD_SIZE:
                         oneOf:
                         - type: integer
@@ -4862,7 +4865,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.audiobook_backup_retention、params.download_filename_format、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.download_filename_format、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -4894,6 +4897,9 @@ paths:
                         type: integer
                       MAX_CHUNK_COUNT:
                         type: integer
+                      MAX_UPLOAD_BOOKS:
+                        type: integer
+                        minimum: 1
                       MAX_UPLOAD_SIZE:
                         oneOf:
                         - type: integer
@@ -4940,6 +4946,12 @@ paths:
                   type: integer
                 MAX_CHUNK_COUNT:
                   type: integer
+                MAX_UPLOAD_BOOKS:
+                  oneOf:
+                  - type: integer
+                    minimum: 1
+                  - type: string
+                    example: '10'
                 MAX_UPLOAD_SIZE:
                   oneOf:
                   - type: integer
@@ -9843,6 +9855,17 @@ paths:
                         type: object
                       upload:
                         type: object
+                        properties:
+                          max_books:
+                            type: integer
+                            minimum: 1
+                            example: 10
+                          chunk_enabled:
+                            type: boolean
+                          chunk_threshold:
+                            type: integer
+                          chunk_size:
+                            type: integer
                   user:
                     type: object
                     properties:

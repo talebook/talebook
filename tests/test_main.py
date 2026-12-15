@@ -406,6 +406,7 @@ class TestAppWithoutLogin(TestApp):
         self.assertEqual(d["sys"]["opds_enabled"], True)
         self.assertEqual(d["sys"]["webdav_enabled"], True)
         self.assertEqual(d["sys"]["upload"]["chunk_enabled"], True)
+        self.assertEqual(d["sys"]["upload"]["max_books"], 10)
         self.assertEqual(d["sys"]["upload"]["chunk_threshold"], 8 * 1024 * 1024)
         self.assertEqual(d["sys"]["upload"]["chunk_size"], 4 * 1024 * 1024)
 
@@ -1475,6 +1476,31 @@ class TestAdmin(TestWithAdminUser):
             }
             d = self.json("/api/admin/settings", method="POST", body=json.dumps(req))
             self.assertEqual(d["err"], "ok")
+
+    def test_admin_settings_saves_upload_book_limit_for_the_upload_dialog(self):
+        conf = loader.get_settings()
+        with (
+            mock.patch.dict(conf, {"MAX_UPLOAD_BOOKS": 10}),
+            mock.patch.object(loader.SettingsLoader, "set_store_path", return_value="/tmp/"),
+            mock.patch.object(loader.SettingsLoader, "dumpfile") as dump,
+            mock.patch("webserver.handlers.admin.SettingsSaverLogic.update_nuxtjs_env"),
+        ):
+            saved = self.json("/api/admin/settings", method="POST", body=json.dumps({"MAX_UPLOAD_BOOKS": "3"}))
+            self.assertEqual(saved["err"], "ok")
+            self.assertEqual(saved["rsp"]["MAX_UPLOAD_BOOKS"], 3)
+            dump.assert_called_once()
+            self.assertEqual(self.json("/api/admin/settings")["settings"]["MAX_UPLOAD_BOOKS"], 3)
+            self.assertEqual(self.json("/api/user/info")["sys"]["upload"]["max_books"], 3)
+
+    def test_admin_settings_rejects_invalid_upload_book_limits(self):
+        conf = loader.get_settings()
+        with mock.patch.dict(conf, {"MAX_UPLOAD_BOOKS": 10}), mock.patch.object(loader.SettingsLoader, "dumpfile") as dump:
+            for value in (0, -2, 1.5, True, None, "", "2.5", 2**53):
+                with self.subTest(value=value):
+                    rejected = self.json("/api/admin/settings", method="POST", body=json.dumps({"MAX_UPLOAD_BOOKS": value}))
+                    self.assertEqual(rejected["err"], "params.max_upload_books")
+            self.assertEqual(conf["MAX_UPLOAD_BOOKS"], 10)
+            dump.assert_not_called()
 
 
 class TestOpds(TestWithUserLogin):
