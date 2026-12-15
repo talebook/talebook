@@ -12,11 +12,11 @@ import time
 import urllib.error
 import urllib.request
 
+from webserver import loader
 from webserver.version import VERSION
 
 
-GITHUB_REPO = "talebook/talebook"
-GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+CONF = loader.get_settings()
 CHECK_INTERVAL_SECONDS = 3 * 3600  # 3 hours
 UPDATE_NOTIFY_STATUS = "system_update"
 UPDATE_NOTIFY_VERSION_KEY = "update_version"
@@ -97,11 +97,11 @@ class UpdateChecker:
         self._session_maker = session_maker
 
     def check_for_updates(self):
-        """Check GitHub for the latest release"""
+        """Check the configured endpoint for the latest release."""
         try:
-            logging.info("Checking for updates on GitHub...")
+            logging.info("Checking for Talebook updates...")
             req = urllib.request.Request(
-                GITHUB_API_URL,
+                CONF["UPDATE_CHECK_URL"],
                 headers={
                     "Accept": "application/vnd.github.v3+json",
                     "User-Agent": "TaleBook-UpdateChecker",
