@@ -135,13 +135,17 @@ def lease_during_local_media(root):
     # SQLite transactions, heartbeats and local-media handling are unchanged.
     with (
         patch("book2audio.edge_budget.LEASE_SECONDS", 0.15),
+        patch("book2audio.edge_budget.time") as lease_clock,
         patch("book2audio.work.HEARTBEAT_SECONDS", 0.01),
         patch("book2audio.tool_pipeline.MEDIA_HEARTBEAT_SECONDS", 0.02),
     ):
+        lease_clock.time.return_value = 1000
         budget = EdgeBudget(root / "lease.sqlite", interval=0, concurrency=2)
         other = EdgeBudget(budget.path, interval=0, concurrency=2)
         long_request_started = threading.Event()
         media_started = threading.Event()
+        probe_due = threading.Event()
+        probe_finished = threading.Event()
         long_request_active = threading.Event()
         observations = {}
         connection_lock = threading.Lock()
@@ -156,7 +160,21 @@ def lease_during_local_media(root):
             with connection_lock:
                 connections["active"] -= 1
 
-        stream = io.StringIO()
+        # Advance only the shared budget clock, independently of renew(). A busy
+        # runner may suspend the entire test for longer than our scaled lease.
+        class MediaStream(io.StringIO):
+            ticks = 0
+
+            def write(self, value):
+                if media_started.is_set() and not probe_due.is_set() and json.loads(value)["event"] == "heartbeat":
+                    self.ticks += 1
+                    lease_clock.time.return_value = 1000 + self.ticks * 0.05
+                    if self.ticks == 5:  # 250 ms, beyond the original 150 ms lease.
+                        probe_due.set()
+                        assert probe_finished.wait(5)
+                return super().write(value)
+
+        stream = MediaStream()
         progress = WorkProgress(ProgressEmitter(stream, version=2), ["0", "1", "2"], 1, 2)
 
         def steps(index, stop):
@@ -168,7 +186,7 @@ def lease_during_local_media(root):
                     elif index == 2:
                         long_request_active.set()
                         long_request_started.set()
-                        time.sleep(1)
+                        assert probe_finished.wait(10)
                         long_request_active.clear()
                 finally:
                     close_mock_connection()
@@ -180,16 +198,17 @@ def lease_during_local_media(root):
                     [sys.executable, "-c", "import time; time.sleep(0.6)"],
                     work=progress,
                 )
+                media_started.clear()
             return Path(str(index)), str(index), False
 
         def complete(index, result):
             progress.complete(str(index), chapter_number=1, segment_index=index - 1, result=result)
 
         def competing_book():
-            if not media_started.wait(5):
-                observations["error"] = "media did not start"
+            if not probe_due.wait(5):
+                observations["error"] = "no media heartbeats"
+                probe_finished.set()
                 return
-            time.sleep(0.25)
             admissions = []
             held = []
             for token in ("other-book-1", "other-book-2"):
@@ -208,6 +227,7 @@ def lease_during_local_media(root):
                     other.finish(token)
                 else:
                     other.abandon(token)
+            probe_finished.set()
 
         competitor = threading.Thread(target=competing_book)
         competitor.start()
@@ -230,6 +250,7 @@ def lease_during_local_media(root):
             json.loads(line)["event"] == "heartbeat" for line in stream.getvalue().splitlines()
         )
         observations["maximum_simulated_connections"] = connections["maximum"]
+        assert "error" not in observations and stream.ticks == 5, observations
         assert observations["original_network_request_still_active"], observations
         assert observations["other_book_admissions"] == [True, False], observations
         assert observations["actual_simulated_connections"] == 2, observations

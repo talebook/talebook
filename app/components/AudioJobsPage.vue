@@ -459,7 +459,7 @@
                                 <div class="pane-heading">
                                     <div>
                                         <h2>{{ selectedChapter.title }}</h2>
-                                        <p>{{ t('audiobook.chapterEditorHint') }}</p>
+                                        <p>{{ t('audiobook.chapterEditorHint', { rolePrefix: '@' }) }}</p>
                                     </div>
                                     <v-btn
                                         v-if="workspace.editable"
@@ -503,7 +503,7 @@
 </template>
 
 <script setup lang="ts">
-import { studioJobPath } from '@/utils/audiobook-studio';
+import { engineLabelKey, studioJobPath } from '@/utils/audiobook-studio';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
@@ -792,7 +792,7 @@ function collapsedHistory(job: AudiobookJob) {
 }
 function phaseLabel(phase: string) { return t(`audiobook.phase_${String(phase || 'QUEUED').toLowerCase()}`); }
 function modeLabel(mode: string) { return mode === 'advanced' ? t('audiobook.advancedMode') : t('audiobook.quickMode'); }
-function engineLabel(engine: string) { return engine === 'qwen3tts' ? t('audiobook.qwenTts') : t('audiobook.edgeTts'); }
+function engineLabel(engine: string) { return t(engineLabelKey(engine)); }
 function formatDate(value: string) { return value ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : ''; }
 
 useHead({ title: () => currentBook.value?.title || t('studio.legacy') });

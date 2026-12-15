@@ -10,6 +10,7 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
 from pathlib import Path
 
+from .cloud_tts import MODELS
 from .machine import GenerationCancelled, ProgressEmitter, check_cancelled
 from .previews import preview_catalog
 from .tool_pipeline import DEFAULT_ENGINE, convert_book, generate_audio, inspect_book
@@ -46,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_machine_options(inspect_parser, include_resume=False)
 
     generate_parser = subcommands.add_parser("generate", help="从 book.script 生成章节 MP3")
-    generate_parser.add_argument("script", type=Path, help="voicebook-script v1 文件")
+    generate_parser.add_argument("script", type=Path, help="voicebook-script v2 文件，兼容 v1")
     generate_parser.add_argument("-o", "--output", type=Path, required=True, help="输出目录")
     _add_generation_options(generate_parser)
 
@@ -63,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     download.add_argument("-o", "--output", type=Path, default=Path("models/csi-v1"))
 
     voices = subcommands.add_parser("voices", help="输出结构化音色与十场景试听目录")
-    voices.add_argument("--engine", choices=["qwen3tts", "edgetts", "all"], default="all")
+    voices.add_argument("--engine", choices=["qwen3tts", "edgetts", *MODELS, "all"], default="all")
     voices.add_argument("--all-languages", action="store_true", help="包含仅供手动选角的 Edge 音色")
     voices.add_argument("--include-paths", action="store_true", help="包含本机试听资产绝对路径")
     voices.add_argument("--format", choices=["json", "human"], default="human")
@@ -73,7 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _add_generation_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--engine",
-        choices=["qwen3tts", "edgetts"],
+        choices=["qwen3tts", "edgetts", *MODELS],
         default=DEFAULT_ENGINE,
         help="TTS 引擎（默认 edgetts）",
     )

@@ -3,10 +3,9 @@ from collections import Counter
 
 import pytest
 from book2audio.books import BookChapter, BookDocument
-from book2audio.machine import GenerationCancelled
-
-from scripts.benchmark_audiobook_roles import BOOKS, read_reference, review_candidates, score
 from book2audio.inspection import cast_roles, dialogue, inspect_book
+from book2audio.machine import GenerationCancelled
+from scripts.benchmark_audiobook_roles import BOOKS, read_reference, review_candidates, score
 
 
 def chapters(*bodies):
@@ -44,6 +43,58 @@ def test_dialogue_boundaries_actions_and_continuation():
     assert metrics["candidate_turns"] == 10
     assert metrics["unassigned_turns"] == 2
     assert metrics["signed_correct"] == metrics["signed_turns"] > 1
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("杨间惊讶地说：“他要走么？”", [("旁白", "杨间惊讶地说："), ("杨间@惊讶", "他要走么？")]),
+        ("杨间惊讶地说：bbbb", [("旁白", "杨间惊讶地说："), ("杨间@惊讶", "bbbb")]),
+        ("杨间惊讶地问：\n「谁？」", [("旁白", "杨间惊讶地问："), ("杨间@惊讶", "谁？")]),
+        ("“谁？”杨间惊讶地问。", [("杨间@惊讶", "谁？"), ("旁白", "杨间惊讶地问。")]),
+    ],
+)
+def test_inspection_keeps_speech_cue_out_of_spoken_dialogue(text, expected, tmp_path, monkeypatch):
+    from book2audio.script import parse_voicebook_script
+
+    book = BookDocument("试音", chapters=chapters(text))
+    monkeypatch.setattr("book2audio.inspection.read_book", lambda _: book)
+    path = tmp_path / "book.script"
+    inspect_book("test.epub", path)
+    raw = path.read_text(encoding="utf-8")
+    assert "[@杨间][惊讶] " in raw
+    assert "[@旁白] " in raw
+    assert "[杨间@惊讶]" not in raw
+    script = parse_voicebook_script(path)
+    assert [(seg.tag, seg.text) for seg in script.chapters[0].segments] == expected
+
+
+def test_speech_modifiers_are_scoped_to_their_own_turn():
+    source = chapters(
+        "杨间说：“走吧。”张伟惊讶地问：“真的？”杨间说：“是。”\n"
+        "张伟惊讶地看向杨间，杨间说：“怎么？”\n"
+        "杨间毫不惊讶地说：“意料之中。”\n"
+        "张伟说：“我很惊讶。”\n"
+        "“好。”杨间高兴地说。\n"
+        "张伟恐惧地说：“谁在那里？”杨间疑惑地问：“哪里？”"
+    )
+    rows, *_ = dialogue(source)
+    assert [(q.speaker, q.state) for q in rows[0]] == [
+        ("杨间", None), ("张伟", "惊讶"), ("杨间", None), ("杨间", None),
+        ("杨间", None), ("张伟", None), ("杨间", "喜悦"), ("张伟", "恐惧"), ("杨间", "疑惑"),
+    ]
+
+
+def test_two_deliveries_by_the_same_actor_stay_distinct():
+    rows, *_ = dialogue(chapters("杨间惊讶地说：“他走了。”又愤怒地说：“不许走。”"))
+    assert [(q.speaker, q.state) for q in rows[0]] == [("杨间", "惊讶"), ("杨间", "愤怒")]
+
+
+def test_explicit_delivery_for_existing_speech_states():
+    states = ["虚弱", "愤怒", "冷淡", "低语", "悲伤", "急切"]
+    source = chapters("\n".join(f"杨间{state}地说：“走吧。”" for state in states))
+    rows, *_ = dialogue(source)
+    assert [q.state for q in rows[0]] == states
 
 
 def test_interview_and_inline_terms_do_not_create_roles():
@@ -123,7 +174,6 @@ def test_reference_lists_are_separate_and_aliases_count_once():
 
 def test_epub_duplicate_headings_and_page_continuations_keep_paragraph_locators():
     from book2audio.books import BookDocument, BookParagraph
-
     from book2audio.chapters import clean_book
 
     def section(index, source, title, *rows):
@@ -167,7 +217,10 @@ def test_pending_draft_cleanup_protects_manual_changes_and_chapter_ids():
     directed = deepcopy(draft)
     directed["chapters"][1]["heading"]["tag"] = "杨间"
     assert [c["heading"]["tag"] for c in clean_draft(directed)["chapters"]] == ["杨间"]
-    for change in ({"locked": True}, {"gap": 2}, {"tag": "杨间"}, {"take": {"asset": "v"}}, {"source_text": "改过"}):
+    for change in (
+        {"locked": True}, {"gap": 2}, {"tag": "杨间"}, {"take": {"asset": "v"}},
+        {"source_text": "改过"}, {"prompt": "缓慢低声"},
+    ):
         edited = deepcopy(draft)
         edited["chapters"][0]["lines"][0].update(change)
         assert clean_draft(edited) is edited

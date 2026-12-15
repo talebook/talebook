@@ -3,6 +3,7 @@
 
 <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
 <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 16 16 4a2.8 2.8 0 1 1 4 4L8 20l-5 1zM14 6l4 4"/></symbol>
+<symbol id="i-tone" viewBox="0 0 24 24"><path d="M7 3H4v18h3m10-18h3v18h-3M9 10v4m3-8v12m3-9v6"/></symbol>
 <symbol id="i-book" viewBox="0 0 24 24"><path d="M3 4.5c3-1 6-.6 9 1.5 3-2.1 6-2.5 9-1.5v14c-3-1-6-.6-9 1.5-3-2.1-6-2.5-9-1.5zM12 6v14"/></symbol>
 <symbol id="i-chapters" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h11"/></symbol>
 <symbol id="i-cast" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.3"/><path d="M2.5 20c.4-4.2 3-6 6.5-6s6 1.8 6.5 6M16 5c4 0 4 6 0 6m1 4c2.8.5 4.2 2 4.5 5"/></symbol>
@@ -36,14 +37,15 @@
 <button data-panel="music"><span class="glyph" data-symbol="music"></span>音乐库<small>待开发</small></button>
 </nav>
 <aside id="sidebar" class="panel" aria-label="角色和素材库"><div id="panelBody"></div><div id="roleMenu" class="chapter-menu role-menu" popover="auto" role="menu" aria-label="角色操作"></div></aside>
-<main class="main" id="main"><div class="editbar" aria-label="正文工具栏"><div class="mode-switch" role="group" aria-label="剧本编辑模式"><button id="modeVisual" aria-pressed="true">可视化</button><button id="modeMarkdown" aria-pressed="false">原始 Markdown</button></div><div id="visualTools"><button id="generateLine" class="text-button"><span data-symbol="refresh"></span><span>生成</span></button><i></i><button class="icon-btn" id="insertBreak" title="在光标处插入停顿" aria-label="在光标处插入停顿" data-symbol="pause"></button><button class="icon-btn" id="paragraphSettings" title="编辑当前段落" aria-label="编辑当前段落" data-symbol="tune"></button><button class="icon-btn" id="lockLine" title="锁定段落" aria-label="锁定段落" data-symbol="lock"></button></div><button id="openChapters" class="open-chapters" aria-label="展开章节列表" aria-controls="chapterNav" aria-expanded="false" hidden><span data-symbol="chapters"></span>章节</button></div>
+<main class="main" id="main"><div class="editbar" aria-label="正文工具栏"><div class="mode-switch" role="group" aria-label="剧本编辑模式"><button id="modeVisual" aria-pressed="true">可视化</button><button id="modeMarkdown" aria-pressed="false">原始 Markdown</button></div><div id="visualTools"><button id="generateLine" class="text-button"><span data-symbol="refresh"></span><span>生成</span></button><i></i><button class="icon-btn" id="insertTag" title="插入语音标签" aria-label="插入语音标签" aria-haspopup="dialog" aria-expanded="false" aria-controls="voiceTagMenu" data-symbol="tone"></button><button class="icon-btn" id="insertBreak" title="在光标处插入停顿" aria-label="在光标处插入停顿" data-symbol="pause"></button><button class="icon-btn" id="paragraphSettings" title="编辑当前段落" aria-label="编辑当前段落" data-symbol="tune"></button><button class="icon-btn" id="lockLine" title="锁定段落" aria-label="锁定段落" data-symbol="lock"></button></div><button id="openChapters" class="open-chapters" aria-label="展开章节列表" aria-controls="chapterNav" aria-expanded="false" hidden><span data-symbol="chapters"></span>章节</button></div>
+<div id="voiceTagMenu" popover="auto" role="dialog" aria-label="语音标签"></div>
 <article class="paper"><div class="doc-heading" id="openingLink" hidden><button class="marker" id="openingMarker" aria-label="选择开篇书名的配音角色"></button><h1><button id="openingText" title="前往开篇设置书名配音"></button></h1></div><div class="script" id="script" contenteditable="true" spellcheck="false" role="textbox" aria-multiline="true" aria-label="剧本正文"></div></article><section id="rawEditor" class="raw-editor" hidden>
 <div class="raw-heading"><h2 id="rawChapterTitle"></h2><small>book.script</small></div>
-<textarea id="sourceText" aria-label="本章原始 Markdown" spellcheck="false"></textarea>
+<textarea id="sourceText" aria-label="本章原始 Markdown" aria-describedby="sourceError" spellcheck="false"></textarea>
 <div class="raw-actions"><span class="raw-error" id="sourceError" role="status"></span><button id="importReference" class="btn" hidden>导入引用的音频</button><input id="referenceFile" type="file" accept="audio/*" hidden><button id="addSourceRoles" class="btn" hidden>加入角色表并应用</button><button id="resetSource" class="btn" disabled>还原修改</button><button id="applySource" class="btn primary" disabled>应用修改</button></div>
-<details class="source-guide"><summary>剧本写法</summary><p>每行一段，角色名用半角方括号括起，随后留一个空格。同一人连续说话，每行都要写标签。</p><pre>[杨间] 他要走么？
+<details class="source-guide"><summary>剧本写法</summary><p>保留顶部的 schema 和 version。无剧本头的旧格式可直接粘贴。</p><p>每段以 [@角色] 开头。用 [惊讶] 调整语气，或在句中插入 [抽泣] 等人声。</p><pre>[@杨间][惊讶] 他要走么？[吸气]现在？
 [#空白 1.5s]
-[旁白] 杨间浑身冒出冷汗。</pre><p>[#空白 1.5s] 为下一段留出 1.5 秒。移动标记可改变间隔的位置，删除标记可清除间隔。</p><p>[?] 表示待确认的说话人，[音] 表示拟声词，也可写 [角色名@状态]。</p><p>音效、音乐写在正文末尾，每行一个片段。方括号内是本章的分、秒和可选的小数秒。</p><pre>```音效
+[@旁白] 杨间浑身冒出冷汗。</pre><p>[#空白 1.5s] 为下一段留出 1.5 秒。移动标记可改变间隔的位置，删除标记可清除间隔。</p><p>[@?] 表示说话人待确认，[@音] 表示拟声词。年龄变体写作 [@杨间@老年]。保留原文方括号可写 \[抽泣\]。</p><p>音效、音乐写在正文末尾，每行一个片段。方括号内是本章的分、秒和可选的小数秒。</p><pre>```音效
 [00:11] (爆炸音)[boom.mp3]
 ```</pre></details>
 <details id="legacyRaw" class="source-guide" hidden><summary>查看上一版尚未应用的草稿</summary><textarea id="legacyText" aria-label="上一版草稿" readonly></textarea></details></section></main>

@@ -20,6 +20,7 @@ from typing import Callable
 import aiohttp
 import requests
 
+from .inline_tags import safe_cut
 from .provider_errors import error_info, parse_retry_after
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -222,7 +223,9 @@ class QwenTTSClient:
         return out_path
 
 
-def split_tts_text(text: str, max_chars: int = QwenTTSClient.MAX_TEXT_CHARS) -> list[str]:
+def split_tts_text(
+    text: str, max_chars: int = QwenTTSClient.MAX_TEXT_CHARS, *, inline: bool = False
+) -> list[str]:
     """按句末标点切开长文本，保证每个请求不超过 API 上限。"""
     if max_chars < 1:
         raise ValueError("max_chars 必须大于 0")
@@ -236,6 +239,10 @@ def split_tts_text(text: str, max_chars: int = QwenTTSClient.MAX_TEXT_CHARS) -> 
         cut = max((window.rfind(mark) + 1 for mark in "。！？!?；;，,\n"), default=0)
         if cut < max_chars // 2:
             cut = max_chars
+        if inline:
+            cut = safe_cut(remaining, cut)
+            if cut == 0:
+                raise ValueError("语音标签长度超过单次请求限制")
         chunk = remaining[:cut].strip()
         if chunk:
             chunks.append(chunk)

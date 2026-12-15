@@ -1,5 +1,15 @@
 import { locale as uiLocale, tr } from './i18n.js';
 // Keep indices stable. Lines, history and locked voices refer to these by number.
+export const engines = ['edgetts', 'qwen3tts', 'openai', 'doubao', 'doubao3'];
+export const modelIndex = (engine) => Math.max(0, engines.indexOf(engine));
+
+export function modelOptions(catalog, labels, selected) {
+    return labels.map((label, index) => {
+        if (index < 2 || catalog.some((v) => v.engine === engines[index])) return label;
+        return index === selected ? label + tr('（未配置）') : null;
+    });
+}
+
 const presets = [
     ['zh-CN-YunyangNeural', 'Ryan', '男'],
     ['zh-CN-XiaoxiaoNeural', 'Vivian', '女'],
@@ -40,6 +50,10 @@ export function voiceGroup(locale) {
 
 export function voiceTitle(option, model, language = uiLocale) {
     if (!option) return '';
+    if (model >= 2) {
+        const label = option.label || option[engines[model]];
+        return label ? [tr(label), option.gender && tr(option.gender)].filter(Boolean).join(' · ') : '';
+    }
     if (model === 1) return option.qwen3tts || option.name;
     const id = option.edgetts;
     if (!id) return option.name;
@@ -80,13 +94,20 @@ export function bookVoices(catalog, language, saved = []) {
         insert({ qwen3tts: v.voice_id, qwenSample: v.preview_url });
     for (const [, qwen3tts] of presets)
         if (!byKey.has(qwen3tts)) insert({ qwen3tts });
+    for (const v of catalog.filter((v) => modelIndex(v.engine) >= 2)) {
+        const found = items.find((opt) => opt[v.engine] === v.voice_id);
+        const option = { [v.engine]: v.voice_id, label: v.label, gender: v.gender };
+        if (found) Object.assign(found, option);
+        else items.push(option);
+    }
     for (const item of items) {
         if (item.edgetts) item.locale ||= localeOf({ voice_id: item.edgetts });
-        item.name = voiceTitle(item, item.edgetts ? 0 : 1, 'zh-CN');
+        item.name = voiceTitle(item, engines.findIndex((engine) => item[engine]), 'zh-CN');
     }
     return { items, code, label: languages.of(code) };
 }
 
 export function matchesVoice(option, model, code) {
+    if (model >= 2) return !!option[engines[model]];
     return model === 1 ? !!option.qwen3tts : !!option.edgetts && languageOf(option.locale) === code;
 }

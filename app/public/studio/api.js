@@ -33,6 +33,7 @@ export async function api(path, method = 'GET', data) {
     if (result.err !== 'ok') {
         const e = new Error(studioError(result.msg, result.err));
         e.code = result.err;
+        if (Array.isArray(result.calls)) e.calls = result.calls;
         throw e;
     }
     return result;

@@ -6,13 +6,15 @@ import hashlib
 import re
 from dataclasses import replace
 
-from .script import ScriptSegment, VoicebookScript
+from .delivery import annotate, chorus_lines, reported_tone
+from .inline_tags import escape_literal
+from .script import DELIVERY_STATES, ScriptSegment, VoicebookScript
 
 
 CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
 WORD_RE = re.compile(r"[A-Za-z0-9]+(?:[-'’][A-Za-z0-9]+)*")
 SENTENCE_ENDS = frozenset("。！？!?；;….")
-CLOSERS = frozenset("”’\"」』）)]》〉")
+CLOSERS = frozenset('”’"」』）)]》〉')
 PAUSES = frozenset("，,、：:；;")
 LIMITS = {
     "cjk": (28, 50, 80),
@@ -46,7 +48,14 @@ def _sentence_ranges(value: str) -> list[tuple[int, int]]:
     start = 0
     index = 0
     while index < len(value):
-        if value[index] not in SENTENCE_ENDS:
+        if value[index] not in SENTENCE_ENDS or (
+            value[index] == "."
+            and 0 < index < len(value) - 1
+            and value[index - 1].isascii()
+            and value[index - 1].isalnum()
+            and value[index + 1].isascii()
+            and value[index + 1].isalnum()
+        ):
             index += 1
             continue
         end = index + 1
@@ -154,6 +163,20 @@ def _segment_locator(
     return value, True
 
 
+def _delivery_cue(rows: list[ScriptSegment], i: int) -> str:
+    segment = rows[i]
+    before = rows[i - 1].text if i and rows[i - 1].character == "旁白" else ""
+    after = ""
+    if i + 1 < len(rows) and rows[i + 1].character == "旁白":
+        following = rows[i + 1]
+        # A fresh paragraph starts at zero. The quote span already includes its delimiters.
+        end = (segment.locator or {}).get("end_char")
+        start = (following.locator or {}).get("start_char")
+        if isinstance(start, int) and isinstance(end, int) and start >= end > 0:
+            after = following.text
+    return reported_tone(segment.character, before, after)
+
+
 def prepare_new_script(
     script: VoicebookScript,
     extraction_report: dict[str, int] | None = None,
@@ -181,10 +204,13 @@ def prepare_new_script(
 
     for chapter in script.chapters:
         prepared: list[ScriptSegment] = []
-        for segment in chapter.segments:
+        rows = chapter.segments
+        chorus = chorus_lines(rows)
+        for i, segment in enumerate(rows):
             text = segment.text
             if not text.strip():
                 continue
+            first_end = _sentence_ranges(text)[0][1] if segment.state in DELIVERY_STATES else 0
             for start, end in _script_ranges(text):
                 piece = text[start:end]
                 if not piece:
@@ -192,7 +218,21 @@ def prepare_new_script(
                 locator, mapped = _segment_locator(segment.locator, text, start, end)
                 if not mapped:
                     report["locator_unmapped_count"] += 1
-                prepared.append(replace(segment, text=piece, locator=locator))
+                # Both inspect paths enter here with verbatim book text. Escape only
+                # after calculating locators so offsets and hashes refer to the source.
+                tag = segment.tag
+                if segment.character in {"旁白", "音"}:
+                    annotated = escape_literal(piece)
+                else:
+                    if first_end and start >= first_end:
+                        tag = segment.character
+                    cue = ""
+                    if not start and not first_end:
+                        cue = "大喊" if i in chorus else _delivery_cue(rows, i)
+                    annotated = annotate(
+                        piece, _sentence_ranges(piece), cue, segment.state if start < first_end else ""
+                    )
+                prepared.append(replace(segment, tag=tag, text=annotated, locator=locator))
         chapter.segments = prepared
     report["segments_after"] = sum(len(chapter.segments) for chapter in script.chapters)
     script.quality_report = report

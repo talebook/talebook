@@ -17,7 +17,9 @@ from typing import List
 
 import edge_tts
 
+from .inline_tags import plain_text
 from .parser import Chapter, split_chapters, split_segments
+
 
 # 双音色基线：旁白沉稳男声 + 对白统一年轻男声（--multi-voice 时按角色画像分配）
 NARRATOR_VOICE = "zh-CN-YunjianNeural"
@@ -110,7 +112,8 @@ def _script_parts(title: str, segments, resolve, narrator_spec):
     resolve(tag) 把 旁白/音/?/角色名/角色名@变体 解析为音色规格。"""
     parts = [(title, narrator_spec)]
     for tag, text in segments:
-        parts.append((text, resolve(tag)))
+        if spoken := plain_text(text):
+            parts.append((spoken, resolve(tag)))
     if _is_qwen_voice_spec(narrator_spec):
         return parts[:1] + _merge_adjacent(parts[1:])
     return _merge_adjacent(parts)
@@ -237,7 +240,7 @@ def assemble_mp4(titles: List[str], chapter_files: List[Path], output: Path, wor
 
     meta_lines = [";FFMETADATA1", f"title={book_title}", "artist=book2audio"]
     start = 0
-    for title, f in zip(titles, chapter_files):
+    for title, f in zip(titles, chapter_files, strict=False):
         end = start + _duration_ms(f)
         meta_lines += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={start}", f"END={end}", f"title={title}"]
         start = end

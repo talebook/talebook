@@ -21,6 +21,7 @@ from tests.test_audiobook_reliability import (
 from webserver import models
 from webserver.handlers.audiobook import _job_dict
 from webserver.services.audiobook import (
+    CALL_TRACE_FILE,
     PROGRESS_SCHEMA,
     AudiobookStorage,
     VoicebookProcess,
@@ -432,6 +433,43 @@ def test_subprocess_receives_registered_identity_and_shared_options(running_job)
     assert not json.loads((f.storage.job_dir(f.job.id) / "events.jsonl").read_text()).get("snapshot")
 
 
+def test_trace_path_is_private_to_studio_generation_and_survives_temporary_cleanup(running_job):
+    f = running_job
+    process = VoicebookProcess(f.storage)
+    job_dir = f.storage.job_dir(f.job.id)
+    with (
+        mock.patch.dict(os.environ, {"VOICEBOOK_TRACE_PATH": "shared.sqlite3"}),
+        mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "voicebook-tool"}),
+        mock.patch("webserver.services.audiobook.subprocess.Popen") as popen,
+    ):
+        popen.return_value.poll.return_value = popen.return_value.wait.return_value = 0
+        for studio, action in [(False, "generate"), (True, "inspect"), (True, "generate")]:
+            f.job.config = {"studio": studio}
+            process.run(f.job, [action, "book.script"], lambda _event: None)
+            path = popen.call_args.kwargs["env"].get("VOICEBOOK_TRACE_PATH")
+            expected = str(job_dir / CALL_TRACE_FILE) if studio and action == "generate" else None
+            assert path == expected
+
+    f.job.status = "failed"
+    f.job.update_time = datetime.datetime.now() - datetime.timedelta(days=30)
+    f.session.commit()
+    (job_dir / CALL_TRACE_FILE).touch()
+    (job_dir / "temporary").touch()
+    # A fresh runner's monotonic clock may still be inside the maintenance interval.
+    with (
+        mock.patch.dict("webserver.services.audiobook.CONF", {"AUDIOBOOK_MAINTENANCE_SECONDS": 3600}),
+        mock.patch("webserver.services.audiobook.time", wraps=time) as clock,
+    ):
+        f.scheduler._last_maintenance = 5
+        clock.monotonic.return_value = 10
+        f.scheduler._run_maintenance()
+        assert (job_dir / "temporary").is_file()
+        clock.monotonic.return_value = 3605
+        f.scheduler._run_maintenance()
+    assert (job_dir / CALL_TRACE_FILE).is_file()
+    assert not (job_dir / "temporary").exists()
+
+
 def test_pinned_voicebook_generates_real_audio_and_host_publishes(running_job):
     """Exercise the pinned producer, real JSONL snapshots, persistence and publication offline."""
     from book2audio.machine import ProgressEmitter
@@ -541,3 +579,21 @@ def test_studio_inspect_uses_same_script_and_cast_as_cli(tmp_path):
     assert preview["attempt_id"] == "test-74"
     assert {row["name"] for row in preview["characters"]} >= {"杨间", "旁白", "老妇人"}
     assert events[-1]["event"] == "completed"
+
+
+def test_only_selected_builtin_provider_receives_credential(tmp_path):
+    process = VoicebookProcess(AudiobookStorage(tmp_path))
+    openai, doubao = "VOICEBOOK_OPENAI_API_KEY", "VOICEBOOK_DOUBAO_API_KEY"
+    with mock.patch.dict("webserver.services.audiobook.CONF", {
+        "VOICEBOOK_COMMAND": "voicebook-tool", openai: "openai-secret", doubao: "doubao-secret",
+    }), mock.patch.dict(os.environ, {openai: "env-secret", doubao: "env-secret"}):
+        assert set(process.engines()) == {"edgetts", "qwen3tts", "openai", "doubao", "doubao3"}
+        for engine, sent, omitted in [("openai", openai, doubao), ("doubao", doubao, openai), ("doubao3", doubao, openai)]:
+            env = process.environment(engine)
+            assert env[sent] == ("openai-secret" if sent == openai else "doubao-secret") and omitted not in env
+            assert env[sent] not in str(process.generation_options(engine))
+        assert not {openai, doubao}.intersection(process.environment("edgetts"))
+        with mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "custom"}):
+            assert "openai" not in process.engines()
+            with pytest.raises(ValueError):
+                process.environment("openai")

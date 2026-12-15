@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+
 SPEECH_VERBS = ("说|道|笑|喊|叫|骂|问|答|哭|嚷|吼|呵斥|嘀咕|低语|感叹|叹|回|应|想|思忖|寻思|喃喃|自语|念"
                 "|說|問|罵|嘆|應|喚|講")  # 繁体变体（繁体书源）
 # 拟声词引文（“咣当！”）不是对白
@@ -97,13 +98,27 @@ VOCATIVE_RE = re.compile(r"^[一-龥]{0,3}[，、]?\s*阿?[一-龥]{0,3}[哥姐�
 
 # 情绪/状态线索：邻近旁白的"虚弱地说/怒喝/低声道"等 → 该句对白的发声状态
 STATE_CUES = {
+    "惊讶": "惊讶|诧异|惊诧|吃惊|震惊|错愕|惊愕|惊奇|惊呼|难以置信|意外|大吃一惊",
+    "喜悦": "喜悦|高兴|兴奋|开心|欢喜|惊喜|欣喜|喜出望外|欢呼",
+    "恐惧": "恐惧|害怕|惊恐|惊慌|恐慌|惶恐|胆怯|战战兢兢",
+    "疑惑": "疑惑|困惑|不解|疑问|疑惑不解|纳闷|狐疑",
     "虚弱": "虚弱|无力|气若游丝|有气无力|奄奄|喘息|颤声|颤抖|挣扎着|气喘",
-    "愤怒": "怒|愤|厉声|咆哮|呵斥|怒喝|怒吼|喝道|咬牙|暴喝",
+    "愤怒": "愤怒|生气|恼怒|气愤|大怒|怒|愤|厉声|咆哮|呵斥|怒喝|怒吼|喝道|咬牙|暴喝",
     "冷淡": "冷冷|冷淡|淡淡|淡然|漠然|冷然|冷声|嗤笑|不屑",
     "低语": "低声|低语|喃喃|小声|轻声|耳语|呢喃|附耳",
-    "悲伤": "悲|哽咽|啜泣|含泪|凄然|哭着|泣|颤抖着哭",
-    "急切": "急忙|连忙|急道|忙道|焦急|慌忙|急切|忙不迭|惊呼",
+    "悲伤": "悲伤|伤心|难过|悲痛|悲|哽咽|啜泣|含泪|凄然|哭着|泣|颤抖着哭",
+    "急切": "急忙|连忙|急道|忙道|焦急|慌忙|急切|忙不迭",
 }
+# Use the same bounded speech modifier to locate the speaker and interpret the
+# line. A negation belongs to the modifier, never to the speaker's name.
+_STATE_WORDS = "|".join(f"(?P<{state}>{words})" for state, words in STATE_CUES.items())
+DELIVERY = re.compile(
+    r"(?:又|接着|随后|似乎|显得|不禁)?"
+    r"(?P<negated>并不|毫不|并未|毫无|并没有|没有|不再|不|未)?"
+    r"(?:有些|十分|非常|略显|满脸|一脸|带着|有点|很|突然|顿时)?"
+    rf"(?:{_STATE_WORDS})(?:地|的|着)?(?:开口|出声)?"
+    r"(?:说|问|喊|叫|答|吼|說|問|回答|反问|解释|补充|回应|质问|询问|提醒|嚷|喝|骂|笑)?道?$"
+)
 
 
 @dataclass
@@ -114,7 +129,7 @@ class Quote:
     speaker: Optional[str] = None
     method: str = ""     # R1/R2/CSI/R3/R4/sfx/unknown
     kind: str = "dialogue"   # dialogue | sfx（拟声词，按旁白处理）
-    state: Optional[str] = None  # 虚弱/愤怒/冷淡/低语/悲伤/急切（None=平稳）
+    state: Optional[str] = None  # STATE_CUES 中的状态，None 表示平稳
 
 
 @dataclass
@@ -254,15 +269,30 @@ class Attributor:
         return None
 
     @staticmethod
-    def detect_state(paras, q) -> Optional[str]:
-        """从引文邻近旁白（同段引号前后 + 独立成段时的上一段尾）识别发声状态。"""
-        para = paras[q.para_idx]
-        ctx = para[max(0, q.span[0] - 14):q.span[0]] + para[q.span[1]:q.span[1] + 14]
-        if not para[:q.span[0]].strip() and not para[q.span[1]:].strip() and q.para_idx > 0:
-            ctx += paras[q.para_idx - 1][-16:]
-        for state, cues in STATE_CUES.items():
-            if re.search(cues, ctx):
-                return state
+    def detect_state(paras, q, hint=None) -> Optional[str]:
+        """Only interpret the reporting clause for this turn, never the dialogue itself."""
+        if hint is None:
+            para = paras[q.para_idx]
+            hint = para[max(0, q.span[0] - 36):q.span[0]].strip()
+            if not hint and q.para_idx and paras[q.para_idx - 1].endswith(("：", ":")):
+                hint = paras[q.para_idx - 1][-36:]
+            if not hint:
+                hint = re.split(r'[。！？；“「"]', para[q.span[1]:q.span[1] + 36])[0]
+                if hint.endswith(("：", ":")):
+                    return None
+        # A following explanation can trail the speaker's reaction. Never
+        # search a different subject's clauses for an emotion keyword.
+        sentence = re.split(r'[。！？；;“”「」"]', hint.rstrip("：: "))[-1]
+        clauses = re.split(r"[，,]", sentence)
+        for index in range(len(clauses) - 1, -1, -1):
+            clause = clauses[index].strip()
+            if q.speaker and clause.startswith(q.speaker):
+                clause = clause[len(q.speaker):]
+            elif index != len(clauses) - 1:
+                continue
+            cue = DELIVERY.fullmatch(clause)
+            if cue:
+                return None if cue["negated"] else cue.lastgroup
         return None
 
     @staticmethod

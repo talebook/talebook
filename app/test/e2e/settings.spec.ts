@@ -90,11 +90,11 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await expect(restriction).toBeChecked();
     });
 
-    test('有声书版本设置展示默认备份保留数', async ({ page }) => {
+    test('有声书设置展示默认备份保留数', async ({ page }) => {
         await page.goto('/admin/settings');
         await expect(page.locator('.loading-page')).toBeHidden();
 
-        await page.locator('.settings-nav-item', { hasText: '有声书版本设置' }).click();
+        await page.locator('.settings-nav-item', { hasText: '有声书设置' }).click();
         await expect(page.getByLabel('每本有声书保留的历史版本数')).toHaveValue('3');
     });
 
@@ -202,4 +202,34 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight }));
         await expect(page.locator('.settings-nav-item.active')).toHaveText('检查更新');
     });
+});
+
+test('stores a write-only speech key, preserves it and removes it explicitly', async ({ page, request }) => {
+    await request.post(`${mockApi}/_test/reset`, { data: { installed: true } });
+    const key = 'VOICEBOOK_OPENAI_API_KEY';
+    const sent: Record<string, unknown>[] = [];
+    await page.route('**/api/admin/settings', async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        const body = route.request().postDataJSON();
+        sent.push(body);
+        return route.fulfill({ json: { err: 'ok', rsp: { [key + '_CONFIGURED']: body[key] !== null } } });
+    });
+    await page.goto('/admin/settings/general');
+    const settings = page.locator('#sec-audiobookSettings');
+    await settings.scrollIntoViewIfNeeded();
+    const field = settings.getByLabel('OpenAI API 密钥', { exact: true });
+    await expect(field).toHaveAttribute('type', 'password');
+    await field.fill('offline-fixture-only');
+    const save = page.getByRole('button', { name: '保存配置' });
+    await save.click();
+    await expect(field).toHaveValue('');
+    expect(sent[0][key]).toBe('offline-fixture-only');
+    await save.click();
+    await expect.poll(() => sent.length).toBe(2);
+    expect(sent[1]).not.toHaveProperty(key);
+    await settings.getByRole('button', { name: '移除 · OpenAI API 密钥' }).click();
+    await expect(field).toBeDisabled();
+    await save.click();
+    await expect(field).toBeEnabled();
+    expect(sent[2][key]).toBeNull();
 });

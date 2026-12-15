@@ -10,7 +10,7 @@ import tempfile
 import traceback
 
 
-def atomic_write_text(path, text):
+def atomic_write_text(path, text, *, private=False):
     directory = os.path.dirname(path)
     filename = os.path.basename(path)
     fd, temp_path = tempfile.mkstemp(dir=directory, prefix=".%s." % filename, suffix=".tmp")
@@ -21,7 +21,7 @@ def atomic_write_text(path, text):
                     mode = stat.S_IMODE(os.stat(path).st_mode)
                 except FileNotFoundError:
                     mode = 0o644
-                os.fchmod(fd, mode)
+                os.fchmod(fd, 0o600 if private else mode)
             output = os.fdopen(fd, "w", encoding="utf-8")
         except Exception:
             try:
@@ -106,7 +106,8 @@ settings = {
         py = os.path.join(d, filename)
         pyc = os.path.join(d, filename + "c")
         logging.error("saving settings file: %s" % py)
-        atomic_write_text(py, code)
+        private = bool(self.get("VOICEBOOK_OPENAI_API_KEY") or self.get("VOICEBOOK_DOUBAO_API_KEY"))
+        atomic_write_text(py, code, private=private)
         try:
             os.remove(pyc)
         except:

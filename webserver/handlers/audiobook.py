@@ -22,6 +22,8 @@ from xml.sax.saxutils import escape
 
 import tornado.escape
 import tornado.web
+from book2audio.cloud_tts import MODELS as CLOUD_MODELS
+from book2audio.cloud_tts import VOICES as CLOUD_VOICES
 from book2audio.edge_voices import complete_catalog
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
@@ -291,7 +293,7 @@ def _generation_capability(handler, book):
             "free_bytes": free_bytes,
             "minimum_bytes": int(minimum_bytes),
         },
-        "engines": ["edgetts", "qwen3tts"],
+        "engines": VoicebookProcess(AudiobookStorage()).engines() if permitted else ["edgetts", "qwen3tts"],
         "quality_options": ["standard"],
     }
 
@@ -563,7 +565,7 @@ class AudiobookJobCreate(BaseHandler):
             return {"err": "params.invalid", "msg": str(exc)}
         mode = body.get("mode", "quick")
         engine = body.get("engine", "edgetts")
-        if mode not in {"quick", "advanced"} or engine not in {"edgetts", "qwen3tts"}:
+        if mode not in {"quick", "advanced"} or engine not in VoicebookProcess(storage).engines():
             return {"err": "params.invalid", "msg": _("生成模式或引擎无效")}
         speed = str(body.get("speed", "x1.0"))
         try:
@@ -1824,6 +1826,18 @@ class AudiobookVoices(BaseHandler):
             }
         if self.get_argument("all_languages", "") == "1" and process.builtin:
             complete_catalog(catalog["voices"])
+            for engine in process.engines():
+                for voice, gender, label in CLOUD_VOICES.get(engine, []):
+                    catalog["voices"].append(
+                        {
+                            "engine": engine,
+                            "model": CLOUD_MODELS[engine],
+                            "voice_id": voice,
+                            "gender": gender,
+                            "label": label,
+                            "preview_available": False,
+                        }
+                    )
         for voice in catalog.get("voices", []):
             preview_path = voice.pop("preview_path", None)
             if preview_path:
