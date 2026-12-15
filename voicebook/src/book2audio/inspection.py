@@ -9,11 +9,11 @@ from importlib.resources import files
 from book2audio.attribution import DELIVERY, SFX_RE, SURNAMES, Attributor, Quote, plausible_name
 from book2audio.books import parse_chapter_selection, read_book, selected_chapters
 from book2audio.casting import build_profiles
+from book2audio.chapters import clean_book
 from book2audio.machine import check_cancelled
 from book2audio.script import ScriptChapter, ScriptCharacter, VoicebookScript, write_voicebook_script
 from book2audio.script_quality import prepare_new_script
 from book2audio.voice_casting import DEFAULT_PROTAGONISTS, enrich_character
-from book2audio.chapters import clean_book
 
 
 # Chinese dialogue often puts the speaking verb after the closing quote. A colon
@@ -25,6 +25,7 @@ GROUP = re.compile(
     r"(?:大会|现场|全场|台下|场外|观众席|短片)?(?:听众|观众|提问者|主持人|记者|发言人|声音|众人齐声|齐声|嘉宾|众人|旁白|工作人员|译员|众声)\d*$"
 )
 SAY = re.compile(
+    r"(?:命令|下令|喝令)(?:道|$)|"
     r"说道|說道|回答|答道|问道|問道|笑道|写道|喊道|补充|提醒|解释|回应|反驳|打断|吩咐|感慨|低语|嘀咕|嘟囔|质问|询问|开口|出声|自语|说着|说完|叹息|道|问|說|"
     r"说|喊|叫|答|喝|嚷|骂|講|問|曰"
 )
@@ -61,6 +62,7 @@ GENERIC = re.compile(
 CONTINUE = re.compile(r"^(?:他|她)?(?:又|接着|继续|复又|补充|续|接下去|说完又)")
 NARRATOR = "旁白"
 DIRECT = re.compile(
+    r"(?:命令|下令|喝令)(?:道)?|"
     r"^(?:[轻低大高小沉]声|微笑着|笑着)?(?:展示道|确认道|道|说|說|曰|喊|答|问|笑道|问道|说道|回答|解释|补充|答道|提醒|开口道|叫道|喝道|嘀咕道|打断道|回应道)$"
 )
 
@@ -218,6 +220,54 @@ def evidence(text):
         if name := subject(part):
             return name
     return ""
+
+
+ORDER = re.compile(
+    r"(?:别|不要|不许|给我|马上|立刻|快)[一-龥]{1,6}|"
+    r"[站停]住|[坐放跪趴蹲停]下(?:来)?|[让走滚退]开|[住放举]手|闭嘴|抬头|转身|起来|回去|过来"
+)
+ORDER_CUE = re.compile(
+    r"(?:立即|当即|厉声|沉声)?(?:命令|下令|喝令)(?:道)?|"
+    r"(?:带着|用)?(?:几分|一丝)?(?:命令|不容置疑)的(?:语气|口吻)(?:说)?道"
+)
+RESUME = re.compile(r"(说完|说道|說道)[，,](?:随后|然后|随即)?(?:他|她)?(?:又|接着|继续|补充)")
+MONOLOGUE_BREAK = re.compile(r"[你您？?！!]|我也(?:是|去|在)|我却|我不同意")
+ACCOUNT_END = re.compile(r"[^，,。！？；;：:]{0,12}(?:讲述|解释|回忆|补充)(?:道|说)?。?")
+REPEATED_PHRASE = re.compile(r"(?=([一-龥]{6}))")
+
+
+def detached_speech(paras, quote, following, names):
+    """Require the next paragraph to explicitly link both speech turns."""
+    index = quote.para_idx
+    next_quote, name, hint, front = following
+    if quote.span != (0, len(paras[index])) or next_quote.para_idx != index + 1 or not front:
+        return None, ""
+    if name not in names or not hint.startswith(name):
+        return None, ""
+    if paras[index + 1][:next_quote.span[0]].rstrip("：: ") != hint:
+        return None, ""
+    suffix = hint[len(name):]
+    if resume := RESUME.match(suffix):
+        return name, name + resume[1]
+    if ORDER_CUE.fullmatch(suffix.rsplit("，", 1)[-1]) and ORDER.fullmatch(quote.text.rstrip("。！!")):
+        return name, hint
+    return None, ""
+
+
+def continues_account(paras, previous, quote):
+    """A repeated phrase can link adjacent first-person statements, never a reply or question."""
+    if not previous or not previous.speaker or quote.para_idx != previous.para_idx + 1:
+        return False
+    if quote.span != (0, len(paras[quote.para_idx])) or not 20 <= len(quote.text) <= 180:
+        return False
+    tail = paras[previous.para_idx][previous.span[1]:].strip()
+    if tail and not (tail.startswith(previous.speaker) and ACCOUNT_END.fullmatch(tail[len(previous.speaker):])):
+        return False
+    if not 20 <= len(previous.text) <= 180 or "我" not in previous.text or "我" not in quote.text:
+        return False
+    if MONOLOGUE_BREAK.search(previous.text) or MONOLOGUE_BREAK.search(quote.text):
+        return False
+    return any(phrase in previous.text for phrase in REPEATED_PHRASE.findall(quote.text))
 
 
 def resolve_names(labels, candidates, mentions, vocatives, bare, direct):
@@ -417,7 +467,7 @@ def dialogue(chapters, cancel=None, *, selected=None):
         included = selected is None or chapter.number in selected
         quotes = []
         previous = None
-        for q, name, hint, front in rows:
+        for pos, (q, name, hint, front) in enumerate(rows):
             if q.method == "candidate" and name not in names:
                 continue
             quotes.append(q)
@@ -450,6 +500,11 @@ def dialogue(chapters, cancel=None, *, selected=None):
                     and q.text.startswith((name + "，", name + "！", name + "？"))
                 ):
                     name = None
+                if not name and not hint and not q.method:
+                    if pos + 1 < len(rows):
+                        name, hint = detached_speech(paras, q, rows[pos + 1], names)
+                    if not name and continues_account(paras, previous, q):
+                        name = previous.speaker
             if name:
                 name = by_short.get(name, name)
                 q.speaker = name

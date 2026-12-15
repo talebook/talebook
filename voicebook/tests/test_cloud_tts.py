@@ -270,3 +270,27 @@ def test_doubao3_rejects_legacy_voice_and_truncated_streams(monkeypatch, tmp_pat
     transport.events = [ready, audio, audio, final]
     asyncio.run(cloud.synthesize("doubao3", "[抽泣]", cloud.VOICES["doubao3"][0][0], output))
     assert output.read_bytes() == b"partpart" and transport.sent[-1]["text"] == "[抽泣]"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="requires ffmpeg")
+def test_imported_dialogue_reaches_doubao_once_without_markup_in_subtitles(monkeypatch, tmp_path):
+    from book2audio.script import write_voicebook_script
+    from book2audio.tool_pipeline import inspect_book
+
+    source = tmp_path / "story.txt"
+    line = "等一下！别怕，我会保护你。"
+    source.write_text(f"第一章 山谷\n\n林远惊讶地问：“{line}”\n", encoding="utf-8")
+    path = tmp_path / "book.script"
+    script = inspect_book(source, path)
+    for actor in script.characters:
+        actor.voice_overrides["doubao3"] = cloud.VOICES["doubao3"][0][0]
+    write_voicebook_script(script, path)
+    monkeypatch.setenv(cloud.KEYS["doubao3"], "test-key")
+    tone = subprocess.check_output(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=0.25", "-f", "mp3", "-"])
+    transport = Transport(tone)
+    monkeypatch.setattr(cloud.aiohttp, "ClientSession", lambda **kwargs: transport)
+    generate_audio(path, tmp_path, engine="doubao3")
+    assert [r["text"] for r in transport.sent if r["enable_inline_tag"]] == ["[惊讶]等一下！[安抚]别怕，我会保护你。"]
+    assert all(r["voice_settings"] == {"fidelity_boost": False} for r in transport.sent)
+    subtitle = json.loads((tmp_path / "timelines/0001.json").read_text())["segments"]
+    assert subtitle[-1]["text"] == line

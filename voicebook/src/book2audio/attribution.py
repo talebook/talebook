@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+
 SPEECH_VERBS = ("说|道|笑|喊|叫|骂|问|答|哭|嚷|吼|呵斥|嘀咕|低语|感叹|叹|回|应|想|思忖|寻思|喃喃|自语|念"
                 "|說|問|罵|嘆|應|喚|講")  # 繁体变体（繁体书源）
 # 拟声词引文（“咣当！”）不是对白
@@ -97,8 +98,8 @@ VOCATIVE_RE = re.compile(r"^[一-龥]{0,3}[，、]?\s*阿?[一-龥]{0,3}[哥姐�
 
 # 情绪/状态线索：邻近旁白的"虚弱地说/怒喝/低声道"等 → 该句对白的发声状态
 STATE_CUES = {
-    "惊讶": "惊讶|诧异|惊诧|吃惊|震惊|错愕|惊愕|惊奇|惊呼|难以置信",
-    "喜悦": "喜悦|高兴|兴奋|开心|欢喜|惊喜|欣喜|喜出望外|欢呼|笑着",
+    "惊讶": "惊讶|诧异|惊诧|吃惊|震惊|错愕|惊愕|惊奇|惊呼|难以置信|意外|大吃一惊",
+    "喜悦": "喜悦|高兴|兴奋|开心|欢喜|惊喜|欣喜|喜出望外|欢呼",
     "恐惧": "恐惧|害怕|惊恐|惊慌|恐慌|惶恐|胆怯|战战兢兢",
     "疑惑": "疑惑|困惑|不解|疑问|疑惑不解|纳闷|狐疑",
     "虚弱": "虚弱|无力|气若游丝|有气无力|奄奄|喘息|颤声|颤抖|挣扎着|气喘",
@@ -112,7 +113,7 @@ STATE_CUES = {
 # line. A negation belongs to the modifier, never to the speaker's name.
 _STATE_WORDS = "|".join(f"(?P<{state}>{words})" for state, words in STATE_CUES.items())
 DELIVERY = re.compile(
-    r"(?:又|接着|随后)?"
+    r"(?:又|接着|随后|似乎|显得|不禁)?"
     r"(?P<negated>并不|毫不|并未|毫无|并没有|没有|不再|不|未)?"
     r"(?:有些|十分|非常|略显|满脸|一脸|带着|有点|很|突然|顿时)?"
     rf"(?:{_STATE_WORDS})(?:地|的|着)?(?:开口|出声)?"
@@ -279,11 +280,20 @@ class Attributor:
                 hint = re.split(r'[。！？；“「"]', para[q.span[1]:q.span[1] + 36])[0]
                 if hint.endswith(("：", ":")):
                     return None
-        clause = re.split(r'[，,。！？；;“”「」"]', hint.rstrip("：: "))[-1].strip()
-        if q.speaker and q.speaker in clause:
-            clause = clause.rsplit(q.speaker, 1)[1]
-        cue = DELIVERY.fullmatch(clause)
-        return cue.lastgroup if cue and not cue["negated"] else None
+        # A following explanation can trail the speaker's reaction. Never
+        # search a different subject's clauses for an emotion keyword.
+        sentence = re.split(r'[。！？；;“”「」"]', hint.rstrip("：: "))[-1]
+        clauses = re.split(r"[，,]", sentence)
+        for index in range(len(clauses) - 1, -1, -1):
+            clause = clauses[index].strip()
+            if q.speaker and clause.startswith(q.speaker):
+                clause = clause[len(q.speaker):]
+            elif index != len(clauses) - 1:
+                continue
+            cue = DELIVERY.fullmatch(clause)
+            if cue:
+                return None if cue["negated"] else cue.lastgroup
+        return None
 
     @staticmethod
     def is_addressee(name: str, quote_text: str) -> bool:
