@@ -151,7 +151,7 @@
     "coverImage": "Изображение обложки",
     "selectCover": "Выберите изображение обложки",
     "uploadCover": "Загрузить обложку",
-    "coverSupported": "Поддерживаются JPG, PNG, GIF; размер до 5 МБ",
+    "coverSupported": "Поддерживаются JPG, PNG, GIF и WebP размером до 5 МБ",
     "uploadCoverFailed": "Не удалось загрузить обложку",
     "enterNewName": "Введите новое название",
     "enterNewTagName": "Введите новое название метки",
