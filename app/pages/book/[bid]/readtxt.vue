@@ -309,6 +309,7 @@ const mainStore = useMainStore();
 const { $backend } = useNuxtApp();
 
 const bookid = route.params.bid;
+const progressUrl = `/book/${bookid}/progress`;
 const sidebar = ref(false);
 const annotationsSidebar = ref(false);
 const content = ref([]);
@@ -328,6 +329,13 @@ const tip = reactive({
 let countdown = null;
 let pollTimer = null;
 let disposed = false;
+let chapterRequest = 0;
+let canSaveProgress = null;
+let progressRevision = 0;
+let progressStorageKey = '';
+let progressRead = null;
+let latestChapterSave = 0;
+let lastSentProgress = null;
 const requests = new AbortController();
 
 const stopWaiting = () => {
@@ -345,13 +353,131 @@ const showError = (message) => {
     loading.value = false;
 };
 
-const openReadyBook = (data) => {
+const revisionOf = (progress) => Number.isSafeInteger(progress?.revision) && progress.revision > 0
+    ? progress.revision
+    : 0;
+
+const getLocalProgress = () => {
+    if (!progressStorageKey) return null;
+    try {
+        const progress = JSON.parse(localStorage.getItem(progressStorageKey));
+        if (progress?.kind === 'txt' && revisionOf(progress)) return progress;
+    } catch {
+        // Browser storage can be unavailable.
+    }
+    return null;
+};
+
+const isSameWrite = (first, second) => Boolean(first && second
+    && first.revision === second.revision
+    && first.chapter_start === second.chapter_start
+    && first.write_id === second.write_id);
+
+const sendProgress = (progress, localWrite = progress) => {
+    lastSentProgress = progress;
+    $backend(progressUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ progress }),
+        keepalive: true,
+        silent: true,
+    }).then(({ err, progress: saved }) => {
+        if (err !== 'ok') return;
+        if (saved?.kind !== 'txt') {
+            canSaveProgress = false;
+            return;
+        }
+        const savedRevision = revisionOf(saved);
+        progressRevision = Math.max(progressRevision, savedRevision);
+        if (disposed || lastSentProgress !== progress || savedRevision !== progress.revision
+            || isSameWrite(saved, progress)) return;
+        // A same-version response can acknowledge another tab's write. Only retry the latest choice.
+        if (isSameWrite(getLocalProgress() ?? localWrite, localWrite)) {
+            sendProgress({ ...progress, revision: ++progressRevision }, localWrite);
+        }
+    }).catch(() => {});
+};
+
+const chapterIndex = (chapters, progress) => chapters.findIndex(chapter => chapter.start === progress?.chapter_start);
+
+const readProgress = () => {
+    if (progressRead) return progressRead.result;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
+    const result = $backend(`${progressUrl}?format=txt`, {
+        silent: true,
+        cache: 'no-store',
+        signal: controller.signal,
+    }).then(({ err, progress, txt_scope }) => {
+        if (disposed) return null;
+        if (err === 'user.need_login') canSaveProgress = false;
+        if (err !== 'ok' || !progress || typeof progress !== 'object' || Array.isArray(progress)) return null;
+        if (txt_scope) progressStorageKey = withBasePath(`/txt-progress/${txt_scope}`);
+        // The shared record can still hold an EPUB or another reader's position.
+        canSaveProgress = progress.kind === 'txt' || Object.keys(progress).length === 0;
+        progressRevision = Math.max(progressRevision, revisionOf(progress));
+        return progress;
+    }).catch(() => null).finally(() => {
+        clearTimeout(timeout);
+        progressRead = null;
+    });
+    progressRead = { controller, result };
+    return result;
+};
+
+const readSavedChapter = async (chapters) => {
+    const progress = await readProgress();
+    if (disposed || !canSaveProgress) return 0;
+    const savedRevision = revisionOf(progress);
+    const local = getLocalProgress();
+    progressRevision = Math.max(savedRevision, revisionOf(local));
+    if (local && local.revision >= savedRevision && !isSameWrite(local, progress)) {
+        const index = chapterIndex(chapters, local);
+        if (index >= 0) {
+            const progressToSend = local.revision === savedRevision ? { ...local, revision: ++progressRevision } : local;
+            sendProgress(progressToSend, local);
+            return index;
+        }
+    }
+    return Math.max(0, chapterIndex(chapters, progress));
+};
+
+const saveChapter = async (start) => {
+    const save = ++latestChapterSave;
+    // A failed read leaves the format unknown. Recheck before saving a chapter in that case.
+    if (canSaveProgress === null) await readProgress();
+    if (disposed || save !== latestChapterSave || !canSaveProgress) return;
+    progressRevision = Math.max(progressRevision, revisionOf(getLocalProgress())) + 1;
+    const progress = {
+        kind: 'txt',
+        chapter_start: start,
+        revision: progressRevision,
+        write_id: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+    };
+    // Keep the latest choice and its revision for other tabs, including after the server acknowledges it.
+    if (progressStorageKey) {
+        try {
+            localStorage.setItem(progressStorageKey, JSON.stringify(progress));
+        } catch {
+            // The server can still accept the in-flight save.
+        }
+    }
+    sendProgress(progress);
+};
+
+const openReadyBook = async (data) => {
     stopWaiting();
+    if (!data.content?.length) {
+        showError();
+        return;
+    }
+    name.value = data.name;
+    const chapter = await readSavedChapter(data.content);
+    if (disposed) return;
     inited.value = true;
     announcement.value = t('book.prepared');
     content.value = data.content;
-    name.value = data.name;
-    getNovelContent(0);
+    getNovelContent(chapter, false);
 };
 
 const showPreparing = () => {
@@ -375,7 +501,7 @@ const pollReady = async () => {
             return;
         }
         if (rsp.msg === '已解析') {
-            openReadyBook(rsp.data);
+            await openReadyBook(rsp.data);
             return;
         }
         schedulePoll();
@@ -399,6 +525,7 @@ const dispose = () => {
     disposed = true;
     stopWaiting();
     requests.abort();
+    progressRead?.controller.abort();
 };
 // Confirm departure before cleanup: guards or lazy route loading can fail.
 // afterEach runs before an outgoing page's transition has finished unmounting.
@@ -423,7 +550,7 @@ const init = async () => {
             return;
         }
         if (rsp.msg === '已解析') {
-            openReadyBook(rsp.data);
+            await openReadyBook(rsp.data);
             return;
         }
         loading.value = false;
@@ -478,24 +605,26 @@ const openPreferredReader = async () => {
     init();
 };
 
-const getNovelContent = (i) => {
-    if (disposed || selected.value === i) return;
+const getNovelContent = (i, remember = true) => {
+    const chapter = content.value[i];
+    if (disposed || selected.value === i || !chapter) return;
+    const request = ++chapterRequest;
     selected.value = i;
-    const {title, start, end} = {...content.value[i]};
+    const { title, start, end } = chapter;
     loading.value = true;
-    // console.log(title, start, end)
     $backend(`/read/txt?id=${bookid}&start=${start}&end=${end}`, { signal: requests.signal })
         .then(res => {
-            if (disposed) return;
+            if (disposed || request !== chapterRequest) return;
             if (res.err !== 'ok') {
                 novelContent.value = t('book.contentError') + res.msg;
                 return;
             }
             novelContent.value = `<h3>${title}</h3><br>${res.content}`;
+            if (remember) saveChapter(start);
         }).catch(() => {
-            if (!disposed) novelContent.value = t('book.prepareError');
+            if (!disposed && request === chapterRequest) novelContent.value = t('book.prepareError');
         }).finally(() => {
-            if (disposed) return;
+            if (disposed || request !== chapterRequest) return;
             loading.value = false;
             if (process.client) {
                 window.scrollTo({ top: 0, behavior: 'smooth' });

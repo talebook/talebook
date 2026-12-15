@@ -1,4 +1,4 @@
-"""Storage and file checks for conditional EPUB progress."""
+"""Storage for reading progress and file checks for conditional EPUB progress."""
 
 import hashlib
 import json
@@ -9,11 +9,12 @@ from dataclasses import dataclass
 
 from sqlalchemy import text
 
-from webserver.models import ProgressIdentity, ProgressReceipt, ReadingState
+from webserver.models import ProgressIdentity, ProgressReceipt, Reader, ReadingState
 
 
 PROTOCOL = "talebook.reading-progress.v1"
 POSITION_KIND = "epub_cfi"
+MAX_SAFE_REVISION = 2**53 - 1
 
 
 def supports_conditional_progress(session):
@@ -57,11 +58,27 @@ def progress_version(state):
     return digest([updated.isoformat() if updated else None, progress])
 
 
+def valid_txt_progress(progress):
+    start = progress.get("chapter_start")
+    revision = progress.get("revision")
+    return type(start) is int and start >= 0 and type(revision) is int and 0 < revision <= MAX_SAFE_REVISION
+
+
 def save_progress(session, book_id, reader_id, progress):
-    state = session.get(ReadingState, (book_id, reader_id))
+    ordered_txt = progress.get("kind") == "txt"
+    if ordered_txt and not supports_conditional_progress(session):
+        # Lock even when the reading state row does not exist yet. SQLite already holds the write lock.
+        session.query(Reader.id).filter(Reader.id == reader_id).with_for_update().scalar()
+    state = session.get(ReadingState, (book_id, reader_id), with_for_update=ordered_txt)
     if state is None:
         state = ReadingState(book_id, reader_id)
         session.add(state)
+    elif ordered_txt:
+        current = state.get_progress()
+        if current and current.get("kind") != "txt":
+            return state
+        if valid_txt_progress(current) and current["revision"] >= progress["revision"]:
+            return state
     state.set_progress(progress)
     return state
 
