@@ -14,6 +14,7 @@ from webserver.handlers.base import BaseHandler
 from webserver.handlers.captcha import require_book_captcha
 from webserver.i18n import _
 from webserver.services.convert import ConvertService
+from webserver.services.external_index import read_book_cover
 
 
 CONF = loader.get_settings()
@@ -67,13 +68,10 @@ class ImageHandler(BaseHandler):
 
         try:
             self.set_header("Content-Type", "image/jpeg")
-            cover = self.db.cover(id, index_is_id=True)
-            if cover is None:
+            cover, updated = read_book_cover(self.db, self.session, id)
+            if not cover:
                 cover = self.default_cover
-                updated = self.build_time
-            else:
-                updated = self.db.cover_last_modified(id, index_is_id=True)
-            self.set_header("Last-Modified", self.last_modified(updated))
+            self.set_header("Last-Modified", self.last_modified(updated or self.build_time))
 
             if thumbnail:
                 return generate_thumbnail(cover, width=thumb_width, height=thumb_height)[-1]

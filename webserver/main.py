@@ -205,11 +205,12 @@ def make_app():
     init_social(models.Base, ScopedSession, CONF)
 
     if options.syncdb:
-        from webserver.migrate_db import ensure_reader_identity_indexes
+        from webserver.migrate_db import ensure_reader_identity_indexes, ensure_scanfile_indexes
 
         models.user_syncdb(engine)
         if not ensure_reader_identity_indexes(engine):
             sys.exit(1)
+        ensure_scanfile_indexes(engine)
         logging.info("Create tables into DB")
         sys.exit(0)
 
