@@ -10,6 +10,7 @@ Run with the dependency installed: ``pip install -r requirements.txt``.
 """
 
 import logging
+import urllib.parse
 from unittest import mock
 
 import pytest
@@ -18,7 +19,7 @@ import pytest
 pytest.importorskip("wsgidav")
 
 from tests.test_main import TestApp  # noqa: E402
-from tests.test_main import setUpModule as init, get_db  # noqa: E402
+from tests.test_main import setUpModule as init, get_db, temporary_book_scope  # noqa: E402
 
 
 logger = logging.getLogger(__name__)
@@ -186,6 +187,64 @@ class TestWebDav(TestApp):
             item.scope = original_scope
             item.collector_id = original_collector_id
             session.commit()
+
+    PRIVATE_SECTIONS = ("最新", "我的收藏", "我的待读", "我的在读", "我的已读")
+
+    def _webdav_provider(self):
+        from webserver.webdav.dav_provider import MyBooksDavProvider
+
+        return MyBooksDavProvider(self.get_app().settings["cache"], get_session_func=get_db)
+
+    def _fetch_webdav_book(self, section, filename, username, password):
+        url = "/books/%s/%s" % (urllib.parse.quote(section), filename)
+        return self.fetch(url, headers={"Authorization": self._auth_header(username, password)})
+
+    def test_private_book_direct_access_denied_for_other_user_in_all_sections(self):
+        """普通用户不能通过五个目录直达下载他人私有书籍。"""
+        from webserver import loader
+        from webserver.models import Reader
+
+        session = get_db()
+        admin = session.query(Reader).filter(Reader.username == "admin").one()
+        provider = self._webdav_provider()
+        environ = {"wsgidav.auth.user_name": "other_dav", "wsgidav.provider": provider}
+        conf = loader.get_settings()
+        original_enabled = conf.get("ENABLE_WEBDAV_SERVICE")
+        conf["ENABLE_WEBDAV_SERVICE"] = True
+        try:
+            with temporary_book_scope(1, "private", collector_id=admin.id):
+                for section in self.PRIVATE_SECTIONS:
+                    with self.subTest(section=section):
+                        resource = provider.get_resource_inst("/%s/1.x.epub" % section, environ)
+                        self.assertIsNone(resource)
+                        rsp = self._fetch_webdav_book(section, "1.x.epub", "other_dav", "other_dav")
+                        self.assertEqual(rsp.code, 404)
+        finally:
+            conf["ENABLE_WEBDAV_SERVICE"] = original_enabled
+
+    def test_own_private_and_public_book_direct_access_allowed_in_all_sections(self):
+        """自己的私有书籍与公开书籍仍可通过五个目录直达访问。"""
+        from webserver import loader
+        from webserver.models import Reader
+
+        session = get_db()
+        other = session.query(Reader).filter(Reader.username == "other_dav").one()
+        provider = self._webdav_provider()
+        environ = {"wsgidav.auth.user_name": "other_dav", "wsgidav.provider": provider}
+        conf = loader.get_settings()
+        original_enabled = conf.get("ENABLE_WEBDAV_SERVICE")
+        conf["ENABLE_WEBDAV_SERVICE"] = True
+        try:
+            for scope, collector_id in (("private", other.id), ("public", other.id)):
+                with temporary_book_scope(1, scope, collector_id=collector_id):
+                    for section in self.PRIVATE_SECTIONS:
+                        with self.subTest(scope=scope, section=section):
+                            resource = provider.get_resource_inst("/%s/1.x.epub" % section, environ)
+                            self.assertIsNotNone(resource)
+                            rsp = self._fetch_webdav_book(section, "1.x.epub", "other_dav", "other_dav")
+                            self.assertEqual(rsp.code, 200)
+        finally:
+            conf["ENABLE_WEBDAV_SERVICE"] = original_enabled
 
 
 if __name__ == "__main__":
