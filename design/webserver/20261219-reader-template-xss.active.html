@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>阅读页模板自动转义与 CSP</title>
+<style>
+body { margin: 2rem auto; max-width: 48rem; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header><h1>阅读页模板自动转义与 CSP</h1><p>2026-12-19 · webserver · ACTIVE · TB-638</p></header>
+<main>
+<h2>原始诉求与目标</h2>
+<p>读者页的 Jinja2 模板环境未开启自动转义，书籍标题可插入 HTML 或脚本。阅读页 <code>creader.html</code>、<code>readium.html</code>、<code>readest_error.html</code> 直接输出 <code>{{ book.title }}</code>，通过编辑元数据或上传带恶意 metadata 的 EPUB 即可写入脚本并造成存储型 XSS。</p>
+<h2>方案</h2>
+<p><code>webserver/handlers/base.py</code> 的 <code>create_template_loader()</code> 将 Jinja2 <code>Environment</code> 改为 <code>autoescape=True</code>，统一覆盖 <code>webserver/resources</code> 下所有模板。阅读页模板同时显式保留 <code>| e</code>，避免以后调整环境配置时回退；<code>creader.html</code> 的 <code>reader_user_json</code> 由服务端 <code>json.dumps</code> 生成并对 <code>&lt;</code> 转义，使用 <code>| safe</code> 保持 JSON 字面量不被 HTML 转义。</p>
+<p><code>creader.html</code>、<code>readium.html</code>、<code>epubjs.html</code> 的阅读页响应增加随机 nonce 的 CSP：脚本默认仅允许同源及带 nonce 的内联脚本，禁止对象嵌入和 iframe 嵌套，限制 base/form/frame 来源；<code>creader.html</code> 允许 Google Fonts 及其样式、字体资源。Readest 转换等待错误页设置 <code>default-src 'none'</code> 的无脚本 CSP。<code>creader.html</code> 的内联脚本加上 nonce 属性，并把 Google Fonts 的 preload+onload 内联事件改为普通 stylesheet 链接以兼容严格 CSP。</p>
+<p>改动仅涉及后端模板环境、阅读页模板和请求响应头，不改变书籍格式、接口或页面交互。<code>spec/阅读器.md</code> 对模板与阅读器入口的描述保持不变。</p>
+<h2>测试结果</h2>
+<ul>
+<li><code>tests/test_reader_template_escape.py</code> 新增 11 项：模板环境开启自动转义，<code>creader</code>/<code>readium</code>/<code>readest_error</code> 标题转义且不执行注入标签，<code>reader_user_json</code> JSON 字面量不被转义，显式 <code>| e</code> 与 <code>wap.html</code> 的 <code>autoescape</code> 块不重复转义，<code>online-comic-reader.html</code> 的 JSON 消息不被 HTML 转义，阅读页 CSP 包含 nonce 且错误页禁止脚本。</li>
+<li>本地以项目 Calibre 8.5 内置 Python 3.11 执行相关回归共 107 项通过：<code>tests/test_reader_template_escape.py</code> 11 项，<code>tests/test_comic_reader_host.py</code> 4 项，<code>tests/test_readest_embed.py</code>、<code>tests/test_annotations.py</code>、<code>tests/test_wap.py</code>、<code>tests/test_comic_reader.py</code> 合计 85 项（其中 <code>test_readest_embed.py</code> 新增的 CSP 响应头断言随该文件用例通过），<code>tests/test_main.py</code> 的阅读路由用例 7 项。补充断言后再单独复跑两条阅读页 CSP 用例与新增模板用例 13 项通过。</li>
+<li>运行 <code>ruff check</code> 与 <code>ruff format --diff</code> 通过；<code>python scripts/check_design_docs.py</code> 校验通过。</li>
+</ul>
+</main>
+</body>
+</html>

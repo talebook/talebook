@@ -1898,6 +1898,27 @@ def candle_reader_version():
     return "dev"
 
 
+READER_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'nonce-{nonce}' blob:; "
+    "style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com; "
+    "font-src 'self' data: blob: https://fonts.gstatic.com; "
+    "img-src 'self' data: blob: https: http:; "
+    "media-src 'self' data: blob:; "
+    "connect-src 'self' https://fonts.gstatic.com; "
+    "frame-src 'self' blob: data:; "
+    "worker-src 'self' blob:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'self'"
+)
+READER_CSP_TEMPLATES = {"book/creader.html", "book/readium.html", "book/epubjs.html"}
+READEST_ERROR_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+)
+
+
 class BookRead(BaseHandler):
     def _reader_user_json(self):
         """阅读页的当前读者，交给阅读器的 user 回调；游客为 null。转义 < 防止提前结束脚本。"""
@@ -1912,8 +1933,12 @@ class BookRead(BaseHandler):
         return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 
     def render_epub(self, book, is_ready, audiobook_edition=None, viewer=None):
+        template = "book/" + (viewer or CONF["EPUB_VIEWER"])
+        csp_nonce = os.urandom(16).hex()
+        if template in READER_CSP_TEMPLATES:
+            self.set_header("Content-Security-Policy", READER_CSP.format(nonce=csp_nonce))
         return self.html_page(
-            "book/" + (viewer or CONF["EPUB_VIEWER"]),
+            template,
             {
                 "book": book,
                 "epub_dir": "/get/extract/%s" % book["id"],
@@ -1922,6 +1947,7 @@ class BookRead(BaseHandler):
                 "CANDLE_READER_VERSION": candle_reader_version(),
                 "reader_user_json": self._reader_user_json(),
                 "audiobook_edition_id": audiobook_edition.id if audiobook_edition else None,
+                "csp_nonce": csp_nonce,
             },
         )
 
@@ -2022,6 +2048,7 @@ class BookRead(BaseHandler):
 
         if use_readest and ConvertService().is_book_converting(book):
             self.set_status(409)
+            self.set_header("Content-Security-Policy", READEST_ERROR_CSP)
             return self.html_page(
                 "book/readest_error.html",
                 {
