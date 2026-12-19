@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>私有书籍分类元数据与 OPDS v1 泄露修复 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>私有书籍分类元数据与 OPDS v1 泄露修复</h1>
+      <p>2026-12-19 · webserver · ACTIVE · TB-641</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p>私有书籍（<code>Item.scope = private</code>）的标签、作者、出版社、丛书等元数据会出现在分类统计与 OPDS v1 目录中。书籍列表接口已按当前读者的可见范围过滤私有书籍，但 <code>/api/tag</code>、<code>/api/author</code>、<code>/api/publisher</code>、<code>/api/series</code>、<code>/api/book/nav</code> 与 <code>/opds/</code> 的分类聚合仍从全库统计，游客或其他普通用户可枚举私有书籍关联的分类名称与数量。OPDS v2 已通过 <code>_get_private_book_ids()</code> 过滤分类。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>让分类聚合、书籍导航与 OPDS v1 分类遵循与书籍列表相同的可见性规则：游客与其他普通用户看不到仅属于私有书籍的分类，也看不到包含私有书籍的计数；书籍所有者与管理员仍能看到完整的分类与计数。只修复本问题涉及的分类聚合与 OPDS v1 路径，不改动 WebDAV、搜索、列表接口或产品权限规则。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>在 <code>BaseHandler</code> 新增内部辅助方法 <code>_sql_exclude_private_books(column)</code>，复用 <code>_get_private_book_ids()</code> 得到当前读者无权查看的私有书籍 ID，并通过单个 SQLite <code>json_each(?)</code> 参数生成 <code>WHERE &lt;column&gt; NOT IN (...)</code> 片段，避免大量私有书籍时超出 SQL 绑定变量上限。管理员或无不可见私有书籍时返回空片段，保持原有 SQL 不变。</p>
+      <p><code>all_tags_with_count()</code> 与 <code>get_category_with_count()</code> 将私有书籍从分组关联中排除，私有书籍独占的分类自然不再出现，共享分类的计数只包含可见书籍。<code>MetaList</code> 的文件格式统计使用同一过滤片段；作者别名组合并后的计数改用已有的 <code>get_visible_author_book_count()</code>，避免重新引入私有书籍计数。</p>
+      <p><code>OpdsHandler.categories()</code> 在存在不可见私有书籍时使用 <code>cache.get_categories(book_ids=all_book_ids - private_ids)</code>，与 OPDS v2 的行为一致；无过滤需求时仍使用 <code>db.get_categories()</code>。该过滤同样作用于 OPDS v1 的导航、分类分组与分类详情前置校验。</p>
+      <p><code>spec/元数据.md</code> 的分类浏览规则已要求分类聚合与别名不构成私有书权限旁路，<code>spec/外部访问.md</code> 要求 OPDS 按当前读者访问权限筛选；本修复让实现回归既有规格，产品行为未改变，无需修改规格文档。</p>
+    </section>
+    <section>
+      <h2>影响与风险</h2>
+      <p>管理员与私有书籍所有者不受影响；游客、其他普通用户及登录用户看到的分类名称和计数与书籍列表过滤结果一致。过滤依赖 Calibre 内置 SQLite 的 JSON 函数（已验证随附 SQLite 3.43 支持 <code>json_each</code>）。<code>Item</code> 中不存在于当前书库的陈旧私有书籍 ID 会原样传入过滤集合，对查询结果无影响。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <p>在 Windows Calibre 8.5 运行环境通过 <code>calibre-debug.exe -e</code> 与 Python 3.11 运行定向 unittest：新增 <code>tests/test_private_category_privacy.py</code> 3 项用例通过，覆盖游客与其他普通用户在 <code>/api/tag</code>、<code>/api/author</code>、<code>/api/publisher</code>、<code>/api/series</code>、<code>/api/format</code>、<code>/api/book/nav</code> 和 OPDS v1 导航中看不到私有书籍分类及计数，所有者（普通用户）与管理员可看到完整分类和计数，以及作者别名组合并计数排除私有书籍。</p>
+      <p>相关回归定向运行共 46 项通过（1 项既有跳过）：新增用例、<code>tests.test_meta_pagination</code>、<code>tests.test_main.TestBook.test_nav</code>、<code>tests.test_main.TestOpds</code>、<code>tests.test_main.TestOpds2</code>、<code>tests.test_main.TestBookDetailScope</code> 及作者别名相关用例；另运行 <code>tests.test_author_filter</code>、<code>tests.test_alias_search_index</code>、<code>tests.test_codeql_security</code>、<code>tests.test_admin</code>、<code>tests.test_aliases</code>、<code>tests.test_main.TestSystemInfo</code>、<code>tests.test_main.TestAppWithoutLogin</code> 均通过。</p>
+      <p>修改文件通过 <code>py_compile</code>，<code>flake8 --max-line-length=127</code> 未报告新增行问题（仅仓库既有 E722/E203 规则项）。未执行完整 pytest 套件与 ruff：当前环境缺少可用的 ruff 可执行文件与容器化全量测试依赖；扩跑 <code>tests.test_simplified_metadata_search</code> 时出现与本改动无关的既有夹具冲突（上传路径插入 <code>items.book_id=15</code> 与固定夹具重复），未作为本改动回归结论。</p>
+    </section>
+  </main>
+</body>
+</html>
