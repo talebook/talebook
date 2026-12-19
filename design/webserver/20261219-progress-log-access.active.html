@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>转换进度日志按书籍可见性鉴权并修复敏感值擦除</title>
+  <style>
+    body { margin: 2rem auto; max-width: 52rem; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.25; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: .4rem .5rem; border: 1px solid #ccd; text-align: left; vertical-align: top; }
+    code { background: #f0f3f8; padding: .1em .3em; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>转换进度日志按书籍可见性鉴权并修复敏感值擦除</h1>
+    <p>创建日期 2026-12-19 · 所属模块 webserver · 状态 ACTIVE · 需求 TB-644（父任务 TB-636 QA 排查）</p>
+
+    <h2>1. 原始诉求</h2>
+    <p>QA 在 TB-636 中发现：<code>/get/progress/&lt;id&gt;</code> 可读取任意书籍的转换日志，且日志中的敏感值擦除代码无效。“未授权访问者可探测私有书籍转换进度/日志；日志中若含 CONF 等配置值时直接泄露”。验收要求：匿名或其他用户访问私有书籍返回 404/权限错误；所有者/管理员仍可看到进度；敏感值确实被替换。</p>
+
+    <h2>2. 目标与边界</h2>
+    <ul>
+      <li>目标：私有书籍的转换日志只对其所有者与管理员可见；日志中出现的配置值被替换为 <code>XXX</code>；日志以纯文本返回。</li>
+      <li>非目标：不改变转换任务的生成方式与进度文件格式；不把该接口改成结构化任务状态（预留为后续工作）；不改变公有书籍对可阅读者的进度展示（阅读页依赖它）。</li>
+    </ul>
+
+    <h2>3. 现状与根因</h2>
+    <table>
+      <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+      <tbody>
+        <tr><td>任意访问者可读取任意书籍的转换日志</td><td><code>webserver/handlers/files.py</code> 的 <code>ProgressHandler.get()</code></td><td>仅按 <code>book_id</code> 拼路径并读取，没有调用 <code>get_book_or_404()</code> / <code>can_view_book()</code></td></tr>
+        <tr><td>敏感值擦除从未生效</td><td>同一方法内 <code>txt.replace(hidden, "XXX")</code></td><td>返回值未赋回 <code>txt</code>，是 no-op；随后原样 <code>self.write(txt)</code></td></tr>
+        <tr><td>日志含 <code>cookie_secret</code>、<code>PLUGIN_SECRET_KEY</code> 等配置的风险真实存在</td><td><code>webserver/settings.py</code> 中 CONF 同时含密钥与路径</td><td>擦除逻辑本身是该端点的安全边界，不能只删掉</td></tr>
+        <tr><td>路径遍历不可达</td><td>路由 <code>(r"/get/progress/([0-9]+)", ProgressHandler)</code> 与 <code>int(id)</code></td><td><code>id</code> 已限定为十进制数字，进度文件路径不存在注入/遍历</td></tr>
+        <tr><td>该接口有真实调用方</td><td><code>webserver/resources/book/readium.html:21</code> 的 <code>progress_url</code>；由 <code>webserver/handlers/book.py</code> 的 <code>BookRead.get</code> 在“其他格式转 EPUB”时渲染 <code>is_ready=False</code></td><td>日志是同一次阅读体验的加载提示，权限若收得比“书籍可见性”更严，会让非所有者的读者页失去进度展示</td></tr>
+      </tbody>
+    </table>
+    <p>空字符串也是 CONF 的合法取值（<code>static_host</code>、<code>opds_url_prefix</code>、<code>PLUGIN_SECRET_KEY</code> 默认为空）。若只把赋值补上，<code>str.replace("", "XXX")</code> 会在每个字符之间插入 <code>XXX</code>，把日志彻底毁掉，因此擦除必须跳过空值。</p>
+
+    <h2>4. 方案</h2>
+    <ul>
+      <li><code>ProgressHandler.get()</code> 先调用 <code>self.get_book_or_404(book_id)</code>：书籍不存在或当前访问者不可见（含任何私有书籍的非所有者与游客）统一返回 404，与书籍下载、阅读入口的鉴权口径一致。</li>
+      <li>新增模块级 <code>_redact_settings_values(txt)</code>：只取 CONF 中非空字符串值，按长度从长到短依次 <code>txt = txt.replace(value, "XXX")</code>，长值优先以保证完整匹配；空值和非字符串（嵌套 dict、整数）跳过。</li>
+      <li>响应改为纯文本：<code>Content-Type: text/plain; charset=utf-8</code>、<code>Cache-Control: no-store</code>、<code>X-Content-Type-Options: nosniff</code>。日志是外部命令输出，按 HTML 返回会被同源渲染。</li>
+      <li>读取改用 <code>with open(path, "r", errors="replace")</code>，不再泄漏文件句柄，也不会因日志编码异常变成 500。</li>
+    </ul>
+    <p>不改表结构、不改配置项、不改变进度文件路径与格式；<code>spec/</code> 未收录该内部端点，本次不改动领域规格（面向用户的产品行为不变，只把未受保护的诊断接口收回到书籍可见性口径内）。</p>
+
+    <h2>5. 影响范围、风险与回滚</h2>
+    <ul>
+      <li>影响：<code>webserver/handlers/files.py</code>、新增测试 <code>tests/test_progress_log_access.py</code>。</li>
+      <li>保持不变：进度文件写入（<code>webserver/services/convert.py</code> 的 <code>get_path_progress</code>）、readium 阅读页的进度轮询、书籍下载/封面/OPF 接口的既有可见性规则、转换任务流程。</li>
+      <li>风险：公有书籍的转换日志仍然对“能看见这本书的人”开放，其中的绝对路径与命令输出会一并返回。缓解：配置值擦除已真正生效（<code>cookie_secret</code>、插件密钥等不再泄漏），且日志本身不含读者数据；若后续要求更严，应改为结构化任务状态接口，而不是继续放开原始日志。</li>
+      <li>已知相邻风险（不在本任务范围，未修改）：<code>webserver/resources/book/readium.html</code> 用 <code>$("#progress").html(html)</code> 插入日志文本，日志中的 HTML 会被当作标记渲染。属于渲染侧转义问题，交由 XSS 类任务统一处理，本次不动它以免扩大改动面。</li>
+      <li>回滚：单文件提交，直接 revert 即可，无数据迁移。</li>
+    </ul>
+
+    <h2>6. 测试结果</h2>
+    <table>
+      <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+      <tbody>
+        <tr><td>单元 / 集成</td><td><code>pytest tests/test_progress_log_access.py -v</code></td><td>私有书籍对游客/其他用户 404、所有者与管理员 200；公有书籍对其可见读者 200；进度文件缺失 404；日志中 CONF 值被替换为 XXX 且响应为纯文本；空字符串配置不破坏日志</td><td>未执行：当前工作环境无 Python 解释器（<code>python</code>/<code>python3</code> 均不可用），改动为静态审查</td></tr>
+        <tr><td>回归</td><td><code>pytest tests/test_tornado_static_files.py tests/test_book_write_permissions.py -v</code></td><td>相邻文件/权限用例不回归</td><td>未执行：同上</td></tr>
+        <tr><td>质量门禁</td><td><code>make check-design</code>（<code>scripts/check_design_docs.py</code>）</td><td>本方案文件名、状态、HTML 结构与内嵌资源合规</td><td>未执行：依赖 Python 解释器；已按脚本规则手工核对（8 位日期 + kebab-case + <code>.active.html</code>、doctype/head/title/utf-8/lang=zh-CN、无外部资源）</td></tr>
+        <tr><td>静态审查</td><td>逐行复核 <code>webserver/handlers/files.py</code>、新增测试，并核对 <code>webserver/settings.py</code> 中全部字符串配置值不会误命中断言用日志文本</td><td>路由/导入/权限调用与既有 handler 风格一致</td><td>已执行（人工）</td></tr>
+      </tbody>
+    </table>
+    <p>剩余风险：测试未实际运行，若其他用例在本模块之前留下了与断言日志文本重叠的配置值，等值断言可能需要调整；用例已选定不含默认配置值的短文本，并优先断言“密钥不出现”与“出现 XXX”。</p>
+
+    <h2>7. 决策记录</h2>
+    <ol>
+      <li><strong>2026-12-19：</strong>先按“仅所有者或管理员可读”实现，发现 <code>webserver/resources/book/readium.html:21</code> 会用该接口展示转换进度后，改为与书籍可见性一致（<code>get_book_or_404</code>）。私有书籍的非所有者与游客仍然拿不到日志，满足验收；同时不削弱公有书籍读者页的既有加载提示。</li>
+      <li><strong>2026-12-19：</strong>保留“擦除所有配置值”的原有语义（修复赋值 + 跳过空值），而不是缩小到少数密钥字段，避免引入新的敏感项遗漏判断。</li>
+      <li><strong>2026-12-19：</strong>不改为结构化任务状态接口；当前只有阅读页的加载提示依赖它，等出现真实需求时再设计，避免本次顺带扩大改动面。</li>
+    </ol>
+  </main>
+</body>
+</html>
