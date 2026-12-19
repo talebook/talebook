@@ -69,10 +69,11 @@
                     />
                     {{ t('book.loading') }}
                 </div>
-                <div
+                <ReaderChapterContent
                     v-show="!loading"
-                    class="novel-content"
-                    v-html="novelContent"
+                    :title="chapterTitle"
+                    :content="chapterText"
+                    paragraphs
                 />
                 <div
                     v-show="!loading"
@@ -112,6 +113,7 @@
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
+import ReaderChapterContent from '~/components/ReaderChapterContent.vue';
 
 definePageMeta({
     layout: 'blank',
@@ -128,7 +130,8 @@ const sidebar = ref(false);
 const chapters = ref([]);
 const name = ref('');
 const selected = ref(-1);
-const novelContent = ref('');
+const chapterTitle = ref('');
+const chapterText = ref('');
 const loading = ref(true);
 
 const getContent = (i) => {
@@ -141,11 +144,12 @@ const getContent = (i) => {
     )
         .then((res) => {
             if (res.err !== 'ok') {
-                novelContent.value = t('book.contentError') + (res.msg || res.err);
+                chapterTitle.value = '';
+                chapterText.value = t('book.contentError') + (res.msg || res.err);
                 return;
             }
-            const body = (res.content || '').split('\n').map((p) => `<p>${p}</p>`).join('');
-            novelContent.value = `<h3>${ch.name}</h3><br>${body}`;
+            chapterTitle.value = ch.name || res.title || '';
+            chapterText.value = res.content || '';
         })
         .finally(() => {
             loading.value = false;
