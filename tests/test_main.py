@@ -4,6 +4,7 @@
 import asyncio
 import base64
 import contextlib
+import datetime
 import json
 import logging
 import os
@@ -1420,6 +1421,72 @@ class TestUserSignUp(TestWithUserLogin):
         finally:
             session.query(models.Reader).filter(models.Reader.username == "ab").delete()
             session.commit()
+
+
+class TestProcessAuthHeader(TestApp):
+    username = "tb648basic"
+    password = "pa:ss:word"
+
+    @classmethod
+    def setUpClass(cls):
+        session = get_db()
+        session.query(models.Reader).filter(models.Reader.username == cls.username).delete(synchronize_session=False)
+        now = datetime.datetime.now()
+        user = models.Reader(
+            username=cls.username,
+            name=cls.username,
+            email="tb648basic@example.com",
+            active=True,
+            admin=False,
+            permission="",
+            create_time=now,
+            update_time=now,
+            access_time=now,
+            extra={"kindle_email": ""},
+        )
+        user.set_secure_password(cls.password)
+        session.add(user)
+        session.commit()
+
+    @classmethod
+    def tearDownClass(cls):
+        session = get_db()
+        session.query(models.Reader).filter(models.Reader.username == cls.username).delete(synchronize_session=False)
+        session.commit()
+
+    @staticmethod
+    def basic(credentials):
+        return "Basic " + base64.b64encode(credentials).decode("ascii")
+
+    def test_malformed_basic_headers_return_false_without_raising(self):
+        malformed = [
+            "",
+            "xxxxx",
+            "Bearer token",
+            "Basic ",
+            "Basic !!!not-base64!!!",
+            "Basic dXNlcg",
+            "Basic /w==",
+            "Basic \u7528\u6237",
+            self.basic(b"no-colon-here"),
+            self.basic(b":" + self.password.encode("ascii")),
+            self.basic(self.username.encode("ascii") + b":"),
+            self.basic(b":"),
+            self.basic(self.username.encode("ascii") + b":wrong"),
+        ]
+        for header in malformed:
+            handler = FakeHandler()
+            handler.request.headers["Authorization"] = header
+            self.assertFalse(BaseHandler.process_auth_header(handler), header)
+            self.assertEqual(handler.cookie, {}, header)
+
+    def test_password_with_colons_authenticates(self):
+        handler = FakeHandler()
+        credentials = (self.username + ":" + self.password).encode("ascii")
+        handler.request.headers["Authorization"] = self.basic(credentials)
+        self.assertTrue(BaseHandler.process_auth_header(handler))
+        self.assertIn("lt", handler.cookie)
+        self.assertIn("invited", handler.cookie)
 
 
 class TestWithAdminUser(TestApp):
