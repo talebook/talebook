@@ -365,6 +365,99 @@ class TestAnnotations(TestWithUserLogin):
         )
         self.assertEqual((d["annotation"]["content"], d["annotation"]["range_cfi"]), ("改过", "epubcfi(/6/4!/4/2,/1:1,/1:9)"))
 
+    def test_highlight_creation_is_always_private(self):
+        created = self._post_local(
+            client_id="public-highlight",
+            annotation_type="highlight",
+            is_private=False,
+            quote_text="公开划线",
+        )
+        self.assertEqual(created["err"], "ok")
+        self.assertTrue(created["annotation"]["is_private"])
+        self.assertFalse(created["sync_enqueued"])
+        annotation_id = created["annotation"]["id"]
+        session = get_db()
+        session.expire_all()
+        self.assertTrue(session.get(models.Annotation, annotation_id).is_private)
+
+        # 幂等更新时传入公开标记也不能把划线改为公开。
+        updated = self._post_local(
+            client_id="public-highlight",
+            annotation_type="highlight",
+            is_private=False,
+            content="仍为私有",
+        )
+        self.assertEqual(updated["annotation"]["id"], annotation_id)
+        self.assertTrue(updated["annotation"]["is_private"])
+        self.assertFalse(updated["sync_enqueued"])
+        public_ids = {item["id"] for item in self.json("/api/book/%d/annotations?scope=public" % BID_EPUB)["annotations"]}
+        self.assertNotIn(annotation_id, public_ids)
+
+        self.user.return_value = 2
+        vote = self.json(
+            "/api/book/%d/annotations/%d/vote" % (BID_EPUB, annotation_id),
+            method="PUT",
+            body=json.dumps({"value": 1}),
+        )
+        self.assertEqual(vote["err"], "annotation.not_found")
+
+    def test_public_note_updated_to_highlight_becomes_private(self):
+        created = self._post_local(
+            client_id="public-note",
+            annotation_type="note",
+            is_private=False,
+            content="公开笔记",
+        )
+        self.assertEqual(created["err"], "ok")
+        self.assertFalse(created["annotation"]["is_private"])
+        annotation_id = created["annotation"]["id"]
+        public_ids = {item["id"] for item in self.json("/api/book/%d/annotations?scope=public" % BID_EPUB)["annotations"]}
+        self.assertIn(annotation_id, public_ids)
+
+        updated = self.json(
+            "/api/book/%d/annotations/%d" % (BID_EPUB, annotation_id),
+            method="PUT",
+            body=json.dumps({"annotation_type": "highlight", "is_private": False}),
+        )
+        self.assertEqual(updated["err"], "ok")
+        self.assertEqual(updated["annotation"]["annotation_type"], "highlight")
+        self.assertTrue(updated["annotation"]["is_private"])
+        self.assertFalse(updated["sync_enqueued"])
+        session = get_db()
+        session.expire_all()
+        self.assertTrue(session.get(models.Annotation, annotation_id).is_private)
+
+        public_ids = {item["id"] for item in self.json("/api/book/%d/annotations?scope=public" % BID_EPUB)["annotations"]}
+        self.assertNotIn(annotation_id, public_ids)
+        self.user.return_value = 2
+        vote = self.json(
+            "/api/book/%d/annotations/%d/vote" % (BID_EPUB, annotation_id),
+            method="PUT",
+            body=json.dumps({"value": 1}),
+        )
+        self.assertEqual(vote["err"], "annotation.not_found")
+
+        # 幂等更新路径把公开笔记改成划线时同样必须变为私有。
+        self.user.return_value = 1
+        upsert = self._post_local(
+            client_id="public-note-upsert",
+            annotation_type="note",
+            is_private=False,
+            content="公开笔记",
+        )
+        upsert_id = upsert["annotation"]["id"]
+        switched = self._post_local(
+            client_id="public-note-upsert",
+            annotation_type="highlight",
+            is_private=False,
+            content="改为划线",
+        )
+        self.assertEqual(switched["annotation"]["id"], upsert_id)
+        self.assertTrue(switched["annotation"]["is_private"])
+        session = get_db()
+        session.expire_all()
+        self.assertTrue(session.get(models.Annotation, upsert_id).is_private)
+
     def test_source_upsert_is_idempotent_and_uses_prefixed_source_fields(self):
         first = self._post_source()
         self.assertEqual(first["err"], "ok")

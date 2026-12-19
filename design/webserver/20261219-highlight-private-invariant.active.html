@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>划线固定私有约束修复 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>划线固定私有约束修复</h1>
+      <p>2026-12-19 · webserver · ACTIVE · TB-649</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p>修复划线（<code>annotation_type=highlight</code>）固定私有约束可被绕过的问题。原实现只在创建时读取客户端传入的 <code>is_private</code>，更新时也只在当前记录已经是 <code>highlight</code> 时丢弃 <code>is_private</code>，因此可以直接创建公开划线，或把公开笔记改成划线后仍保持公开，使其进入 <code>scope=public</code> 列表并被其他读者投票。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>无论是创建、幂等更新、单条更新还是来源物化，只要写入后的最终类型为 <code>highlight</code>，记录都必须为私有，覆盖客户端传入的 <code>is_private=False</code>。其他类型保持原语义：公开笔记仍可公开或被投票；从 <code>highlight</code> 显式切换为 <code>note</code> 并请求公开时按普通公开笔记处理。本次只修复该私有约束，不改动注释列表、投票或同步协议的数据结构。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>在 <code>webserver/handlers/annotations.py</code> 中收口所有 HTTP 写入路径：<code>BookAnnotations.post</code> 创建 <code>highlight</code> 时忽略客户端 <code>is_private</code> 并置为私有，幂等更新及类型切换为 <code>highlight</code> 时在应用字段后强制 <code>is_private=True</code>；<code>BookAnnotationItem.put</code> 按最终类型判断，最终类型为 <code>highlight</code> 时从可写字段中移除 <code>is_private</code> 并在更新后强制私有，仍复用已有的“改为私有即撤回外部副本”逻辑。</p>
+      <p>同时检查其他写入入口：<code>webserver/services/annotation_writer.py</code> 的 <code>materialize_annotation</code> 在把来源记录物化为 <code>highlight</code> 时也强制 <code>is_private=True</code>；该函数原本创建时就固定私有，此处覆盖已有记录被更新为划线的情况。其余处理器与插件写入均不直接写 <code>Annotation.annotation_type</code>，未发现批量更新接口。</p>
+      <p><code>spec/划线笔记.md</code> 已规定“划线固定私有”，本次只让实现符合既有规格，产品行为没有新增定义，该规格文件无需修改。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <p>在本地 Calibre Python 环境中运行 <code>pytest -q --no-header tests/test_annotations.py</code>：37 项全部通过。新增两项回归测试：<code>test_highlight_creation_is_always_private</code> 覆盖直接 POST 创建公开划线、幂等更新仍尝试公开、public 列表与投票接口拒绝；<code>test_public_note_updated_to_highlight_becomes_private</code> 覆盖公开笔记通过 PUT 及幂等 POST 改为划线后变为私有、不再出现在 public 列表且投票返回 <code>annotation.not_found</code>。</p>
+      <p>同时运行 <code>pytest -q --no-header tests/test_weread_plugin.py tests/test_plugin_entity_writers.py</code>：50 项全部通过；<code>ruff check</code> 对三个改动文件通过；<code>scripts/check_design_docs.py</code> 通过。未运行完整 pytest 套件与前端构建，剩余风险限定于本次改动文件之外的回归。</p>
+    </section>
+  </main>
+</body>
+</html>
