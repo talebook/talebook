@@ -88,8 +88,10 @@ class MetaList(ListHandler):
             from collections import defaultdict
 
             format_count = defaultdict(int)
+            where, params = self._sql_exclude_private_books("book")
+            sql = "SELECT format, count(*) FROM data%s GROUP BY format" % where
             with self._db_lock:
-                rows = self.cache.backend.conn.get("SELECT format, count(*) FROM data GROUP BY format")
+                rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
             for fmt, count in rows:
                 format_count[fmt] = count
             items = [{"id": fmt, "name": fmt, "count": count} for fmt, count in format_count.items()]
@@ -108,7 +110,7 @@ class MetaList(ListHandler):
                     grouped[key]["members"].append(item["name"])
                 for item in grouped.values():
                     if len(item["members"]) > 1:
-                        item["count"] = len(get_author_book_ids(self, item["members"]))
+                        item["count"] = get_visible_author_book_count(self, item["members"])
                     item.pop("members")
                 items = list(grouped.values())
         unfiltered_total = len(items)
