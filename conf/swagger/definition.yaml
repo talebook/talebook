@@ -11757,54 +11757,6 @@ paths:
           description: 返回条数，上限受站点配置约束。
       tags:
       - user - meta | 分类与作者
-  /api/author/{name}/update:
-    parameters:
-    - name: name
-      in: path
-      required: true
-      description: 分类项的名称。
-      schema:
-        type: string
-    post:
-      summary: 请求更新该作者名下的书籍
-      description: 访客可访问，仍受站点访问码与资源可见性约束。 这是遗留的分类更新入口。管理员可以按书籍 ID 使用 POST /api/admin/book/fill 补齐元数据。
-      security: []
-      responses:
-        '302':
-          description: 跳转到结果页面。
-          headers:
-            Location:
-              schema:
-                type: string
-        '500':
-          description: 旧处理器所用的书籍更新方法已移除。
-      deprecated: true
-      tags:
-      - user - meta | 分类与作者
-  /api/publisher/{name}/update:
-    parameters:
-    - name: name
-      in: path
-      required: true
-      description: 分类项的名称。
-      schema:
-        type: string
-    post:
-      summary: 请求更新该出版社名下的书籍
-      description: 访客可访问，仍受站点访问码与资源可见性约束。 这是遗留的分类更新入口。管理员可以按书籍 ID 使用 POST /api/admin/book/fill 补齐元数据。
-      security: []
-      responses:
-        '302':
-          description: 跳转到结果页面。
-          headers:
-            Location:
-              schema:
-                type: string
-        '500':
-          description: 旧处理器所用的书籍更新方法已移除。
-      deprecated: true
-      tags:
-      - user - meta | 分类与作者
   /api/admin/booksource/list:
     get:
       summary: 列出书源与分组

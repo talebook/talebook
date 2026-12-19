@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>移除旧版作者与出版社元数据更新接口 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>移除旧版作者与出版社元数据更新接口</h1>
+      <p>2026-12-19 · webserver · ACTIVE · TB-643（父任务 TB-636 QA 排查）</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p>修复旧版 <code>POST /api/author/&lt;name&gt;/update</code> 与 <code>POST /api/publisher/&lt;name&gt;/update</code> 缺失认证且调用已不存在方法 <code>do_book_update</code> 的问题。原作者/出版社下存在书籍时，遗留处理器会抛出 <code>AttributeError</code>；接口本身是没有 <code>@auth</code>/<code>@is_admin</code> 的管理操作入口。验收要求未登录/非管理员访问按既定策略被拒绝而不是 500，并补充有书籍数据时的测试。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>确认该旧接口已无调用方后废弃它：删除 <code>AuthorBooksUpdate</code>、<code>PubBooksUpdate</code> 两个处理器及其路由，同步清理 Swagger 定义、仓库规范示例和旧测试引用。当前批量补齐元数据按书籍 ID 走管理接口，不恢复旧入口。本次只处理该问题，不改动其他分类接口和元数据更新流程。</p>
+    </section>
+    <section>
+      <h2>现状与决策</h2>
+      <ul>
+        <li><code>design/webserver/20261209-swagger-api-docs.active.html</code> 的调用方审查已记录这两个操作“未发现调用”，且 <code>2b41ad96</code> 移除了处理器调用的 <code>do_book_update</code>；当前 Swagger 也将其标注为 deprecated。</li>
+        <li>全仓库检索确认除遗留处理器、Swagger 定义、AGENTS.md 路由示例与 <code>tests/test_codeql_security.py</code> 外，前后端均无调用；<code>tools/tools.py</code> 中的 <code>do_book_update</code> 属于独立工具类，与 Web 处理器无关。</li>
+        <li>实际 Tornado 路由中 <code>MetaBooks</code> 的通配规则 <code>(r"/api/(author|publisher|tag|rating|series|format)/(.*)", MetaBooks)</code> 已位于旧路由之前；删除旧路由后，<code>POST</code> 请求由 <code>RequestHandler.post</code> 的默认实现返回 <code>405 Method Not Allowed</code>。无论游客还是普通登录用户，即使目标作者/出版社下存在书籍，都不会再触达遗留处理器或返回 500。</li>
+      </ul>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <ul>
+        <li><code>webserver/handlers/meta.py</code>：删除 <code>AuthorBooksUpdate</code>、<code>PubBooksUpdate</code> 及两条 <code>/update</code> 路由，移除仅被它们使用的 <code>quote</code> 导入。</li>
+        <li><code>conf/swagger/definition.yaml</code>：删除 <code>/api/author/{name}/update</code> 与 <code>/api/publisher/{name}/update</code> 的已弃用路径定义。</li>
+        <li><code>tests/test_codeql_security.py</code>：将原有直接挂载遗留处理器的重定向测试替换为两项回归测试：一是路由表与模块中不再存在旧路由/处理器/方法引用；二是在有书籍数据的作者/出版社上，以游客、普通用户和管理员身份 <code>POST</code> 旧路径均返回 405 而非 500。</li>
+        <li><code>AGENTS.md</code>：从 RESTful API 设计示例中删除指向已删除处理器的旧路由示例。</li>
+      </ul>
+      <p>不改动数据表、配置项或前端代码。产品规格 <code>spec/元数据.md</code> 的 API 接口表未登记这两个已废弃入口，且分类查询与别名接口行为不变，因此无需更新领域规格。</p>
+    </section>
+    <section>
+      <h2>影响范围、风险与回滚</h2>
+      <ul>
+        <li>影响：仅 <code>webserver/handlers/meta.py</code>、Swagger 定义、仓库规范示例与安全回归测试。</li>
+        <li>兼容性：旧入口按设计文档已在 2b41ad96 后失效，且仓库内未发现调用方；删除后响应统一变为 405，符合“路由不可达”的废弃验收。</li>
+        <li>风险：外部私有脚本若仍调用旧 URL 会从原先的 500/被通配路由拦截（实际也为 405）变为 405，无可用功能损失；管理员仍可通过按书籍 ID 的元数据补齐接口更新。</li>
+        <li>回滚：单次提交可直接 revert，无数据迁移。</li>
+      </ul>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <ul>
+        <li>路由与处理器残留检查：直接执行新增断言，确认 <code>meta.routes()</code> 不含两条旧路径，模块不含旧处理器且源文件不含 <code>do_book_update</code>；<code>/api/author/foo/update</code> 与 <code>/api/publisher/bar/update</code> 仅匹配 <code>MetaBooks</code> 通配路由，其 <code>post</code> 默认抛出 405。</li>
+        <li><code>pytest -q tests/test_swagger.py</code>：2 项通过，YAML 定义解析与关键契约断言正常。</li>
+        <li><code>python -m py_compile webserver/handlers/meta.py tests/test_codeql_security.py</code>：通过；<code>ruff check --no-cache</code> 与 <code>ruff format --diff</code>：通过。</li>
+        <li>未执行项：<code>tests/test_codeql_security.py</code> 的集成测试依赖 <code>test_main.setUpModule</code> 启动 Calibre 书库，本机 Python 环境缺少 <code>calibre</code> 模块，无法运行完整 app 用例；已用路由检查、Tornado 405 语义与测试代码静态复核替代，剩余风险为未在真实 Calibre 环境执行新增 HTTP 用例。</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>
