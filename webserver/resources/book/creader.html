@@ -6,24 +6,25 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#F6F6F6" />
-  <title>{{ book.title }}</title>
+  <title>{{ book.title | e }}</title>
 
   <base href="{{RES}}/static/candle-reader/" />
 
   <link rel="icon" href="{{RES}}/logo/favicon.ico" />
   <link rel="preconnect" href="https://fonts.gstatic.com/" crossorigin="anonymous">
-  <link rel="preload" as="style" onload="this.rel='stylesheet'" href="https://fonts.googleapis.com/css2?family=Roboto:wght@100;300;400;500;700;900&display=swap">
+  <link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Roboto:wght@100;300;400;500;700;900&display=swap">
   <link rel="stylesheet" crossorigin href="style.css?v={{ CANDLE_READER_VERSION }}">
 
   <script src="js/epub-v0.3.88.js"></script>
-  <script type="module">
+  <script type="module" nonce="{{ csp_nonce }}">
     import { Reader } from "./candle-reader.es.js?v={{ CANDLE_READER_VERSION }}"
 
     // 阅读器不直接请求任何后端：划线、评论、回复、赞踩、登录态与听书都通过下面两组回调交给 Talebook。
     // 回调契约见 candle-reader 的 DESIGN.md。
     const API = "{{RES}}/api"
     const BOOK_API = API + "/book/{{ book.id }}"
-    let READER = {{ reader_user_json }}
+    // reader_user_json 由服务端 json.dumps 生成，并已将 < 转义为 \u003c，可直接作为 JSON 字面量输出。
+    let READER = {{ reader_user_json | safe }}
     const AUDIOBOOK_EDITION_ID = {% if audiobook_edition_id %}{{ audiobook_edition_id }}{% else %}null{% endif %}
 
     // 评论只对登录读者开放：游客读取列表时以 need_login 拒绝，阅读器显示「登录后查看评论」。
@@ -227,7 +228,7 @@
   <div id="app"></div>
   <div id="converting">
     <div class="spinner"></div>
-    <h3>{{ book.title }}</h3>
+    <h3>{{ book.title | e }}</h3>
     <p id="converting-msg">首次在线阅读，服务器正在将本书转换为 EPUB 格式，<br>预计需要 1~2 分钟，请耐心等待，转换完成后将自动打开。</p>
   </div>
 </body>

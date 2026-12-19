@@ -441,7 +441,9 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if not env:
             logging.debug("create template env for [%s]" % template_path)
             _loader = FileSystemLoader(template_path)
-            env = Environment(loader=_loader)
+            # 所有模板都是输出到浏览器的 HTML，统一开启自动转义，避免书籍标题等
+            # 用户可控内容被直接当作 HTML/JS 注入（Jinja2 默认不转义）。
+            env = Environment(loader=_loader, autoescape=True)
             env.filters["day"] = day_format
             env.filters["website"] = website_format
             # env.globals['gettext'] = _

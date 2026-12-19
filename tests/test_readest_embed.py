@@ -66,6 +66,7 @@ class TestReadestEmbed(TestWithUserLogin):
         response = self.fetch("/read/%d?reader=candle" % BID_EPUB)
         self.assertEqual(response.code, 200)
         self.assertIn(b"candle-reader", response.body)
+        self.assertIn("script-src 'self' 'nonce-", response.headers["Content-Security-Policy"])
 
     def test_readest_can_be_selected_as_default_reader(self):
         with mock.patch.dict(CONF, {"EPUB_VIEWER": "readest"}):
@@ -260,6 +261,7 @@ class TestReadestEmbed(TestWithUserLogin):
         self.assertEqual(response.code, 409)
         self.assertIn(b"reader.conversion_pending", response.body)
         self.assertIn(b"reader=candle", response.body)
+        self.assertIn("default-src 'none'", response.headers["Content-Security-Policy"])
 
     def test_readest_default_preserves_the_dedicated_txt_reader(self):
         with mock.patch.dict(CONF, {"EPUB_VIEWER": "readest"}):
