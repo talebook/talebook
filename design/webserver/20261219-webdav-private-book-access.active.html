@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WebDAV 目录直达私有书籍越权修复 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>WebDAV 目录直达私有书籍越权修复</h1>
+      <p>2026-12-19 · webserver · ACTIVE · TB-637</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p>修复 WebDAV 的「最新 / 我的收藏 / 我的待读 / 我的在读 / 我的已读」目录单本直达路径缺少私有书籍可见性校验的问题。普通用户请求 <code>/books/最新/&lt;他人私有书籍ID&gt;.x.epub</code> 之类的地址，原本可以绕过列表过滤下载他人 <code>scope=private</code> 的书籍文件。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>五个目录的单本直达路径统一复用已有的私有书籍过滤：当前用户无权访问的私有书籍返回 <code>None</code>，由 WsgiDAV 响应 404；自己的私有书籍、公开书籍以及管理员访问保持原有行为。只修复这五个直达分支，不改动列表接口、分类/标签/作者分支及其他权限规则。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>在 <code>webserver/webdav/dav_provider.py</code> 的 <code>handle_recent</code>、<code>handle_favorite</code>、<code>handle_wants</code>、<code>handle_reading</code>、<code>handle_read_done</code> 中，将 <code>len(parts) == 2</code> 分支改为调用 <code>self._resolve_book(unquote(parts[1]), path, environ)</code>。该函数已通过 <code>_get_other_private_book_ids()</code> 过滤他人私有书籍，并保留管理员可见性规则，与分类/标签/作者直达路径保持一致。</p>
+      <p>在 <code>tests/test_webdav.py</code> 新增两项回归测试：普通用户 <code>other_dav</code> 在五条目录直达路径访问他人私有书籍时，provider 返回 <code>None</code> 且 HTTP GET 返回 404；同一用户访问自己的私有书籍与公开书籍时五条路径均返回资源且 HTTP GET 返回 200。</p>
+      <p><code>spec/外部访问.md</code> 的 5.2 已要求非网页通道执行与网页界面相同的可见性判定，本修复让 WebDAV 实现回归既有规格，产品行为未改变，无需修改规格文档。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <p>在 Windows Calibre 运行镜像 <code>talebook:tb585-servercore-cli</code>（<code>--isolation=process --network=none</code>）中通过 <code>calibre-debug.exe -e</code> 运行 <code>tests.test_webdav</code>，共 9 项用例全部通过，包括现有 7 项 WebDAV 测试与新增的 2 项目录直达权限回归测试。</p>
+      <p>新增用例实际覆盖：普通用户直达他人私有书籍在「最新 / 我的收藏 / 我的待读 / 我的在读 / 我的已读」五条路径均返回 <code>None</code> / HTTP 404；自己的私有书籍与公开书籍在五条路径均正常返回资源 / HTTP 200。</p>
+      <p>另外使用 Python 3.11 虚拟环境对修改文件执行 <code>py_compile</code> 与 <code>flake8 --max-line-length=127</code>，均通过；未运行完整 pytest 套件与 ruff（当前环境缺少独立 Python/pytest 与 ruff 可执行），剩余风险为未执行全量回归与 ruff 检查。</p>
+    </section>
+  </main>
+</body>
+</html>
