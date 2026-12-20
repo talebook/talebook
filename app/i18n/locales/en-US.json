@@ -774,6 +774,34 @@
     "closedTitle": "WebDAV Disabled",
     "closedMessage": "The WebDAV service is currently disabled. Contact the administrator to enable WebDAV."
   },
+  "kobo": {
+    "title": "Kobo Sync",
+    "description": "Push your library to a Kobo reader and sync reading progress, highlights, annotations and notes in both directions.",
+    "active": "Enabled",
+    "disabled": "Kobo Sync is disabled by the administrator.",
+    "intro": "Generate a personal sync address for this account, then configure it on your Kobo device. The address contains account credentials; keep it private.",
+    "generate": "Generate sync address",
+    "generated": "Kobo sync address generated",
+    "generateFailed": "Could not generate the Kobo sync address",
+    "loadFailed": "Could not load the Kobo sync address. Please try again.",
+    "retry": "Retry",
+    "setupHint": "Connect the Kobo to a computer, edit .kobo/Kobo/Kobo eReader.conf and add the following under [ApplicationPreferences]:",
+    "steps": {
+      "findConfig": "Connect the Kobo over USB and find .kobo/Kobo/Kobo eReader.conf.",
+      "addEndpoint": "Add the api_endpoint setting under [ApplicationPreferences] and save the file.",
+      "reconnect": "Disconnect the device and reconnect to the network to let Kobo sync the library."
+    },
+    "notesHint": "Only EPUB books are pushed; highlights, annotations, notes and reading positions created on the Kobo sync back to Talebook.",
+    "reset": "Reset sync address",
+    "resetTitle": "Reset Kobo sync address",
+    "resetConfirm": "Resetting invalidates the old address immediately. Connected Kobo devices must be configured with the new address.",
+    "resetDone": "Kobo sync address reset",
+    "resetFailed": "Could not reset the Kobo sync address",
+    "copy": "Copy address",
+    "copied": "Sync address copied",
+    "copyFailed": "Copy failed; select the address manually",
+    "deviceCount": "{count} Kobo device(s) registered"
+  },
   "welcomePage": {
     "inputTitle": "Enter access password",
     "inputLabel": "Access password",

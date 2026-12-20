@@ -16,6 +16,7 @@ def routes():
         captcha,
         comic,
         files,
+        kobo,
         kosync,
         meta,
         network_comic,
@@ -39,6 +40,7 @@ def routes():
     routes += book.routes()
     routes += reading_progress.routes()
     routes += annotations.routes()
+    routes += kobo.routes()
     routes += kosync.routes()
     routes += comic.routes()
     routes += user.routes()
