@@ -2176,20 +2176,28 @@ class TxtRead(BaseHandler):
             return
         if not require_book_captcha(self, bid, "read"):
             return
-        start = int(self.get_argument("start", "0"))
-        end = int(self.get_argument("end", "-1"))
+        try:
+            start = int(self.get_argument("start", "0"))
+            end = int(self.get_argument("end", "-1"))
+        except (TypeError, ValueError):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        if start < 0 or end < -1 or (end != -1 and end < start):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         logging.info(book)
         fpath = book.get("fmt_txt", None)
         if not fpath:
             return {"err": "format error", "msg": "非txt书籍"}
         with open(fpath, mode="rb") as file:
+            file_size = os.fstat(file.fileno()).st_size
+            if start >= file_size:
+                return {"err": "format error", "msg": "空文件"}
             # 移动文件指针到起始位置
             file.seek(start)
             if end == -1:
                 content = file.read()
             else:
                 # 读取从起始位置到结束位置的内容
-                content = file.read(end - start)
+                content = file.read(min(end, file_size) - start)
         if not content:
             return {"err": "format error", "msg": "空文件"}
         encode = get_content_encoding(content)
