@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Talebook 内部方案：限制 EPUB 成员提取响应的 Content-Type、nosniff 与沙箱 CSP，修复 /get/extract 存储型 XSS。" />
+    <link rel="icon" href="data:," />
+    <title>限制 EPUB 成员提取响应的可执行内容类型 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      使用步骤：
+      1. cp design/TEMPLATE.html design/<module>/yyyymmdd-<feature>.wip.html
+      2. 同一个工作只维护这一份方案；grill、反馈、候选比较、实现偏离和测试结果都更新同一份 WIP，不创建或保留中间废弃文档。
+      3. 替换所有“〔……〕”占位内容，并让 title、h1、状态和文件名保持一致；迭代期间保持首次创建日期和 feature 不变。
+      4. 保留标注 REQUIRED 的内容；按需删除标注 OPTIONAL 的组件、tags 与目录项。
+      5. meta tags 只是备选呈现组件，不要求固定数量；但标题、日期、模块、状态及存在时的需求来源仍须在顶部清楚展示。
+      6. 可按主题修改 :root token、标题处理与专用图表，但保留响应式、focus、reduced-motion、打印和表格滚动基线。
+      7. 创建时测试结果写“待验证”；完成后回写实际命令、页面、结果、失败项与未执行原因，再把唯一 WIP 转为 ACTIVE。
+      8. SUPERSEDED 只用于已独立生效的旧 ACTIVE 被另一个后续工作替代，不用于保存本工作的设计过程。
+    -->
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <!-- OPTIONAL：宽屏页边轨道。删减章节时同步维护轨道、浮动目录与正文 section。 -->
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#evidence"><span class="rail-index">04</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">08</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <!-- OPTIONAL：视口没有足够页边余白时自动使用，不压缩正文。details 提供无脚本可用的开合能力。 -->
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <!-- REQUIRED：标题、摘要和顶部元信息。tags 可增删，不固定字段数量。 -->
+      <header class="hero">
+        <h1>限制 EPUB 成员提取响应的可执行内容类型</h1>
+        <p class="sub">为 <code>/get/extract/&lt;bid&gt;/&lt;zip成员路径&gt;</code> 增加扩展名白名单 Content-Type、nosniff 与沙箱 CSP，阻止 EPUB 内 HTML/XML 成员在站点源执行脚本，同时保持在线阅读器读取章节与静态资源。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：<code>webserver/handlers/files.py</code>、<code>tests/test_epub_extract.py</code>、<code>spec/阅读器.md</code></span>
+          <span class="chip">需求来源：TB-676（TB-636 QA 循环第五轮）</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <!-- REQUIRED：保留用户原话或可追溯的原始需求，不要只写二次概括。 -->
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“<code>/get/extract/&lt;bid&gt;/&lt;zip成员路径&gt;</code> 会把 EPUB 压缩包内任意成员以 <code>text/html; charset=UTF-8</code> 直接返回给浏览器，可被用于存储型 XSS。任何具有上传权限的用户（开启访客上传时甚至包括未登录访客）都可上传一个包含恶意 HTML 成员的 EPUB，再诱导其他用户（包括管理员）访问 <code>/get/extract/&lt;book_id&gt;/evil.xhtml?&lt;随机查询串&gt;</code>，脚本即在 talebook 源下执行。”</div>
+            <p>根因是 <code>EpubReader.get</code> 只检查阅读权限、验证码和成员是否存在，随后直接 <code>self.write(f.read())</code>；未设置 <code>Content-Type</code>、<code>X-Content-Type-Options</code> 或沙箱 CSP。Tornado 6.5.10 对未指定类型的 <code>bytes</code> 响应默认补 <code>Content-Type: text/html; charset=UTF-8</code>，浏览器因此把 <code>.xhtml</code>、<code>.html</code>、<code>.xml</code> 等成员当作同源 HTML 文档解析并执行其中脚本。</p>
+            <p>本任务只修复这一个问题，不调整鉴权、验证码、路由或其他文件接口。</p>
+          </section>
+
+          <!-- REQUIRED：目标与非目标一起写，防止范围在实现期漂移。 -->
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul><li>EPUB 成员按扩展名白名单返回安全 <code>Content-Type</code>，未知扩展名与 <code>.js</code> 默认为 <code>application/octet-stream</code>。</li><li>所有提取响应带 <code>X-Content-Type-Options: nosniff</code>；HTML/XHTML/SVG/XML 等文档型成员附带沙箱 CSP，禁止脚本、表单与顶层跳转。</li><li>在线阅读器仍能获取章节正文、图片、CSS、字体、OPF、NCX、<code>container.xml</code> 等正常资源，响应字节不变。</li><li>新增回归测试覆盖恶意 <code>.xhtml</code>/<code>.html</code>/<code>.svg</code> 与正常资源。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不修改路由、阅读权限、验证码或私密书籍访问逻辑。</li><li>不调整其他下载、封面、图片代理接口的响应头。</li><li>不改变阅读器前端的资源加载方式。</li><li>不把章节改成附件下载或 <code>text/plain</code>，以免破坏旧阅读器 iframe 渲染。</li></ul></article>
+            </div>
+          </section>
+
+          <!-- OPTIONAL：用户可感知功能、角色权限或多入口覆盖发生变化时建议保留；按产品实际角色和入口增删列。 -->
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <p>本次改动严格限定在 EPUB 成员提取接口的响应头，不新增用户任务；下表用于确认不同角色与入口在修复后的行为边界。</p>
+            <div class="matrix-legend" aria-label="功能矩阵图例">
+              <span class="matrix-yes">支持</span>
+              <span class="matrix-conditional">条件支持</span>
+              <span class="matrix-no">不支持 / 不在范围</span>
+            </div>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>用户任务 / 功能</th><th>游客</th><th>登录用户</th><th>管理员</th><th>Web 阅读器</th><th>移动端</th><th>API / 协议</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">EPUB 在线阅读</th>
+                    <td><strong>读取章节、图片、CSS 与 OPF 资源</strong><br /><span class="matrix-note">保持现有阅读体验不回归</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">条件</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>资源返回 200 且字节不变；受访客权限、验证码和书籍可见性约束</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">安全响应头</th>
+                    <td><strong>访问 EPUB 内 HTML/JS/未知成员</strong><br /><span class="matrix-note">阻断同源脚本执行与内容嗅探</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">条件</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>文档成员非 <code>text/html</code> 且带 <code>nosniff</code> 与沙箱 CSP；<code>.js</code>/未知成员为 <code>application/octet-stream</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- OPTIONAL：复杂缺陷、兼容性或架构改动建议保留证据表；简单改动可以删除。 -->
+          <section id="evidence" class="card">
+            <h2>4. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>任意 EPUB 成员被当 HTML 返回</td><td><code>webserver/handlers/files.py:157-183</code>（修复前 <code>EpubReader.get</code>）直接 <code>self.write(f.read())</code></td><td>Tornado 默认补 <code>text/html; charset=UTF-8</code>，<code>&lt;script&gt;</code> 在站点源执行</td></tr>
+                  <tr><td>缺少浏览器安全响应头</td><td><code>BaseHandler</code> 未统一设置 <code>X-Content-Type-Options</code>；<code>comic.py</code>/<code>book.py</code> 仅在各自处理器单独设置</td><td>需要在该接口显式设置 <code>nosniff</code> 与沙箱 CSP</td></tr>
+                  <tr><td>EPUB 内同时存在章节 HTML 与静态资源</td><td>测试书 <code>tests/library/**/百年孤独*.epub</code> 成员含 <code>index_split_*.html</code>、<code>content.opf</code>、<code>toc.ncx</code>、<code>META-INF/container.xml</code>、<code>images/*.jpg</code></td><td>不能把所有成员隔离成附件或纯文本，否则旧阅读器无法渲染章节</td></tr>
+                  <tr><td>主流阅读器通过 XHR 读取资源</td><td>Readium 配置 <code>useSimpleLoader: false</code> 使用 <code>IframeZipLoader</code>；candle-reader 内置 epub.js 通过 <code>ePub(book_url)</code> 以 XHR 读取</td><td>把章节 MIME 改为 <code>application/xhtml+xml</code> 不依赖浏览器按 <code>text/html</code> 渲染，兼容阅读器</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>已通过自动化测试验证响应状态码、<code>Content-Type</code>、<code>nosniff</code>、CSP 与响应体字节；未在真实浏览器中逐一手动验证所有历史阅读器 iframe 场景，兼容性判断基于阅读器源码静态分析。CSP 沙箱在所有现代浏览器生效的前提是响应头未被反向代理剥离；本仓库 Nginx 配置不覆盖该响应头。</div>
+          </section>
+
+          <!-- REQUIRED：先给核心方案，再按内容选用流程、决策表、代码或 SVG。 -->
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>在 <code>EpubReader.get</code> 读取成员后，按扩展名白名单计算 <code>Content-Type</code>，所有响应写入 <code>X-Content-Type-Options: nosniff</code>；对 HTML/XHTML/SVG/XML/OPF/NCX 等文档型成员附加沙箱 CSP，其余未知成员与 <code>.js</code> 统一返回 <code>application/octet-stream</code>。不设置 <code>Content-Disposition: attachment</code>，保留阅读器所需的可渲染类型。</div>
+
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>请求成员路径</b><p>权限、验证码校验与原路由不变，从 EPUB 读取成员字节</p></article>
+              <article class="step"><span class="label">Guard</span><b>成员存在性校验</b><p><code>path</code> 不在压缩包中时仍返回 404</p></article>
+              <article class="step"><span class="label">Core</span><b>扩展名白名单分类</b><p><code>_epub_member_content_type(path)</code> 返回类型与是否需要沙箱 CSP</p></article>
+              <article class="step"><span class="label">Output</span><b>安全响应头下发</b><p>写入 <code>Content-Type</code>、<code>Content-Length</code>、<code>nosniff</code>，文档型成员加 CSP</p></article>
+            </div>
+
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>成员类型来源</td><td>按扩展名白名单映射，未知类型默认 <code>application/octet-stream</code></td><td>成员名与内容均由上传者控制，白名单可避免 <code>mimetypes.guess_type</code> 把 <code>.html</code> 映射为可执行 <code>text/html</code></td><td>依赖 <code>mimetypes</code> 或按内容嗅探</td></tr>
+                  <tr><td>XHTML / HTML 章节响应类型</td><td><code>application/xhtml+xml; charset=utf-8</code> + 沙箱 CSP</td><td>旧阅读器 iframe 仍可直接渲染章节，CSP 禁止脚本与弹窗；不必退化成纯文本</td><td><code>text/plain</code>（iframe 显示源码，破坏阅读）；<code>Content-Disposition: attachment</code>（无法内嵌渲染）</td></tr>
+                  <tr><td>沙箱 CSP 策略</td><td><code>sandbox allow-same-origin</code>，无 <code>allow-scripts</code>；<code>default-src 'none'</code>，仅允许样式/图片/字体/媒体，<code>base-uri</code>/<code>form-action</code>/<code>frame-src</code>/<code>object-src</code> 全部 <code>'none'</code></td><td>阅读器宿主需要访问同源 iframe 文档并注入样式，因此保留 <code>allow-same-origin</code>；禁用脚本后即使同源也无法执行攻击代码</td><td>不加沙箱（脚本仍可执行）；仅 <code>sandbox</code> 无 <code>allow-same-origin</code>（宿主无法访问 iframe 内容）</td></tr>
+                  <tr><td>脚本与未知成员</td><td><code>.js</code>、未知扩展名返回 <code>application/octet-stream</code> + <code>nosniff</code></td><td>明确不提供给浏览器作为可执行脚本或 HTML 的类型</td><td>返回 <code>application/javascript</code> 或 <code>text/plain</code></td></tr>
+                  <tr><td>响应头统一性</td><td>所有成员响应均带 <code>nosniff</code>；仅文档型成员带 CSP</td><td>图片/CSS 等二进制不需要沙箱，但需要阻止 MIME 嗅探</td><td>只在文档成员加 <code>nosniff</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <pre aria-label="核心代码"><code># webserver/handlers/files.py
+content_type, sandboxed = _epub_member_content_type(path)
+self.set_header("Content-Type", content_type)
+self.set_header("Content-Length", str(len(data)))
+self.set_header("X-Content-Type-Options", "nosniff")
+if sandboxed:
+    self.set_header("Content-Security-Policy", EPUB_DOCUMENT_CSP)
+self.write(data)
+
+# 文档型：.html/.htm/.xhtml -> application/xhtml+xml
+#          .svg -> image/svg+xml
+#          .opf -> application/oebps-package+xml
+#          .ncx -> application/x-dtbncx+xml
+#          .xml -> application/xml; charset=utf-8
+# 静态型：css/jpg/jpeg/png/gif/webp/ico/woff/woff2/ttf/otf/mp3/mp4/m4a/ogg/wav/webm/txt
+# 其余（含 .js） -> application/octet-stream</code></pre>
+          </section>
+
+          <!-- REQUIRED FOR MATERIAL CHANGES：简单且无风险的改动可合并为一段，但不能隐去风险。 -->
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p>代码仅改 <code>webserver/handlers/files.py</code>（新增类型映射与 <code>EpubReader.get</code> 响应头）；新增 <code>tests/test_epub_extract.py</code>；同步更新 <code>spec/阅读器.md</code> 的 EPUB 资源响应策略。属于产品行为变化（接口响应头与 MIME 类型），不影响路由、权限、数据结构、配置或前端。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>不改 <code>/get/extract</code> 路径、阅读权限、私密书籍校验、验证码挑战、404 行为与响应体字节；不改封面、下载、图片代理等其他处理器；不改阅读器前端加载逻辑。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>旧阅读器若直接把 iframe 指向 <code>/get/extract/.../chapter.html</code>，返回类型从 <code>text/html</code> 变为 <code>application/xhtml+xml</code> 后，不符合 XHTML 规范的畸形章节可能显示 XML 解析错误；缓解方式是 EPUB 规范要求章节为 XHTML、主流阅读器使用 XHR 读取，并由回归测试验证现有测试书章节仍返回 200 与可渲染类型。另若某 EPUB 依赖内嵌脚本交互，沙箱 CSP 会按预期阻止其运行；这与本次安全目标一致。未做真实浏览器手动渲染，存在未覆盖的历史阅读器差异风险。</div>
+            <div class="callout"><strong>回滚：</strong>单次提交可整体回退 <code>webserver/handlers/files.py</code>、测试、方案与 <code>spec/阅读器.md</code>，无数据迁移或配置清理。</div>
+          </section>
+
+          <!-- REQUIRED：WIP 阶段写计划与待验证；完成后必须替换为真实执行记录。 -->
+          <section id="tests" class="card">
+            <h2>7. 测试计划与结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>新增回归测试</td><td><code>calibre-debug.exe -e run_pytest.py -- tests/test_epub_extract.py -q</code></td><td>恶意 <code>.xhtml</code>/<code>.html</code>/<code>.svg</code>/XML 成员非 <code>text/html</code>、带 <code>nosniff</code> 与沙箱 CSP；<code>.js</code>/未知成员为 <code>application/octet-stream</code>；图片/CSS/OPF 等仍 200 且字节一致；缺失成员 404</td><td class="verified">通过（6 passed）</td></tr>
+                  <tr><td>相关既有测试</td><td><code>calibre-debug.exe -e run_pytest.py -- tests/test_main.py tests/test_book_captcha.py tests/test_readest_embed.py -q</code></td><td>权限、验证码、阅读器集成不回归</td><td class="verified">通过（149 passed, 1 skipped）</td></tr>
+                  <tr><td>代码检查</td><td><code>python -m ruff check ./webserver --no-cache</code>；<code>python -m ruff format --diff ./webserver --output-format concise --no-cache</code>；对新增测试文件执行同样检查</td><td>ruff 检查与格式均通过</td><td class="verified">通过</td></tr>
+                  <tr><td>实际渲染 / 运行</td><td>未执行真实浏览器/阅读器手动渲染</td><td>历史阅读器 iframe 与 XHR 路径正常</td><td class="pending">未执行（环境限制；基于 Readium/candle-reader 源码静态分析与响应头测试）</td></tr>
+                  <tr><td>质量门禁</td><td><code>python scripts/check_design_docs.py</code>；<code>python scripts/check_spec.py</code></td><td>方案与规格文档校验通过</td><td class="verified">通过</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout warn"><strong>测试说明：</strong>测试通过 <code>calibre-debug.exe</code> 内置 Python 运行；新增测试构造含 <code>&lt;script&gt;</code> 的临时 EPUB，并 mock <code>BaseHandler.get_book</code> 指向该 EPUB，覆盖了文档型成员、脚本成员、未知成员、静态资源与真实测试书章节。真实浏览器手动渲染未执行，已在风险中记录。</div>
+          </section>
+
+          <!-- OPTIONAL：grill 结论、实现偏离或后续修订需要可追溯时保留。 -->
+          <section id="decisions" class="card">
+            <h2>8. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-20：</strong>确认漏洞根因为 Tornado 对未指定 <code>Content-Type</code> 的 <code>bytes</code> 响应默认使用 <code>text/html</code>；选择按扩展名白名单设置安全类型，并对文档型成员附加 <code>sandbox allow-same-origin</code> CSP，保留旧阅读器 iframe 渲染能力。</li>
+              <li><strong>2026-12-20：</strong>不设置 <code>Content-Disposition: attachment</code>，避免破坏在线阅读器内嵌加载；通过 CSP 与安全的 <code>application/xhtml+xml</code> 类型阻止脚本执行。</li>
+              <li><strong>2026-12-20：</strong>回归测试使用临时恶意 EPUB 并 mock <code>get_book</code>，同时检查真实测试书的 <code>.html</code> 章节，确保正常阅读资源与恶意成员都被覆盖。</li>
+            </ol>
+          </section>
+        </main>
+
+      </div>
+
+      <!-- REQUIRED：转 ACTIVE 时同步更新这里、title、顶部状态和文件名。 -->
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-20</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          // 保留第一节作为页首默认项，遇到还未进入阅读区的章节就停止查找。
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          // 一帧内只测量一次章节位置，合并滚动和窗口尺寸变化。
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>
