@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>网络书籍保存任务按用户隔离 · ACTIVE</title>
+  <style>
+    body { margin: 0; color: #1f2937; background: #f6f7fb; font: 1rem/1.68 system-ui, sans-serif; }
+    main { max-width: 56rem; margin: auto; padding: 1.5rem; }
+    header, section { margin-bottom: 1rem; padding: 1rem 1.5rem; border: 1px solid #d7dfeb; border-radius: 1rem; background: #fff; }
+    h1, h2 { line-height: 1.3; }
+    code { padding: .1em .3em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+    pre { padding: 1rem; overflow-x: auto; background: #263244; color: #eef3f8; border-radius: .75rem; }
+    pre code { padding: 0; background: transparent; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: .55rem .7rem; border: 1px solid #d7dfeb; text-align: left; vertical-align: top; }
+    .muted { color: #5a6475; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>网络书籍保存任务按用户隔离</h1>
+    <p>2026-12-20 · webserver · ACTIVE · TB-684</p>
+    <p class="muted">修复「保存到本地」后台任务跨用户复用与进度、错误信息泄露，并补齐查询进度的保存权限校验。</p>
+  </header>
+
+  <section>
+    <h2>原始诉求与目标</h2>
+    <p>网络书库保存任务原先只按书源与书籍 URL 生成定位键，任何已登录读者只要知道这两个参数，就能查询他人任务的进度、本地书籍 ID 与失败信息；不同读者保存同一本书时还会复用同一个运行中任务，后续通知与结果也会串到原任务所有者。查询进度接口也缺少与发起保存一致的保存权限校验。</p>
+    <ul>
+      <li>保存任务键包含读者 ID，确保不同读者保存同一本书时各自创建独立任务。</li>
+      <li>后台任务记录所属读者，按定位键查询时同时按所属读者过滤。</li>
+      <li>两个保存进度接口都要求保存权限；非本人任务或未知任务返回 <code>found=false</code>，不返回其他进度字段。</li>
+      <li>保留同一读者对同一本书运行中任务的去重行为，原有入库与通知流程不变。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>边界与方案</h2>
+    <table>
+      <thead>
+        <tr><th>范围</th><th>改动</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>webserver/services/booksource/save_service.py</code></td>
+          <td><code>SaveOnlineBookService.make_tag(user_id, source_id, book_url)</code> 生成 <code>online_save:{user_id}:{source_id}:{book_url}</code>。</td>
+        </tr>
+        <tr>
+          <td><code>webserver/services/background_service.py</code></td>
+          <td><code>BackgroundTask</code> 记录并序列化 <code>owner_id</code>；<code>add_task</code> / <code>update_task</code> 透传 <code>owner_id</code>；<code>get_task_by_tag(tag, owner_id=None)</code> 在提供 <code>owner_id</code> 时只匹配该读者的任务。未提供时保持原有按 tag 查询行为，兼容其他内部任务调用方。</td>
+        </tr>
+        <tr>
+          <td><code>webserver/handlers/network_library.py</code></td>
+          <td><code>NetworkSave.post</code> 以当前登录读者 ID 生成任务键、按读者去重、创建带 <code>owner_id</code> 的任务并保存同一读者 ID；<code>NetworkSaveStatus.get</code> 校验 <code>current_user.can_save()</code>，按当前读者定位并过滤任务，未命中返回 <code>{"err":"ok","found":false}</code>。</td>
+        </tr>
+        <tr>
+          <td><code>tests/test_network_save.py</code></td>
+          <td>更新任务键断言；新增跨读者进度/错误隔离、保存权限拒绝、同键不同所有者过滤、不同读者保存同一本书各自建任务与通知、同一读者重复保存去重等回归用例。</td>
+        </tr>
+        <tr>
+          <td><code>conf/swagger/definition.yaml</code>、<code>spec/网络书库.md</code></td>
+          <td>同步声明保存与进度接口的保存权限要求、按读者隔离语义与未知任务返回约定；规格文档补充保存任务按读者隔离与权限说明。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>不改动 <code>NetworkStatus</code> 元数据鉴权、网络书源合并过滤、<code>active</code> 状态或 <code>can_login</code> 等其他问题；不引入新依赖、库表或配置。</p>
+  </section>
+
+  <section>
+    <h2>兼容性与风险</h2>
+    <ul>
+      <li>任务键格式变化仅影响服务端内存任务定位与接口返回值中的 <code>tag</code>；现有页面仍只提交 <code>source_id</code> 与 <code>book_url</code> 并轮询状态，不解析 <code>tag</code>，因此无界面影响，无需截图或浏览器验收。</li>
+      <li>任务仍保存在进程内存中，重启后清空的行为未变；部署后旧格式内存任务不会被新任务键命中，升级瞬间最多产生一次额外保存，不会读取旧任务。</li>
+      <li>其他任务类型调用 <code>get_task_by_tag</code> 时不传 <code>owner_id</code>，保持原有行为；<code>BackgroundTask.to_dict()</code> 新增 <code>owner_id</code> 字段，不影响现有消费者。</li>
+      <li>产品行为变化已同步到 <code>spec/网络书库.md</code>。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>测试结果</h2>
+    <p>在 Windows 本地 Calibre 嵌入式 Python（Calibre debug 运行器，长路径工作区复制到短路径 <code>C:\tb684</code> 后执行）中验证，未执行 Docker 全量测试与前端测试。</p>
+    <table>
+      <thead>
+        <tr><th>命令</th><th>结果</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>calibre-debug.exe -e C:\tb684\run_tests.py -- tests/test_network_save.py -q --tb=short</code></td>
+          <td>15 passed，1 warning（pytest 断言告警）；覆盖保存任务键与所有者隔离、跨读者进度/错误隐藏、无保存权限拒绝、同读者重复保存去重、跨读者保存各自建任务并保留 EPUB 与 clean 选项及通知对象。</td>
+        </tr>
+        <tr>
+          <td><code>calibre-debug.exe -e C:\tb684\run_tests.py -- tests/test_swagger.py -q --tb=short</code></td>
+          <td>2 passed，1 warning。</td>
+        </tr>
+        <tr>
+          <td><code>ruff check webserver/handlers/network_library.py webserver/services/background_service.py webserver/services/booksource/save_service.py tests/test_network_save.py</code></td>
+          <td>All checks passed。</td>
+        </tr>
+        <tr>
+          <td><code>ruff format --check</code> 上述四个 Python 文件</td>
+          <td>4 files already formatted。</td>
+        </tr>
+        <tr>
+          <td><code>python scripts/check_design_docs.py</code>、<code>python scripts/check_spec.py</code></td>
+          <td>均通过。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>未执行项：未运行 <code>make pytest</code> 全量后端测试与 Windows 长路径下的原生 pytest（Calibre 要求书库路径少于 89 个字符）；本次改动局限于保存任务键、所有者过滤、接口权限与对应测试，相关模块测试已通过。无界面影响，已豁免 <code>interface-review</code>：前端仅提交 <code>source_id</code> 与 <code>book_url</code> 并忽略返回的 <code>tag</code>，服务端按当前读者重新定位任务；剩余风险为内存任务在升级瞬间不会被旧格式任务键命中，最多产生一次额外保存。</p>
+  </section>
+</main>
+</body>
+</html>

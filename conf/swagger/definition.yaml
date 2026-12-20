@@ -13256,14 +13256,14 @@ paths:
   /api/book-sources/save/status:
     get:
       summary: 查询网络书籍保存进度
-      description: 需要登录。 found=false 时没有任务记录，其余进度字段仅在找到任务时返回。
+      description: 需要登录并具备保存权限。仅返回当前登录用户自己的保存任务；found=false 时没有任务记录，其余进度字段仅在找到任务时返回。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、permission.not_permit、user.need_login。
           content:
             application/json:
               schema:
@@ -13319,7 +13319,7 @@ paths:
   /api/book-sources/save:
     post:
       summary: 保存网络书籍到本地书库
-      description: 需要登录。
+      description: 需要登录并具备保存权限。保存任务按当前用户隔离；同一用户对同一本书已有运行中的任务时复用该任务，不重复抓取。
       security:
       - userCookie: []
         sessionTime: []
@@ -13974,7 +13974,7 @@ paths:
   /api/network/save/status:
     get:
       summary: 查询网络书籍保存进度
-      description: 需要登录。 found=false 时没有任务记录，其余进度字段仅在找到任务时返回。 此兼容操作仍可调用，请迁移到 GET /api/book-sources/save/status。
+      description: 需要登录并具备保存权限。仅返回当前登录用户自己的保存任务；found=false 时没有任务记录，其余进度字段仅在找到任务时返回。 此兼容操作仍可调用，请迁移到 GET /api/book-sources/save/status。
         审查时的 Moke 版本 f7fcaf3 仍调用此路径。
       security:
       - userCookie: []
@@ -13982,7 +13982,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、permission.not_permit、user.need_login。
           content:
             application/json:
               schema:
@@ -14039,7 +14039,7 @@ paths:
   /api/network/save:
     post:
       summary: 保存网络书籍到本地书库
-      description: 需要登录。 此兼容操作仍可调用，请迁移到 POST /api/book-sources/save。 审查时的 Moke 版本 f7fcaf3 仍调用此路径。
+      description: 需要登录并具备保存权限。保存任务按当前用户隔离；同一用户对同一本书已有运行中的任务时复用该任务，不重复抓取。 此兼容操作仍可调用，请迁移到 POST /api/book-sources/save。 审查时的 Moke 版本 f7fcaf3 仍调用此路径。
       security:
       - userCookie: []
         sessionTime: []
