@@ -107,13 +107,13 @@ class KoboBaseHandler(BaseHandler):
     def json_response(self, data, status=200, headers=None):
         self.set_status(status)
         self.set_header("Content-Type", "application/json; charset=utf-8")
+        self.set_header("X-Content-Type-Options", "nosniff")
         self.set_header("Cache-Control", "private, no-store")
         for key, value in (headers or {}).items():
             self.set_header(key, value)
         body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.set_header("Content-Length", str(len(body)))
-        self.write(body)
-        self.finish()
+        self.finish(body)
 
     def error_response(self, status, message):
         self.json_response({"error": message}, status=status)
@@ -407,7 +407,8 @@ class KoboBookState(KoboBaseHandler):
                 )
             )
         except ValueError as exc:
-            return self.error_response(422, str(exc))
+            logging.warning("Rejected Kobo reading state update: %s", exc)
+            return self.error_response(422, "invalid reading state")
         return self.json_response(value)
 
 
@@ -593,7 +594,8 @@ class KoboContentAnnotations(KoboReadingServicesBase):
         try:
             self.run_with_conflict_retry(lambda: self.kobo_service.apply_annotation_patch(reader, book, payload))
         except ValueError as exc:
-            return self.error_response(400, str(exc))
+            logging.warning("Rejected Kobo annotation patch: %s", exc)
+            return self.error_response(400, "invalid annotation patch")
         return self.no_content()
 
 

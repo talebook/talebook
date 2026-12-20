@@ -1195,6 +1195,40 @@ class TestKoboSync(TestWithUserLogin):
         served = json.loads(self._reading("/api/v3/content/%s/annotations" % content_id).body)["annotations"]
         self.assertEqual(served[0]["noteText"], "device newer")
 
+    def test_protocol_error_responses_hide_exception_details_and_disable_sniffing(self):
+        self._init_device()
+        content_id = self._book_uuid()
+
+        with mock.patch.object(
+            KoboService,
+            "apply_device_reading_state",
+            side_effect=ValueError("internal-state-secret <script>alert(1)</script>"),
+        ):
+            state_rsp = self._kobo("/v1/library/%s/state" % content_id, method="PUT", body={"ReadingStates": [{}]})
+        self.assertEqual(state_rsp.code, 422)
+        self.assertEqual(json.loads(state_rsp.body), {"error": "invalid reading state"})
+        self.assertNotIn("internal-state-secret", state_rsp.body.decode("utf-8"))
+        self.assertEqual(state_rsp.headers.get("X-Content-Type-Options"), "nosniff")
+
+        with mock.patch.object(
+            KoboService,
+            "apply_annotation_patch",
+            side_effect=ValueError("internal-annotation-secret <script>alert(1)</script>"),
+        ):
+            annotation_rsp = self._reading(
+                "/api/v3/content/%s/annotations" % content_id,
+                method="PATCH",
+                body={"updatedAnnotations": []},
+            )
+        self.assertEqual(annotation_rsp.code, 400)
+        self.assertEqual(json.loads(annotation_rsp.body), {"error": "invalid annotation patch"})
+        self.assertNotIn("internal-annotation-secret", annotation_rsp.body.decode("utf-8"))
+        self.assertEqual(annotation_rsp.headers.get("X-Content-Type-Options"), "nosniff")
+
+        normal_rsp = self._reading("/api/v3/content/%s/annotations" % content_id)
+        self.assertEqual(normal_rsp.code, 200)
+        self.assertEqual(normal_rsp.headers.get("X-Content-Type-Options"), "nosniff")
+
     def test_user_kobo_responses_disable_caching(self):
         rsp = self.fetch("/api/user/kobo", request_timeout=60)
         self.assertEqual(rsp.code, 200)

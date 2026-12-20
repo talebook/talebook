@@ -53,6 +53,7 @@ let audiobookManagedEditions = [];
 let audiobookCapacityOk = true;
 let audiobookWorkspace = null;
 let podcastTokenHint = '';
+let koboToken = null;
 let trashBooks = [];
 let importSettings = {
   scan_upload_path: '/mock/scan/dir',
@@ -267,6 +268,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
   audiobookWorkspace = workspacePayload();
   audiobookCapacityOk = body?.audiobookCapacityOk !== false;
   podcastTokenHint = '';
+  koboToken = null;
   trashBooks = [
     {
       id: 91,
@@ -1519,6 +1521,30 @@ router.post('/api/book/:id/readstate', eventHandler(async (event) => {
     err: 'ok',
     msg: 'Reading state updated',
   };
+}));
+
+router.get('/api/user/kobo', eventHandler(() => ({
+  err: 'ok',
+  enabled: true,
+  token: koboToken,
+  endpoint_path: koboToken ? `/kobo/${koboToken}` : null,
+  device_count: koboToken ? 1 : 0,
+})));
+
+router.post('/api/user/kobo', eventHandler(() => {
+  koboToken = 'mock-kobo-token';
+  return {
+    err: 'ok',
+    enabled: true,
+    token: koboToken,
+    endpoint_path: `/kobo/${koboToken}`,
+    device_count: 1,
+  };
+}));
+
+router.delete('/api/user/kobo', eventHandler(() => {
+  koboToken = null;
+  return { err: 'ok', msg: 'Kobo 同步地址已重置' };
 }));
 
 router.get('/api/user/devices', eventHandler(() => {
