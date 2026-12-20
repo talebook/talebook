@@ -247,7 +247,22 @@ class TestApp(testing.AsyncHTTPTestCase):
             self.assert_book(book)
 
 
+SYS_STAT_FIELDS = ("books", "tags", "authors", "publishers", "series", "formats")
+ALL_VISIBLE_SYS_STATS = {"books": 13, "tags": 72, "authors": 15, "publishers": 10, "series": 7, "formats": 5}
+WITHOUT_BOOK1_SYS_STATS = {"books": 12, "tags": 68, "authors": 14, "publishers": 9, "series": 6, "formats": 5}
+WITHOUT_BOOK1_AND_4_SYS_STATS = {"books": 11, "tags": 60, "authors": 13, "publishers": 8, "series": 5, "formats": 4}
+
+
 class TestSystemInfo(TestApp):
+    def get_sys_stats(self):
+        response = self.json("/api/user/info")
+        self.assertEqual(response["err"], "ok")
+        return {key: response["sys"][key] for key in SYS_STAT_FIELDS}
+
+    def assert_sys_stats(self, user_id, expected):
+        with self.subTest(user_id=user_id), mock.patch.object(BaseHandler, "user_id", return_value=user_id):
+            self.assertEqual(self.get_sys_stats(), expected)
+
     def test_public_book_count_in_mixed_library(self):
         book_ids = self.get_app().settings["cache"].all_book_ids()
         stale_book_id = max(book_ids) + 1
@@ -255,11 +270,11 @@ class TestSystemInfo(TestApp):
             temporary_book_scope(BID_EPUB, "private", collector_id=2),
             temporary_book_scope(stale_book_id, "private"),
         ):
-            for user_id in (None, 1, 2):
+            for user_id, expected in ((None, len(book_ids) - 1), (1, len(book_ids)), (2, len(book_ids))):
                 with self.subTest(user_id=user_id), mock.patch.object(BaseHandler, "user_id", return_value=user_id):
                     response = self.json("/api/user/info")
                     self.assertEqual(response["err"], "ok")
-                    self.assertEqual(response["sys"]["books"], len(book_ids) - 1)
+                    self.assertEqual(response["sys"]["books"], expected)
 
     def test_public_book_count_in_private_only_library(self):
         book_ids = self.get_app().settings["cache"].all_book_ids()
@@ -267,9 +282,27 @@ class TestSystemInfo(TestApp):
             for book_id in book_ids:
                 scopes.enter_context(temporary_book_scope(book_id, "private", collector_id=2))
 
-            response = self.json("/api/user/info")
-            self.assertEqual(response["err"], "ok")
-            self.assertEqual(response["sys"]["books"], 0)
+            # 游客与其他未拥有私有书的登录用户看不到任何统计。
+            for user_id in (None, 3):
+                self.assert_sys_stats(user_id, {key: 0 for key in SYS_STAT_FIELDS})
+            # 私有书所有者与管理员看到全部书籍及其分类、格式统计。
+            for user_id in (1, 2):
+                self.assert_sys_stats(user_id, ALL_VISIBLE_SYS_STATS)
+
+    def test_sys_stats_follow_private_book_visibility(self):
+        # 书 1 独占其标签、作者、出版社与丛书；书 4 独有 AZW3 格式。
+        # 书 1 属于管理员 user 1，书 4 属于普通用户 user 2；user 3 是非管理员、非所有者的其他登录用户。
+        with (
+            temporary_book_scope(BID_EPUB, "private", collector_id=1),
+            temporary_book_scope(BID_AZW3, "private", collector_id=2),
+        ):
+            # 游客与其他登录用户看不到两本私有书及其独占的分类与格式。
+            self.assert_sys_stats(None, WITHOUT_BOOK1_AND_4_SYS_STATS)
+            self.assert_sys_stats(3, WITHOUT_BOOK1_AND_4_SYS_STATS)
+            # 所有者 user 2 只看到自己的私藏书（书 4），看不到 user 1 的私藏书（书 1）。
+            self.assert_sys_stats(2, WITHOUT_BOOK1_SYS_STATS)
+            # 管理员 user 1 看到全部书籍，包含他人的私藏书。
+            self.assert_sys_stats(1, ALL_VISIBLE_SYS_STATS)
 
 
 class TestAppWithoutLogin(TestApp):

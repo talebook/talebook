@@ -3,6 +3,7 @@
 
 import datetime
 import hashlib
+import json
 import logging
 import re
 
@@ -15,7 +16,7 @@ from webserver.base_path import public_url
 from webserver.handlers.base import BaseHandler, auth, js, reader_identity_error
 from webserver.handlers.captcha import check_captcha
 from webserver.i18n import _
-from webserver.models import Device, Item, Message, Reader, is_duplicate_key_error
+from webserver.models import Device, Message, Reader, is_duplicate_key_error
 from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.services.mail import MailService
 from webserver.services.plugin_runtime import PluginRuntime, ensure_runtime_installations
@@ -356,17 +357,37 @@ class UserInfo(BaseHandler):
         last_week = datetime.datetime.now() - datetime.timedelta(days=7)
         count_all_users = self.session.query(func.count(Reader.id)).scalar()
         count_hot_users = self.session.query(func.count(Reader.id)).filter(Reader.access_time > last_week).scalar()
-        private_book_ids = {book_id for (book_id,) in self.session.query(Item.book_id).filter(Item.scope == "private")}
-        # 获取格式数量
-        sql = "SELECT COUNT(DISTINCT format) FROM data"
+        private_book_ids = self._get_private_book_ids()
         # 使用BaseHandler的锁来保护数据库连接的访问
         with self._db_lock:
-            formats_count = self.cache.backend.conn.get(sql)[0][0]
             books_count = len(self.cache.all_book_ids() - private_book_ids)
-            tags_count = len(db.all_tags())
-            authors_count = len(db.all_authors())
-            publishers_count = len(db.all_publishers())
-            series_count = len(db.all_series())
+            if private_book_ids:
+                # 与分类列表一致：只统计当前访问者可见书籍关联的分类与格式。
+                where = " WHERE book NOT IN (SELECT value FROM json_each(?))"
+                params = (json.dumps(sorted(private_book_ids)),)
+                counts = {}
+                for key, table, column in (
+                    ("tags", "books_tags_link", "tag"),
+                    ("authors", "books_authors_link", "author"),
+                    ("publishers", "books_publishers_link", "publisher"),
+                    ("series", "books_series_link", "series"),
+                    ("formats", "data", "format"),
+                ):
+                    sql = "SELECT COUNT(DISTINCT %s) FROM %s%s" % (column, table, where)
+                    counts[key] = self.cache.backend.conn.get(sql, params)[0][0]
+                formats_count = counts["formats"]
+                tags_count = counts["tags"]
+                authors_count = counts["authors"]
+                publishers_count = counts["publishers"]
+                series_count = counts["series"]
+            else:
+                # 获取格式数量
+                sql = "SELECT COUNT(DISTINCT format) FROM data"
+                formats_count = self.cache.backend.conn.get(sql)[0][0]
+                tags_count = len(db.all_tags())
+                authors_count = len(db.all_authors())
+                publishers_count = len(db.all_publishers())
+                series_count = len(db.all_series())
             last_modified = db.last_modified().strftime("%Y-%m-%d")
 
         sidebar_html = CONF["SIDEBAR_EXTRA_HTML"]
