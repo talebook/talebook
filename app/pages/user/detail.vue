@@ -79,7 +79,7 @@
                             :label="t('user.detail.currentPassword')"
                             type="password"
                             autocomplete="new-password0"
-                            :rules="[rules.pass]"
+                            :rules="[rules.currentPass]"
                         />
                         <v-text-field
                             v-model="user.password1"
@@ -307,6 +307,7 @@
 <script setup>
 import { computed, ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
+import { useHead, useNuxtApp } from 'nuxt/app';
 import { useMainStore } from '@/stores/main';
 import { useI18n } from 'vue-i18n';
 
@@ -351,6 +352,14 @@ useHead(() => ({
 }));
 
 const rules = {
+    currentPass: v => {
+        if (v != undefined && v.length > 0) {
+            return true;
+        }
+        // The current password is verified by the backend; legacy accounts may
+        // have passwords shorter than the new-password minimum length.
+        return !user.value.password1 || t('user.detail.currentPasswordRequired');
+    },
     pass: v => v == undefined || v.length == 0 || v.length >= 8 || t('user.detail.passwordMinLength'),
     nick: v => v == undefined || v.length == 0 || v.length >= 2 || t('user.detail.nicknameMinLength'),
     email: function (email) {

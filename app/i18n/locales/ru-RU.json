@@ -619,6 +619,7 @@
       "kindle": "Kindle",
       "save": "Сохранить",
       "passwordMinLength": "Пароль должен содержать не менее 8 символов",
+      "currentPasswordRequired": "Введите текущий пароль",
       "nicknameMinLength": "Псевдоним должен содержать не менее 2 символов",
       "invalidEmailFormat": "Неверный формат электронной почты",
       "passwordsNotSame": "Пароли не совпадают",

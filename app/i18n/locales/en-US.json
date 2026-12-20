@@ -622,6 +622,7 @@
       "kindle": "Kindle",
       "save": "Save",
       "passwordMinLength": "Password must be at least 8 characters",
+      "currentPasswordRequired": "Enter your current password",
       "nicknameMinLength": "Nickname must be at least 2 characters",
       "invalidEmailFormat": "Invalid email format",
       "passwordsNotSame": "Passwords do not match",
