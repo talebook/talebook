@@ -1007,6 +1007,18 @@ class AudiobookBookmark(Base, SQLAlchemyMixin):
     note = Column(String(1000), default="")
     create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
 
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "reader_id": self.reader_id,
+            "edition_id": self.edition_id,
+            "chapter_id": self.chapter_id,
+            "position_ms": self.position_ms,
+            "segment_id": self.segment_id or "",
+            "note": self.note or "",
+            "create_time": self.create_time.isoformat() if self.create_time else None,
+        }
+
 
 class AudiobookPlaybackSession(Base, SQLAlchemyMixin):
     __tablename__ = "audiobook_playback_sessions"
