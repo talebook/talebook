@@ -6,12 +6,14 @@ import os
 import re
 import uuid
 
+from sqlalchemy.exc import IntegrityError
+
 from webserver import demo_mode, kobo, loader
 from webserver.base_path import BASE_PATH, public_url
 from webserver.handlers.base import BaseHandler, auth, js
 from webserver.handlers.captcha import book_captcha_enabled
 from webserver.i18n import _
-from webserver.services.kobo import KoboService
+from webserver.services.kobo import CONFLICT_RETRIES, KoboDeviceConflict, KoboService
 
 
 CONF = loader.get_settings()
@@ -22,7 +24,7 @@ def kobo_enabled():
 
 
 class KoboBaseHandler(BaseHandler):
-    """Kobo requests authenticate with a URL token or device header, never a browser cookie."""
+    """Kobo requests authenticate with the URL sync token or a Bearer credential, never a browser cookie."""
 
     def should_allow_demo_request(self):
         return None
@@ -57,8 +59,32 @@ class KoboBaseHandler(BaseHandler):
         if reader is None:
             return None
         self.bind_reader(reader)
-        self.kobo_service.remember_device(reader, self.request.headers)
+        try:
+            self.run_with_conflict_retry(lambda: self.kobo_service.remember_device(reader, self.request.headers))
+        except KoboDeviceConflict:
+            self.session.rollback()
+            self._current_user = None
+            self.admin_user = None
+            self._auth_error = (403, "device belongs to another reader")
+            return None
         return reader
+
+    def auth_error(self):
+        status, message = getattr(self, "_auth_error", None) or (401, "invalid sync token")
+        self._auth_error = None
+        return self.error_response(status, message)
+
+    def run_with_conflict_retry(self, operation, retries=CONFLICT_RETRIES):
+        """Run a database write and its commit, retrying once after a unique-constraint race."""
+        for attempt in range(retries + 1):
+            try:
+                result = operation()
+                self.session.commit()
+                return result
+            except IntegrityError:
+                self.session.rollback()
+                if attempt >= retries:
+                    raise
 
     def public_scheme_host(self):
         scheme = (
@@ -100,7 +126,7 @@ class KoboBaseHandler(BaseHandler):
     def deny_unavailable(self, token):
         reader = self.authenticated_reader(token)
         if reader is None:
-            self.error_response(401, "invalid sync token")
+            self.auth_error()
             return None, None
         if demo_mode.is_demo_restricted(CONF, reader):
             self.error_response(403, "sync is disabled for this account")
@@ -109,9 +135,11 @@ class KoboBaseHandler(BaseHandler):
 
     def reading_services_reader(self):
         if not kobo_enabled():
+            self._auth_error = (401, "reading services authentication required")
             return None
         reader = self.kobo_service.reader_for_reading_services(self.request.headers)
         if reader is None:
+            self._auth_error = (401, "reading services authentication required")
             return None
         self.bind_reader(reader)
         return reader
@@ -149,6 +177,7 @@ class UserKobo(BaseHandler):
     @js
     @auth
     def get(self):
+        self.set_header("Cache-Control", "private, no-store")
         service = KoboService(self.session, self.db, self.cache)
         token = service.token_for_reader(self.user_id())
         count = self._device_count(self.user_id()) if token is not None else 0
@@ -157,6 +186,7 @@ class UserKobo(BaseHandler):
     @js
     @auth
     def post(self):
+        self.set_header("Cache-Control", "private, no-store")
         if not self._enabled():
             return {"err": "kobo.disabled", "msg": _("Kobo 同步已关闭")}
         service = KoboService(self.session, self.db, self.cache)
@@ -167,12 +197,12 @@ class UserKobo(BaseHandler):
             logging.error("Create Kobo token failed: %s", e)
             self.session.rollback()
             return {"err": "db.error", "msg": _("生成 Kobo 同步地址失败")}
-        self.set_header("Cache-Control", "private, no-store")
         return self._payload(token, self._device_count(self.user_id()))
 
     @js
     @auth
     def delete(self):
+        self.set_header("Cache-Control", "private, no-store")
         service = KoboService(self.session, self.db, self.cache)
         service.revoke_token(self.user_id())
         self.session.commit()
@@ -182,7 +212,7 @@ class UserKobo(BaseHandler):
 class KoboTopLevel(KoboBaseHandler):
     def get(self, token):
         if self.authenticated_reader(token) is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         self.session.commit()
         return self.json_response({})
 
@@ -191,7 +221,7 @@ class KoboInitialization(KoboBaseHandler):
     def get(self, token):
         reader = self.authenticated_reader(token)
         if reader is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         if demo_mode.is_demo_restricted(CONF, reader):
             return self.error_response(403, "sync is disabled for this account")
         self.session.commit()
@@ -236,7 +266,7 @@ class KoboAuthEndpoint(KoboBaseHandler):
     def post(self, token, action):
         reader = self.authenticated_reader(token)
         if reader is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         try:
             body = json.loads(self.request.body or b"{}")
         except (ValueError, UnicodeError):
@@ -257,7 +287,7 @@ class KoboAuthEndpoint(KoboBaseHandler):
 class KoboAddDevice(KoboBaseHandler):
     def post(self, token):
         if self.authenticated_reader(token) is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         self.session.commit()
         return self.json_response({})
 
@@ -265,7 +295,7 @@ class KoboAddDevice(KoboBaseHandler):
 class KoboOAuthDiscovery(KoboBaseHandler):
     def get(self, token):
         if self.authenticated_reader(token) is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         self.session.commit()
         issuer = self.base_url(token).rstrip("/") + "/oauth"
         return self.json_response(
@@ -288,7 +318,7 @@ class KoboOAuthDiscovery(KoboBaseHandler):
 class KoboOAuthToken(KoboBaseHandler):
     def _reply(self, token):
         if self.authenticated_reader(token) is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         self.session.commit()
         return self.json_response(
             {
@@ -316,11 +346,15 @@ class KoboLibrarySync(KoboBaseHandler):
             return
         if not reader.can_save():
             return self.error_response(403, "download permission required")
-        raw_token = self.request.headers.get("x-kobo-synctoken", "")
-        token_valid = kobo.sync_token_matches(raw_token, reader.id)
-        items, more = self.kobo_service.sync_library(reader, device_key, token_valid, self.base_url(token))
         self.session.commit()
-        headers = {"x-kobo-synctoken": kobo.new_sync_token(reader.id)}
+        raw_token = self.request.headers.get("x-kobo-synctoken", "")
+
+        def sync_once():
+            token_valid = kobo.sync_token_matches(raw_token, reader.id, device_key, credential=token)
+            return self.kobo_service.sync_library(reader, device_key, token_valid, self.base_url(token))
+
+        items, more = self.run_with_conflict_retry(sync_once)
+        headers = {"x-kobo-synctoken": kobo.new_sync_token(reader.id, device_key, credential=token)}
         if more:
             headers["x-kobo-sync"] = "continue"
         return self.json_response(items, headers=headers)
@@ -330,7 +364,7 @@ class KoboBookMetadata(KoboBaseHandler):
     def get(self, token, book_uuid):
         reader = self.authenticated_reader(token)
         if reader is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         book = self.kobo_service.book_by_uuid(reader, book_uuid, require_epub=True)
         if book is None:
             return self.error_response(404, "book not found")
@@ -342,7 +376,7 @@ class KoboBookState(KoboBaseHandler):
     def get(self, token, book_uuid):
         reader = self.authenticated_reader(token)
         if reader is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         book = self.kobo_service.book_by_uuid(reader, book_uuid, require_epub=True)
         if book is None:
             return self.error_response(404, "book not found")
@@ -352,7 +386,7 @@ class KoboBookState(KoboBaseHandler):
     def put(self, token, book_uuid):
         reader = self.authenticated_reader(token)
         if reader is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         if demo_mode.is_demo_restricted(CONF, reader):
             return self.error_response(403, "sync is disabled for this account")
         if len(self.request.body) > kobo.MAX_ANNOTATION_BODY_BYTES:
@@ -367,30 +401,33 @@ class KoboBookState(KoboBaseHandler):
             self.session.commit()
             return self.json_response(value)
         try:
-            value = self.kobo_service.apply_device_reading_state(
-                reader, book, body, self.kobo_service.device_key(self.request.headers)
+            value = self.run_with_conflict_retry(
+                lambda: self.kobo_service.apply_device_reading_state(
+                    reader, book, body, self.kobo_service.device_key(self.request.headers)
+                )
             )
         except ValueError as exc:
             return self.error_response(422, str(exc))
-        self.session.commit()
         return self.json_response(value)
 
 
 class KoboBookDelete(KoboBaseHandler):
     def get(self, token, book_uuid):
         if self.authenticated_reader(token) is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         self.session.commit()
         return self.json_response({})
 
     def delete(self, token, book_uuid):
         reader = self.authenticated_reader(token)
         if reader is None:
-            return self.error_response(401, "invalid sync token")
-        book = self.kobo_service.book_by_uuid(reader, book_uuid)
-        if book is not None:
-            self.kobo_service.mark_book_dismissed(reader, book["id"], self.kobo_service.device_key(self.request.headers))
+            return self.auth_error()
         self.session.commit()
+        book = self.kobo_service.book_by_uuid(reader, book_uuid)
+        if book is None:
+            return self.no_content()
+        device_key = self.kobo_service.device_key(self.request.headers)
+        self.run_with_conflict_retry(lambda: self.kobo_service.mark_book_dismissed(reader, book["id"], device_key))
         return self.no_content()
 
 
@@ -398,7 +435,7 @@ class KoboDownload(KoboBaseHandler):
     def get(self, token, filename):
         reader = self.authenticated_reader(token)
         if reader is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         if demo_mode.is_demo_restricted(CONF, reader) or not reader.can_save():
             return self.error_response(403, "download permission required")
         name = str(filename or "")
@@ -438,7 +475,7 @@ class KoboCover(KoboBaseHandler):
         token, image_id = args[0], args[1]
         reader = self.authenticated_reader(token)
         if reader is None:
-            return self.error_response(401, "invalid sync token")
+            return self.auth_error()
         book = self.kobo_service.book_by_uuid(reader, image_id)
         if book is None:
             return self.error_response(404, "book not found")
@@ -460,7 +497,7 @@ class KoboGeneric(KoboBaseHandler):
     def _path(self, token, rest):
         reader = self.authenticated_reader(token)
         if reader is None:
-            self.error_response(401, "invalid sync token")
+            self.auth_error()
             return None
         if demo_mode.is_demo_restricted(CONF, reader):
             self.error_response(403, "sync is disabled for this account")
@@ -514,7 +551,7 @@ class KoboReadingServicesBase(KoboBaseHandler):
     def reader_or_deny(self):
         reader = self.reading_services_reader()
         if reader is None:
-            self.error_response(401, "reading services authentication required")
+            self.auth_error()
             return None
         return reader
 
@@ -554,18 +591,17 @@ class KoboContentAnnotations(KoboReadingServicesBase):
         except (ValueError, UnicodeError):
             return self.error_response(400, "invalid JSON")
         try:
-            self.kobo_service.apply_annotation_patch(reader, book, payload)
+            self.run_with_conflict_retry(lambda: self.kobo_service.apply_annotation_patch(reader, book, payload))
         except ValueError as exc:
             return self.error_response(400, str(exc))
-        self.session.commit()
         return self.no_content()
 
 
 class KoboContentCheckForChanges(KoboReadingServicesBase):
     def post(self):
-        reader = self.reading_services_reader()
+        reader = self.reader_or_deny()
         if reader is None:
-            return self.json_response([])
+            return
         try:
             body = json.loads(self.request.body or b"[]")
         except (ValueError, UnicodeError):

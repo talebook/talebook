@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
+import base64
+import datetime
 import json
 import unittest
 import uuid
 from unittest import mock
 
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
 from tests.test_main import BID_EPUB, TestApp, TestWithUserLogin, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init
 from webserver import kobo, models
 from webserver.handlers.base import BaseHandler
+from webserver.services.kobo import KoboService
 
 
 def setUpModule():
@@ -21,12 +27,61 @@ EPUB_QUOTE = "奥雷连诺上校发动了三十二次武装起义，三十二次
 
 
 class TestKoboHelpers(unittest.TestCase):
-    def test_sync_token_is_owner_scoped(self):
-        token = kobo.new_sync_token(7)
-        self.assertTrue(kobo.sync_token_matches(token, 7))
-        self.assertFalse(kobo.sync_token_matches(token, 8))
-        for invalid in ("", "not-base64", "a.b", None, "e30="):
-            self.assertFalse(kobo.sync_token_matches(invalid, 7))
+    def test_sync_token_is_signed_and_owner_scoped(self):
+        now = datetime.datetime(2026, 10, 10, 12, 0, 0)
+        token = kobo.new_sync_token(7, "device-a", credential="cred-a", secret="unit-secret", now=now)
+        self.assertEqual(len(token.rsplit(".", 1)[1]), 64)
+        self.assertTrue(
+            kobo.sync_token_matches(
+                token,
+                7,
+                "device-a",
+                credential="cred-a",
+                secret="unit-secret",
+                now=now + datetime.timedelta(minutes=5),
+            )
+        )
+        self.assertFalse(kobo.sync_token_matches(token, 8, "device-a", credential="cred-a", secret="unit-secret", now=now))
+        self.assertFalse(kobo.sync_token_matches(token, 7, "device-b", credential="cred-a", secret="unit-secret", now=now))
+        self.assertFalse(kobo.sync_token_matches(token, 7, "device-a", credential="cred-b", secret="unit-secret", now=now))
+        self.assertFalse(kobo.sync_token_matches(token, 7, "device-a", credential="cred-a", secret="other-secret", now=now))
+        self.assertFalse(
+            kobo.sync_token_matches(
+                token, 7, "device-a", credential="cred-a", secret="unit-secret", now=now - datetime.timedelta(seconds=1)
+            )
+        )
+        expires_at = now + datetime.timedelta(seconds=kobo.SYNC_TOKEN_TTL_SECONDS)
+        self.assertFalse(
+            kobo.sync_token_matches(token, 7, "device-a", credential="cred-a", secret="unit-secret", now=expires_at)
+        )
+        body, signature = token.rsplit(".", 1)
+        forged_signature = body + "." + ("0" if signature[-1] != "0" else "1") * len(signature)
+        tampered_body = body[:-1] + ("A" if body[-1] != "A" else "B") + "." + signature
+        self.assertFalse(
+            kobo.sync_token_matches(forged_signature, 7, "device-a", credential="cred-a", secret="unit-secret", now=now)
+        )
+        self.assertFalse(
+            kobo.sync_token_matches(tampered_body, 7, "device-a", credential="cred-a", secret="unit-secret", now=now)
+        )
+        expired = kobo.new_sync_token(7, "device-a", credential="cred-a", secret="unit-secret", now=now, ttl=-1)
+        self.assertFalse(kobo.sync_token_matches(expired, 7, "device-a", credential="cred-a", secret="unit-secret", now=now))
+        legacy = (
+            base64.urlsafe_b64encode(json.dumps({"v": 1, "owner": 7, "issued": kobo.kobo_timestamp(now)}).encode("utf-8"))
+            .decode("ascii")
+            .rstrip("=")
+        )
+        self.assertFalse(kobo.sync_token_matches(legacy, 7, "device-a", credential="cred-a", secret="unit-secret", now=now))
+        self.assertFalse(
+            kobo.sync_token_matches(legacy + "." + "0" * 64, 7, "device-a", credential="cred-a", secret="unit-secret", now=now)
+        )
+        for invalid in ("", "not-base64", "a.b", None, "e30=", token[:-1] + "." + "0" * 64):
+            self.assertFalse(
+                kobo.sync_token_matches(invalid, 7, "device-a", credential="cred-a", secret="unit-secret", now=now)
+            )
+        default_token = kobo.new_sync_token(7, "device-a", credential="cred-a", now=now)
+        self.assertTrue(
+            kobo.sync_token_matches(default_token, 7, "device-a", credential="cred-a", now=now + datetime.timedelta(minutes=1))
+        )
 
     def test_color_and_uuid_normalization(self):
         self.assertEqual(kobo.color_to_kobo("yellow"), "#F6F3B3")
@@ -96,12 +151,13 @@ class TestKoboSync(TestWithUserLogin):
     def _clear(self):
         session = get_db()
         annotation_ids = [
-            annotation.id for annotation in session.query(models.Annotation).filter(models.Annotation.book_id == BID_EPUB).all()
+            annotation.id
+            for annotation in session.query(models.Annotation).filter(models.Annotation.book_id == BID_EPUB).all()
         ]
         if annotation_ids:
-            session.query(models.AnnotationSource).filter(
-                models.AnnotationSource.annotation_id.in_(annotation_ids)
-            ).delete(synchronize_session=False)
+            session.query(models.AnnotationSource).filter(models.AnnotationSource.annotation_id.in_(annotation_ids)).delete(
+                synchronize_session=False
+            )
             session.query(models.Annotation).filter(models.Annotation.id.in_(annotation_ids)).delete(synchronize_session=False)
         session.query(models.KoboToken).filter(models.KoboToken.reader_id.in_([1, 2])).delete(synchronize_session=False)
         session.query(models.KoboDevice).filter(models.KoboDevice.reader_id.in_([1, 2])).delete(synchronize_session=False)
@@ -136,8 +192,10 @@ class TestKoboSync(TestWithUserLogin):
         data = json.loads(rsp.body) if rsp.body else None
         return rsp, data
 
-    def _reading(self, path, method="GET", headers=None, body=None, device_headers=True):
+    def _reading(self, path, method="GET", headers=None, body=None, device_headers=True, bearer=True):
         merged = dict(DEVICE_HEADERS) if device_headers else {}
+        if bearer and "Authorization" not in (headers or {}):
+            merged["Authorization"] = "Bearer " + self.token
         merged.update(headers or {})
         if body is not None and not isinstance(body, bytes):
             body = json.dumps(body).encode("utf-8")
@@ -257,7 +315,9 @@ class TestKoboSync(TestWithUserLogin):
     def test_reading_state_round_trip(self):
         rsp, items = self._sync()
         synctoken = rsp.headers["x-kobo-synctoken"]
-        book = next(item["NewEntitlement"] for item in items if item["NewEntitlement"]["BookEntitlement"]["Id"] == self._book_uuid())
+        book = next(
+            item["NewEntitlement"] for item in items if item["NewEntitlement"]["BookEntitlement"]["Id"] == self._book_uuid()
+        )
         state = {
             "ReadingStates": [
                 {
@@ -356,7 +416,9 @@ class TestKoboSync(TestWithUserLogin):
         patch_rsp = self._reading("/api/v3/content/%s/annotations" % content_id, method="PATCH", body=patch)
         self.assertEqual(patch_rsp.code, 204)
 
-        changes = self._reading("/api/v3/content/checkforchanges", method="POST", body=[{"ContentId": content_id, "etag": old_etag}])
+        changes = self._reading(
+            "/api/v3/content/checkforchanges", method="POST", body=[{"ContentId": content_id, "etag": old_etag}]
+        )
         self.assertEqual(json.loads(changes.body), [content_id])
 
         listed_rsp = self._reading("/api/v3/content/%s/annotations" % content_id)
@@ -397,7 +459,9 @@ class TestKoboSync(TestWithUserLogin):
         updated_note["noteText"] = "Moose"
         updated_note["clientLastModifiedUtc"] = "2026-10-10T15:50:00Z"
         self.assertEqual(
-            self._reading("/api/v3/content/%s/annotations" % content_id, method="PATCH", body={"updatedAnnotations": [updated_note]}).code,
+            self._reading(
+                "/api/v3/content/%s/annotations" % content_id, method="PATCH", body={"updatedAnnotations": [updated_note]}
+            ).code,
             204,
         )
         canonical = self.json("/api/book/%d/annotations?scope=mine" % BID_EPUB)["annotations"]
@@ -465,7 +529,9 @@ class TestKoboSync(TestWithUserLogin):
         self.assertGreaterEqual(span["startChar"], 0)
         self.assertGreater(span["endChar"], span["startChar"])
 
-        echo_rsp = self._reading("/api/v3/content/%s/annotations" % content_id, method="PATCH", body={"updatedAnnotations": [item]})
+        echo_rsp = self._reading(
+            "/api/v3/content/%s/annotations" % content_id, method="PATCH", body={"updatedAnnotations": [item]}
+        )
         self.assertEqual(echo_rsp.code, 204)
         after_echo = self.json("/api/book/%d/annotations?scope=mine" % BID_EPUB)["annotations"]
         self.assertEqual(after_echo[0]["content"], "web note")
@@ -492,37 +558,571 @@ class TestKoboSync(TestWithUserLogin):
         empty = json.loads(self._reading("/api/v3/content/%s/annotations" % content_id).body)
         self.assertEqual(empty["annotations"], [])
 
-    def test_reading_services_require_known_device_or_bearer(self):
+    def test_reading_services_require_bearer_and_matching_device(self):
         content_id = self._book_uuid()
-        denied = self._reading("/api/v3/content/%s/annotations" % content_id, headers={"X-Kobo-Deviceid": "unknown-device"}, device_headers=False)
-        self.assertEqual(denied.code, 401)
-        denied_patch = self._reading(
-            "/api/v3/content/%s/annotations" % content_id,
-            method="PATCH",
-            headers={"X-Kobo-Deviceid": "unknown-device"},
-            body={"updatedAnnotations": []},
-            device_headers=False,
-        )
-        self.assertEqual(denied_patch.code, 401)
-        changed = self._reading(
-            "/api/v3/content/checkforchanges",
-            method="POST",
-            headers={"X-Kobo-Deviceid": "unknown-device"},
-            body=[],
-            device_headers=False,
-        )
-        self.assertEqual(changed.code, 200)
-        self.assertEqual(json.loads(changed.body), [])
-
         self._init_device()
+        header_only = {"X-Kobo-Deviceid": "kobo-device-001"}
+        for headers in (header_only, {"X-Kobo-Deviceid": "unknown-device"}, {}):
+            denied = self._reading(
+                "/api/v3/content/%s/annotations" % content_id, headers=headers, device_headers=False, bearer=False
+            )
+            self.assertEqual(denied.code, 401)
+            denied_patch = self._reading(
+                "/api/v3/content/%s/annotations" % content_id,
+                method="PATCH",
+                headers=headers,
+                body={"updatedAnnotations": []},
+                device_headers=False,
+                bearer=False,
+            )
+            self.assertEqual(denied_patch.code, 401)
+            denied_changes = self._reading(
+                "/api/v3/content/checkforchanges",
+                method="POST",
+                headers=headers,
+                body=[],
+                device_headers=False,
+                bearer=False,
+            )
+            self.assertEqual(denied_changes.code, 401)
+            denied_storage = self._reading("/api/UserStorage/Metadata", headers=headers, device_headers=False, bearer=False)
+            self.assertEqual(denied_storage.code, 401)
+            denied_notebooks = self._reading("/api/internal/notebooks", headers=headers, device_headers=False, bearer=False)
+            self.assertEqual(denied_notebooks.code, 401)
+
+        invalid = self._reading(
+            "/api/v3/content/%s/annotations" % content_id,
+            headers={**header_only, "Authorization": "Bearer not-a-token"},
+            device_headers=False,
+            bearer=False,
+        )
+        self.assertEqual(invalid.code, 401)
+
         bearer = self._reading(
             "/api/v3/content/%s/annotations" % content_id,
             headers={"Authorization": "Bearer " + self.token},
             device_headers=False,
         )
         self.assertEqual(bearer.code, 200)
+        self.assertEqual(json.loads(bearer.body)["annotations"], [])
+        with_device = self._reading(
+            "/api/v3/content/%s/annotations" % content_id,
+            headers={"Authorization": "Bearer " + self.token, **header_only},
+            device_headers=False,
+            bearer=False,
+        )
+        self.assertEqual(with_device.code, 200)
+        unknown_device = self._reading(
+            "/api/v3/content/%s/annotations" % content_id,
+            headers={"Authorization": "Bearer " + self.token, "X-Kobo-Deviceid": "unknown-device"},
+            device_headers=False,
+            bearer=False,
+        )
+        self.assertEqual(unknown_device.code, 200)
+
+        changed = self._reading(
+            "/api/v3/content/checkforchanges",
+            method="POST",
+            headers={"Authorization": "Bearer " + self.token},
+            body=[],
+            device_headers=False,
+        )
+        self.assertEqual(changed.code, 200)
+        self.assertEqual(json.loads(changed.body), [])
+        metadata = self._reading("/api/UserStorage/Metadata", device_headers=False)
+        self.assertEqual(metadata.code, 200)
+        self.assertEqual(json.loads(metadata.body), {"continuationToken": None, "metadata": []})
+        stored = self._reading("/api/UserStorage/bookmarks", method="POST", body={}, device_headers=False)
+        self.assertEqual(stored.code, 200)
+        self.assertEqual(json.loads(stored.body), {})
+        notebooks = self._reading("/api/internal/notebooks", device_headers=False)
+        self.assertEqual(notebooks.code, 200)
+        self.assertEqual(json.loads(notebooks.body), {"data": [], "totalResults": 0})
+        notebooks_post = self._reading("/api/internal/notebooks", method="POST", body={}, device_headers=False)
+        self.assertEqual(notebooks_post.code, 200)
+        self.assertEqual(json.loads(notebooks_post.body), {"data": [], "totalResults": 0})
+
         missing = self._reading("/api/v3/content/%s/annotations" % ("0" * 32))
         self.assertEqual(missing.code, 404)
+
+    def test_device_id_cannot_cross_readers_or_authenticate_reading_services(self):
+        token_a = self.token
+        self._init_device("device-a")
+        with mock.patch.object(BaseHandler, "user_id", return_value=2):
+            token_b = self._create_token()
+
+        for path in ("/v1/initialization", "/v1/library/sync"):
+            rsp = self.fetch(
+                "/kobo/%s%s" % (token_b, path),
+                headers={"X-Kobo-Deviceid": "device-a"},
+                request_timeout=60,
+            )
+            self.assertEqual(rsp.code, 403)
+        session = get_db()
+        device = session.query(models.KoboDevice).filter(models.KoboDevice.device_id == "device-a").one()
+        self.assertEqual(device.reader_id, 1)
+
+        own = self.fetch(
+            "/kobo/%s/v1/initialization" % token_b,
+            headers={"X-Kobo-Deviceid": "device-b"},
+            request_timeout=60,
+        )
+        self.assertEqual(own.code, 200)
+        self.assertEqual(
+            get_db().query(models.KoboDevice).filter(models.KoboDevice.device_id == "device-a").one().reader_id, 1
+        )
+
+        content_id = self._book_uuid()
+        location = {
+            "span": {
+                "chapterFilename": "OEBPS/ch1.xhtml",
+                "chapterTitle": "Chapter 1",
+                "chapterProgress": 0.1,
+                "startPath": "span#kobo\\.1\\.1",
+                "startChar": 0,
+                "endPath": "span#kobo\\.1\\.1",
+                "endChar": 4,
+            }
+        }
+        note_id = str(uuid.uuid4())
+        patch = {
+            "updatedAnnotations": [
+                {
+                    "id": note_id,
+                    "type": "note",
+                    "highlightColor": "#F6F3B3",
+                    "highlightedText": "B private quote",
+                    "noteText": "B private note",
+                    "clientLastModifiedUtc": "2026-10-10T15:43:14Z",
+                    "location": location,
+                }
+            ]
+        }
+        patched = self.fetch(
+            "/api/v3/content/%s/annotations" % content_id,
+            method="PATCH",
+            headers={
+                "Authorization": "Bearer " + token_b,
+                "X-Kobo-Deviceid": "device-b",
+                "Content-Type": "application/json",
+            },
+            body=json.dumps(patch).encode("utf-8"),
+            request_timeout=60,
+        )
+        self.assertEqual(patched.code, 204)
+
+        for headers in (
+            {"X-Kobo-Deviceid": "device-a"},
+            {"Authorization": "Bearer " + token_b, "X-Kobo-Deviceid": "device-a"},
+            {"Authorization": "Bearer " + token_a, "X-Kobo-Deviceid": "device-b"},
+        ):
+            denied = self.fetch(
+                "/api/v3/content/%s/annotations" % content_id,
+                headers=headers,
+                request_timeout=60,
+            )
+            self.assertEqual(denied.code, 401)
+        denied_change = self.fetch(
+            "/api/v3/content/checkforchanges",
+            method="POST",
+            headers={"Authorization": "Bearer " + token_b, "X-Kobo-Deviceid": "device-a", "Content-Type": "application/json"},
+            body=b"[]",
+            request_timeout=60,
+        )
+        self.assertEqual(denied_change.code, 401)
+        for path in ("/api/UserStorage/Metadata", "/api/internal/notebooks"):
+            denied_other = self.fetch(
+                path,
+                headers={"Authorization": "Bearer " + token_b, "X-Kobo-Deviceid": "device-a"},
+                request_timeout=60,
+            )
+            self.assertEqual(denied_other.code, 401)
+
+        allowed = self.fetch(
+            "/api/v3/content/%s/annotations" % content_id,
+            headers={"Authorization": "Bearer " + token_a, "X-Kobo-Deviceid": "device-a"},
+            request_timeout=60,
+        )
+        self.assertEqual(allowed.code, 200)
+        self.assertEqual(json.loads(allowed.body)["annotations"], [])
+
+        sync_a = self.fetch(
+            "/kobo/%s/v1/library/sync" % token_a,
+            headers={"X-Kobo-Deviceid": "device-a"},
+            request_timeout=60,
+        )
+        self.assertEqual(sync_a.code, 200)
+        self.assertEqual(
+            get_db().query(models.KoboDevice).filter(models.KoboDevice.device_id == "device-a").one().reader_id, 1
+        )
+        canonical = self.json("/api/book/%d/annotations?scope=mine" % BID_EPUB)["annotations"]
+        self.assertEqual(len(canonical), 0)
+        with mock.patch.object(BaseHandler, "user_id", return_value=2):
+            canonical_b = self.json("/api/book/%d/annotations?scope=mine" % BID_EPUB)["annotations"]
+        self.assertEqual(len(canonical_b), 1)
+        self.assertEqual(canonical_b[0]["content"], "B private note")
+
+    def test_forged_expired_or_legacy_sync_token_rebuilds_full_snapshot(self):
+        def full_snapshot(items):
+            return any(
+                item.get("NewEntitlement", {}).get("BookEntitlement", {}).get("Id") == self._book_uuid() for item in items
+            )
+
+        rsp, items = self._sync()
+        self.assertTrue(full_snapshot(items))
+        synctoken = rsp.headers["x-kobo-synctoken"]
+        rsp2, again = self._sync(synctoken)
+        self.assertEqual(again, [])
+        fresh = rsp2.headers["x-kobo-synctoken"]
+
+        legacy = (
+            base64.urlsafe_b64encode(json.dumps({"v": 1, "owner": 1, "issued": 0}).encode("utf-8")).decode("ascii").rstrip("=")
+        )
+        forged = synctoken[:-1] + ("0" if synctoken[-1] != "0" else "1")
+        expired = kobo.new_sync_token(1, "kobo-device-001", credential=self.token, ttl=-1)
+        wrong_credential = kobo.new_sync_token(1, "kobo-device-001", credential="other-token")
+        wrong_device = kobo.new_sync_token(1, "other-device", credential=self.token)
+        wrong_reader = kobo.new_sync_token(2, "kobo-device-001", credential=self.token)
+        future_issued = kobo.new_sync_token(
+            1,
+            "kobo-device-001",
+            credential=self.token,
+            now=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(days=1),
+        )
+        for invalid in (legacy, forged, expired, wrong_credential, wrong_device, wrong_reader, future_issued):
+            _, invalid_items = self._sync(invalid)
+            self.assertTrue(full_snapshot(invalid_items), invalid)
+        rsp3, items3 = self._sync(expired)
+        self.assertTrue(full_snapshot(items3))
+        _, after_new = self._sync(rsp3.headers["x-kobo-synctoken"])
+        self.assertEqual(after_new, [])
+        _, valid_again = self._sync(fresh)
+        self.assertEqual(valid_again, [])
+
+    def test_old_sync_token_is_rejected_after_token_reset(self):
+        rsp, items = self._sync()
+        old_synctoken = rsp.headers["x-kobo-synctoken"]
+        self.assertTrue(any("NewEntitlement" in item for item in items))
+        old_url_token = self.token
+        self.assertEqual(self.json("/api/user/kobo", method="DELETE")["err"], "ok")
+        self.token = self._create_token()
+        self.assertNotEqual(self.token, old_url_token)
+        self.assertEqual(self.fetch("/kobo/%s/v1/initialization" % old_url_token).code, 401)
+
+        rsp2, items2 = self._sync(device="reset-device")
+        self.assertTrue(any("NewEntitlement" in item for item in items2))
+        rsp3, items3 = self._sync(old_synctoken, device="reset-device")
+        self.assertTrue(any("NewEntitlement" in item for item in items3))
+        _, after = self._sync(rsp3.headers["x-kobo-synctoken"], device="reset-device")
+        self.assertEqual(after, [])
+
+    def test_device_registration_retries_concurrent_unique_conflicts(self):
+        session = get_db()
+        now = kobo.utc_now()
+        session.add(
+            models.KoboDevice(
+                reader_id=1,
+                device_id="race-owner-same",
+                model="old",
+                create_time=now,
+                last_seen_time=now,
+            )
+        )
+        session.commit()
+
+        original = KoboService._device_row
+        calls = {"count": 0}
+
+        def stale_first(service, device_id):
+            if calls["count"] == 0:
+                calls["count"] += 1
+                return None
+            return original(service, device_id)
+
+        with mock.patch.object(KoboService, "_device_row", stale_first):
+            rsp = self._kobo(
+                "/v1/initialization",
+                headers={"X-Kobo-Deviceid": "race-owner-same", "X-Kobo-Devicemodel": "Retry Model"},
+            )
+        self.assertEqual(rsp.code, 200)
+        self.assertGreaterEqual(calls["count"], 1)
+        rows = get_db().query(models.KoboDevice).filter(models.KoboDevice.device_id == "race-owner-same").all()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].reader_id, 1)
+        self.assertEqual(rows[0].model, "Retry Model")
+
+        session = get_db()
+        session.add(
+            models.KoboDevice(
+                reader_id=1,
+                device_id="race-owner-other",
+                model="old",
+                create_time=now,
+                last_seen_time=now,
+            )
+        )
+        session.commit()
+        with mock.patch.object(BaseHandler, "user_id", return_value=2):
+            token_b = self._create_token()
+        calls["count"] = 0
+        with mock.patch.object(KoboService, "_device_row", stale_first):
+            denied = self.fetch(
+                "/kobo/%s/v1/initialization" % token_b,
+                headers={"X-Kobo-Deviceid": "race-owner-other"},
+                request_timeout=60,
+            )
+        self.assertEqual(denied.code, 403)
+        self.assertGreaterEqual(calls["count"], 1)
+        rows = get_db().query(models.KoboDevice).filter(models.KoboDevice.device_id == "race-owner-other").all()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].reader_id, 1)
+        own = self.fetch(
+            "/kobo/%s/v1/initialization" % token_b,
+            headers={"X-Kobo-Deviceid": "race-owner-own"},
+            request_timeout=60,
+        )
+        self.assertEqual(own.code, 200)
+
+    def test_library_sync_retries_concurrent_synced_book_conflict(self):
+        session = get_db()
+        now = kobo.utc_now()
+        session.add(
+            models.KoboSyncedBook(
+                reader_id=1,
+                device_key="race-sync-device",
+                book_id=BID_EPUB,
+                book_uuid=self._book_uuid(),
+                title="race",
+                last_modified=now,
+                sent_time=now,
+                removed_at=None,
+                dismissed=False,
+            )
+        )
+        session.commit()
+
+        original = KoboService._rows_by_book
+        calls = {"count": 0}
+
+        def stale_rows(service, reader_id, device_key):
+            if device_key == "race-sync-device" and calls["count"] == 0:
+                calls["count"] += 1
+                return {}
+            return original(service, reader_id, device_key)
+
+        with mock.patch.object(KoboService, "_rows_by_book", stale_rows):
+            rsp, items = self._sync(device="race-sync-device")
+        self.assertTrue(rsp.headers.get("x-kobo-synctoken"))
+        self.assertGreaterEqual(calls["count"], 1)
+        self.assertTrue(
+            any(item.get("NewEntitlement", {}).get("BookEntitlement", {}).get("Id") == self._book_uuid() for item in items)
+        )
+        rows = (
+            get_db()
+            .query(models.KoboSyncedBook)
+            .filter(
+                models.KoboSyncedBook.reader_id == 1,
+                models.KoboSyncedBook.device_key == "race-sync-device",
+                models.KoboSyncedBook.book_id == BID_EPUB,
+            )
+            .all()
+        )
+        self.assertEqual(len(rows), 1)
+
+    def test_device_registration_retries_outer_commit_conflict(self):
+        original_commit = Session.commit
+        state = {"failed": False}
+
+        def flaky_commit(session):
+            if not state["failed"] and any(isinstance(obj, models.KoboDevice) for obj in session.identity_map.values()):
+                state["failed"] = True
+                raise IntegrityError("simulated concurrent device insert", None, Exception("unique"))
+            return original_commit(session)
+
+        with mock.patch.object(Session, "commit", flaky_commit):
+            rsp = self._kobo(
+                "/v1/initialization",
+                headers={"X-Kobo-Deviceid": "commit-race-device", "X-Kobo-Devicemodel": "Commit Retry"},
+            )
+        self.assertTrue(state["failed"])
+        self.assertEqual(rsp.code, 200)
+        rows = get_db().query(models.KoboDevice).filter(models.KoboDevice.device_id == "commit-race-device").all()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].reader_id, 1)
+        self.assertEqual(rows[0].model, "Commit Retry")
+
+    def test_library_sync_retries_outer_commit_conflict(self):
+        self._init_device("commit-sync-device")
+        original_commit = Session.commit
+        original_sync = KoboService.sync_library
+        state = {"armed": False, "failed": False}
+
+        def armed_sync(service, *args, **kwargs):
+            result = original_sync(service, *args, **kwargs)
+            state["armed"] = True
+            return result
+
+        def flaky_commit(session):
+            if state["armed"] and not state["failed"]:
+                state["armed"] = False
+                state["failed"] = True
+                raise IntegrityError("simulated concurrent synced row insert", None, Exception("unique"))
+            return original_commit(session)
+
+        with (
+            mock.patch.object(KoboService, "sync_library", armed_sync),
+            mock.patch.object(Session, "commit", flaky_commit),
+        ):
+            rsp, items = self._sync(device="commit-sync-device")
+        self.assertTrue(state["failed"])
+        self.assertTrue(rsp.headers.get("x-kobo-synctoken"))
+        self.assertTrue(
+            any(item.get("NewEntitlement", {}).get("BookEntitlement", {}).get("Id") == self._book_uuid() for item in items)
+        )
+        rows = (
+            get_db()
+            .query(models.KoboSyncedBook)
+            .filter(
+                models.KoboSyncedBook.reader_id == 1,
+                models.KoboSyncedBook.device_key == "commit-sync-device",
+                models.KoboSyncedBook.book_id == BID_EPUB,
+            )
+            .all()
+        )
+        self.assertEqual(len(rows), 1)
+
+    def test_annotation_patch_requires_valid_timestamp_and_respects_local_edit(self):
+        self._init_device()
+        content_id = self._book_uuid()
+        location = {
+            "span": {
+                "chapterFilename": "OEBPS/ch1.xhtml",
+                "chapterTitle": "Chapter 1",
+                "chapterProgress": 0.25,
+                "startPath": "span#kobo\\.1\\.1",
+                "startChar": 0,
+                "endPath": "span#kobo\\.1\\.1",
+                "endChar": 8,
+            }
+        }
+        base_time = kobo.kobo_timestamp(kobo.utc_now() - datetime.timedelta(days=2))
+        note_id = str(uuid.uuid4())
+        item = {
+            "id": note_id,
+            "type": "note",
+            "highlightColor": "#F6F3B3",
+            "highlightedText": "quote",
+            "noteText": "device v1",
+            "clientLastModifiedUtc": base_time,
+            "location": location,
+        }
+        patch_rsp = self._reading(
+            "/api/v3/content/%s/annotations" % content_id,
+            method="PATCH",
+            body={"updatedAnnotations": [item]},
+        )
+        self.assertEqual(patch_rsp.code, 204)
+        served = json.loads(self._reading("/api/v3/content/%s/annotations" % content_id).body)["annotations"]
+        self.assertEqual(len(served), 1)
+        served_item = served[0]
+
+        missing = dict(served_item)
+        missing.pop("clientLastModifiedUtc", None)
+        missing["noteText"] = "missing timestamp"
+        self.assertEqual(
+            self._reading(
+                "/api/v3/content/%s/annotations" % content_id,
+                method="PATCH",
+                body={"updatedAnnotations": [missing]},
+            ).code,
+            204,
+        )
+        served = json.loads(self._reading("/api/v3/content/%s/annotations" % content_id).body)["annotations"]
+        self.assertEqual(served[0]["noteText"], "device v1")
+
+        invalid = dict(served_item)
+        invalid["clientLastModifiedUtc"] = "not-a-timestamp"
+        invalid["noteText"] = "invalid timestamp"
+        self.assertEqual(
+            self._reading(
+                "/api/v3/content/%s/annotations" % content_id,
+                method="PATCH",
+                body={"updatedAnnotations": [invalid]},
+            ).code,
+            204,
+        )
+        served = json.loads(self._reading("/api/v3/content/%s/annotations" % content_id).body)["annotations"]
+        self.assertEqual(served[0]["noteText"], "device v1")
+
+        new_missing = dict(served_item)
+        new_missing["id"] = str(uuid.uuid4())
+        new_missing.pop("clientLastModifiedUtc", None)
+        new_missing["noteText"] = "new without timestamp"
+        self.assertEqual(
+            self._reading(
+                "/api/v3/content/%s/annotations" % content_id,
+                method="PATCH",
+                body={"updatedAnnotations": [new_missing]},
+            ).code,
+            204,
+        )
+        served = json.loads(self._reading("/api/v3/content/%s/annotations" % content_id).body)["annotations"]
+        self.assertEqual(len(served), 1)
+
+        canonical = self.json("/api/book/%d/annotations?scope=mine" % BID_EPUB)["annotations"]
+        self.assertEqual(len(canonical), 1)
+        annotation_id = canonical[0]["id"]
+        updated = self.json(
+            "/api/book/%d/annotations/%d" % (BID_EPUB, annotation_id),
+            method="PUT",
+            body=json.dumps({"content": "web wins"}),
+        )
+        self.assertEqual(updated["err"], "ok")
+        canonical = self.json("/api/book/%d/annotations?scope=mine" % BID_EPUB)["annotations"]
+        self.assertEqual(canonical[0]["content"], "web wins")
+        modified_at = datetime.datetime.fromisoformat(canonical[0]["user_modified_at"])
+        older_than_local = kobo.kobo_timestamp(modified_at - datetime.timedelta(seconds=1))
+
+        stale = dict(served_item)
+        stale["noteText"] = "device stale copy"
+        stale["clientLastModifiedUtc"] = older_than_local
+        self.assertEqual(
+            self._reading(
+                "/api/v3/content/%s/annotations" % content_id,
+                method="PATCH",
+                body={"updatedAnnotations": [stale]},
+            ).code,
+            204,
+        )
+        canonical = self.json("/api/book/%d/annotations?scope=mine" % BID_EPUB)["annotations"]
+        self.assertEqual(canonical[0]["content"], "web wins")
+        served = json.loads(self._reading("/api/v3/content/%s/annotations" % content_id).body)["annotations"]
+        self.assertEqual(served[0]["noteText"], "web wins")
+
+        newer = dict(served_item)
+        newer["noteText"] = "device newer"
+        newer["clientLastModifiedUtc"] = "2099-01-01T00:00:00Z"
+        self.assertEqual(
+            self._reading(
+                "/api/v3/content/%s/annotations" % content_id,
+                method="PATCH",
+                body={"updatedAnnotations": [newer]},
+            ).code,
+            204,
+        )
+        served = json.loads(self._reading("/api/v3/content/%s/annotations" % content_id).body)["annotations"]
+        self.assertEqual(served[0]["noteText"], "device newer")
+
+    def test_user_kobo_responses_disable_caching(self):
+        rsp = self.fetch("/api/user/kobo", request_timeout=60)
+        self.assertEqual(rsp.code, 200)
+        self.assertEqual(rsp.headers.get("Cache-Control"), "private, no-store")
+        posted = self.fetch("/api/user/kobo", method="POST", body="{}", request_timeout=60)
+        self.assertEqual(posted.code, 200)
+        self.assertEqual(posted.headers.get("Cache-Control"), "private, no-store")
+        deleted = self.fetch("/api/user/kobo", method="DELETE", request_timeout=60)
+        self.assertEqual(deleted.code, 200)
+        self.assertEqual(deleted.headers.get("Cache-Control"), "private, no-store")
 
     def test_unimplemented_endpoints_use_empty_protocol_payloads(self):
         items = self._kobo("/v1/library/items")
@@ -576,7 +1176,9 @@ class TestKoboSync(TestWithUserLogin):
         delete_rsp = self._kobo("/v1/library/%s" % self._book_uuid(), method="DELETE")
         self.assertEqual(delete_rsp.code, 204)
         rsp2, items = self._sync(synctoken)
-        self.assertFalse(any(item.get("NewEntitlement", {}).get("BookEntitlement", {}).get("Id") == self._book_uuid() for item in items))
+        self.assertFalse(
+            any(item.get("NewEntitlement", {}).get("BookEntitlement", {}).get("Id") == self._book_uuid() for item in items)
+        )
 
     def test_disabled_by_admin(self):
         with mock.patch.dict("webserver.handlers.kobo.CONF", {"KOBO_SYNC_ENABLED": False}):

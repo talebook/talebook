@@ -1,15 +1,20 @@
 """Kobo Sync protocol helpers independent of the database and Calibre."""
 
 import base64
+import binascii
 import datetime
 import hashlib
+import hmac
 import json
 import re
+import secrets
 import uuid
 
 
 KOBO_SOURCE_NAME = "kobo"
-SYNC_TOKEN_VERSION = 1
+SYNC_TOKEN_VERSION = 2
+SYNC_TOKEN_TTL_SECONDS = 30 * 24 * 3600
+SYNC_TOKEN_MAX_LENGTH = 2048
 SYNC_BATCH_SIZE = 100
 MAX_ANNOTATION_BODY_BYTES = 1024 * 1024
 MAX_ANNOTATION_ITEMS = 500
@@ -81,28 +86,93 @@ def dashed_uuid(value):
     return str(value or "").strip().lower()
 
 
-def new_sync_token(reader_id):
+_SYNC_TOKEN_FALLBACK_SECRET = secrets.token_bytes(32)
+
+
+def _sync_token_key(secret=None):
+    if secret is None:
+        from webserver import loader
+
+        settings = loader.get_settings()
+        secret = settings.get("PLUGIN_SECRET_KEY") or ""
+        if not secret:
+            cookie_secret = settings.get("cookie_secret") or ""
+            if cookie_secret and cookie_secret not in ("cookie_secret", b"cookie_secret"):
+                secret = cookie_secret
+        if not secret:
+            return hashlib.sha256(b"talebook-kobo-sync-token-v2-fallback\0" + _SYNC_TOKEN_FALLBACK_SECRET).digest()
+    material = secret if isinstance(secret, bytes) else str(secret or "").encode("utf-8")
+    if not material:
+        raise ValueError("Kobo sync token secret is not configured")
+    return hashlib.sha256(b"talebook-kobo-sync-token-v2\0" + material).digest()
+
+
+def _credential_tag(credential):
+    if not credential:
+        return ""
+    return hashlib.sha256(str(credential).encode("utf-8")).hexdigest()[:16]
+
+
+def new_sync_token(reader_id, device_key="default", credential=None, secret=None, now=None, ttl=None):
+    moment = to_naive_utc(now) if now is not None else utc_now()
+    if moment is None:
+        moment = utc_now()
+    issued = moment.replace(microsecond=0)
+    expires = issued + datetime.timedelta(seconds=int(SYNC_TOKEN_TTL_SECONDS if ttl is None else ttl))
     payload = {
         "v": SYNC_TOKEN_VERSION,
-        "owner": int(reader_id),
-        "issued": kobo_timestamp(utc_now()),
+        "reader_id": int(reader_id),
+        "device_key": str(device_key or "default"),
+        "credential": _credential_tag(credential),
+        "issued_at": kobo_timestamp(issued),
+        "expires_at": kobo_timestamp(expires),
     }
     encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    return base64.b64encode(encoded).decode("ascii")
+    body = base64.urlsafe_b64encode(encoded).decode("ascii").rstrip("=")
+    signature = hmac.new(_sync_token_key(secret), body.encode("ascii"), hashlib.sha256).hexdigest()
+    return body + "." + signature
 
 
-def sync_token_matches(raw, reader_id):
+def sync_token_matches(raw, reader_id, device_key="default", credential=None, secret=None, now=None):
     if not isinstance(raw, str):
         return False
     raw = raw.strip()
-    if not raw or "." in raw:
+    if not raw or len(raw) > SYNC_TOKEN_MAX_LENGTH:
+        return False
+    body, separator, signature = raw.rpartition(".")
+    if not separator or not body or len(signature) != 64:
         return False
     try:
-        padded = raw + "=" * (-len(raw) % 4)
-        payload = json.loads(base64.b64decode(padded).decode("utf-8"))
-    except (ValueError, UnicodeError):
+        expected = hmac.new(_sync_token_key(secret), body.encode("ascii"), hashlib.sha256).hexdigest()
+    except (UnicodeEncodeError, ValueError):
         return False
-    return isinstance(payload, dict) and payload.get("v") == SYNC_TOKEN_VERSION and payload.get("owner") == int(reader_id)
+    if not hmac.compare_digest(signature, expected):
+        return False
+    try:
+        padded = body + "=" * (-len(body) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except (ValueError, UnicodeError, binascii.Error):
+        return False
+    if not isinstance(payload, dict) or payload.get("v") != SYNC_TOKEN_VERSION:
+        return False
+    try:
+        owner = int(payload.get("reader_id"))
+    except (TypeError, ValueError):
+        return False
+    if owner != int(reader_id):
+        return False
+    if str(payload.get("device_key") or "") != str(device_key or "default"):
+        return False
+    if str(payload.get("credential") or "") != _credential_tag(credential):
+        return False
+    issued = parse_kobo_timestamp(payload.get("issued_at"))
+    expires = parse_kobo_timestamp(payload.get("expires_at"))
+    if issued is None or expires is None or expires <= issued:
+        return False
+    moment = to_naive_utc(now) if now is not None else utc_now()
+    if moment is None:
+        return False
+    return issued <= moment < expires
 
 
 def normalize_color(value):

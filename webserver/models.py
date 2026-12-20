@@ -783,7 +783,7 @@ class KoboToken(Base, SQLAlchemyMixin):
 
 
 class KoboDevice(Base, SQLAlchemyMixin):
-    """Kobo 设备身份：设备通过带 token 的同步请求登记，读取服务据此识别读者。"""
+    """Kobo 设备记录：设备通过带同步凭证的请求登记；device_id 只作为数据分区键，不单独用于认证。"""
 
     __tablename__ = "kobo_devices"
 

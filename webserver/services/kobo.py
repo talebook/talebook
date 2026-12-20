@@ -30,6 +30,11 @@ from webserver.models import (
 CONF = loader.get_settings()
 DB_LOCK = threading.Lock()
 MIN_TIME = datetime.datetime(1970, 1, 1)
+CONFLICT_RETRIES = 1
+
+
+class KoboDeviceConflict(Exception):
+    """Raised when a Kobo device id is already registered to another reader."""
 
 
 def _reader_name(reader):
@@ -124,26 +129,42 @@ class KoboService:
         value = (headers.get("X-Kobo-Devicemodel") or headers.get("X-Kobo-DeviceModel") or "").strip()
         return value[:128]
 
+    def _device_row(self, device_id):
+        return self.session.query(KoboDevice).filter(KoboDevice.device_id == device_id).first()
+
     def remember_device(self, reader, headers):
         device_id = self._device_id(headers)
         if not device_id:
             return None
+        reader_id = int(reader.id)
         now = kobo.utc_now()
-        row = self.session.query(KoboDevice).filter(KoboDevice.device_id == device_id).first()
-        if row is None:
-            row = KoboDevice(
-                reader_id=reader.id,
-                device_id=device_id,
-                model=self._device_model(headers),
-                create_time=now,
-                last_seen_time=now,
-            )
-            self.session.add(row)
-        else:
-            row.reader_id = reader.id
-            row.model = self._device_model(headers) or row.model
+        model = self._device_model(headers)
+        for attempt in range(CONFLICT_RETRIES + 1):
+            row = self._device_row(device_id)
+            if row is None:
+                row = KoboDevice(
+                    reader_id=reader_id,
+                    device_id=device_id,
+                    model=model,
+                    create_time=now,
+                    last_seen_time=now,
+                )
+                self.session.add(row)
+                try:
+                    self.session.flush()
+                except IntegrityError:
+                    self.session.rollback()
+                    row = self._device_row(device_id)
+                    if row is None:
+                        if attempt >= CONFLICT_RETRIES:
+                            raise
+                        continue
+            if int(row.reader_id) != reader_id:
+                raise KoboDeviceConflict(device_id)
+            row.model = model or row.model
             row.last_seen_time = now
-        return row
+            return row
+        return None
 
     def device_key(self, headers):
         return self._device_id(headers) or "default"
@@ -156,21 +177,23 @@ class KoboService:
         return ""
 
     def reader_for_reading_services(self, headers):
-        token_reader = None
+        """Reading Services authenticate only with the server-issued Bearer credential.
+
+        The device id is a data-partition and ownership hint, never a credential: when it
+        is present and registered it must belong to the same reader as the Bearer token.
+        """
         token = self._bearer_token(headers)
-        if token:
-            token_reader = self.reader_for_token(token)
-        device_reader = None
+        if not token:
+            return None
+        token_reader = self.reader_for_token(token)
+        if token_reader is None:
+            return None
         device_id = self._device_id(headers)
         if device_id:
             device = self.session.query(KoboDevice).filter(KoboDevice.device_id == device_id).first()
-            if device is not None:
-                candidate = self.session.get(Reader, device.reader_id)
-                if candidate is not None and candidate.can_login() and candidate.is_active():
-                    device_reader = candidate
-        if token_reader is not None and device_reader is not None and token_reader.id != device_reader.id:
-            return None
-        return token_reader or device_reader
+            if device is not None and int(device.reader_id) != int(token_reader.id):
+                return None
+        return token_reader
 
     # ------------------------------------------------------------------
     # Book access and metadata
@@ -704,6 +727,16 @@ class KoboService:
         return row
 
     def sync_library(self, reader, device_key, token_valid, base_url):
+        for attempt in range(CONFLICT_RETRIES + 1):
+            try:
+                return self._sync_library(reader, device_key, token_valid, base_url)
+            except IntegrityError:
+                self.session.rollback()
+                if attempt >= CONFLICT_RETRIES:
+                    raise
+        raise RuntimeError("sync_library retry exhausted")
+
+    def _sync_library(self, reader, device_key, token_valid, base_url):
         rows = self._rows_by_book(reader.id, device_key)
         if not token_valid:
             for row in list(rows.values()):
@@ -819,6 +852,16 @@ class KoboService:
         return items, more
 
     def mark_book_dismissed(self, reader, book_id, device_key):
+        for attempt in range(CONFLICT_RETRIES + 1):
+            try:
+                return self._mark_book_dismissed(reader, book_id, device_key)
+            except IntegrityError:
+                self.session.rollback()
+                if attempt >= CONFLICT_RETRIES:
+                    raise
+        raise RuntimeError("mark_book_dismissed retry exhausted")
+
+    def _mark_book_dismissed(self, reader, book_id, device_key):
         now = kobo.utc_now()
         book = self.book_by_id(reader, book_id)
         rows = self._rows_by_book(reader.id, device_key)
@@ -1121,7 +1164,9 @@ class KoboService:
             note = str(item.get("noteText") or "")[: kobo.MAX_ANNOTATION_TEXT]
             mapped_type = kobo.annotation_type_from_kobo(item)
             color = kobo.normalize_color(kobo.color_from_kobo(item.get("highlightColor")))
-            incoming_time = kobo.parse_kobo_timestamp(item.get("clientLastModifiedUtc")) or now
+            incoming_time = kobo.parse_kobo_timestamp(item.get("clientLastModifiedUtc"))
+            if incoming_time is None:
+                continue
             chapter = kobo.chapter_from_location(location)
             kind = kobo.kobo_annotation_type(mapped_type, note)
             raw_hash = kobo.annotation_content_hash(kind, color, text, note, location, chapter)
