@@ -1,6 +1,9 @@
 """设备推送插件共享的上传与 capability 适配实现。"""
 
 import datetime
+import ipaddress
+import socket
+import urllib.parse
 from pathlib import Path
 
 import requests
@@ -10,6 +13,99 @@ from webserver.plugins.runtime.protocol import PROTOCOL_VERSION, UpstreamError
 
 
 PUSH_CAPABILITY = "integrations.push"
+
+# 设备推送是局域网能力：只接受 http(s)，且目标必须是公网地址或局域网私有网段。
+# 回环、链路本地（含云元数据 169.254.169.254 与 fe80::/10）、组播、未指定、
+# 保留地址一律拒绝，避免服务器被任意用户当作内网探测/攻击代理。
+DEVICE_SCHEMES = frozenset({"http", "https"})
+LAN_NETWORKS = tuple(ipaddress.ip_network(item) for item in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+
+
+class DeviceAddressBlocked(UpstreamError):
+    """设备地址指向禁止的网段；对外只返回通用提示，细节留在服务端日志。"""
+
+    code = "push.device_address_blocked"
+
+
+def _address_is_allowed(address):
+    """判断一个设备地址是否在允许的网段内（IPv4 / IPv6 / IPv4-mapped）。"""
+    ip = ipaddress.ip_address(address)
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        # ::ffff:127.0.0.1 之类的映射地址按被映射的 IPv4 判定。
+        ip = mapped
+    if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+        return False
+    if ip.is_global:
+        return True
+    return any(ip.version == network.version and ip in network for network in LAN_NETWORKS)
+
+
+def _literal_address(hostname):
+    try:
+        return ipaddress.ip_address(hostname)
+    except ValueError:
+        return None
+
+
+def _ensure_allowed_address(address):
+    try:
+        allowed = _address_is_allowed(address)
+    except ValueError as exc:
+        raise DeviceAddressBlocked("Device address resolved to an invalid address") from exc
+    if not allowed:
+        raise DeviceAddressBlocked("Device address is not an allowed target")
+
+
+def normalize_device_url(url):
+    """把读者填写的设备地址归一化为绝对 URL，并做不需要 DNS 的边界校验。"""
+    value = str(url or "").strip()
+    if not value:
+        raise DeviceAddressBlocked("Device address is required")
+    if "://" not in value:
+        value = "http://" + value
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise DeviceAddressBlocked("Device address is invalid") from exc
+    if parsed.scheme.lower() not in DEVICE_SCHEMES or not parsed.hostname:
+        raise DeviceAddressBlocked("Device address must be an absolute http(s) URL")
+    if parsed.username or parsed.password:
+        raise DeviceAddressBlocked("Device address must not contain credentials")
+    if port == 0:
+        raise DeviceAddressBlocked("Device address port is invalid")
+    hostname = (parsed.hostname or "").rstrip(".").lower()
+    literal = _literal_address(hostname)
+    if literal is not None:
+        _ensure_allowed_address(str(literal))
+    return value
+
+
+def validate_device_url(url, resolver=socket.getaddrinfo):
+    """校验设备地址并返回归一化后的 URL。
+
+    主机名会先解析：所有解析结果都必须落在允许的网段内，否则 ``localhost``、
+    内网 DNS 名之类的目标可以绕过 IP 字面量检查。解析失败同样拒绝——设备本来
+    就不可达，提前失败比让服务器盲发一次请求更安全。
+    """
+    value = normalize_device_url(url)
+    parsed = urllib.parse.urlsplit(value)
+    hostname = (parsed.hostname or "").rstrip(".").lower()
+    if _literal_address(hostname) is not None:
+        # normalize_device_url 已经判过字面量地址，无需再解析。
+        return value
+    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+
+    try:
+        resolved = {item[4][0].split("%", 1)[0] for item in resolver(hostname, port, type=socket.SOCK_STREAM)}
+    except OSError as exc:
+        raise DeviceAddressBlocked("Device address could not be resolved") from exc
+    if not resolved:
+        raise DeviceAddressBlocked("Device address could not be resolved")
+    for item in resolved:
+        _ensure_allowed_address(item)
+    return value
 
 
 class BaseUploader:
@@ -33,6 +129,19 @@ class BaseUploader:
         if self.file_extension == ".pdf":
             return "application/pdf"
         return "application/octet-stream"
+
+    def post(self, url, **kwargs):
+        """设备上传的唯一 POST 出口。
+
+        禁止跟随重定向：设备地址本身已经过校验，但上游返回 3xx 可以把请求带到
+        任意目标（包括内网/回环）。所有子类都必须通过这里发请求。
+        """
+        kwargs.setdefault("timeout", self.timeout)
+        response = requests.post(url, allow_redirects=False, **kwargs)
+        if 300 <= response.status_code < 400:
+            raise UpstreamError("Device returned an unexpected redirect", error_type="redirect")
+        response.raise_for_status()
+        return response
 
     def handle_exception(self, exc, server_url=None):
         if hasattr(exc, "response") and exc.response is not None:
@@ -150,8 +259,9 @@ class DevicePushProvider:
         url = str(target or (context.get("config") or {}).get("device_url") or "").strip()
         if not url:
             raise UpstreamError("Device address is required")
-        if not url.startswith(("http://", "https://")):
-            url = "http://" + url
+        # 请求前的最后一道边界检查：无论调用方是谁（游客或登录用户），设备地址
+        # 都必须落在允许的网段内，且不允许把 URL 凭据带进请求。
+        url = validate_device_url(url)
 
         uploader = self.uploader_class(
             book_file["path"],
