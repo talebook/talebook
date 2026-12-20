@@ -572,7 +572,7 @@ class KoboContentAnnotations(KoboReadingServicesBase):
             self.set_header("Cache-Control", "private, no-store")
             self.finish()
             return
-        payloads = self.kobo_service.serve_annotations(reader, book, persist=True)
+        payloads = self.run_with_conflict_retry(lambda: self.kobo_service.serve_annotations(reader, book, persist=True))
         return self.json_response({"annotations": payloads, "nextPageOffsetToken": None}, headers={"ETag": etag})
 
     def patch(self, content_id):

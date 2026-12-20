@@ -83,6 +83,20 @@ class TestKoboHelpers(unittest.TestCase):
             kobo.sync_token_matches(default_token, 7, "device-a", credential="cred-a", now=now + datetime.timedelta(minutes=1))
         )
 
+    def test_sync_token_rejects_non_ascii_signature_without_raising(self):
+        now = datetime.datetime(2026, 10, 10, 12, 0, 0)
+        token = kobo.new_sync_token(7, "device-a", credential="cred-a", secret="unit-secret", now=now)
+        body, signature = token.rsplit(".", 1)
+        malformed = (
+            body + "." + "é" * 64,
+            body + "." + "签" * 64,
+            body + "." + signature[:63] + "é",
+            body + ".é" + signature[1:],
+            "é" * 64 + "." + signature,
+        )
+        for raw in malformed:
+            self.assertFalse(kobo.sync_token_matches(raw, 7, "device-a", credential="cred-a", secret="unit-secret", now=now))
+
     def test_color_and_uuid_normalization(self):
         self.assertEqual(kobo.color_to_kobo("yellow"), "#F6F3B3")
         self.assertEqual(kobo.color_to_kobo("#abc"), "#AABBCC")
@@ -799,6 +813,23 @@ class TestKoboSync(TestWithUserLogin):
         _, valid_again = self._sync(fresh)
         self.assertEqual(valid_again, [])
 
+    def test_non_ascii_synctoken_falls_back_to_full_snapshot(self):
+        def full_snapshot(items):
+            return any(
+                item.get("NewEntitlement", {}).get("BookEntitlement", {}).get("Id") == self._book_uuid() for item in items
+            )
+
+        rsp, items = self._sync()
+        synctoken = rsp.headers["x-kobo-synctoken"]
+        body, signature = synctoken.rsplit(".", 1)
+        for malformed in (body + "." + "é" * 64, body + ".é" + signature[1:], "abc." + "é" * 64):
+            malformed_rsp, malformed_items = self._sync(malformed)
+            self.assertTrue(full_snapshot(malformed_items), malformed)
+            issued = malformed_rsp.headers["x-kobo-synctoken"]
+            self.assertTrue(issued.isascii())
+        _, after = self._sync(malformed_rsp.headers["x-kobo-synctoken"])
+        self.assertEqual(after, [])
+
     def test_old_sync_token_is_rejected_after_token_reset(self):
         rsp, items = self._sync()
         old_synctoken = rsp.headers["x-kobo-synctoken"]
@@ -990,6 +1021,57 @@ class TestKoboSync(TestWithUserLogin):
             .all()
         )
         self.assertEqual(len(rows), 1)
+
+    def test_annotations_get_retries_concurrent_annotation_source_conflict(self):
+        self._init_device()
+        content_id = self._book_uuid()
+        created = self.json(
+            "/api/book/%d/annotations" % BID_EPUB,
+            method="POST",
+            body=json.dumps(
+                {
+                    "annotation_type": "note",
+                    "client_id": "annotation-race-1",
+                    "is_private": True,
+                    "chapter": "第六章",
+                    "quote_text": EPUB_QUOTE,
+                    "content": "race note",
+                    "color": "yellow",
+                }
+            ),
+        )
+        self.assertEqual(created["err"], "ok")
+        annotation_id = created["annotation"]["id"]
+        initial = self._reading("/api/v3/content/%s/annotations" % content_id)
+        self.assertEqual(initial.code, 200)
+        self.assertEqual(len(json.loads(initial.body)["annotations"]), 1)
+
+        original = KoboService._source_map
+        calls = {"count": 0}
+
+        def stale_on_persist(service, reader_id, annotation_ids):
+            if annotation_id in annotation_ids:
+                calls["count"] += 1
+                # First call computes the ETag; the second one persists the served annotations.
+                if calls["count"] == 2:
+                    return {}
+            return original(service, reader_id, annotation_ids)
+
+        with mock.patch.object(KoboService, "_source_map", stale_on_persist):
+            rsp = self._reading("/api/v3/content/%s/annotations" % content_id)
+        self.assertEqual(rsp.code, 200)
+        self.assertGreaterEqual(calls["count"], 2)
+        self.assertEqual(len(json.loads(rsp.body)["annotations"]), 1)
+        sources = (
+            get_db()
+            .query(models.AnnotationSource)
+            .filter(
+                models.AnnotationSource.annotation_id == annotation_id,
+                models.AnnotationSource.source_name == kobo.KOBO_SOURCE_NAME,
+            )
+            .all()
+        )
+        self.assertEqual(len(sources), 1)
 
     def test_annotation_patch_requires_valid_timestamp_and_respects_local_edit(self):
         self._init_device()

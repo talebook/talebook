@@ -140,7 +140,7 @@ def sync_token_matches(raw, reader_id, device_key="default", credential=None, se
     if not raw or len(raw) > SYNC_TOKEN_MAX_LENGTH:
         return False
     body, separator, signature = raw.rpartition(".")
-    if not separator or not body or len(signature) != 64:
+    if not separator or not body or len(signature) != 64 or not signature.isascii():
         return False
     try:
         expected = hmac.new(_sync_token_key(secret), body.encode("ascii"), hashlib.sha256).hexdigest()
