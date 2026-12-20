@@ -1,6 +1,5 @@
 import base64
 import datetime
-import hashlib
 import json
 import time
 from unittest import mock
@@ -15,11 +14,6 @@ from webserver.services.mail import MailService
 
 def setUpModule():
     init_test_app()
-
-
-def password_hash(salt, password):
-    first = hashlib.sha256(password.encode("utf-8")).hexdigest()
-    return hashlib.sha256((salt + first).encode("utf-8")).hexdigest()
 
 
 class AccountActiveTest(TestApp):
@@ -40,7 +34,6 @@ class AccountActiveTest(TestApp):
         super().tearDown()
 
     def add_reader(self, user_id, *, active=True, admin=False, permission="lrsuvdpe", password="secret123"):
-        salt = "tb672salt"
         now = datetime.datetime.now()
         session = get_db()
         user = Reader(
@@ -48,8 +41,6 @@ class AccountActiveTest(TestApp):
             username="tb672_%d" % user_id,
             name="TB-672 %d" % user_id,
             email="tb672_%d@example.invalid" % user_id,
-            password=password_hash(salt, password),
-            salt=salt,
             admin=admin,
             active=active,
             permission=permission,
@@ -58,6 +49,7 @@ class AccountActiveTest(TestApp):
             access_time=now,
             extra={},
         )
+        user.set_secure_password(password)
         session.add(user)
         session.commit()
         self.created_users.append(user_id)
