@@ -712,9 +712,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
 
     def all_tags_with_count(self):
         where, params = self._sql_exclude_private_books("book")
-        sql = """SELECT tags.name, count(distinct book) as count
+        sql = (
+            """SELECT tags.name, count(distinct book) as count
         FROM tags left join books_tags_link on tags.id = books_tags_link.tag
-        %s group by tags.id""" % where
+        %s group by tags.id"""
+            % where
+        )
         with self._db_lock:
             rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
             tags = dict((i[0], i[1]) for i in rows)
