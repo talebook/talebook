@@ -153,9 +153,22 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         return value
 
     def get_secure_cookie(self, key):
-        if not self.cookies_cache.get(key, ""):
+        if key not in self.cookies_cache:
             self.cookies_cache[key] = super(BaseHandler, self).get_secure_cookie(key)
         return self.cookies_cache[key]
+
+    @staticmethod
+    def _cookie_text(value):
+        if value is None:
+            return ""
+        if isinstance(value, bytes):
+            return value.decode("utf-8")
+        return str(value)
+
+    def clear_auth_cookies(self):
+        for key in ("user_id", "admin_id", "admin_session_version", "lt", "session_version"):
+            self.clear_cookie(key)
+            self.cookies_cache[key] = None
 
     def set_secure_cookie(self, key, val, expires=None):
         self.cookies_cache[key] = val
@@ -305,11 +318,15 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         login_time = self.get_secure_cookie("lt")
         if not login_time or int(login_time) < int(time.time()) - 7 * 86400:
             return None
-        uid = self.get_secure_cookie("user_id")
-        if uid:
-            uid = uid.decode("utf-8") if isinstance(uid, bytes) else uid
-            return int(uid) if uid.isdigit() else None
-        return None
+        uid = self._cookie_text(self.get_secure_cookie("user_id"))
+        if not uid.isdigit():
+            return None
+        user = self.session.get(Reader, int(uid))
+        session_version = self._cookie_text(self.get_secure_cookie("session_version")) or "0"
+        if not user or session_version != str(user.session_version or 0):
+            self.clear_auth_cookies()
+            return None
+        return user.id
 
     def get_current_user(self):
         user_id = self.user_id()
@@ -320,9 +337,14 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if not demo_mode.can_login(CONF, user):
             return None
 
-        admin_id = self.get_secure_cookie("admin_id")
+        admin_id = self._cookie_text(self.get_secure_cookie("admin_id"))
         if admin_id:
-            self.admin_user = self.session.get(Reader, int(admin_id))
+            admin = self.session.get(Reader, int(admin_id)) if admin_id.isdigit() else None
+            admin_version = self._cookie_text(self.get_secure_cookie("admin_session_version")) or "0"
+            if not admin or admin_version != str(admin.session_version or 0):
+                self.clear_auth_cookies()
+                return None
+            self.admin_user = admin
         elif user and user.is_admin():
             self.admin_user = user
         return user
@@ -338,6 +360,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         logging.info("LOGIN: %s - %d - %s" % (self.request.remote_ip, user.id, user.username))
         self.set_secure_cookie("user_id", str(user.id))
         self.set_secure_cookie("lt", str(int(time.time())))
+        self.set_secure_cookie("session_version", str(getattr(user, "session_version", 0) or 0))
         if demo_mode.is_demo_restricted(CONF, user):
             return
         user.access_time = datetime.datetime.now()
