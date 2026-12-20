@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import sys
+import threading
 
 import tornado.httpserver
 import tornado.ioloop
@@ -367,6 +368,30 @@ def setup_logging():
         logger.addHandler(console_handler)
 
 
+def pull_email_books():
+    # IMAP 拉取、附件暂存和落库都是阻塞调用，放到独立线程里跑，避免卡住事件循环。
+    def worker():
+        try:
+            from webserver.services.email_import import EmailImportService
+
+            EmailImportService().pull()
+        except Exception:
+            logging.warning("Scheduled email import could not read or update its state")
+
+    # 用守护线程：拉取还没结束时进程也能正常退出，定时任务不会拖住重启或关停。
+    threading.Thread(target=worker, name="email-import-pull", daemon=True).start()
+
+
+def schedule_email_import(loop):
+    # PeriodicCallback 固定绑定 IOLoop.current()，调用方要传入正在运行的事件循环。
+    from webserver.services.email_import import PULL_INTERVAL_MS
+
+    email_poll = tornado.ioloop.PeriodicCallback(pull_email_books, PULL_INTERVAL_MS)
+    email_poll.start()
+    loop.add_callback(pull_email_books)
+    return email_poll
+
+
 def main():
     tornado.options.parse_command_line()
     setup_logging()
@@ -374,18 +399,8 @@ def main():
     app = make_app()
     http_server = tornado.httpserver.HTTPServer(app, xheaders=True, max_buffer_size=get_upload_size())
     http_server.listen(options.port, options.host)
-    loop = tornado.ioloop.IOLoop.current()
-    from webserver.services.email_import import PULL_INTERVAL_MS, EmailImportService
-
-    async def pull_email_books():
-        try:
-            await loop.run_in_executor(None, EmailImportService().pull)
-        except Exception:
-            logging.warning("Scheduled email import could not read or update its state")
-
-    email_poll = tornado.ioloop.PeriodicCallback(pull_email_books, PULL_INTERVAL_MS)
-    email_poll.start()
-    loop.add_callback(pull_email_books)
+    loop = tornado.ioloop.IOLoop.instance()
+    schedule_email_import(loop)
     loop.start()
 
 
