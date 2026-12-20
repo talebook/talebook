@@ -8679,8 +8679,6 @@ paths:
                         type: integer
                       name:
                         type: string
-                      path:
-                        type: string
                       content:
                         type: array
                         items:
@@ -8693,7 +8691,6 @@ paths:
                 data:
                   wait: 1
                   name: 示例
-                  path: 示例
                   content: []
                   encoding: 示例
         '403':

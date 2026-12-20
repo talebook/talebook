@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
+import json
+
 from tests.test_main import TestWithUserLogin, testdir
 from tests.test_main import setUpModule as init
 from webserver.plugins.parser.txt import TxtParser, get_file_encoding
@@ -76,6 +78,8 @@ class TestTxtInit(TestWithUserLogin):
         self.assertEqual(rsp["err"], "ok")
         self.assertEqual(rsp["data"]["que"], 0)
         self.assertEqual(rsp["data"]["wait"], 30)
+        self.assertNotIn("path", rsp["data"])
+        self.assertNotIn(self.extract_dir.name, json.dumps(rsp, ensure_ascii=False))
         self.assertEqual(service.get_queue("parse_txt_content").get_nowait(), (("2", self.book["fmt_txt"]), {}))
 
     def test_existing_queue_count_excludes_new_task(self):
