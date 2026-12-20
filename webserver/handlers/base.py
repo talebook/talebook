@@ -506,8 +506,15 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             raise web.HTTPError(404, reason=_("书籍不存在"))
         return book
 
+    def can_view_books(self):
+        """当前访问者是否拥有「浏览」能力权限；游客与未设置该位的账号默认允许。"""
+        user = self.current_user
+        return user is None or user.can_view()
+
     def can_view_book(self, book_id):
         """返回当前访问者是否有权查看指定图书。"""
+        if not self.can_view_books():
+            return False
         if self.is_admin():
             return True
 
@@ -519,7 +526,9 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         return bool(user_id and item.collector_id == user_id)
 
     def _get_private_book_ids(self):
-        """返回当前用户无权查看的 scope=private 书籍 ID 集合"""
+        """返回当前用户无权查看的书籍 ID 集合（不含浏览权限时包含全部书籍）"""
+        if not self.can_view_books():
+            return set(self.cache.all_book_ids())
         if self.is_admin():
             return set()
 

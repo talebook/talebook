@@ -1259,6 +1259,8 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
 class BookNav(ListHandler):
     @js
     def get(self):
+        if not self.can_view_books():
+            return {"err": "ok", "navs": []}
         tagmap = self.all_tags_with_count()
         navs = []
         done = set()
@@ -2781,6 +2783,14 @@ class BookScoped(BaseHandler):
         user_id = self.user_id()
         title = _("私有书籍")
         stream = self.get_argument("stream", None)
+
+        if not self.can_view_books():
+            if stream == "1":
+                self.set_header("Content-Type", "application/x-ndjson")
+                self.write(json.dumps({"err": "ok", "title": title, "total": 0}, ensure_ascii=False) + "\n")
+                self.finish()
+                return None
+            return {"err": "ok", "title": title, "total": 0, "books": []}
 
         db_items = (
             self.session.query(Item)

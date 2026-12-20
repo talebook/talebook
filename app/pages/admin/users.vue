@@ -527,7 +527,8 @@ const newUser = ref({
         can_edit: false,
         can_delete: false,
         can_push: false,
-        can_read: true
+        can_read: true,
+        can_view: true
     }
 });
 
@@ -548,6 +549,7 @@ const defaultUserPermissions = ref({
     can_delete: false,
     can_push: false,
     can_read: true,
+    can_view: true,
 });
 
 // Batch permissions state
@@ -559,6 +561,7 @@ const batchPermissions = ref({
     can_delete: false,
     can_push: false,
     can_read: true,
+    can_view: true,
 });
 
 const guestPermissionList = computed(() => [
@@ -589,6 +592,7 @@ const permissions = computed(() => [
     { code: 'd', name: 'can_delete', text: t('admin.users.label.permissionDelete') },
     { code: 'p', name: 'can_push', text: t('admin.users.label.permissionPush') },
     { code: 'r', name: 'can_read', text: t('admin.users.label.permissionRead') },
+    { code: 'v', name: 'can_view', text: t('admin.users.label.permissionView') },
 ]);
 
 // Convert permission object to permission string
@@ -614,6 +618,7 @@ const permissionStringToObject = (permStr) => {
         can_delete: true,
         can_push: true,
         can_read: true,
+        can_view: true,
     };
     if (!permStr) return obj;
     for (let perm of permissions.value) {
@@ -692,7 +697,8 @@ const resetForm = () => {
             can_edit: false,
             can_delete: false,
             can_push: false,
-            can_read: true
+            can_read: true,
+            can_view: true
         }
     };
 };

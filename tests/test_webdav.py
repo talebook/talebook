@@ -187,6 +187,29 @@ class TestWebDav(TestApp):
             item.collector_id = original_collector_id
             session.commit()
 
+    def test_forbidden_view_user_has_no_webdav_books_or_categories(self):
+        from webserver.models import Reader
+        from webserver.webdav.dav_provider import MyBooksDavProvider
+
+        session = get_db()
+        user = session.query(Reader).filter(Reader.username == "other_dav").first()
+        original_permission = user.permission
+        user.set_permission("V")
+        session.commit()
+        try:
+            provider = MyBooksDavProvider(mock.Mock(), get_session_func=get_db)
+            provider.cache.all_book_ids.return_value = {1, 2, 3}
+            self.assertEqual(provider._get_other_private_book_ids(user.id), {1, 2, 3})
+            self.assertFalse(provider._user_can_view_books(user.id))
+            environ = {"wsgidav.auth.user_name": user.username}
+            self.assertIsNone(provider.get_resource_inst("/标签", environ))
+            self.assertIsNone(provider.get_resource_inst("/最新/1.unknown.epub", environ))
+        finally:
+            session = get_db()
+            user = session.get(Reader, user.id)
+            user.permission = original_permission
+            session.commit()
+
 
 if __name__ == "__main__":
     import unittest

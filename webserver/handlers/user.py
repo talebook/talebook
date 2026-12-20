@@ -356,18 +356,23 @@ class UserInfo(BaseHandler):
         last_week = datetime.datetime.now() - datetime.timedelta(days=7)
         count_all_users = self.session.query(func.count(Reader.id)).scalar()
         count_hot_users = self.session.query(func.count(Reader.id)).filter(Reader.access_time > last_week).scalar()
-        private_book_ids = {book_id for (book_id,) in self.session.query(Item.book_id).filter(Item.scope == "private")}
-        # 获取格式数量
-        sql = "SELECT COUNT(DISTINCT format) FROM data"
-        # 使用BaseHandler的锁来保护数据库连接的访问
-        with self._db_lock:
-            formats_count = self.cache.backend.conn.get(sql)[0][0]
-            books_count = len(self.cache.all_book_ids() - private_book_ids)
-            tags_count = len(db.all_tags())
-            authors_count = len(db.all_authors())
-            publishers_count = len(db.all_publishers())
-            series_count = len(db.all_series())
-            last_modified = db.last_modified().strftime("%Y-%m-%d")
+        if not self.can_view_books():
+            books_count = tags_count = authors_count = publishers_count = series_count = formats_count = 0
+            with self._db_lock:
+                last_modified = db.last_modified().strftime("%Y-%m-%d")
+        else:
+            private_book_ids = {book_id for (book_id,) in self.session.query(Item.book_id).filter(Item.scope == "private")}
+            # 获取格式数量
+            sql = "SELECT COUNT(DISTINCT format) FROM data"
+            # 使用BaseHandler的锁来保护数据库连接的访问
+            with self._db_lock:
+                formats_count = self.cache.backend.conn.get(sql)[0][0]
+                books_count = len(self.cache.all_book_ids() - private_book_ids)
+                tags_count = len(db.all_tags())
+                authors_count = len(db.all_authors())
+                publishers_count = len(db.all_publishers())
+                series_count = len(db.all_series())
+                last_modified = db.last_modified().strftime("%Y-%m-%d")
 
         sidebar_html = CONF["SIDEBAR_EXTRA_HTML"]
         if sidebar_html == default_settings["SIDEBAR_EXTRA_HTML"]:

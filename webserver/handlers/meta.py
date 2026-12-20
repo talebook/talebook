@@ -81,7 +81,9 @@ class MetaList(ListHandler):
             "format": _("全部格式"),
         }
         title = titles.get(meta, _("未知")) % vars()
-        if meta == "format":
+        if not self.can_view_books():
+            items = []
+        elif meta == "format":
             # 直接聚合 data 表：data 每行 = 一本书的一个格式。
             # 原实现遍历全库、逐本调用 new_api.formats()，20 万册规模下单次请求可达数分钟，
             # 并因 Tornado 单线程阻塞整个站点。

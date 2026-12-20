@@ -1231,6 +1231,7 @@
         "permissionDelete": "Удалить",
         "permissionPush": "Отправить на устройство",
         "permissionRead": "Читать",
+        "permissionView": "Просмотр",
         "demoAccountLocked": "В деморежиме действия с этой учётной записью заблокированы"
       },
       "placeholder": {
