@@ -3207,14 +3207,14 @@ paths:
         minimum: 0
     get:
       summary: 读取个人的跨端阅读进度
-      description: 需要登录。 旧客户端使用的自由格式进度对象。
+      description: 需要登录且账号已激活，需要阅读能力并对当前用户可见。 旧客户端使用的自由格式进度对象。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.activation_required、user.no_permission、user.need_login。
           content:
             application/json:
               schema:
@@ -3240,14 +3240,14 @@ paths:
       - user - book_reading | 书籍阅读
     post:
       summary: 保存旧客户端的跨端阅读进度
-      description: 需要登录。
+      description: 需要登录且账号已激活，需要阅读能力并对当前用户可见。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、params.invalid、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、params.invalid、user.activation_required、user.no_permission、user.need_login。
           content:
             application/json:
               schema:

@@ -63,6 +63,28 @@ def parse_write(body):
     return data
 
 
+def reading_access_error(handler, book_id):
+    """检查在线阅读权限与书籍可见性，返回错误码或 None。"""
+    if not handler.current_user.is_active():
+        return "user.activation_required"
+    if not handler.current_user.can_read():
+        return "user.no_permission"
+    if not handler.cache.has_id(book_id) or not handler.can_view_book(book_id):
+        return "params.book.invalid"
+    return None
+
+
+ACCESS_ERROR_MESSAGES = {
+    "user.activation_required": "请先激活账号",
+    "user.no_permission": "无权在线阅读",
+    "params.book.invalid": "书籍已不存在",
+}
+
+
+def access_error_response(error):
+    return {"err": error, "msg": _(ACCESS_ERROR_MESSAGES[error])}
+
+
 class BookReadingProgress(BaseHandler):
     """跨端同步指定书籍的阅读进度（如章节、CFI、百分比等，由客户端自定义结构）。"""
 
@@ -72,9 +94,9 @@ class BookReadingProgress(BaseHandler):
     @auth
     def post(self, id):
         book_id = int(id)
-        book = self.get_book(book_id, raise_exception=False)
-        if not book:
-            return {"err": "params.book.invalid", "msg": _("书籍已不存在")}
+        error = reading_access_error(self, book_id)
+        if error:
+            return access_error_response(error)
         user_id = self.user_id()
         data = tornado.escape.json_decode(self.request.body)
         progress = data.get("progress")
@@ -92,6 +114,9 @@ class BookReadingProgress(BaseHandler):
     @auth
     def get(self, id):
         book_id = int(id)
+        error = reading_access_error(self, book_id)
+        if error:
+            return access_error_response(error)
         user_id = self.user_id()
         reading_state = (
             self.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()
@@ -173,12 +198,9 @@ class ConditionalReadingProgress(ProgressHandler):
             return "user.need_login"
         if data is not None and account != data["account_id"]:
             return "progress.account_mismatch"
-        if not self.current_user.is_active():
-            return "user.activation_required"
-        if not self.current_user.can_read():
-            return "user.no_permission"
-        if not self.cache.has_id(book_id) or not self.can_view_book(book_id):
-            return "params.book.invalid"
+        error = reading_access_error(self, book_id)
+        if error:
+            return error
         if not require_book_captcha(self, book_id, "read"):
             return "captcha.required"
         return None
