@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>批注列表隐藏他人外部同步详情 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>批注列表隐藏他人外部同步详情</h1>
+      <p>2026-12-20 · webserver · ACTIVE · TB-656</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p><code>GET /api/book/&lt;id&gt;/annotations</code> 的默认列表直接使用 <code>_annotation_dict()</code> 序列化，<code>Annotation.to_api_dict()</code> 总是输出 <code>sources</code>，因此其他读者的公开记录会把其外部同步连接 ID、外部批注 ID、同步批次、原始指纹与错误信息一并返回给调用方。阅读器分页列表 <code>_reader_items()</code> 已经对非作者剥离 <code>sources</code>，默认列表漏了同样的处理。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>默认列表对非当前读者的记录不再返回 <code>sources</code> 字段，覆盖 <code>scope=visible</code>、<code>scope=public</code>、<code>scope=mine</code> 三种范围；作者本人查看自己的记录仍保留 <code>sources</code>，以支持来源展示、导出与回滚。阅读器分页列表、导出和来源清理的既有行为不变。本次只修复该隐私泄露，不改动同步协议、筛选语义或其他接口。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>在 <code>webserver/handlers/annotations.py</code> 的 <code>BookAnnotations.get</code> 中，按当前用户过滤序列化结果：每条记录继续使用 <code>_annotation_dict()</code>，当 <code>reader_id</code> 不是当前读者时移除 <code>sources</code>。作者自己的记录不剥离，保持原有输出字段不变。</p>
+      <p>在 <code>tests/test_annotations.py</code> 新增两用户回归测试：读者 A 创建带外部来源的公开笔记后，A 在默认列表、各 scope 与导出中仍能看到来源详情；切换为读者 B 后，默认列表、<code>scope=public</code>、<code>scope=visible</code> 都能看到公开正文但响应不包含 <code>sources</code> 与任何来源标识，<code>scope=mine</code> 不包含 A 的记录，阅读器 <code>view=chapter</code> 分页列表同样不包含 <code>sources</code>。</p>
+      <p><code>spec/划线笔记.md</code> 的 5.2 可见性硬约束补充“外部副本只属于作者本人”，与实现和既有阅读器列表行为对齐；<code>conf/swagger/definition.yaml</code> 为 <code>sources</code> 字段补充仅作者本人可见的说明。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <p>在本地 Calibre Python 环境（Python 3.11.12，使用项目测试依赖）运行 <code>tests.test_annotations</code> 全部 36 项用例：<code>Ran 36 tests in 15.828s</code>，<code>OK</code>，包含新增的两用户回归测试 <code>test_default_annotation_list_hides_foreign_sync_sources</code>。测试应用需要 Calibre 书库路径短于 89 字符，因此将工作树复制到短路径 <code>C:\t656</code> 后运行，用例通过。</p>
+      <p>运行 <code>python -m py_compile webserver/handlers/annotations.py tests/test_annotations.py</code> 通过；运行 <code>python scripts/check_design_docs.py</code> 输出 <code>225 design document(s) passed</code>；运行 <code>python scripts/check_spec.py</code> 输出 <code>25 spec document(s) passed</code>；直接调用 <code>tests.test_swagger</code> 的两项检查通过；<code>git diff --check</code> 通过。</p>
+      <p>未运行完整 pytest 套件与 ruff/black/isort 检查：当前环境未安装 pytest/ruff 等 Python 开发工具，且完整套件依赖更多外部服务；剩余风险限定于其他接口对 <code>sources</code> 字段的既有行为，本次未改动相关路径。</p>
+    </section>
+  </main>
+</body>
+</html>

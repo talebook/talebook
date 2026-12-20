@@ -456,6 +456,7 @@ paths:
                           default: true
                         sources:
                           type: array
+                          description: 外部同步副本详情，仅记录作者本人可见；其他读者看到该字段为空缺。
                           items:
                             type: object
                   items:
@@ -497,6 +498,7 @@ paths:
                           default: true
                         sources:
                           type: array
+                          description: 外部同步副本详情，仅记录作者本人可见；其他读者看到该字段为空缺。
                           items:
                             type: object
                   next_cursor:

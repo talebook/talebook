@@ -510,6 +510,44 @@ class TestAnnotations(TestWithUserLogin):
             {own_private["annotation"]["id"], own_public["annotation"]["id"]},
         )
 
+    def test_default_annotation_list_hides_foreign_sync_sources(self):
+        created = self._post_source(
+            annotation_type="note",
+            source_annotation_id="shared-1",
+            source_connection_id="conn-shared",
+            source_run_id="run-shared",
+            content="公开来源笔记",
+            is_private=False,
+        )
+        self.assertEqual(created["err"], "ok")
+        annotation_id = created["annotation"]["id"]
+        self.assertEqual(created["annotation"]["sources"][0]["source_connection_id"], "conn-shared")
+
+        # 作者本人在默认列表、各 scope 与导出中仍能看到完整的外部同步详情。
+        for query in ("", "?scope=public", "?scope=visible", "?scope=mine"):
+            d = self.json("/api/book/%d/annotations%s" % (BID_EPUB, query))
+            item = next(item for item in d["annotations"] if item["id"] == annotation_id)
+            self.assertEqual(item["sources"][0]["source_annotation_id"], "shared-1")
+            self.assertEqual(item["sources"][0]["source_run_id"], "run-shared")
+        exported = self.json("/api/annotations/export?book_id=%d" % BID_EPUB)
+        exported_item = next(item for item in exported["export"]["annotations"] if item["id"] == annotation_id)
+        self.assertEqual(exported_item["sources"][0]["source_connection_id"], "conn-shared")
+
+        # 其他读者能读到公开正文，但所有列表都不应出现作者的外部连接与同步详情。
+        self.user.return_value = 2
+        for query in ("", "?scope=public", "?scope=visible"):
+            d = self.json("/api/book/%d/annotations%s" % (BID_EPUB, query))
+            item = next(item for item in d["annotations"] if item["id"] == annotation_id)
+            self.assertEqual((item["content"], item["can_edit"]), ("公开来源笔记", False))
+            self.assertNotIn("sources", item)
+            body = json.dumps(d, ensure_ascii=False)
+            self.assertNotIn("conn-shared", body)
+            self.assertNotIn("shared-1", body)
+            self.assertNotIn("run-shared", body)
+        self.assertEqual(self.json("/api/book/%d/annotations?scope=mine" % BID_EPUB)["annotations"], [])
+        reader = self.json("/api/book/%d/annotations?view=chapter&chapter=%s" % (BID_EPUB, "第一章"))
+        self.assertNotIn("sources", next(item for item in reader["items"] if item["id"] == annotation_id))
+
     def test_book_annotations_can_be_limited_to_the_current_chapter(self):
         first = self._post_local(client_id="chapter-one", chapter="第一章", content="第一章笔记")
         self._post_local(client_id="chapter-two", chapter="第二章", content="第二章笔记")

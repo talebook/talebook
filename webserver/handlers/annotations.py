@@ -278,7 +278,15 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
             query = query.filter(Annotation.chapter == str(chapter)[:500])
         query = self._apply_filters(query, include_book=False)
         annotations = query.order_by(Annotation.chapter, Annotation.cfi, Annotation.id).all()
-        return {"err": "ok", "annotations": [self._annotation_dict(item) for item in annotations]}
+        me = self.user_id()
+        items = []
+        for item in annotations:
+            data = self._annotation_dict(item)
+            # 同步状态属于作者自己的连接，不展示给其他读者。
+            if item.reader_id != me:
+                data.pop("sources", None)
+            items.append(data)
+        return {"err": "ok", "annotations": items}
 
     def _reader_list(self, book_id, view):
         """阅读器的分页列表：只含顶层记录；自己的在前、再按时间倒序，全量排序后再分页。"""
