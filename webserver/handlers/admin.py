@@ -471,6 +471,9 @@ class AdminSettings(BaseHandler):
             except (TypeError, ValueError):
                 return {"err": "params.max_chunk_count", "msg": _("最大分片数量必须是正整数")}
 
+        if "ALLOW_AUDIOBOOK_STUDIO" in data and type(data["ALLOW_AUDIOBOOK_STUDIO"]) is not bool:
+            return {"err": "params.audio_studio", "msg": _("有声书工作室权限需要布尔值")}
+
         if "AUDIOBOOK_BACKUP_RETENTION" in data:
             try:
                 retention = int(data["AUDIOBOOK_BACKUP_RETENTION"])
@@ -571,9 +574,11 @@ class AdminSettings(BaseHandler):
             "GEETEST_CAPTCHA_ID",
             "GEETEST_CAPTCHA_KEY",
             # 首页设置
+            "MAIN_PAGE_REQUIRE_LOGIN",
             "MAIN_PAGE_RANDOM_COUNT",
             "MAIN_PAGE_RECENT_COUNT",
             "DEFAULT_PAGE_SIZE",
+            "ALLOW_AUDIOBOOK_STUDIO",
             "AUDIOBOOK_BACKUP_RETENTION",
         ]
 

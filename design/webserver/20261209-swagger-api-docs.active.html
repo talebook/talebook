@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="description" content="记录 Talebook Swagger API 文档的覆盖范围、访问方式与验证计划。" />
+    <link rel="icon" href="data:," />
+    <title>用 Swagger 浏览 Talebook API · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+
+
+
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      .verified { color: var(--green); font-weight: 800; }
+
+
+
+      @media (min-width: 1440px) {
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        h1, h2, h3 { break-after: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+    <div class="page">
+      <header class="hero">
+        <h1>用 Swagger 浏览 Talebook API</h1>
+        <p class="sub">为当前全部 Talebook API 提供可核对的 OpenAPI 文档。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">ACTIVE</span>
+          <span class="chip">创建于 2026-12-09</span>
+          <span class="chip">所属模块 webserver</span>
+          <span class="chip">需求来源 本次对话</span>
+        </div>
+      </header>
+      <main id="main-content" class="main-column">
+        <section class="card">
+          <h2>原始诉求</h2>
+          <blockquote>开个分支，增加 swagger ，我用来看api doc</blockquote>
+          <blockquote>Swagger 里面的api信息是不是还没搞完整？好多都是 No parameters 。你要做个完整版本啊</blockquote>
+          <blockquote>目录做成 /docs/api</blockquote>
+          <blockquote>我预期就是个简单的yaml+前端UI啊</blockquote>
+          <blockquote>直接用官网版本和配置。</blockquote>
+          <blockquote>增加这种右侧目录的导航。</blockquote>
+          <p>基于 <code>origin/master</code> 开发，分支为 <code>feat/20261209-swagger-api-docs</code> 。</p>
+        </section>
+        <section class="card">
+          <h2>目标</h2>
+          <ul>
+            <li>在本地开发实例中浏览 Swagger UI，并查看原始 API 定义。用户已确认使用本地开发环境和只读浏览方式。仅在现有开发镜像模式下注册文档。</li>
+            <li>目录覆盖现有 <code>/api/</code> 路由，按使用角色区分用户与管理接口，再按资源或模块分组，显示 HTTP 方法和路径参数。全部接口都要说明用途、权限、实际入参、请求体、响应和已知错误。开发实例有 196 条注册路由，展开后有 216 条路径、266 个已文档化的 HTTP 操作。</li>
+            <li>Swagger UI 以浏览为用途。OPDS、WebDAV 与媒体流按各自协议查阅现有文档。</li>
+          </ul>
+        </section>
+        <section class="card">
+          <h2>方案</h2>
+          <ol>
+            <li>开发镜像的 Nginx 将 <code>/docs/api</code> 相对跳转到 <code>/docs/api/</code> ，从同一个静态目录提供原版 Swagger UI 和 <code>definition.yaml</code> 。使用相对地址加载资源和解析服务根路径，兼容公开子路径。</li>
+            <li>以此前逐项核对过的路由、方法、权限、请求、响应和分组为基础，直接维护单份 <code>conf/swagger/definition.yaml</code> 。官方客户端使用的书籍文件 HEAD、已确认的弃用操作和替代入口都写在这一份定义中。</li>
+            <li>开发镜像安装官方 <code>swagger-ui-dist@5.36.0</code> ，直接提供随包发布的 HTML、样式、脚本和图标。<code>conf/swagger/swagger-initializer.js</code> 设置同目录的定义文件、原版默认布局、折叠分组、筛选、深链接和只读浏览，并关闭外部规范校验。保留官方布局和组件。在现有页面样式中补足浅色 HTTP 方法标签、版本标记、定义链接和授权按钮的文字对比度，并恢复弃用操作整体的不透明度。</li>
+            <li>在 <code>document/</code> 提供启动、访问和更新说明。</li>
+            <li>Swagger 分组使用 <code>user - captcha | 验证码</code> 的格式。角色标识使用 <code>user</code> 或 <code>admin</code> ，主题由英文标识和中文说明组成。右侧目录按角色归组，只呈现中文角色名称和主题。OPDS 订阅源与导入在右侧目录显示为「订阅源与导入」。</li>
+            <li>按接口用途复查全部操作。管理端分开系统管理、账号、书库维护、OPDS 导入和版本升级。用户端将个人书架列表、已读状态和阅读统计集中归到「书架（包含阅读状态）」，将阅读进度和同一阅读流程使用的同步接口归入「书籍阅读」。</li>
+            <li>在官方页面旁增加「本页目录」，从真实渲染的接口分组生成链接，按用户和管理划分。使用 Swagger 的现有展开与深链接行为，滚动时同步当前位置。有搜索结果时只展示当前可见分组。窄屏将目录折叠到页面顶部。接口正文仍由官方组件渲染。</li>
+          </ol>
+        </section>
+        <section class="card">
+          <h2>完整性要求</h2>
+          <ul>
+            <li>以 Tornado 实际注册的 <code>/api/</code> 操作为清单，逐项核对方法、用途、鉴权及资源限制。保留用户与管理分组、同一资源路径的不同方法和官方 Swagger UI 布局。</li>
+            <li>为实际接收的路径、查询、请求头和请求体说明字段名称、类型、必填条件、已实现的默认值和取值约束。使用 OpenAPI <code>requestBody</code> 描述 JSON、表单与 multipart 上传。没有路径、查询或请求头参数的操作显示 <code>No parameters</code> ，有请求体时仍会在 <code>Request body</code> 下列出字段。例如个人运行记录列表没有查询参数，管理端对应列表接收 <code>connection_id</code> 和 <code>include_items</code> 。</li>
+            <li>为每个操作描述响应状态、媒体类型及稳定字段。常见业务错误按 Talebook 的 HTTP 200 与 <code>err</code> 约定记录，实际使用 3xx、4xx 或流媒体的接口保留实际响应。结构化响应提供脱敏示例，二进制响应描述下载或流格式。</li>
+            <li>插件执行入口列出已定义动作的权限、请求结构和响应边界。Provider 决定的字段按其能力保留开放结构。按 HTTP 方法核对服务端注册、应用、内置阅读器、脚本、官方 Moke、规范和历史。确认旧路由已有替代或缺少实际调用方时标注弃用，并写明依据。已经承诺支持的集成接口保留状态，本次继续按既有路由提供兼容。Moke 当前仍调用的兼容路径单独写明迁移依赖。</li>
+            <li>接口变更时在单份 YAML 中同步更新对应路径和 HTTP 方法。测试核对重点分组、按方法弃用以及文件 HEAD 响应头。</li>
+          </ul>
+        </section>
+        <section class="card">
+          <h2>影响范围</h2>
+          <p><code>conf/swagger/</code> 保存静态 API 定义、Swagger 初始化和中文目录。Docker 开发镜像安装官方 UI，<code>conf/nginx/dev.conf</code> 提供静态文件。<code>tests/</code> 核对关键文档契约。<code>spec/书库.md</code> 的实现对照移除了已弃用的四条扫描和导入入口。</p>
+          <p>仓库的 <code>AGENTS.md</code> 要求在同一 PR 中同步更新接口实现与 YAML。改用静态文件后的验证计划包括 YAML 与已审查定义逐项对比、OpenAPI 校验、Nginx 原站及公开子路径访问、实际页面渲染和 pytest。</p>
+        </section>
+        <section class="card">
+          <h2>测试结果</h2>
+          <h3>静态 YAML 版本</h3>
+          <ul>
+            <li><code>swagger-cli validate conf/swagger/definition.yaml</code> 通过。将 YAML 解析后与已审查的 JSON 对比，除服务根地址和内部路由标记外完全一致，覆盖 216 条路径、266 个操作和 35 个弃用标记。</li>
+            <li>在真实开发容器通过 <code>nginx -t</code> 。HTTP 验证默认地址和 <code>/library</code> 代理前缀下的相对跳转、原版页面、YAML 和初始化脚本。直连 Tornado 的文档请求返回 404。</li>
+            <li>Chrome DevTools 在真实实例验证 24 个中文目录项、桌面跳转、窄屏折叠、阅读组展开、扫描操作弃用标记与 YAML 定义链接。</li>
+            <li>Docker 内 <code>make pytest</code> 通过 2385 项，跳过 12 项。Swagger 文档、实际 EPUB 文件 HEAD、规格检查、升级和子路径定向测试通过 85 项。<code>make lint-py</code> 、<code>ruff check --no-cache tests/test_swagger.py</code> 、<code>make check-spec</code> 和 <code>git diff --check</code> 通过。<code>make check-design</code> 仍只报告 WIP 合并门禁。</li>
+          </ul>
+          <h3>早期验证记录</h3>
+          <ul>
+            <li>在安装仓库 <code>requirements.txt</code> 的隔离 Docker 容器内运行 <code>make pytest</code> ，2393 项通过，12 项跳过。Swagger、规格检查、升级模式和公开子路径的定向测试 93 项通过，覆盖官方页面、初始化配置及新增导航资源。</li>
+            <li><code>curl</code> 和 <code>cmp</code> 确认开发实例返回的 HTML 和官方样式与随包文件逐字节一致。<code>nginx -t</code> 已通过。<code>/docs/api</code> 进入接口目录，<code>/docs/api/definition.json</code> 继续提供经过 <code>swagger-cli validate</code> 校验的 265 操作定义，前后 JSON 逐字节一致。</li>
+            <li><code>make lint-py-fix</code> 、<code>make lint-py</code> 、<code>ruff check --no-cache tests/test_swagger.py</code> 、导航 JavaScript 语法检查、<code>git diff --check</code> 和 <code>make check-spec</code> 通过。<code>make check-design</code> 报告本方案的 WIP 合并门禁。</li>
+          </ul>
+          <p>简化一级代理路径后，在开发容器执行 <code>nginx -t</code> 并重载。HTTP 验证 <code>/docs/api</code> 的跳转、首页、定义文件和样式资源，以及 <code>/opds</code> 的原有跳转。<code>/api/welcome</code> 与 <code>/api/index</code> 经 Nginx 与直连 Tornado 均返回同样的 JSON 结构和未初始化状态。</p>
+          <h3>调用方与弃用审查</h3>
+          <p>以生成的路径与 HTTP 方法为清单，核对应用、主题模板、服务端生成的链接、内置阅读器、维护脚本、规格、回归测试及公开客户端。匹配动态路径、拼接前缀与调用方法后，再查缺少实际调用或仅见测试的操作。官方 Moke 核对提交为 <code>f7fcaf3e952b0944bd57609ef38f83dd118d7351</code> 。第三方私有集成与实例访问日志未纳入审查。</p>
+          <table>
+            <thead><tr><th scope="col">操作</th><th scope="col">判定依据</th></tr></thead>
+            <tbody>
+              <tr><td><code>POST /api/admin/scan/mark</code></td><td>仅返回成功确认。当前扫描流程直接调用 <code>POST /api/admin/scan/run</code> 。按用户确认标注弃用。</td></tr>
+              <tr><td><code>GET /api/admin/scan/status</code> 、<code>GET /api/admin/import/status</code></td><td><code>826d1468</code> 将导入页旧轮询替换为任务接口。任务进度用 <code>GET /api/admin/import/task</code> ，列表和汇总用 <code>GET /api/admin/scan/list</code> 。</td></tr>
+              <tr><td><code>GET /api/admin/import/watch/status</code></td><td>当前导入页从导入设置和扫描列表取得监控状态。<code>GET /api/admin/import/settings</code> 的 <code>settings.watch_status</code> 提供同一数据。</td></tr>
+              <tr><td><code>GET /api/admin/book/kindleconvert</code></td><td>应用调用同路径 <code>POST</code> 触发任务，转换服务通过站内通知报告结果。单独的旧轮询方法未找到调用。</td></tr>
+              <tr><td><code>GET /api/book/{book_id}/favorite</code> 、<code>GET /api/book/{book_id}/shelf</code></td><td>处理器返回整张个人列表，实际读取使用 <code>GET /api/favorites</code> 与 <code>GET /api/shelf</code> 。单本书路径的 <code>POST</code> 仍用于修改状态。</td></tr>
+              <tr><td><code>POST /api/active/{username}/{code}</code></td><td>服务端发送的邮箱激活链接使用 <code>GET</code> 。两种方法调用同一校验，未找到 <code>POST</code> 使用方。</td></tr>
+              <tr><td><code>POST /api/author/{name}/update</code> 、<code>POST /api/publisher/{name}/update</code></td><td>未发现调用，<code>2b41ad96</code> 移除了处理器调用的 <code>do_book_update</code> 。当前批量补齐元数据按书籍 ID 执行。</td></tr>
+              <tr><td><code>PATCH /api/audio-session/{session_id}/close</code></td><td>Candle 使用 <code>POST /close</code> 结束会话，播放进度使用 <code>PATCH /api/audio-session/{session_id}</code> 。共享处理器使 <code>PATCH /close</code> 仍有兼容行为。</td></tr>
+              <tr><td>旧网络书库兼容别名</td><td>标准 <code>/api/book-sources</code> 已有迁移路径。Moke 的网络书库和能力探测目前仍调用其中八个别名，定义中逐项注明。</td></tr>
+              <tr><td>书籍文件 <code>HEAD</code></td><td>Moke 用 <code>ETag</code> 或 <code>Last-Modified</code> 检查离线副本。显式记录了实际支持的操作，返回响应头。</td></tr>
+              <tr><td>OPDS 失败与重试、插件资源、播客审计等</td><td>现行规格仍明确支持这些功能或面向集成的接口。当前网页没有对应按钮或调用的项目仍保留现行状态。</td></tr>
+            </tbody>
+          </table>
+          <p>复查前的 265 个操作中新增 11 个弃用标记。补记书籍文件 <code>HEAD</code> 后，定义共 216 条路径、266 个操作、35 个弃用标记。<code>swagger-cli validate</code> 校验了真实 Docker 实例返回的最终定义。Chrome DevTools MCP 验证扫描标记的弃用提示、扫描执行的现行状态、网络搜索的 Moke 兼容说明及文件 <code>HEAD</code> 的响应头。</p>
+          <p>隔离 Docker 中用仓库依赖执行 <code>make pytest</code> ，2397 项通过，12 项跳过。全量测试快照早于补记 <code>Accept-Ranges</code> 和加入下载 <code>HEAD</code> 实际请求测试。最终快照的 Swagger、规格检查、升级模式和子路径定向测试共 97 项通过，Swagger 与真实 EPUB 下载 <code>HEAD</code> 测试共 16 项通过，覆盖无响应体及三个缓存和范围请求响应头。</p>
+          <h3>界面审查</h3>
+          <ul>
+            <li><code>interface-review full</code> 以 <code>git merge-base origin/master HEAD</code> 返回的 <code>42d2b8c5</code> 为基线。<code>git rev-list --count origin/master..HEAD</code> 显示 0 个额外提交。<code>git diff origin/master</code> 与 <code>git ls-files --others --exclude-standard</code> 覆盖 20 个未提交文件。审查对象为 Swagger 目录、分组导航、接口详情、定义链接和开发指南。</li>
+            <li>Chrome DevTools MCP 在真实 Docker 实例验证 1440px 和 940px 的右侧粘性导航、320px 的顶部折叠目录、链接跳转、键盘焦点、按回车展开、滚动高亮、筛选联动、深链接和只读状态。桌面首次显示 23 个目录项。复查页尾点击后高亮与焦点一致。保留原版详情、请求体与筛选组件。</li>
+            <li>双语标题调整后，定向测试 93 项通过，更新的 <code>definition.json</code> 通过 OpenAPI 校验。逐项比较确认 265 个操作的参数、响应和权限契约一致。Chrome 验证 23 个目录项与正文标签匹配，验证码分组可展开、跳转和从深链接恢复，320px 下 23 个分组的展开按钮均可见。</li>
+            <li>右侧目录改为纯中文后，<code>tests/test_swagger.py</code> 的 11 项测试通过。Chrome 验证两个目录分组、23 个显示名称与读屏标签均为中文，「订阅源」可高亮并跳转到双语正文分组。</li>
+            <li>分类复查覆盖 265 个实际操作，更新 42 个操作的分组名称或归属，最终共 24 组。逐项比较确认路由、权限和请求响应保持一致。定向测试 94 项通过，新定义通过 OpenAPI 校验。Chrome 验证用户与管理有声书、管理书库、订阅源与导入均能从中文目录展开，原管理书籍详情组已经移除。</li>
+            <li>新增「书籍阅读」组后，定向测试 95 项通过。OpenAPI 校验通过，逐项对照确认 265 个操作的变更只涉及分组。Chrome 在真实开发实例验证中文目录可跳转并展开全部 13 个阅读操作。</li>
+            <li><code>readstate</code> 的查询和更新归入「书架（包含阅读状态）」。13 项 Swagger 测试通过，Chrome 验证中文目录、正文标题和两个方法均已更新。</li>
+            <li>核对 <code>ScanMark</code> 的实际注册、仓库引用和 <code>git log -L</code> 后，撤下由推断添加的弃用标记。14 项 Swagger 测试通过。Chrome 验证该操作显示实际成功示例。</li>
+            <li>原版 5.36.0 弃用标签原始对比度约 1.19:1。调整现有 CSS 后，真实浏览器测得弃用标签 15.09:1，常见 GET 和 POST 标签分别为 7.77:1 和 8.84:1，定义链接为 8.79:1，授权按钮为 7.12:1，两种版本标记均高于 4.5:1。筛选框边框对比度为 4:1。</li>
+            <li>复审使用 <code>interface-review full</code> 。以 <code>git merge-base origin/master HEAD</code> 得到的 <code>42d2b8c5</code> 为基线，覆盖四个已提交变更及本次未提交修改，检查 <code>git diff origin/master</code> 和未跟踪的截图。截图为二进制证据，官方发布包按实际渲染检查。范围包括页面层级和中文分组、筛选、操作详情、定义和导航链接、开发文档。Chrome DevTools 验证 1440px 粘性目录及键盘焦点环，320px 下 24 个目录项可通过折叠目录访问，页面无水平溢出。在官方原组件上复测弃用操作，保留可读的划线标记和 HTTP 方法。复审无剩余 HIGH 或 MEDIUM 问题。</li>
+          </ul>
+          <p>从零构建开发镜像时 Debian 镜像下载过慢，完整重建未验证。本次以缓存的开发镜像验证最终 Tornado、Nginx、官方资源和导航。</p>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

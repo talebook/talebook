@@ -533,6 +533,14 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             )
         return set(item.book_id for item in self.session.query(Item).filter(Item.scope == "private").all())
 
+    def can_use_audio_studio(self):
+        return self.is_admin() or bool(
+            self.current_user
+            and self.current_user.can_read()
+            and CONF.get("ALLOW_AUDIOBOOK_STUDIO", True) is True
+            and CONF.get("AUDIOBOOK_ENABLED", True)
+        )
+
     def is_book_owner(self, book_id, user_id):
         auto = int(CONF.get("auto_login", 0))
         if auto:

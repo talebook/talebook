@@ -80,6 +80,12 @@
                         prepend-icon="mdi-account-group-outline"
                         :title="`${t('messages.userCount')} ${store.sys.users ?? '—'}`"
                     />
+                    <v-list-item
+                        class="sidebar-help__item sidebar-help__meta-item"
+                        data-testid="sidebar-help-books"
+                        prepend-icon="mdi-book-open-page-variant-outline"
+                        :title="`${t('messages.bookCount')} ${store.sys.books ?? '—'}`"
+                    />
                 </v-list>
             </v-card>
         </v-menu>

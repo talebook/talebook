@@ -16,7 +16,9 @@ export const useMainStore = defineStore('main', () => {
   const theme = ref(themeCookie.value)
 
   const user = ref({
+    id: "",
     is_admin: false,
+    can_use_audio_studio: false,
     is_login: false,
     nickname: "",
     kindle_email: "",
@@ -37,6 +39,7 @@ export const useMainStore = defineStore('main', () => {
     footer_extra_html: '',
     friends: [],
     show_network_library: true,
+    main_page_require_login: false,
     upload: {
       chunk_enabled: true,
       chunk_threshold: 8 * 1024 * 1024,

@@ -311,8 +311,91 @@ def test_cancel_at_publication_boundary_does_not_complete(running_job):
     assert f.job.progress == 0
 
 
+def test_extended_edge_catalog_is_manual_only(tmp_path):
+    from book2audio import tool_pipeline
+    from book2audio.script import ScriptCharacter
+    from book2audio.voice_casting import CATALOGS, assign_cast
+
+    from webserver.services.audiobook_voices import edge_voices, enable_manual_voices
+
+    role = ScriptCharacter(name="旁白")
+    before = assign_cast([role], [], "edgetts")
+    with mock.patch.dict(CATALOGS), mock.patch.object(tool_pipeline, "SPEAKABLE_RE"):
+        enable_manual_voices()
+        assert tool_pipeline.SPEAKABLE_RE.search("Добрый день")
+        assert tool_pipeline.SPEAKABLE_RE.search("مرحبًا")
+        assert not tool_pipeline.SPEAKABLE_RE.search("……？！ — _")
+        assert assign_cast([role], [], "edgetts") == before
+        for item in edge_voices():
+            role.voice_overrides = {"edgetts": item["voice_id"]}
+            assert assign_cast([role], [], "edgetts")["旁白"].voice == item["voice_id"]
+        role.voice_overrides = {"edgetts": "unknown"}
+        with pytest.raises(ValueError):
+            assign_cast([role], [], "edgetts")
+    process = VoicebookProcess(AudiobookStorage(tmp_path))
+    with mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "voicebook-tool"}):
+        assert process.generation_command("edgetts")[-1].endswith("audiobook_voices.py")
+        assert process.generation_command("qwen3tts") == process.command
+
+
+def test_edge_default_admits_ten_simultaneous_segments_and_preserves_budget(tmp_path):
+    from book2audio.edge_budget import EdgeBudget
+
+    worker = VoicebookProcess(AudiobookStorage(tmp_path))
+    args = worker.generation_options("edgetts")
+    assert args[args.index("--concurrency") + 1] == args[args.index("--edge-max-concurrency") + 1] == "10"
+    assert args[args.index("--edge-interval") + 1] == "0"
+    path = args[args.index("--edge-budget-path") + 1]
+    old = EdgeBudget(path)
+    assert old.poll("legacy").admitted
+    old.start("legacy")
+    assert not old.poll("waiting").admitted
+    worker.generation_options("edgetts")
+    EdgeBudget(path)
+    old.finish("legacy")
+    worker.generation_options("edgetts")
+    EdgeBudget(path)
+    old.abandon("waiting")
+    with old.connect() as db:
+        db.execute("UPDATE state SET cooldown_until=123, rate_limits=2")
+        before = db.execute("SELECT next_start FROM state").fetchone()[0]
+    worker.generation_options("edgetts")
+    budget = EdgeBudget(path, interval=0, concurrency=10)
+    with budget.connect() as db:
+        row = db.execute("SELECT next_start,requests,window_requests,cooldown_until,rate_limits FROM state").fetchone()
+        assert tuple(row) == (before, 1, 1, 123, 2)
+        db.execute("UPDATE state SET next_start=0")
+    for index in range(10):
+        assert budget.poll(str(index)).admitted
+        budget.start(str(index))
+    assert budget.poll("extra").reason == "global_concurrency"
+
+
+def test_does_not_modify_other_edge_budgets(tmp_path):
+    from book2audio.edge_budget import EdgeBudget
+
+    worker = VoicebookProcess(AudiobookStorage(tmp_path))
+    path = tmp_path / "rate-limits/edge-budget.sqlite3"
+    EdgeBudget(path)
+    worker.generation_options("qwen3tts")
+    for config in ({"VOICEBOOK_EDGE_BUDGET_PATH": str(path)}, {"VOICEBOOK_EDGE_REQUEST_LIMIT": 100}):
+        with mock.patch.dict("webserver.services.audiobook.CONF", config):
+            worker.generation_options("edgetts")
+        EdgeBudget(path)
+
+
+def test_invalid_edge_budget_reports_an_actionable_error(tmp_path):
+    worker = VoicebookProcess(AudiobookStorage(tmp_path))
+    path = tmp_path / "rate-limits/edge-budget.sqlite3"
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(b"invalid database" * 64)
+    with pytest.raises(ValueError, match="Edge 共享预算"):
+        worker.generation_options("edgetts")
+
+
 def test_all_workers_books_engines_use_same_budget_and_configuration(tmp_path):
-    config = {"VOICEBOOK_EDGE_BUDGET_PATH": "", "VOICEBOOK_EDGE_INTERVAL": 7, "VOICEBOOK_EDGE_MAX_CONCURRENCY": 2}
+    config = {"VOICEBOOK_EDGE_BUDGET_PATH": "", "VOICEBOOK_EDGE_INTERVAL": 7, "VOICEBOOK_EDGE_MAX_CONCURRENCY": 2,
+              "VOICEBOOK_EDGE_CONCURRENCY": 1}
     with mock.patch.dict("webserver.services.audiobook.CONF", config):
         options = [
             VoicebookProcess(AudiobookStorage(tmp_path)).generation_options(engine)

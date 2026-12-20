@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
     testDir: './test/e2e',
-    testMatch: 'audiobook-offline.spec.ts',
+    testMatch: ['audiobook-offline.spec.ts', 'audiobook-studio.spec.ts'],
     workers: 1,
     retries: 0,
     timeout: 180000,

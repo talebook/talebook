@@ -10,6 +10,7 @@ def routes():
         admin,
         annotations,
         audiobook,
+        audiobook_studio,
         book,
         booksource_admin,
         captcha,
@@ -27,6 +28,7 @@ def routes():
         theme,
         upgrade,
         user,
+        wap,
     )
 
     routes = []
@@ -40,11 +42,13 @@ def routes():
     routes += kosync.routes()
     routes += comic.routes()
     routes += user.routes()
+    routes += wap.routes()
     routes += meta.routes()
     routes += booksource_admin.routes()
     routes += network_library.routes()
     routes += network_comic.routes()
     routes += audiobook.routes()
+    routes += audiobook_studio.routes()
     routes += plugins.routes()
     routes += plugin_exec.routes()
     captcha_routes = captcha.routes()

@@ -11,9 +11,33 @@ test.describe('Admin Pages', () => {
         });
     });
 
+    test('opens system settings on the first click of the header admin entry', async ({ page }) => {
+        await page.goto('/');
+
+        const accountMenu = page.locator('header button[aria-haspopup="menu"]').filter({ has: page.locator('.v-avatar') });
+        await accountMenu.click();
+        await page.getByRole('link', { name: '管理员入口', exact: true }).click();
+
+        await expect(page).toHaveURL('/admin/settings/general');
+        await expect(page.getByRole('tab', { name: '系统设置' })).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByRole('button', { name: '保存配置' })).toBeVisible();
+    });
+
+    test('opens system settings from the sidebar before visiting any admin page', async ({ page }) => {
+        await page.goto('/');
+
+        const sidebar = page.locator('.v-navigation-drawer');
+        await sidebar.getByText('管理', { exact: true }).click();
+        await sidebar.getByRole('link', { name: '系统设置', exact: true }).click();
+
+        await expect(page).toHaveURL('/admin/settings/general');
+        await expect(page.getByRole('button', { name: '保存配置' })).toBeVisible();
+    });
+
     test('Admin pages access', async ({ page }) => {
     // 1. Settings
-        await page.goto('/admin/settings');
+        await page.goto('/admin/settings?from=bookmark#sec-basicInfo');
+        await expect(page).toHaveURL('/admin/settings/general?from=bookmark#sec-basicInfo');
         await expect(page.locator('.loading-page')).toBeHidden();
         await expect(page.getByText('基础信息').first()).toBeVisible();
     

@@ -154,6 +154,9 @@ class Index(BaseHandler):
 
     @js
     def get(self):
+        if CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False) and not self.current_user:
+            return {"err": "user.need_login", "msg": _("请先登录")}
+
         # 从配置中获取首页设置，如果未设置则使用默认值
         setting_random_count = CONF.get("MAIN_PAGE_RANDOM_COUNT", 12)
         setting_recent_count = CONF.get("MAIN_PAGE_RECENT_COUNT", 12)
@@ -206,6 +209,11 @@ class BookDetail(BaseHandler):
             return {"err": "book.not_found", "msg": _("书籍不存在")}
         book = self.get_book(book_id)
         book_info = utils.BookFormatter(self, book).format(with_files=True, with_perms=True)
+        from webserver.handlers.audiobook import _supports_audiobook_source, can_produce_audiobook
+
+        book_info["can_create_audiobook"] = bool(
+            CONF.get("AUDIOBOOK_ENABLED", True) and _supports_audiobook_source(book) and can_produce_audiobook(self, book_id)
+        )
         book_info["aliases"] = AliasService(self.session).get_book_aliases(book_id)
         reading_state = None
         user_id = self.user_id()
@@ -1152,6 +1160,19 @@ class BookDelete(BaseHandler):
         return {"err": "ok", "msg": _("删除成功")}
 
 
+def book_download_denial(handler):
+    user = handler.current_user
+    # 演示账号遵循访客下载权限。
+    if not user or demo_mode.is_demo_restricted(CONF, user):
+        if not CONF["ALLOW_GUEST_DOWNLOAD"]:
+            return "not_login", _("请先登录")
+    elif not user.can_save():
+        return "permission", _("无权操作")
+    elif not user.is_active():
+        return "inactive", _("无权操作，请先登录注册邮箱激活账号。")
+    return None
+
+
 class BookDownload(BaseHandler, web.StaticFileHandler):
     def set_extra_headers(self, path):
         scene = "read" if self.is_inline and not self.is_opds else "download"
@@ -1173,22 +1194,14 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         BaseHandler.prepare(self)
         if self.is_inline and not self.is_opds and not require_online_read_permission(self):
             return
-        # 演示模式下，未登录访客与演示账号的下载权限统一遵循“访客权限”配置，
-        # 忽略演示账号自身的权限位（该账号默认拥有完整权限，用于伪装管理员体验）。
-        guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
-        if guest_like:
-            if not CONF["ALLOW_GUEST_DOWNLOAD"]:
+        denial = book_download_denial(self)
+        if denial:
+            code, reason = denial
+            if code == "not_login":
                 if self.is_opds:
                     return self.send_error_of_not_invited()
-                else:
-                    return self.redirect("/login")
-            return
-
-        if self.current_user.can_save():
-            if not self.current_user.is_active():
-                raise web.HTTPError(403, reason=_("无权操作，请先登录注册邮箱激活账号。"))
-        else:
-            raise web.HTTPError(403, reason=_("无权操作"))
+                return self.redirect("/login")
+            raise web.HTTPError(403, reason=reason)
 
     def parse_url_path(self, url_path: str) -> str:
         filename = url_path.split("/")[-1]
@@ -1337,6 +1350,10 @@ class SearchBook(ListHandler):
             return {"err": "params.invalid", "msg": _("请输入搜索关键字")}
 
         title = _("搜索：%(name)s") % {"name": name}
+        ids = await self.find_ids(name)
+        return self.render_book_list([], ids=ids, title=title)
+
+    async def find_ids(self, name):
         simplified = self.use_simplified_keywords(name)
         ids = set(await self.search_library(name))
         if simplified:
@@ -1352,8 +1369,7 @@ class SearchBook(ListHandler):
             author_id = self.cache.get_item_id("authors", author_name)
             if author_id:
                 ids.update(self.db.get_books_for_category("authors", author_id))
-        ids = self.sort_ids_by_title_relevance(ids, name, title_alias_ids=title_alias_ids, simplified=simplified)
-        return self.render_book_list([], ids=ids, title=title)
+        return self.sort_ids_by_title_relevance(ids, name, title_alias_ids=title_alias_ids, simplified=simplified)
 
     def sort_ids_by_title_relevance(self, ids, keyword, title_alias_ids=None, *, simplified=False):
         """calibre 的 cache.search() 返回的是未排序的匹配集合，书名命中和简介、标签等其他字段

@@ -4,27 +4,32 @@
             class="tb-theme-appbar"
             :density="isMinimal ? 'default' : 'compact'"
             :order="0"
-            :height="isMinimal ? 28 : undefined"
+            :height="isMinimal ? 44 : undefined"
             :elevation="isMinimal ? 0 : 1"
         >
-            <v-btn
-                icon
-                class="tb-theme-nav-toggle"
-                @click.stop="toggleDrawer"
-            >
-                <v-icon>
-                    mdi-menu
-                </v-icon>
-            </v-btn>
+            <div class="tb-theme-brand-group">
+                <v-btn
+                    icon
+                    class="tb-theme-nav-toggle"
+                    :aria-label="t('navigation.toggle')"
+                    :aria-expanded="sidebar && !rail"
+                    @click.stop="toggleDrawer"
+                >
+                    <v-icon>
+                        mdi-menu
+                    </v-icon>
+                </v-btn>
 
-            <button
-                class="tb-theme-brand"
-                type="button"
-                @click="router.push('/')"
-            >
-                <span class="tb-theme-brand-mark">{{ brandMark }}</span>
-                <span class="tb-theme-brand-title">{{ store.sys.title }}</span>
-            </button>
+                <button
+                    class="tb-theme-brand"
+                    type="button"
+                    :title="store.sys.title"
+                    @click="router.push('/')"
+                >
+                    <span class="tb-theme-brand-mark">{{ brandMark }}</span>
+                    <span class="tb-theme-brand-title">{{ store.sys.title }}</span>
+                </button>
+            </div>
 
             <v-spacer />
 
@@ -105,13 +110,14 @@
                 <v-icon>mdi-magnify</v-icon>
             </v-btn>
             <v-btn
+                v-if="display.mdAndUp.value"
                 icon
                 class="tb-theme-icon"
                 @click="store.toggleTheme"
             >
                 <v-icon>{{ store.theme === 'light' ? 'mdi-weather-night' : 'mdi-weather-sunny' }}</v-icon>
             </v-btn>
-            <v-menu>
+            <v-menu v-if="display.mdAndUp.value">
                 <template #activator="{ props }">
                     <v-btn
                         :aria-label="t('book.language')"
@@ -141,6 +147,7 @@
                     <v-btn
                         v-bind="props"
                         class="tb-theme-user"
+                        :aria-label="t('messages.userCenter')"
                         variant="text"
                     >
                         <v-avatar
@@ -184,8 +191,8 @@
                 v-else
                 class="tb-theme-login"
                 data-testid="header-login"
-                @click="store.openLoginPrompt()"
                 variant="flat"
+                @click="store.openLoginPrompt()"
             >
                 {{ t('messages.pleaseLogin') }}
             </v-btn>
@@ -218,12 +225,18 @@
 
         <v-navigation-drawer
             v-model="sidebar"
+            :rail="rail"
             class="tb-theme-drawer"
             :order="2"
             mobile-breakpoint="md"
             :width="drawerWidth"
         >
+            <NavigationRail
+                v-if="rail"
+                :items="navItems"
+            />
             <v-list
+                v-else
                 v-model:opened="openedGroups"
                 class="tb-theme-drawer__list"
                 density="compact"
@@ -292,18 +305,21 @@
                     </v-list-item>
                 </template>
             </v-list>
+            <HeaderDrawerControls v-if="!display.mdAndUp.value" />
             <SidebarHelpMenu />
         </v-navigation-drawer>
     </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { useDisplay } from 'vuetify';
 import { useMainStore } from '@/stores/main';
-import { isPrimaryNavigationItemActive, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
+import { isManagementNavigationPath, isPrimaryNavigationItemActive, useNavigationDrawer, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
+import NavigationRail from '@/components/NavigationRail.vue';
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
 import HeaderSearch from '@/components/HeaderSearch.vue';
+import HeaderDrawerControls from '@/components/HeaderDrawerControls.vue';
 import { useI18n } from '#i18n';
 
 const props = defineProps({
@@ -320,7 +336,7 @@ const route = useRoute();
 const display = useDisplay();
 const { locale, locales, setLocale, t } = useI18n();
 
-const sidebar = ref(true);
+const { sidebar, rail, toggleDrawer } = useNavigationDrawer(display.mdAndUp);
 const openedGroups = ref([]);
 const mobileSearch = ref(false);
 const mobileSearchForm = ref(null);
@@ -358,22 +374,14 @@ const brandMark = computed(() => {
 
 const navItems = usePrimaryNavigation(store, t);
 
-function toggleDrawer() {
-    sidebar.value = !sidebar.value;
-}
-
 function toggleMobileSearch(event) {
     mobileSearch.value = !mobileSearch.value;
     if (mobileSearch.value) nextTick(() => mobileSearchForm.value?.focus());
     else event.currentTarget?.focus();
 }
 
-onMounted(() => {
-    sidebar.value = display.mdAndUp.value;
-});
-
 watch(() => route.path, (path) => {
-    if (path === '/admin' || path.startsWith('/admin/')) {
+    if (isManagementNavigationPath(path)) {
         if (!openedGroups.value.includes('admin')) openedGroups.value = [...openedGroups.value, 'admin'];
         return;
     }
@@ -383,6 +391,21 @@ watch(() => route.path, (path) => {
 </script>
 
 <style scoped>
+.tb-theme-appbar {
+    --header-search-width: clamp(240px, 40vw, 560px);
+}
+
+.tb-theme-brand-group {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    padding-inline-start: 4px;
+}
+
+.tb-theme-brand-group:has(~ .tb-theme-search) {
+    max-width: calc((100% - var(--header-search-width)) / 2);
+}
+
 .tb-theme-brand {
     align-items: center;
     background: transparent;
@@ -409,6 +432,7 @@ watch(() => route.path, (path) => {
     align-items: center;
     border-radius: 5px;
     display: inline-flex;
+    flex-shrink: 0;
     font-size: 12px;
     font-weight: 800;
     height: 24px;
@@ -435,9 +459,7 @@ watch(() => route.path, (path) => {
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    max-width: 560px;
-    min-width: 240px;
-    width: 40vw;
+    width: var(--header-search-width);
 }
 
 .tb-theme-nav-toggle,

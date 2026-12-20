@@ -1,5 +1,5 @@
 <template>
-    <v-row>
+    <v-row tag="footer">
         <v-col
             cols="12"
             class="text-center"
@@ -14,7 +14,7 @@
                 class="mb-0 text-center footer-text press-content"
                 v-html="footer_text"
             />
-            <p>
+            <p class="footer-links">
                 <v-btn
                     small
                     variant="text"
@@ -23,7 +23,8 @@
                 >
                     Github
                 </v-btn>
-                | <v-btn
+                <span aria-hidden="true">|</span>
+                <v-btn
                     small
                     variant="text"
                     target="_blank"
@@ -31,7 +32,8 @@
                 >
                     Docker
                 </v-btn>
-                | <v-btn
+                <span aria-hidden="true">|</span>
+                <v-btn
                     small
                     variant="text"
                     target="_blank"
@@ -39,12 +41,15 @@
                 >
                     Project
                 </v-btn>
+                <span aria-hidden="true">|</span>
+                <WapModeLink />
             </p>
         </v-col>
     </v-row>
 </template>
 
 <script setup>
+import WapModeLink from '@/components/WapModeLink.vue';
 import { useMainStore } from '@/stores/main';
 
 const store = useMainStore();
@@ -52,6 +57,23 @@ const footer_text = computed(() => store.sys.footer || '');
 const footer_extra_html = computed(() => store.sys.footer_extra_html || '');
 </script>
 
-<style>
+<style scoped>
+.footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0 4px;
+}
 
+@media (max-width: 400px) {
+    .footer-links {
+        column-gap: 2px;
+    }
+
+    .footer-links :deep(.v-btn) {
+        min-width: 0;
+        padding-inline: 3px;
+    }
+}
 </style>

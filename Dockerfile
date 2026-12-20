@@ -307,6 +307,10 @@ RUN --mount=type=cache,target=/root/.npm \
     bwrap --version && \
     unzip -v
 
+RUN --mount=type=cache,target=/root/.npm \
+    npm install --prefix /opt/talebook-swagger --no-save --no-package-lock --ignore-scripts --no-audit --no-fund swagger-ui-dist@5.36.0
+COPY conf/swagger/ /opt/talebook-swagger/node_modules/swagger-ui-dist/
+
 ENV TZ=Asia/Shanghai
 ENV LANG=C.UTF-8
 ENV PUID=1000

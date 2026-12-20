@@ -15,7 +15,7 @@ from webserver.base_path import public_url
 from webserver.handlers.base import BaseHandler, auth, js, reader_identity_error
 from webserver.handlers.captcha import check_captcha
 from webserver.i18n import _
-from webserver.models import Device, Message, Reader, is_duplicate_key_error
+from webserver.models import Device, Item, Message, Reader, is_duplicate_key_error
 from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.services.mail import MailService
 from webserver.services.plugin_runtime import PluginRuntime, ensure_runtime_installations
@@ -204,6 +204,9 @@ class UserActive(SignUp):
 class SignIn(BaseHandler):
     @js
     def post(self):
+        return self.sign_in()
+
+    def sign_in(self):
         # 检查人机验证
         passed, msg = check_captcha(self, "login")
         if not passed:
@@ -297,10 +300,13 @@ class SignOut(BaseHandler):
     @js
     @auth
     def get(self):
+        self.sign_out()
+        return {"err": "ok", "msg": _("你已成功退出登录。")}
+
+    def sign_out(self):
         self.clear_cookie("user_id")
         self.clear_cookie("admin_id")
         self.clear_cookie("lt")
-        return {"err": "ok", "msg": _("你已成功退出登录。")}
 
 
 class UserMessages(BaseHandler):
@@ -350,12 +356,13 @@ class UserInfo(BaseHandler):
         last_week = datetime.datetime.now() - datetime.timedelta(days=7)
         count_all_users = self.session.query(func.count(Reader.id)).scalar()
         count_hot_users = self.session.query(func.count(Reader.id)).filter(Reader.access_time > last_week).scalar()
+        private_book_ids = {book_id for (book_id,) in self.session.query(Item.book_id).filter(Item.scope == "private")}
         # 获取格式数量
         sql = "SELECT COUNT(DISTINCT format) FROM data"
         # 使用BaseHandler的锁来保护数据库连接的访问
         with self._db_lock:
             formats_count = self.cache.backend.conn.get(sql)[0][0]
-            books_count = db.count()
+            books_count = len(self.cache.all_book_ids() - private_book_ids)
             tags_count = len(db.all_tags())
             authors_count = len(db.all_authors())
             publishers_count = len(db.all_publishers())
@@ -387,6 +394,7 @@ class UserInfo(BaseHandler):
             "header": CONF["HEADER"],
             "show_sidebar_sys": CONF.get("SHOW_SIDEBAR_SYS", True),
             "show_network_library": CONF.get("SHOW_NETWORK_LIBRARY", True),
+            "main_page_require_login": CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False),
             "opds_enabled": CONF.get("OPDS_ENABLED", True),
             "webdav_enabled": CONF.get("ENABLE_WEBDAV_SERVICE", True),
             "FEEDBACK_URL": CONF["FEEDBACK_URL"],
@@ -410,6 +418,7 @@ class UserInfo(BaseHandler):
         d = {
             "avatar": "https://tva1.sinaimg.cn/default/images/default_avatar_male_50.gif",
             "is_login": False,
+            "can_use_audio_studio": False,
             "is_admin": False,
             "nickname": "",
             "email": "",
@@ -433,6 +442,7 @@ class UserInfo(BaseHandler):
                 "is_login": True,
                 "id": hashlib.sha256(account_key.encode("utf-8")).hexdigest(),
                 "is_admin": user.is_admin() or is_demo_fake_admin,
+                "can_use_audio_studio": self.can_use_audio_studio(),
                 "is_active": user.is_active(),
                 "nickname": user.name or "",
                 "username": user.username,
@@ -495,6 +505,9 @@ class Welcome(BaseHandler):
 
     @js
     def post(self):
+        return self.submit_invite_code()
+
+    def submit_invite_code(self):
         # 检查人机验证
         passed, msg = check_captcha(self, "welcome")
         if not passed:
