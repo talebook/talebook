@@ -1003,6 +1003,8 @@ class BookEdit(BaseHandler):
                         # 其他类型使用空字符串
                         mi.set(key, " ")
                 else:
+                    if key == "comments":
+                        val = utils.sanitize_book_comments(val)
                     mi.set(key, val)
 
         # Let Calibre regenerate sort values for changed names. A sort value
@@ -1596,6 +1598,7 @@ class BookUploadBase(BaseHandler):
             # 确保author_sort也被设置，与批量导入逻辑保持一致
             mi.author_sort = mi.authors[0] if mi.authors else ""
 
+        mi.comments = utils.sanitize_book_comments(mi.comments)
         logging.info("upload mi.title = " + repr(mi.title))
         books = self.db.books_with_same_title(mi)
         same_author_book_id = None
