@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="修复 /api/user/messages POST 的消息归属校验，防止用户将他人站内消息标记为已读。" />
+    <link rel="icon" href="data:," />
+    <title>站内消息标记已读归属校验 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: var(--bg); font-family: var(--sans); line-height: 1.68; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { padding: 32px 34px; margin-bottom: 18px; }
+      h1 { margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; }
+      .sub { margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .card { margin-bottom: 18px; padding: 26px 28px; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; }
+      p { margin: 0 0 13px; color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li { color: #283548; font-size: 14px; }
+      li + li { margin-top: 6px; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; border-collapse: collapse; background: #fff; font-size: 13px; }
+      th, td { padding: 11px 12px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; }
+      .verified { color: var(--green); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        .card { padding: 21px 19px; }
+        .grid { grid-template-columns: 1fr; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .skip-link { display: none; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+    <div class="page">
+      <header class="hero">
+        <h1>站内消息标记已读归属校验</h1>
+        <p class="sub">修复 <code>/api/user/messages</code> POST 的消息 IDOR，确保用户只能将自己账号的站内消息标记为已读。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：webserver/handlers/user.py、tests/test_user_messages.py、spec/用户.md</span>
+          <span class="chip">需求来源：TB-647 / PR #1178 评审</span>
+        </div>
+      </header>
+
+      <main id="main-content">
+        <section id="request" class="card">
+          <h2>1. 原始诉求</h2>
+          <div class="callout warn">
+            “<code>/api/user/messages</code> 的 <code>post</code> 存在消息 IDOR。位置：<code>webserver/handlers/user.py:335-347</code>。问题：按 <code>Message.id</code> 查询后直接标记已读，没有限制 <code>Message.reader_id == self.user_id()</code>。”
+          </div>
+          <p>TB-647 要求修复任意登录用户枚举消息 ID 将他人站内消息标为已读的问题，补充回归测试，并确认是否存在同类批量接口。PR 评审进一步要求本安全改动补充 ACTIVE 方案。</p>
+        </section>
+
+        <section id="goals" class="card">
+          <h2>2. 目标与边界</h2>
+          <div class="grid">
+            <article class="choice">
+              <h3>目标</h3>
+              <ul>
+                <li>用户 A 传入用户 B 的消息 ID 时返回 <code>params.not_found</code>，B 的未读状态保持不变。</li>
+                <li>用户传入自己的消息 ID 时正常标记为已读。</li>
+                <li>补充覆盖越权、本人操作和未知 ID 的回归测试。</li>
+                <li>确认批量标记入口是否存在同类问题。</li>
+              </ul>
+            </article>
+            <article class="choice">
+              <h3>非目标</h3>
+              <ul>
+                <li>不修改站内消息的读取、清空或前端展示逻辑。</li>
+                <li>不修改接口的请求体与响应结构，不引入新的错误码。</li>
+                <li>不处理其他接口或 TB-636 下的其他问题。</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <section id="evidence" class="card">
+          <h2>3. 现状与证据</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>观察</th><th>证据</th><th>结论</th></tr></thead>
+              <tbody>
+                <tr><td>POST 直接按消息 ID 查询并更新</td><td><code>webserver/handlers/user.py</code> 的 <code>UserMessages.post</code></td><td>缺少消息归属条件，可越权标记他人消息</td></tr>
+                <tr><td>仅注册了单个消息接口</td><td><code>webserver/handlers/user.py</code> 路由与全局搜索</td><td>不存在批量标记接口，无需额外修复</td></tr>
+                <tr><td>消息模型带接收者字段</td><td><code>webserver/models.py</code> 的 <code>Message.reader_id</code></td><td>可直接在查询中限定当前用户</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="design" class="card">
+          <h2>4. 方案</h2>
+          <div class="callout good">
+            <strong>方案结论：</strong>在 <code>UserMessages.post</code> 的查询中同时过滤 <code>Message.id == data["id"]</code> 与 <code>Message.reader_id == self.user_id()</code>；未匹配时沿用现有 <code>params.not_found</code> 响应，不暴露消息是否存在。该改动是最小完整方案，不改变接口契约。
+          </div>
+          <pre><code>msg = self.session.query(Message).filter(Message.id == data["id"], Message.reader_id == self.user_id()).first()
+if not msg:
+    return {"err": "params.not_found", "msg": _("查无此ID")}</code></pre>
+          <h3>关键决策</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+              <tbody>
+                <tr><td>越权时的响应</td><td>复用 <code>params.not_found</code></td><td>与不存在消息一致，不暴露他人消息是否存在</td><td>新增专用错误码或区分未找到与无权限</td></tr>
+                <tr><td>批量接口检查</td><td>确认不存在批量标记接口</td><td>避免扩大范围修改无关路由</td><td>新增批量标记接口</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="impact" class="card">
+          <h2>5. 影响范围、风险与回滚</h2>
+          <div class="grid">
+            <article class="choice">
+              <h3>影响范围</h3>
+              <p><code>webserver/handlers/user.py</code> 的消息查询条件、<code>tests/test_user_messages.py</code> 回归测试，以及 <code>spec/用户.md</code> 中站内消息归属与接口说明。仅影响越权标记他人消息的行为，不改变其他消息接口或界面。</p>
+            </article>
+            <article class="choice">
+              <h3>保持不变</h3>
+              <p>接口路径、请求体 <code>{"id": ...}</code>、响应字段与错误码、本人标记已读行为、消息读取与清空逻辑均保持不变；Swagger 定义无需变更。</p>
+            </article>
+          </div>
+          <div class="callout danger"><strong>主要风险：</strong>若错误地对当前用户 ID 进行比较，可能误拦截本人消息。已通过本人消息回归测试与 CI 全量测试验证；<code>Message.reader_id</code> 与 <code>BaseHandler.user_id()</code> 均为整型用户 ID。</div>
+          <div class="callout"><strong>回滚：</strong>回滚单个提交即可恢复原查询，无数据结构、配置或部署迁移。</div>
+        </section>
+
+        <section id="tests" class="card">
+          <h2>6. 测试计划与结果</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+              <tbody>
+                <tr><td>单元 / 接口回归</td><td><code>tests/test_user_messages.py</code>（GitHub Actions <code>test-server</code> 内执行）</td><td>他人消息不可标记且未读不变；本人消息可标记；未知 ID 返回未找到</td><td class="verified">通过（3 项）</td></tr>
+                <tr><td>全量后端测试</td><td>GitHub Actions run <code>50568528898</code> 的 <code>test-server</code></td><td>pytest 全部通过</td><td class="verified">通过（2401 passed, 47 skipped）</td></tr>
+                <tr><td>代码质量</td><td><code>ruff check ./webserver --no-cache</code> 与 <code>ruff format --diff ./webserver --output-format concise --no-cache</code></td><td>检查通过且无需格式化</td><td class="verified">通过（207 files already formatted）</td></tr>
+                <tr><td>方案门禁</td><td>GitHub Actions <code>check-design</code> / <code>make check-design</code></td><td>方案路径、HTML 结构与单文件资源检查通过</td><td class="verified">本提交后由 PR CI <code>check-design</code> 验证</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout warn"><strong>环境说明：</strong>本地执行环境没有 Python/pytest，ruff 使用官方 0.17.8 Windows 可执行文件核对；pytest 与方案门禁结果取自 PR 的 GitHub Actions。修复提交 <code>fe7e1c9c</code> 的 <code>test-server</code> 已通过。</div>
+        </section>
+
+        <section id="decisions" class="card">
+          <h2>7. 决策记录</h2>
+          <ol>
+            <li><strong>2026-12-20：</strong>确认采用按 <code>Message.reader_id == self.user_id()</code> 过滤并复用 <code>params.not_found</code> 的最小修复；确认无批量标记接口，无需额外改动。</li>
+            <li><strong>2026-12-20：</strong>按 PR 评审补充本 ACTIVE 方案，并同步更新 <code>spec/用户.md</code> 的消息归属说明；将原提交格式按 ruff 要求折为单行。</li>
+          </ol>
+        </section>
+      </main>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-20</footer>
+    </div>
+  </body>
+</html>
