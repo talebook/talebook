@@ -186,13 +186,13 @@ if not msg:
               <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
               <tbody>
                 <tr><td>单元 / 接口回归</td><td><code>tests/test_user_messages.py</code>（GitHub Actions <code>test-server</code> 内执行）</td><td>他人消息不可标记且未读不变；本人消息可标记；未知 ID 返回未找到</td><td class="verified">通过（3 项）</td></tr>
-                <tr><td>全量后端测试</td><td>GitHub Actions run <code>50568528898</code> 的 <code>test-server</code></td><td>pytest 全部通过</td><td class="verified">通过（2401 passed, 47 skipped）</td></tr>
+                <tr><td>全量后端测试</td><td>GitHub Actions run <code>50569193741</code> 的 <code>test-server</code></td><td>pytest 全部通过</td><td class="verified">通过（2401 passed, 47 skipped）</td></tr>
                 <tr><td>代码质量</td><td><code>ruff check ./webserver --no-cache</code> 与 <code>ruff format --diff ./webserver --output-format concise --no-cache</code></td><td>检查通过且无需格式化</td><td class="verified">通过（207 files already formatted）</td></tr>
-                <tr><td>方案门禁</td><td>GitHub Actions <code>check-design</code> / <code>make check-design</code></td><td>方案路径、HTML 结构与单文件资源检查通过</td><td class="verified">本提交后由 PR CI <code>check-design</code> 验证</td></tr>
+                <tr><td>方案门禁</td><td>GitHub Actions <code>check-design</code> / <code>make check-design</code></td><td>方案路径、HTML 结构与单文件资源检查通过</td><td class="verified">通过（PR CI run <code>50569193741</code>）</td></tr>
               </tbody>
             </table>
           </div>
-          <div class="callout warn"><strong>环境说明：</strong>本地执行环境没有 Python/pytest，ruff 使用官方 0.17.8 Windows 可执行文件核对；pytest 与方案门禁结果取自 PR 的 GitHub Actions。修复提交 <code>fe7e1c9c</code> 的 <code>test-server</code> 已通过。</div>
+          <div class="callout warn"><strong>环境说明：</strong>本地执行环境没有 Python/pytest，ruff 使用官方 0.17.8 Windows 可执行文件核对；pytest 与方案门禁结果取自 PR 的 GitHub Actions。修复及方案提交 <code>a7440bbe</code> 的 <code>test-server</code>、<code>check-design</code> 与其余 PR CI 任务均已通过。</div>
         </section>
 
         <section id="decisions" class="card">
