@@ -4,6 +4,7 @@
 import asyncio
 import base64
 import contextlib
+import datetime
 import json
 import logging
 import os
@@ -1420,6 +1421,143 @@ class TestUserSignUp(TestWithUserLogin):
         finally:
             session.query(models.Reader).filter(models.Reader.username == "ab").delete()
             session.commit()
+
+
+class TestBasicAuthLoginPermission(TestApp):
+    usernames = ("tb682_allowed", "tb682_revoked", "tb682_session", "tb682_admin")
+    password = "basic-auth-pass"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.delete_users()
+        session = get_db()
+        now = datetime.datetime(2020, 1, 2, 3, 4, 5)
+        permissions = {
+            "tb682_allowed": "",
+            "tb682_revoked": "L",
+            "tb682_session": "",
+            "tb682_admin": "",
+        }
+        for username, permission in permissions.items():
+            user = models.Reader(
+                username=username,
+                name=username,
+                email="%s@example.com" % username,
+                active=True,
+                admin=(username == "tb682_admin"),
+                permission=permission,
+                create_time=now,
+                update_time=now,
+                access_time=now,
+                extra={"kindle_email": ""},
+            )
+            user.set_secure_password(cls.password)
+            session.add(user)
+        session.commit()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.delete_users()
+        super().tearDownClass()
+
+    @classmethod
+    def delete_users(cls):
+        session = get_db()
+        session.query(models.Reader).filter(models.Reader.username.in_(cls.usernames)).delete(synchronize_session=False)
+        session.commit()
+
+    def auth(self, username, password=None):
+        token = "%s:%s" % (username, self.password if password is None else password)
+        return "Basic " + base64.b64encode(token.encode("utf-8")).decode("ascii")
+
+    def test_basic_auth_rejects_account_without_login_permission(self):
+        user = get_db().query(models.Reader).filter(models.Reader.username == "tb682_revoked").first()
+        self.assertFalse(user.can_login())
+
+        fake = FakeHandler()
+        fake.request.headers["Authorization"] = self.auth("tb682_revoked")
+        self.assertFalse(BaseHandler.process_auth_header(fake))
+        self.assertNotIn("user_id", fake.cookie)
+        self.assertNotIn("lt", fake.cookie)
+        self.assertNotIn("invited", fake.cookie)
+
+        rsp = self.fetch("/api/user/info", headers={"Authorization": self.auth("tb682_revoked")})
+        self.assertEqual(rsp.code, 200)
+        self.assertFalse(json.loads(rsp.body)["user"]["is_login"])
+        for header in rsp.headers.get_list("Set-Cookie"):
+            self.assertNotIn("user_id=", header)
+            self.assertNotIn("lt=", header)
+
+    def test_basic_auth_accepts_account_with_login_permission(self):
+        fake = FakeHandler()
+        fake.request.headers["Authorization"] = self.auth("tb682_allowed")
+        self.assertTrue(BaseHandler.process_auth_header(fake))
+        self.assertIn("user_id", fake.cookie)
+        self.assertIn("lt", fake.cookie)
+
+        rsp = self.fetch("/api/user/info", headers={"Authorization": self.auth("tb682_allowed")})
+        self.assertEqual(rsp.code, 200)
+        data = json.loads(rsp.body)
+        self.assertTrue(data["user"]["is_login"])
+        self.assertEqual(data["user"]["username"], "tb682_allowed")
+        cookies = rsp.headers.get_list("Set-Cookie")
+        self.assertTrue(any(header.startswith("user_id=") for header in cookies))
+        self.assertTrue(any(header.startswith("lt=") for header in cookies))
+
+    def test_sign_in_rejects_account_without_login_permission(self):
+        body = urllib.parse.urlencode({"username": "tb682_revoked", "password": self.password})
+        rsp = self.json("/api/user/sign_in", method="POST", body=body)
+        self.assertEqual(rsp["err"], "permission")
+
+    def test_revoking_login_permission_invalidates_existing_session(self):
+        user = get_db().query(models.Reader).filter(models.Reader.username == "tb682_session").first()
+        try:
+            with mock.patch.object(BaseHandler, "user_id", return_value=user.id):
+                before = self.json("/api/user/devices")
+                self.assertEqual(before["err"], "ok")
+
+                session = get_db()
+                session.get(models.Reader, user.id).set_permission("L")
+                session.commit()
+
+                after = self.json("/api/user/devices")
+                self.assertEqual(after["err"], "user.need_login")
+                info = self.json("/api/user/info")
+                self.assertFalse(info["user"]["is_login"])
+        finally:
+            session = get_db()
+            session.get(models.Reader, user.id).permission = ""
+            session.commit()
+
+    def test_revoked_admin_identity_is_not_restored_from_existing_cookie(self):
+        session = get_db()
+        admin = session.query(models.Reader).filter(models.Reader.username == "tb682_admin").first()
+        user = session.query(models.Reader).filter(models.Reader.username == "tb682_session").first()
+        fake = FakeHandler()
+        fake.admin_user = None
+        auth_cookies = {"admin_id": str(admin.id)}
+
+        with (
+            mock.patch.object(BaseHandler, "user_id", return_value=user.id),
+            mock.patch.object(
+                BaseHandler,
+                "get_secure_cookie",
+                side_effect=lambda key: auth_cookies.get(key),
+            ),
+        ):
+            self.assertEqual(BaseHandler.get_current_user(fake), user)
+            self.assertEqual(fake.admin_user.id, admin.id)
+
+            try:
+                admin.set_permission("L")
+                session.commit()
+                fake.admin_user = None
+                self.assertEqual(BaseHandler.get_current_user(fake), user)
+                self.assertIsNone(fake.admin_user)
+            finally:
+                admin.permission = ""
+                session.commit()
 
 
 class TestWithAdminUser(TestApp):

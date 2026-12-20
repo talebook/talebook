@@ -206,7 +206,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             return False
         if not demo_mode.can_login(CONF, user):
             return False
-        if demo_mode.is_demo_mode(CONF) and not user.can_login():
+        if not user.can_login():
             return False
         self.mark_invited()
         self.login_user(user)
@@ -317,12 +317,16 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             user_id = int(user_id)
         user = self.session.get(Reader, user_id) if user_id else None
 
+        if user and not user.can_login():
+            return None
         if not demo_mode.can_login(CONF, user):
             return None
 
         admin_id = self.get_secure_cookie("admin_id")
         if admin_id:
-            self.admin_user = self.session.get(Reader, int(admin_id))
+            admin_user = self.session.get(Reader, int(admin_id))
+            if admin_user and admin_user.can_login():
+                self.admin_user = admin_user
         elif user and user.is_admin():
             self.admin_user = user
         return user
