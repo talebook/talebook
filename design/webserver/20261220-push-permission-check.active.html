@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="修复 ALLOW_GUEST_PUSH=True 时已登录用户的推送权限与账号激活校验被跳过的问题，并抽取共用权限校验函数。" />
+    <link rel="icon" href="data:," />
+    <title>推送权限按身份分别校验 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+      }
+      * { box-sizing: border-box; }
+      body { max-width: 56rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.7 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+      main { padding: 2rem; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+      h1 { margin: 0 0 .4rem; font-size: 1.9rem; line-height: 1.25; }
+      h2 { margin: 1.75rem 0 .6rem; font-size: 1.25rem; }
+      p, li { color: #283548; }
+      p { margin: 0 0 .75rem; }
+      ul, ol { margin: .5rem 0 0 1.25rem; padding: 0; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 1rem 0 0; }
+      .chip { padding: 4px 10px; border-radius: 999px; background: #eef2f7; font-size: 12px; font-weight: 700; color: #536176; }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      table { width: 100%; border-collapse: collapse; margin-top: .75rem; font-size: 14px; }
+      th, td { padding: 8px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { background: #f8fafc; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>推送权限按身份分别校验</h1>
+        <p>修复 <code>ALLOW_GUEST_PUSH=True</code> 时已登录用户的推送能力权限与账号激活状态被整体跳过的问题，使游客开关只控制游客，不再影响登录用户。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">需求来源：TB-681</span>
+        </div>
+      </header>
+
+      <section id="request">
+        <h2>1. 原始诉求</h2>
+        <p>TB-636 QA 第 11 轮发现：默认 <code>ALLOW_GUEST_PUSH=True</code> 下，<code>BookSendToDevice.post</code> 与 <code>BookSendToMail.post</code> 在开关为真时完全不执行 <code>can_push()</code> 与 <code>is_active()</code> 校验。已登录但被撤销推送权限或被停用的用户仍可发送邮件或推送设备，属于服务端权限绕过。</p>
+      </section>
+
+      <section id="goals">
+        <h2>2. 目标与边界</h2>
+        <ul>
+          <li>未登录游客是否可推送仅由 <code>ALLOW_GUEST_PUSH</code> 决定；关闭时返回 <code>user.need_login</code>。</li>
+          <li>已登录用户无论 <code>ALLOW_GUEST_PUSH</code> 取值如何，都必须通过 <code>can_push()</code>（权限串含大写 <code>P</code> 即禁止）与 <code>is_active()</code> 校验。</li>
+          <li>两个推送入口复用同一个校验 helper，避免分支再次分叉；保留各自既有错误文案与 <code>get_book()</code> 可见性校验。</li>
+          <li>不改变 <code>ALLOW_GUEST_PUSH</code> 的公开语义、不修改 <code>GET /api/user/info</code> 返回结构、不处理其他接口。</li>
+        </ul>
+      </section>
+
+      <section id="matrix">
+        <h2>3. 行为矩阵</h2>
+        <table>
+          <thead>
+            <tr><th>身份</th><th>ALLOW_GUEST_PUSH</th><th>push 权限</th><th>账号激活</th><th>结果</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>游客</td><td>True</td><td>不适用</td><td>不适用</td><td>允许（进入后续参数/插件校验）</td></tr>
+            <tr><td>游客</td><td>False</td><td>不适用</td><td>不适用</td><td><code>user.need_login</code></td></tr>
+            <tr><td>已登录</td><td>True / False</td><td>有（无 <code>P</code>）</td><td>True</td><td>允许</td></tr>
+            <tr><td>已登录</td><td>True / False</td><td>无（含 <code>P</code>）</td><td>任意</td><td><code>permission</code>，不触发投递</td></tr>
+            <tr><td>已登录</td><td>True / False</td><td>有</td><td>False</td><td><code>permission</code>，不触发投递</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="evidence">
+        <h2>4. 现状与证据</h2>
+        <p><code>webserver/handlers/book.py</code> 中两处入口分别内联了 <code>if not CONF["ALLOW_GUEST_PUSH"]:</code> 包裹的登录校验；<code>tests/test_main.py</code> 的 <code>setup_server()</code> 将 <code>ALLOW_GUEST_PUSH</code> 设为 <code>False</code>，导致既有 <code>test_push_permission</code> / <code>test_send_to_device_permission</code> 只覆盖关闭分支。<code>spec/插件/发送到设备.md</code> 已明确「推送是八个能力权限之一。游客能否推送由站点的访客开关单独控制」，本次修复让实现回归该规格，规格本身无需改动。</p>
+      </section>
+
+      <section id="design">
+        <h2>5. 方案</h2>
+        <p>在 <code>webserver/handlers/book.py</code> 新增模块级 helper <code>_check_push_permission(handler, permission_msg, inactive_msg)</code>：</p>
+        <ol>
+          <li>读取 <code>handler.current_user</code>；为空时仅在 <code>ALLOW_GUEST_PUSH</code> 关闭时返回 <code>user.need_login</code>，开启则放行。</li>
+          <li>已登录时先校验 <code>user.can_push()</code>，再校验 <code>user.is_active()</code>，失败均返回 <code>err=permission</code>。</li>
+          <li><code>BookSendToDevice.post</code> 与 <code>BookSendToMail.post</code> 在 <code>get_book()</code> 之后调用该 helper，并传入各自原中文提示，保持前端兼容。</li>
+        </ol>
+      </section>
+
+      <section id="impact">
+        <h2>6. 影响与风险</h2>
+        <ul>
+          <li>已登录被撤销 push 权限或停用的账号在默认配置下会被拒绝，符合既有权限规格；正常激活且有权限用户与游客兼容行为不变。</li>
+          <li>仅改权限分支，不改投递实现；未修改 API 定义、数据库或配置结构。</li>
+          <li>测试通过 mock <code>MailService.send_book</code> 与设备 provider uploader 确认拒绝路径不触发实际邮件或网络发送。</li>
+        </ul>
+      </section>
+
+      <section id="tests">
+        <h2>7. 测试结果</h2>
+        <ul>
+          <li>新增 <code>TestBook.test_push_permission_matrix</code>：覆盖 <code>ALLOW_GUEST_PUSH</code> True/False × 权限 <code>p</code>/<code>P</code> × active True/False，同时请求 <code>/mailto</code> 与 <code>/send_to_device</code> 并断言投递调用次数。</li>
+          <li>新增 <code>TestBook.test_guest_push_permission_respects_allow_guest_switch</code>：覆盖游客在开关 True/False 下的行为且确认不触发实际投递。</li>
+          <li>在 Windows 打包 Calibre 8.5 运行时（<code>calibre-debug.exe</code>）执行 <code>tests/test_main.py -k "push or send_to_device" -q</code>：20 passed, 96 deselected。</li>
+          <li>将 <code>book.py</code> 临时还原为修复前版本复跑新增矩阵测试：<code>test_push_permission_matrix</code> 失败（<code>'ok' != 'permission'</code>），证明回归测试有效。</li>
+          <li><code>ruff check ./webserver --no-cache</code>：All checks passed；<code>ruff format --diff ./webserver --output-format concise --no-cache</code>：207 files already formatted；<code>tests/test_main.py</code> 的 ruff check 与 format diff 均通过。</li>
+          <li>未执行完整全量测试与 Docker 测试：本环境系统 Python 缺少 calibre 模块且工作目录路径超过 Calibre Windows 书库 89 字符上限，使用短路径副本与打包运行时的最小相关测试验证。</li>
+        </ul>
+      </section>
+
+      <section id="decisions">
+        <h2>8. 决策记录</h2>
+        <ul>
+          <li><strong>2026-12-20：</strong>采用共用 helper 保留两端原错误提示参数，不合并文案，避免无关前端文案变化。</li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>

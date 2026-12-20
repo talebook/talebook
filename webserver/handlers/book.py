@@ -2249,6 +2249,24 @@ class BookTxtInit(BaseHandler):
         }
 
 
+def _check_push_permission(handler, permission_msg, inactive_msg):
+    """校验推送权限。
+
+    未登录访客是否允许推送仅由 ALLOW_GUEST_PUSH 控制；已登录用户无论开关取值如何，
+    都必须通过 push 能力权限与账号激活状态校验。
+    """
+    user = handler.current_user
+    if not user:
+        if not CONF["ALLOW_GUEST_PUSH"]:
+            return {"err": "user.need_login", "msg": _("请先登录")}
+        return None
+    if not user.can_push():
+        return {"err": "permission", "msg": permission_msg}
+    if not user.is_active():
+        return {"err": "permission", "msg": inactive_msg}
+    return None
+
+
 class BookSendToDevice(BaseHandler):
     @js
     def post(self, bid):
@@ -2259,14 +2277,13 @@ class BookSendToDevice(BaseHandler):
             return {"err": "book.not_found", "msg": _("书籍已不存在")}
 
         # 检查用户权限
-        if not CONF["ALLOW_GUEST_PUSH"]:
-            if not self.current_user:
-                return {"err": "user.need_login", "msg": _("请先登录")}
-            else:
-                if not self.current_user.can_push():
-                    return {"err": "permission", "msg": _("无权操作")}
-                elif not self.current_user.is_active():
-                    return {"err": "permission", "msg": _("无权操作，请先激活账号。")}
+        error = _check_push_permission(
+            self,
+            _("无权操作"),
+            _("无权操作，请先激活账号。"),
+        )
+        if error:
+            return error
 
         # 解析请求参数
         try:
@@ -2465,14 +2482,13 @@ class BookSendToMail(BaseHandler):
         if not book:
             return {"err": "book.not_found", "msg": _("书籍已不存在")}
 
-        if not CONF["ALLOW_GUEST_PUSH"]:
-            if not self.current_user:
-                return {"err": "user.need_login", "msg": _("请先登录")}
-            else:
-                if not self.current_user.can_push():
-                    return {"err": "permission", "msg": _("无权限进行推送，请联系管理员检查权限")}
-                elif not self.current_user.is_active():
-                    return {"err": "permission", "msg": _("无权限进行操作，请先激活账号。")}
+        error = _check_push_permission(
+            self,
+            _("无权限进行推送，请联系管理员检查权限"),
+            _("无权限进行操作，请先激活账号。"),
+        )
+        if error:
+            return error
 
         # 解析请求参数
         try:
