@@ -29,7 +29,6 @@ from webserver.plugins.source.legado import PROVIDER as LEGADO_PROVIDER
 from webserver.plugins.source.standard_ebooks import StandardEbooksProvider
 from webserver.plugins.source.watch_folder import WatchFolderProvider
 from webserver.plugins.source.webdav import WebDAVProvider
-from webserver.services.booksource import SourceHttpError
 from webserver.services.booksource_search import TASK_TTL, SearchTaskService
 from webserver.services.plugin_runtime import PluginRegistry, PluginRuntime, install_builtin, save_connection
 
@@ -508,7 +507,7 @@ def test_legado_provider_does_not_allow_config_to_bypass_private_target_policy()
         "ruleSearch": {},
     }
 
-    with pytest.raises(SourceHttpError) as exc:
+    with pytest.raises(EndpointPolicyError) as exc:
         LEGADO_PROVIDER.search(
             "probe",
             {},
