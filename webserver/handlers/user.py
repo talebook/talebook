@@ -35,10 +35,12 @@ class Done(BaseHandler):
         user_id = self.get_secure_cookie("user_id")
         user = self.session.query(Reader).get(int(user_id)) if user_id else None
         if not user:
-            return
+            return None
+        if not user.is_active():
+            return user
         socials = user.social_auth.all()
         if not socials:
-            return
+            return None
 
         si = socials[0]
         user.check_and_update(si)
@@ -49,8 +51,12 @@ class Done(BaseHandler):
 
     def get(self):
         user = self.update_userinfo()
+        if not user:
+            raise web.HTTPError(403, reason=_("请先登录"))
         if not demo_mode.can_login(CONF, user):
             raise web.HTTPError(403, reason=_("演示模式仅允许指定账号登录"))
+        if not user.is_active():
+            raise web.HTTPError(403, reason=_("账号尚未激活"))
         if not user.can_login():
             raise web.HTTPError(403, reason=_("无权登录"))
         self.login_user(user)
@@ -63,6 +69,7 @@ class Done(BaseHandler):
 
 class UserUpdate(BaseHandler):
     @js
+    @auth
     def post(self):
         data = tornado.escape.json_decode(self.request.body)
         user = self.current_user
@@ -184,9 +191,13 @@ class SignUp(BaseHandler):
 
 class UserSendActive(SignUp):
     @js
-    @auth
     def get(self):
-        self.send_active_email(self.current_user)
+        # An inactive account may resend its own activation email even though it
+        # cannot pass @auth or use any other protected endpoint.
+        user = self.current_user or getattr(self, "inactive_user", None)
+        if not user:
+            return {"err": "user.need_login", "msg": _("请先登录")}
+        self.send_active_email(user)
         return {"err": "ok"}
 
     def post(self):
@@ -230,6 +241,8 @@ class SignIn(BaseHandler):
             return {"err": "demo.account_only", "msg": _("演示模式仅允许指定账号登录")}
         if user.get_secure_password(password) != user.password:
             return {"err": "params.invalid", "msg": _("用户名或密码错误")}
+        if not user.is_active():
+            return {"err": "user.activation_required", "msg": _("账号尚未激活")}
         if not user.can_login():
             return {"err": "permission", "msg": _("无权登录")}
         logging.debug("PERM = %s", user.permission)
@@ -298,8 +311,9 @@ class UserReset(BaseHandler):
 
 class SignOut(BaseHandler):
     @js
-    @auth
     def get(self):
+        if not self.current_user and getattr(self, "inactive_user", None) is None:
+            return {"err": "user.need_login", "msg": _("请先登录")}
         self.sign_out()
         return {"err": "ok", "msg": _("你已成功退出登录。")}
 

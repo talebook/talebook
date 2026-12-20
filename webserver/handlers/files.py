@@ -158,12 +158,15 @@ class EpubReader(BaseHandler):
     def get(self, bid, path):
         # 演示模式下，未登录访客与演示账号的在线阅读权限统一遵循“访客权限”配置，
         # 忽略演示账号自身的权限位（该账号默认拥有完整权限，用于伪装管理员体验）。
-        guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
+        user = self.current_user
+        if getattr(self, "inactive_user", None) is not None:
+            raise web.HTTPError(403, reason=_("无权在线阅读，请先登录注册邮箱激活账号。"))
+        guest_like = not user or demo_mode.is_demo_restricted(CONF, user)
         if guest_like:
             if not CONF["ALLOW_GUEST_READ"]:
                 return self.redirect("/login")
-        elif self.current_user.can_read():
-            if not self.current_user.is_active():
+        elif user.can_read():
+            if not user.is_active():
                 raise web.HTTPError(403, reason=_("无权在线阅读，请先登录注册邮箱激活账号。"))
         else:
             raise web.HTTPError(403, reason=_("无权在线阅读"))

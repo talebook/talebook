@@ -114,6 +114,29 @@ class TestWebDav(TestApp):
                 self.assertIn(method, WebDAVHandler.SUPPORTED_METHODS)
                 self.assertTrue(callable(getattr(WebDAVHandler, method.lower(), None)))
 
+    def test_inactive_account_is_rejected(self):
+        from webserver import loader
+        from webserver.models import Reader
+
+        loader.get_settings()["ENABLE_WEBDAV_SERVICE"] = True
+        session = get_db()
+        other = session.query(Reader).filter(Reader.username == "other_dav").first()
+        original_active = other.active
+        other.active = False
+        session.commit()
+        try:
+            rsp = self.fetch(
+                "/books/",
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header("other_dav", "other_dav")},
+                allow_nonstandard_methods=True,
+            )
+            self.assertEqual(rsp.code, 401)
+        finally:
+            session = get_db()
+            session.query(Reader).filter(Reader.username == "other_dav").one().active = original_active
+            session.commit()
+
     def test_demo_mode_allows_only_configured_account(self):
         from webserver import loader
 

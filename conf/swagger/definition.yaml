@@ -9964,11 +9964,11 @@ paths:
   /api/user/sign_in:
     post:
       summary: 登录并设置会话 Cookie
-      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。
+      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。 密码正确但账号未激活时返回 user.activation_required，不建立会话。
       security: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 captcha.invalid、params.invalid、params.no_user、permission、demo.account_only。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 captcha.invalid、params.invalid、params.no_user、permission、demo.account_only、user.activation_required。
           content:
             application/json:
               schema:
@@ -10088,7 +10088,7 @@ paths:
   /api/user/sign_out:
     get:
       summary: 退出登录并清除登录 Cookie
-      description: 需要登录。
+      description: 已登录会话或未激活会话均可调用，用于清除登录 Cookie；完全没有会话时返回 user.need_login。
       security:
       - userCookie: []
         sessionTime: []
@@ -10115,14 +10115,14 @@ paths:
   /api/user/update:
     post:
       summary: 更新个人资料或密码
-      description: 需要登录。 修改密码时提供旧密码及两次一致的新密码。
+      description: 需要登录且账号已激活。 修改密码时提供旧密码及两次一致的新密码。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login、user.activation_required。
           content:
             application/json:
               schema:
@@ -10336,7 +10336,7 @@ paths:
   /api/user/active/send:
     get:
       summary: 重新发送账号激活邮件
-      description: 需要登录。
+      description: 未激活会话可调用以重发自己的激活邮件；其他情况需要登录。
       security:
       - userCookie: []
         sessionTime: []
