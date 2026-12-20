@@ -776,9 +776,7 @@ class BookRefer(BaseHandler):
         if stream == "1":
             import json
 
-            origin = self.request.headers.get("origin", "*")
-            self.set_header("Access-Control-Allow-Origin", origin)
-            self.set_header("Access-Control-Allow-Credentials", "true")
+            self.set_cors_headers()
             self.set_header("Cache-Control", "max-age=0")
             self.set_header("Content-Type", "application/x-ndjson")
             self.set_header("X-Accel-Buffering", "no")
@@ -2803,9 +2801,7 @@ class BookScoped(BaseHandler):
             books_result = self.attach_reading_states([utils.BookFormatter(self, book).format() for book in books])
 
             if stream == "1":
-                origin = self.request.headers.get("origin", "*")
-                self.set_header("Access-Control-Allow-Origin", origin)
-                self.set_header("Access-Control-Allow-Credentials", "true")
+                self.set_cors_headers()
                 self.set_header("Cache-Control", "max-age=0")
                 self.set_header("Content-Type", "application/x-ndjson")
                 self.set_header("X-Accel-Buffering", "no")
