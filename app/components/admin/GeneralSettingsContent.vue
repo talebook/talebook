@@ -1015,8 +1015,8 @@ const save_settings = () => {
 };
 
 const show_sns_config = (s) => {
-    var msg = `${t('admin.settings.message.goTo')}${s.text}${t('admin.settings.message.configurationPage')} <a href="${s.link}" target="_blank">${t('common.link')}</a> ${t('admin.settings.message.getKeysAndSetCallback')}<br/>
-    <code>${site_url.value}/auth/complete/${s.value}.do</code>`;
+    // 告警弹窗按纯文本渲染，链接与回调地址也以纯文本展示，避免出现原始 HTML 标签。
+    var msg = `${t('admin.settings.message.goTo')}${s.text}${t('admin.settings.message.configurationPage')} ${s.link} ${t('admin.settings.message.getKeysAndSetCallback')}\n${site_url.value}/auth/complete/${s.value}.do`;
     if ($alert) $alert('success', msg);
 };
 

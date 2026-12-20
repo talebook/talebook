@@ -180,8 +180,12 @@ class MetaBooks(ListHandler):
                 ids = get_author_book_ids(self, author_group["names"])
                 books = self.db.get_data_as_dict(ids=ids)
             elif meta in ["rating"]:
-                # rating 字段需要使用 rating 值查找对应的 item_id
-                rating_value = int(name)
+                # rating 字段需要使用 rating 值查找对应的 item_id，非法名称直接返回参数错误，
+                # 避免把 ValueError 抛给前端告警弹窗。
+                try:
+                    rating_value = int(name)
+                except (TypeError, ValueError):
+                    return {"err": "params.invalid", "msg": _("参数无效")}
                 # 使用 get_item_name_map 获取 rating 映射，如果方法不存在则使用替代方案
                 try:
                     rating_map = self.cache.get_item_name_map("rating")

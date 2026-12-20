@@ -21,8 +21,12 @@
                             outlined
                             :model-value="store.alert.show"
                             :type="store.alert.type"
-                            v-html="store.alert.msg"
-                        />
+                        >
+                            <span
+                                class="alert-message"
+                                style="white-space: pre-wrap"
+                            >{{ store.alert.msg }}</span>
+                        </v-alert>
                     </v-card-text>
                     <v-card-actions v-if="store.alert.type!=='success' || store.alert.to">
                         <v-spacer />
