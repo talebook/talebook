@@ -746,6 +746,47 @@ class TestCoverUploadSecurity(TestWithUserLogin):
         d = self._upload_cover("cover.gif", "image/gif", gif_data)
         self.assertNotEqual(d["err"], "params.cover.type")
 
+    def test_cover_valid_uploads_save_cover_metadata(self):
+        """JPEG/PNG/GIF 正常上传成功并把封面数据交给元数据保存"""
+        uploads = [
+            ("cover.jpg", "image/jpeg", b"\xff\xd8\xff\xe0" + b"\x00" * 200, "jpeg"),
+            ("cover.png", "image/png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 200, "png"),
+            ("cover.gif", "image/gif", b"GIF89a" + b"\x00" * 200, "gif"),
+        ]
+        for filename, content_type, data, expected_ext in uploads:
+            with (
+                self.subTest(filename=filename),
+                mock.patch("webserver.handlers.book.set_metadata_preserving_external_paths") as save,
+            ):
+                d = self._upload_cover(filename, content_type, data)
+                self.assertEqual(d["err"], "ok")
+                save.assert_called_once()
+                saved_mi = save.call_args.args[3]
+                self.assertEqual(saved_mi.cover_data, (expected_ext, data))
+
+    def test_cover_metadata_save_failure_returns_error(self):
+        """保存元数据异常时返回失败错误码，不再假装上传成功"""
+        jpeg_data = b"\xff\xd8\xff\xe0" + b"\x00" * 200
+        with mock.patch(
+            "webserver.handlers.book.set_metadata_preserving_external_paths",
+            side_effect=OSError("disk full"),
+        ):
+            d = self._upload_cover("cover.jpg", "image/jpeg", jpeg_data)
+        self.assertEqual(d["err"], "cover.save_failed")
+        self.assertNotEqual(d["err"], "ok")
+        self.assertTrue(d.get("msg"))
+
+    def test_cover_cache_invalidation_failure_returns_error(self):
+        """缓存失效异常时同样返回失败响应"""
+        png_data = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
+        cache = self.get_app().settings["legacy"].new_api
+        with mock.patch.object(cache, "clear_caches", side_effect=RuntimeError("cache refresh failed")) as clear_caches:
+            d = self._upload_cover("cover.png", "image/png", png_data)
+        clear_caches.assert_called_once_with(book_ids=[1])
+        self.assertEqual(d["err"], "cover.save_failed")
+        self.assertNotEqual(d["err"], "ok")
+        self.assertTrue(d.get("msg"))
+
 
 class TestProxyImageHandlerSSRF(TestApp):
     """ProxyImageHandler SSRF 防护集成测试"""
