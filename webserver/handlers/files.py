@@ -97,10 +97,28 @@ class ImageHandler(BaseHandler):
 
 
 class ProxyImageHandler(BaseHandler):
+    MAX_IMAGE_BYTES = 10 * 1024 * 1024
+    PASSTHROUGH_HEADERS = ("cache-control", "etag", "last-modified")
+    REJECTED_IMAGE_TYPES = ("image/svg+xml", "image/svg")
+
     def is_whitelist(self, host):
         from webserver.services.plugin_runtime import REGISTRY
 
         return REGISTRY.allows_image_proxy_host(host)
+
+    @staticmethod
+    def _get_header(headers, name):
+        target = name.lower()
+        for key, value in headers.items():
+            if str(key).lower() == target:
+                return value
+        return None
+
+    def _reject(self, status):
+        self.set_status(status)
+        self.set_header("Content-Type", "text/plain; charset=UTF-8")
+        self.set_header("Cache-Control", "no-store")
+        self.finish()
 
     def get(self):
         url = self.get_argument("url")
@@ -132,10 +150,43 @@ class ProxyImageHandler(BaseHandler):
 
         headers = dict(constants.CHROME_HEADERS)
         headers["Referer"] = safe_url
-        r = requests.get(safe_url, headers=headers, allow_redirects=False, timeout=10)
-        for k, v in r.headers.items():
-            self.set_header(k, v)
-        self.write(r.content)
+        r = None
+        try:
+            r = requests.get(safe_url, headers=headers, allow_redirects=False, timeout=10, stream=True)
+
+            status_code = r.status_code
+            if not isinstance(status_code, int) or not 200 <= status_code < 300:
+                self._reject(404 if status_code == 404 else 502)
+                return
+
+            raw_content_type = self._get_header(r.headers, "content-type")
+            content_type = str(raw_content_type or "").split(";", 1)[0].strip().lower()
+            if not content_type.startswith("image/") or content_type in self.REJECTED_IMAGE_TYPES:
+                self._reject(502)
+                return
+
+            body = bytearray()
+            for chunk in r.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                if len(body) + len(chunk) > self.MAX_IMAGE_BYTES:
+                    self._reject(502)
+                    return
+                body.extend(chunk)
+
+            self.set_header("Content-Type", content_type)
+            self.set_header("Content-Length", str(len(body)))
+            self.set_header("X-Content-Type-Options", "nosniff")
+            for key, value in r.headers.items():
+                if str(key).lower() in self.PASSTHROUGH_HEADERS and value:
+                    self.set_header(key, value)
+            self.write(bytes(body))
+        except requests.RequestException:
+            if not self._finished:
+                self._reject(502)
+        finally:
+            if r is not None:
+                r.close()
         return
 
 
