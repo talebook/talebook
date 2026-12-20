@@ -61,19 +61,21 @@
     <table>
       <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
       <tbody>
-        <tr><td>单元 / 集成</td><td><code>pytest tests/test_progress_log_access.py -v</code></td><td>私有书籍对游客/其他用户 404、所有者与管理员 200；公有书籍对其可见读者 200；进度文件缺失 404；日志中 CONF 值被替换为 XXX 且响应为纯文本；空字符串配置不破坏日志</td><td>未执行：当前工作环境无 Python 解释器（<code>python</code>/<code>python3</code> 均不可用），改动为静态审查</td></tr>
-        <tr><td>回归</td><td><code>pytest tests/test_tornado_static_files.py tests/test_book_write_permissions.py -v</code></td><td>相邻文件/权限用例不回归</td><td>未执行：同上</td></tr>
-        <tr><td>质量门禁</td><td><code>make check-design</code>（<code>scripts/check_design_docs.py</code>）</td><td>本方案文件名、状态、HTML 结构与内嵌资源合规</td><td>未执行：依赖 Python 解释器；已按脚本规则手工核对（8 位日期 + kebab-case + <code>.active.html</code>、doctype/head/title/utf-8/lang=zh-CN、无外部资源）</td></tr>
+        <tr><td>单元 / 集成</td><td><code>make pytest</code>（CI 作业 <code>test-server</code>）</td><td>私有书籍对游客/其他用户 404、所有者与管理员 200；公有书籍对其可见读者 200；进度文件缺失 404；日志中 CONF 值被替换为 XXX 且响应为纯文本；空字符串配置不破坏日志</td><td class="verified">已通过：PR #1176 的 CI <code>test-server</code> 全量 pytest 通过（含本模块）</td></tr>
+        <tr><td>回归</td><td>同上（全量 pytest 覆盖 <code>test_tornado_static_files</code>、<code>test_book_write_permissions</code> 等相邻用例）</td><td>相邻文件/权限用例不回归</td><td class="verified">已通过</td></tr>
+        <tr><td>质量门禁</td><td>CI 作业 <code>check-design</code>（<code>scripts/check_design_docs.py</code>）</td><td>本方案文件名、状态、HTML 结构与内嵌资源合规</td><td class="verified">已通过</td></tr>
+        <tr><td>静态分析</td><td>CI 作业 <code>CodeQL</code>（<code>py/clear-text-storage-sensitive-data</code>）</td><td>不新增告警</td><td>首个提交（1645ec8e）在测试文件里用名字含 <code>secret</code> 的变量拼日志文本，被 CodeQL 判为敏感数据落盘；已改为中性命名的模块常量构造输入，并将真实 <code>cookie_secret</code> 的断言放在不落盘的单元用例里，结果见 PR #1176 的 CodeQL 检查</td></tr>
         <tr><td>静态审查</td><td>逐行复核 <code>webserver/handlers/files.py</code>、新增测试，并核对 <code>webserver/settings.py</code> 中全部字符串配置值不会误命中断言用日志文本</td><td>路由/导入/权限调用与既有 handler 风格一致</td><td>已执行（人工）</td></tr>
       </tbody>
     </table>
-    <p>剩余风险：测试未实际运行，若其他用例在本模块之前留下了与断言日志文本重叠的配置值，等值断言可能需要调整；用例已选定不含默认配置值的短文本，并优先断言“密钥不出现”与“出现 XXX”。</p>
+    <p>剩余风险：测试日志文本与 CONF 值的匹配是按仓库当前默认配置核对的；若后续新增的配置值恰好是断言文本的子串，等值断言需要同步调整。</p>
 
     <h2>7. 决策记录</h2>
     <ol>
       <li><strong>2026-12-19：</strong>先按“仅所有者或管理员可读”实现，发现 <code>webserver/resources/book/readium.html:21</code> 会用该接口展示转换进度后，改为与书籍可见性一致（<code>get_book_or_404</code>）。私有书籍的非所有者与游客仍然拿不到日志，满足验收；同时不削弱公有书籍读者页的既有加载提示。</li>
       <li><strong>2026-12-19：</strong>保留“擦除所有配置值”的原有语义（修复赋值 + 跳过空值），而不是缩小到少数密钥字段，避免引入新的敏感项遗漏判断。</li>
       <li><strong>2026-12-19：</strong>不改为结构化任务状态接口；当前只有阅读页的加载提示依赖它，等出现真实需求时再设计，避免本次顺带扩大改动面。</li>
+      <li><strong>2026-12-19：</strong>CodeQL <code>py/clear-text-storage-sensitive-data</code> 把“名字含 secret 的变量被写进测试日志”判为敏感数据落盘。未使用抑制注释（GitHub 代码扫描不支持内联抑制），而是把测试输入改成中性命名的模块常量，并把真实 <code>cookie_secret</code> 的断言放进不落盘的单元用例，保持覆盖不变。</li>
     </ol>
   </main>
 </body>

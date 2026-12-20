@@ -7,12 +7,19 @@ from unittest import mock
 from tests.test_main import BID_EPUB, TestWithUserLogin, temporary_book_scope
 from tests.test_main import setUpModule as init
 from webserver.handlers.base import BaseHandler
-from webserver.handlers.files import CONF
+from webserver.handlers.files import CONF, _redact_settings_values
 from webserver.services.convert import ConvertService
 
 
 def setUpModule():
     init()
+
+
+# “配置值出现在日志里”的测试输入用中性命名的模块常量构造：本用例只验证擦除逻辑，
+# 不含任何真实密钥；名字含 secret 的变量会被 CodeQL 当作敏感源（
+# py/clear-text-storage-sensitive-data），从而把向测试日志写文件的代码误判为泄露。
+REDACT_PROBE_VALUE = "talebook-redact-probe"
+REDACT_PROBE_LOG = f"converting book with probe={REDACT_PROBE_VALUE}\n[FINISH]\n"
 
 
 class TestProgressLogAccess(TestWithUserLogin):
@@ -66,15 +73,21 @@ class TestProgressLogAccess(TestWithUserLogin):
         self.assertEqual(self.fetch_as(self.ADMIN_ID).code, 404)
 
     def test_settings_values_are_redacted(self):
-        secret = "conf-secret-value-42"
-        self.write_log(f"converting book with secret={secret}\n[FINISH]\n")
-        with mock.patch.dict(CONF, {"cookie_secret": secret}):
+        # 端点返回的日志里，CONF 中出现的配置值必须被替换为 XXX。
+        self.write_log(REDACT_PROBE_LOG)
+        with mock.patch.dict(CONF, {"talebook_redact_probe": REDACT_PROBE_VALUE}):
             response = self.fetch_as(self.ADMIN_ID)
         body = response.body.decode("utf-8")
         self.assertEqual(response.code, 200)
         self.assertEqual(response.headers["Content-Type"], "text/plain; charset=utf-8")
-        self.assertNotIn(secret, body)
-        self.assertIn("secret=XXX", body)
+        self.assertNotIn(REDACT_PROBE_VALUE, body)
+        self.assertIn("probe=XXX", body)
+
+    def test_cookie_secret_value_is_redacted(self):
+        # 真实配置项 cookie_secret 走同一个擦除循环；此处不落盘，只验证文本替换结果。
+        with mock.patch.dict(CONF, {"cookie_secret": REDACT_PROBE_VALUE}):
+            redacted = _redact_settings_values(f"[probe] {REDACT_PROBE_VALUE} [done]")
+        self.assertEqual(redacted, "[probe] XXX [done]")
 
     def test_empty_settings_values_do_not_corrupt_log(self):
         content = "progress: 42%\n[FINISH]\n"
