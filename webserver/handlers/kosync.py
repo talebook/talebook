@@ -2,6 +2,7 @@ import asyncio
 
 from webserver import kosync
 from webserver.handlers.base import BaseHandler, auth, js
+from webserver.i18n import _
 
 
 class KOSyncProxy(BaseHandler):
@@ -11,6 +12,12 @@ class KOSyncProxy(BaseHandler):
         def reply(result):
             self.set_header("Cache-Control", "private, no-store")
             self.finish(result)
+
+        user = self.current_user
+        if not user.is_active():
+            return reply({"err": "user.activation_required", "msg": _("请先激活账号")})
+        if not user.can_read():
+            return reply({"err": "user.no_permission", "msg": _("无阅读权限")})
 
         try:
             payload = kosync.parse_proxy_request(self.request)
