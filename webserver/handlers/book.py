@@ -947,6 +947,28 @@ class BookRefer(BaseHandler):
         return {"err": "ok"}
 
 
+def _parse_json_object_body(handler):
+    """解析 JSON 请求体，仅接受 JSON 对象，非法输入返回 None。"""
+    try:
+        data = tornado.escape.json_decode(handler.request.body)
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _parse_flag(value):
+    """解析明确布尔值，并兼容既有 0/1 整数写法。"""
+    if isinstance(value, bool):
+        return True, value
+    if type(value) is int and value in (0, 1):
+        return True, bool(value)
+    return False, None
+
+
+def _is_delete_marker(value):
+    return value == "__DELETE__" or (isinstance(value, list) and len(value) == 1 and value[0] == "__DELETE__")
+
+
 class BookEdit(BaseHandler):
     @js
     @auth
@@ -961,16 +983,9 @@ class BookEdit(BaseHandler):
             return self.upload_cover(bid)
 
         # 处理常规编辑
-        data = tornado.escape.json_decode(self.request.body)
-        aliases = None
-        if "aliases" in data:
-            try:
-                aliases = clean_aliases(data["aliases"], excluded=[data.get("title") or book["title"]])
-            except ValueError:
-                return {"err": "params.aliases.invalid", "msg": _("别名参数无效")}
-        mi = self.db.get_metadata(bid, index_is_id=True)
-        original_title = mi.title
-        original_authors = tuple(mi.authors or ())
+        data = _parse_json_object_body(self)
+        if data is None:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         KEYS = [
             "authors",
             "title",
@@ -983,16 +998,44 @@ class BookEdit(BaseHandler):
             "language",
         ]
         for key, val in data.items():
-            if key in KEYS:
-                # 处理DELETE魔术字符串
-                is_delete = False
-                # 检查字符串类型
-                if val == "__DELETE__":
-                    is_delete = True
-                # 检查列表类型
-                elif isinstance(val, list) and len(val) == 1 and val[0] == "__DELETE__":
-                    is_delete = True
+            if key not in KEYS or _is_delete_marker(val):
+                continue
+            if key in ("authors", "tags"):
+                if not isinstance(val, list) or any(not isinstance(item, str) for item in val):
+                    return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+            elif key == "rating":
+                if val is None:
+                    continue
+                if isinstance(val, bool) or not isinstance(val, (int, float)) or not 0 <= val <= 10:
+                    return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+            elif key == "title":
+                if not isinstance(val, str):
+                    return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+            else:
+                if val is not None and not isinstance(val, str):
+                    return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        pubdate = data.get("pubdate")
+        if pubdate not in (None, ""):
+            if not isinstance(pubdate, str):
+                return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+            if pubdate != "__DELETE__" and meta_common.str2date(pubdate) is None:
+                return {
+                    "err": "params.pudate.invalid",
+                    "msg": _("出版日期参数错误，格式应为 2019-05-10或2019-05或2019年或2019"),
+                }
 
+        aliases = None
+        if "aliases" in data:
+            try:
+                aliases = clean_aliases(data["aliases"], excluded=[data.get("title") or book["title"]])
+            except (TypeError, ValueError):
+                return {"err": "params.aliases.invalid", "msg": _("别名参数无效")}
+        mi = self.db.get_metadata(bid, index_is_id=True)
+        original_title = mi.title
+        original_authors = tuple(mi.authors or ())
+        for key, val in data.items():
+            if key in KEYS:
+                is_delete = _is_delete_marker(val)
                 if is_delete:
                     # 设置为空值，不同字段类型使用不同的空值
                     if key in ["authors", "tags"]:
@@ -2842,8 +2885,12 @@ class BookFavorite(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍已不存在")}
         user_id = self.user_id()
-        data = tornado.escape.json_decode(self.request.body)
-        favorite_status = data.get("favorite", False)
+        data = _parse_json_object_body(self)
+        if data is None:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        valid, favorite_status = _parse_flag(data.get("favorite", False))
+        if not valid:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         reading_state = (
             self.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()
         )
@@ -2888,8 +2935,12 @@ class BookShelf(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍已不存在")}
         user_id = self.user_id()
-        data = tornado.escape.json_decode(self.request.body)
-        shelf_status = data.get("shelf", False)
+        data = _parse_json_object_body(self)
+        if data is None:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        valid, shelf_status = _parse_flag(data.get("shelf", False))
+        if not valid:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         reading_state = (
             self.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()
         )
@@ -2984,10 +3035,22 @@ class BookReadingState(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍已不存在")}
         user_id = self.user_id()
-        data = tornado.escape.json_decode(self.request.body)
+        data = _parse_json_object_body(self)
+        if data is None:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         read_state = data.get("read_state", 0)
-        if read_state not in [0, 1, 2]:
+        if type(read_state) is not int or read_state not in (0, 1, 2):
             return {"err": "params.invalid", "msg": _("阅读状态参数错误")}
+        online_read = None
+        if "online_read" in data and data["online_read"] is not None:
+            valid, online_read = _parse_flag(data["online_read"])
+            if not valid:
+                return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        download = None
+        if "download" in data and data["download"] is not None:
+            valid, download = _parse_flag(data["download"])
+            if not valid:
+                return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         reading_state = (
             self.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()
         )
@@ -2995,10 +3058,10 @@ class BookReadingState(BaseHandler):
             reading_state = ReadingState(book_id, user_id)
             self.session.add(reading_state)
         reading_state.set_read_state(read_state)
-        if data.get("online_read") is not None:
-            reading_state.set_online_read(data["online_read"])
-        if data.get("download") is not None:
-            reading_state.set_download(data["download"])
+        if online_read is not None:
+            reading_state.set_online_read(online_read)
+        if download is not None:
+            reading_state.set_download(download)
         self.session.commit()
         state_names = {0: "未读", 1: "在读", 2: "已读完"}
         return {"err": "ok", "msg": _("阅读状态已设置为：%s") % state_names[read_state]}
