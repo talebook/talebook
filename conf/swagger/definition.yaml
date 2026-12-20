@@ -14094,14 +14094,14 @@ paths:
   /api/network/status:
     get:
       summary: 查询入库书籍的网络来源
-      description: 需要登录。 没有网络来源记录时返回 meta=null。
+      description: 需要登录。仅可读取当前用户可见书籍的网络来源记录；没有网络来源记录时返回 meta=null，书籍不可见时返回 params.not_found。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.not_found、user.need_login。
           content:
             application/json:
               schema:
@@ -14153,14 +14153,14 @@ paths:
       - user - network_library | 网络书库
     post:
       summary: 更新入库书籍的连载状态
-      description: 需要登录。
+      description: 需要登录。需要编辑权限且为管理员或书籍所有者；非法参数返回 params.error，无权限返回 user.no_permission。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、user.no_permission、user.need_login。
           content:
             application/json:
               schema:
