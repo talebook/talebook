@@ -557,23 +557,57 @@ class UserDevices(BaseHandler):
         except Exception:
             return {"err": "params.invalid", "msg": _("参数无效")}
 
-        devices_data = data.get("devices", [])
-        if not isinstance(devices_data, list):
+        if not isinstance(data, dict):
             return {"err": "params.invalid", "msg": _("参数无效")}
 
-        # Replace all existing devices for this user
+        devices_data = data.get("devices", [])
+        if not isinstance(devices_data, list) or len(devices_data) > 50:
+            return {"err": "params.invalid", "msg": _("参数无效")}
+
+        validated_devices = []
+        for d in devices_data:
+            if not isinstance(d, dict):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+
+            fields = {}
+            for key, default, max_length in (
+                ("name", "", 64),
+                ("type", "duokan", 32),
+                ("ip", "", 128),
+                ("schema", "http", 8),
+                ("mailbox", "", 256),
+            ):
+                value = d.get(key, default)
+                if not isinstance(value, str) or len(value) > max_length:
+                    return {"err": "params.invalid", "msg": _("参数无效")}
+                fields[key] = value
+
+            raw_port = d.get("port", 12121)
+            if isinstance(raw_port, bool) or not isinstance(raw_port, (int, str)):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+            try:
+                port = int(raw_port)
+            except (TypeError, ValueError):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+            if not 1 <= port <= 65535:
+                return {"err": "params.invalid", "msg": _("参数无效")}
+
+            validated_devices.append(
+                {
+                    "name": fields["name"],
+                    "device_type": fields["type"],
+                    "ip": fields["ip"],
+                    "port": port,
+                    "schema": fields["schema"],
+                    "mailbox": fields["mailbox"],
+                }
+            )
+
+        # Replace all existing devices for this user only after every item passes validation
         self.session.query(Device).filter(Device.reader_id == user_id).delete()
         result = []
-        for d in devices_data:
-            device = Device(
-                reader_id=user_id,
-                name=d.get("name", ""),
-                device_type=d.get("type", "duokan"),
-                ip=d.get("ip", ""),
-                port=int(d.get("port", 12121)),
-                schema=d.get("schema", "http"),
-                mailbox=d.get("mailbox", ""),
-            )
+        for fields in validated_devices:
+            device = Device(reader_id=user_id, **fields)
             self.session.add(device)
             result.append(device.to_dict())
         try:
