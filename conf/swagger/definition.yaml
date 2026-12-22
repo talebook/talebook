@@ -10020,11 +10020,11 @@ paths:
   /api/user/sign_up:
     post:
       summary: 注册账号并发送激活邮件
-      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。
+      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。 账号保存成功但激活邮件发送失败时，账号仍以未激活状态保留，响应返回 email.server_error 与后续操作提示。
       security: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 register.disabled、captcha.invalid、params.email.invalid、params.username.invalid、params.password.invalid、params.username.exist、params.email.exist、db.error。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 register.disabled、captcha.invalid、params.email.invalid、params.username.invalid、params.password.invalid、params.username.exist、params.email.exist、db.error、email.server_error。
           content:
             application/json:
               schema:
@@ -10170,11 +10170,11 @@ paths:
   /api/user/reset:
     post:
       summary: 使用用户名和邮箱重置密码
-      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。
+      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。 先发送包含新密码的通知邮件，发送成功后才保存新密码；邮件发送失败返回 email.server_error，旧密码保持可用。
       security: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 captcha.invalid、params.invalid、params.no_user、db.error。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 captcha.invalid、params.invalid、params.no_user、email.server_error、db.error。
           content:
             application/json:
               schema:
@@ -10336,14 +10336,14 @@ paths:
   /api/user/active/send:
     get:
       summary: 重新发送账号激活邮件
-      description: 需要登录。
+      description: 需要登录。 激活邮件发送失败时返回 email.server_error，账号状态不变。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login、email.server_error。
           content:
             application/json:
               schema:
@@ -10362,14 +10362,14 @@ paths:
       - user - account | 账户
     post:
       summary: 重新发送账号激活邮件
-      description: 需要登录。
+      description: 需要登录。 激活邮件发送失败时返回 email.server_error，账号状态不变。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login、email.server_error。
           content:
             application/json:
               schema:

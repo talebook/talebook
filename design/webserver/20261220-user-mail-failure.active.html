@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="修复注册、重发激活邮件与重置密码在邮件发送失败时的异常处理与密码回滚问题。" />
+    <link rel="icon" href="data:," />
+    <title>邮件发送失败时的激活与重置密码处理 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: var(--bg); font-family: var(--sans); line-height: 1.68; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { padding: 32px 34px; margin-bottom: 18px; }
+      h1 { margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; }
+      .sub { margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .card { margin-bottom: 18px; padding: 26px 28px; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; }
+      p { margin: 0 0 13px; color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li { color: #283548; font-size: 14px; }
+      li + li { margin-top: 6px; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; border-collapse: collapse; background: #fff; font-size: 13px; }
+      th, td { padding: 11px 12px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; }
+      .verified { color: var(--green); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        .card { padding: 21px 19px; }
+        .grid { grid-template-columns: 1fr; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .skip-link { display: none; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+    <div class="page">
+      <header class="hero">
+        <h1>邮件发送失败时的激活与重置密码处理</h1>
+        <p class="sub">修复注册、重发激活邮件与重置密码在 <code>MailService().send_mail</code> 抛异常时泄露 traceback、产生孤立账号以及重置密码后用户丢失旧密码的问题。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：webserver/handlers/user.py、tests/test_user_mail_failure.py、webserver/i18n/zh-CN.json、webserver/i18n/en-US.json、conf/swagger/definition.yaml、spec/用户.md</span>
+          <span class="chip">需求来源：TB-668（TB-636 第三轮 QA）</span>
+        </div>
+      </header>
+
+      <main id="main-content">
+        <section id="request" class="card">
+          <h2>1. 原始诉求</h2>
+          <div class="callout warn">
+            “邮件发送失败时，注册 / 重发激活邮件 / 重置密码流程处理不完整，可能导致异常堆栈泄露或用户失去原密码。位置：<code>webserver/handlers/user.py</code>。 <code>SignUp.post</code> 第 181 行在 <code>user.save()</code> 之后直接调用 <code>self.send_active_email(user)</code>，没有 try/except；<code>UserSendActive.get</code> 同样直接调用 <code>send_active_email</code>。<code>UserReset.post</code> 先调用 <code>user.reset_password()</code> 并 <code>user.save()</code> 改写为新的随机密码，之后才发邮件；若邮件发送失败仍返回 <code>err: ok</code>，此时旧密码已失效、新密码用户并不知道。”
+          </div>
+          <p>TB-668 要求只修复这一个问题：邮件发送失败时返回友好错误且不泄露 traceback；重置密码在邮件失败时不能进入“旧密码失效且新密码未知”的锁死状态；正常邮件流程保持原有行为，并补充失败场景单元测试。</p>
+        </section>
+
+        <section id="goals" class="card">
+          <h2>2. 目标与边界</h2>
+          <div class="grid">
+            <article class="choice">
+              <h3>目标</h3>
+              <ul>
+                <li><code>SignUp.post</code> 在 <code>send_active_email</code> 抛异常时捕获并返回 <code>email.server_error</code> 与明确提示“账号已创建但激活邮件发送失败”，不落入 <code>js</code> 的异常分支。</li>
+                <li><code>UserSendActive.get</code> 在重发激活邮件失败时返回 <code>email.server_error</code> 与可重试提示，不返回 traceback。</li>
+                <li><code>UserReset.post</code> 先发送新密码邮件，邮件成功后才保存新密码；邮件失败时恢复旧密码哈希并返回 <code>email.server_error</code>，旧密码保持可用。</li>
+                <li>邮件正常时注册、重发激活和重置密码的响应与数据变化保持原有语义。</li>
+                <li>补充失败场景与邮件正常时注册、重发激活和重置密码的回归测试，并同步 Swagger、领域规格与翻译文案。</li>
+              </ul>
+            </article>
+            <article class="choice">
+              <h3>非目标</h3>
+              <ul>
+                <li>不修改 <code>js</code> 装饰器的异常返回与 CORS 行为（由 TB-655 单独处理）。</li>
+                <li>不修改 <code>UserUpdate</code> 的登录与参数校验（由 TB-657 单独处理）。</li>
+                <li>不改动 <code>MailService</code> 的异步队列机制、SMTP 配置项或 <code>do_send_mail</code> 实现。</li>
+                <li>不修改 <code>SignUp.send_active_email</code> 的签名与调用方（现有测试与安全用例依赖该符号）。</li>
+                <li>不调整前端注册页、登录浮窗或个人页的交互与样式。</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <section id="evidence" class="card">
+          <h2>3. 现状与证据</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>观察</th><th>证据</th><th>结论</th></tr></thead>
+              <tbody>
+                <tr><td>注册邮件发送无异常保护</td><td><code>SignUp.post</code> 在 <code>user.save()</code> 后直接调用 <code>self.send_active_email(user)</code></td><td>邮件异常被 <code>js</code> 捕获并返回 <code>err: exception</code> 与 traceback；账号已保存且未激活</td></tr>
+                <tr><td>重发激活邮件同样无保护</td><td><code>UserSendActive.get</code> 直接调用 <code>self.send_active_email(self.current_user)</code></td><td>邮件异常直接进入 <code>js</code> 异常响应</td></tr>
+                <tr><td>重置密码先落库后发信</td><td><code>UserReset.post</code> 先 <code>user.reset_password()</code> + <code>user.save()</code>，再 <code>MailService().send_mail(...)</code>；失败时仍返回 <code>err: ok</code></td><td>旧密码失效且新密码未知，用户被锁死，且旧提示误导为“已重置”</td></tr>
+                <tr><td>项目已有错误码约定</td><td><code>AdminTestMail.post</code> 邮件失败返回 <code>email.server_error</code> 并记录服务端日志</td><td>复用 <code>email.server_error</code>，客户端展示纯文本 <code>msg</code></td></tr>
+                <tr><td>前端展示方式</td><td><code>signup.vue</code>、<code>LoginForm.vue</code>、<code>user/detail.vue</code> 在 <code>err != 'ok'</code> 时展示 <code>rsp.msg</code></td><td>只需返回明确的 <code>msg</code>，无需改前端</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="design" class="card">
+          <h2>4. 方案</h2>
+          <div class="callout good">
+            <strong>方案结论：</strong>三个入口都用 <code>try/except</code> 包裹 <code>MailService().send_mail</code> 调用，失败时只把完整异常写入服务端日志，响应返回 <code>email.server_error</code> 与中文可操作提示。<code>UserReset.post</code> 改为“先生成并发送邮件，发送成功后再保存新密码”；邮件发送失败时恢复旧的 <code>salt</code>/<code>password</code> 内存值并直接返回，数据库中的旧密码保持不变。
+          </div>
+          <pre><code># SignUp.post 尾部
+try:
+    self.send_active_email(user)
+except Exception:
+    logging.exception("Unable to send activation email to new reader %s", user.username)
+    return {"err": "email.server_error", "msg": _("账号已创建，但激活邮件发送失败，请稍后重发激活邮件或联系管理员")}
+return {"err": "ok"}
+
+# UserSendActive.get
+try:
+    self.send_active_email(self.current_user)
+except Exception:
+    logging.exception("Unable to resend activation email to reader %s", self.current_user.username)
+    return {"err": "email.server_error", "msg": _("激活邮件发送失败，请稍后重试或联系管理员")}
+return {"err": "ok"}
+
+# UserReset.post
+old_password, old_salt = user.password, user.salt
+new_password = user.reset_password()
+# ... 组装 mail_subject / mail_body ...
+try:
+    MailService().send_mail(mail_from, mail_to, mail_subject, mail_body)
+except Exception:
+    logging.exception("Unable to send password reset email to reader %s", user.username)
+    user.password = old_password
+    user.salt = old_salt
+    return {"err": "email.server_error", "msg": _("邮件发送失败，密码未重置，请稍后重试")}
+try:
+    user.save()
+except Exception:
+    logging.exception("Unable to save reset password for reader %s", user.username)
+    self.session.rollback()
+    return {"err": "db.error", "msg": _("系统繁忙")}
+self.add_msg("success", _("你刚刚重置了密码"))
+return {"err": "ok"}</code></pre>
+          <h3>关键决策</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+              <tbody>
+                <tr><td>注册失败时的账号状态</td><td>保留已保存的未激活账号，返回 <code>email.server_error</code> 并说明“账号已创建”</td><td>避免用户误以为注册未发生而反复用同名邮箱重试；用户可稍后重发激活邮件</td><td>删除已创建账号再返回错误（会与并发请求、唯一索引竞争，且不符合题述可选语义）</td></tr>
+                <tr><td>重置密码与发信顺序</td><td>先调用 <code>send_mail</code>，成功后才 <code>user.save()</code></td><td>邮件失败时数据库从未写入新密码，旧密码天然保持可用，无需二次保存回滚</td><td>先保存新密码再发信，失败时反向恢复旧哈希（恢复保存本身也可能失败，仍有锁死风险）</td></tr>
+                <tr><td>失败错误码</td><td>统一复用 <code>email.server_error</code></td><td>与 <code>AdminTestMail</code> 已用错误码一致，前端按非 <code>ok</code> 直接展示 <code>msg</code></td><td>新增 <code>email.send_failed</code> 等额外错误码，扩大契约</td></tr>
+                <tr><td>日志与响应分离</td><td><code>logging.exception</code> 写入服务端日志，响应只返回翻译后的纯文本提示</td><td>满足不泄露 traceback/堆栈信息，同时保留排障所需上下文</td><td>在 <code>msg</code> 中拼接异常文本或堆栈</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="impact" class="card">
+          <h2>5. 影响范围、风险与回滚</h2>
+          <div class="grid">
+            <article class="choice">
+              <h3>影响范围</h3>
+              <p><code>webserver/handlers/user.py</code> 的 <code>SignUp</code>、<code>UserSendActive</code>、<code>UserReset</code>；新增 <code>tests/test_user_mail_failure.py</code>；<code>webserver/i18n/zh-CN.json</code> 与 <code>en-US.json</code> 新增/移除对应文案；<code>conf/swagger/definition.yaml</code> 与 <code>spec/用户.md</code> 同步失败行为说明。仅后端接口，无界面布局或交互变更，按纯后端改动记录界面审查豁免依据：提示文本经既有 <code>msg</code> 通道展示，组件代码无需变化。</p>
+            </article>
+            <article class="choice">
+              <h3>保持不变</h3>
+              <p>邮件发送成功时：注册仍返回 <code>ok</code> 并创建未激活账号、重发激活邮件仍返回 <code>ok</code>、重置密码仍返回 <code>ok</code>、发送新密码邮件并写入站内消息 <code>你刚刚重置了密码</code>。前端注册页、登录浮窗、个人页无需改动。</p>
+            </article>
+          </div>
+          <div class="callout danger"><strong>主要风险：</strong>重置密码改为邮件成功后才保存新密码；若邮件通道可入队但后续数据库保存失败，用户会收到一封包含未生效新密码的邮件，但接口返回 <code>db.error</code> 且旧密码仍可使用，用户可重新发起重置。相比“旧密码失效且新密码未知”的锁死状态，该失败模式可恢复。邮件异步队列模式下 SMTP 失败发生在后台线程、由服务日志记录；本改动覆盖请求内同步抛出的异常（含验收测试中直接 mock <code>send_mail</code> 抛错的场景）。</div>
+          <div class="callout"><strong>回滚：</strong>回滚单个提交即可恢复原处理器逻辑、测试与文档，无数据结构、配置或部署迁移。</div>
+        </section>
+
+        <section id="tests" class="card">
+          <h2>6. 测试计划与结果</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+              <tbody>
+                <tr><td>新增回归测试</td><td><code>tests/test_user_mail_failure.py -q</code>（Windows Calibre 嵌入式 Python 内执行）</td><td>mock <code>send_mail</code> 抛异常时注册/重发激活返回 <code>email.server_error</code> 且不含 traceback；重置密码失败后旧密码仍可登录且哈希未变；邮件正常时注册、重发激活与重置密码保持原有行为</td><td class="verified">通过：6 passed in 16.52s</td></tr>
+                <tr><td>既有接口测试</td><td><code>tests/test_main.py -q</code></td><td>注册、激活、登录与书库接口不回归</td><td class="verified">通过：与关联套件合并执行，218 passed, 6 skipped in 50.84s</td></tr>
+                <tr><td>关联测试</td><td><code>tests/test_reader_identity.py tests/test_codeql_security.py tests/test_admin.py tests/test_demo_mode.py tests/test_swagger.py -q</code></td><td>账号唯一性、邮件发送调用与默认权限行为不回归</td><td class="verified">通过：218 passed, 6 skipped in 50.84s</td></tr>
+                <tr><td>文档门禁</td><td><code>python scripts/check_design_docs.py</code>、<code>python scripts/check_spec.py</code>、<code>tests/test_swagger.py -q</code></td><td>方案、领域规格与 Swagger 校验通过</td><td class="verified">通过：check_spec 25 篇通过；check_design 通过；Swagger 测试随关联套件通过</td></tr>
+                <tr><td>质量门禁</td><td><code>git diff --check</code> 与 <code>ruff check ./webserver</code> / <code>ruff format --diff ./webserver</code></td><td>无空白错误；ruff check/format 通过</td><td class="verified">通过：无空白错误；All checks passed! / 207 files already formatted</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout warn"><strong>环境说明：</strong>本机没有常规 Python 依赖环境，测试使用 Windows Calibre 嵌入式 Python（<code>calibre-debug.exe -e</code>）在短路径副本 <code>C:\tb668</code> 中运行；ruff 使用临时安装的独立可执行文件执行与 <code>make lint-py</code> 相同的检查命令。</div>
+        </section>
+
+        <section id="decisions" class="card">
+          <h2>7. 决策记录</h2>
+          <ol>
+            <li><strong>2026-12-20：</strong>确认三个邮件入口统一捕获 <code>send_mail</code> 异常并返回 <code>email.server_error</code>；注册保留已创建账号并在提示中说明，重发激活返回可重试提示。</li>
+            <li><strong>2026-12-20：</strong>重置密码改为先发信后保存新密码；失败时恢复旧哈希，避免“旧密码失效且新密码未知”。</li>
+            <li><strong>2026-12-20：</strong>同步更新 <code>spec/用户.md</code> 5.5、5.6 与 7.2、7.4，以及 <code>conf/swagger/definition.yaml</code> 三个接口的失败说明与翻译文案。</li>
+          </ol>
+        </section>
+      </main>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-20</footer>
+    </div>
+  </body>
+</html>
