@@ -5,6 +5,7 @@
 import asyncio
 import base64
 import datetime
+import json
 import logging
 import os
 import threading
@@ -699,27 +700,43 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             use_virtual_library=False,
         )
 
+    def _sql_exclude_private_books(self, column="book"):
+        """返回用于排除当前用户不可见私有书籍的 SQL WHERE 片段与参数。"""
+        private_book_ids = self._get_private_book_ids()
+        if not private_book_ids:
+            return "", ()
+        return (
+            " WHERE %s NOT IN (SELECT value FROM json_each(?))" % column,
+            (json.dumps(sorted(private_book_ids)),),
+        )
+
     def all_tags_with_count(self):
-        sql = """SELECT tags.name, count(distinct book) as count
+        where, params = self._sql_exclude_private_books("book")
+        sql = (
+            """SELECT tags.name, count(distinct book) as count
         FROM tags left join books_tags_link on tags.id = books_tags_link.tag
-        group by tags.id"""
+        %s group by tags.id"""
+            % where
+        )
         with self._db_lock:
-            tags = dict((i[0], i[1]) for i in self.cache.backend.conn.get(sql))
+            rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
+            tags = dict((i[0], i[1]) for i in rows)
         return tags
 
     def get_category_with_count(self, field):
         table = field if field in ["series"] else field + "s"
         name_column = "A.rating as name" if field in ["rating"] else "A.name"
-        args = {"table": table, "field": field, "name_column": name_column}
+        where, params = self._sql_exclude_private_books("B.book")
+        args = {"table": table, "field": field, "name_column": name_column, "where": where}
         sql = (
             """SELECT A.id, %(name_column)s, count(distinct book) as count
             FROM %(table)s as A left join books_%(table)s_link as B
-            on A.id = B.%(field)s group by A.id"""
+            on A.id = B.%(field)s%(where)s group by A.id"""
             % args
         )
         logging.debug(sql)
         with self._db_lock:
-            rows = self.cache.backend.conn.get(sql)
+            rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
         items = [{"id": a, "name": b, "count": c} for a, b, c in rows]
         if field == "author":
             # Calibre stores commas in author names as pipes; its public API
