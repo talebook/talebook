@@ -340,7 +340,7 @@ class UserMessages(BaseHandler):
         data = tornado.escape.json_decode(self.request.body)
         if "id" not in data:
             return {"err": "params.invalid", "msg": _("ID错误")}
-        msg = self.session.query(Message).filter(Message.id == data["id"]).first()
+        msg = self.session.query(Message).filter(Message.id == data["id"], Message.reader_id == self.user_id()).first()
         if not msg:
             return {"err": "params.not_found", "msg": _("查无此ID")}
 
