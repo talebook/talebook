@@ -2195,7 +2195,8 @@ class TxtRead(BaseHandler):
         if not content:
             return {"err": "format error", "msg": "空文件"}
         encode = get_content_encoding(content)
-        content = content.decode(encoding=encode, errors="ignore").replace("\r", "").replace("\n", "<br>")
+        # 返回纯文本（保留换行），由前端以文本节点渲染，避免原始内容进入 HTML 解析。
+        content = content.decode(encoding=encode, errors="ignore").replace("\r", "")
         return {"err": "ok", "content": content}
 
 
