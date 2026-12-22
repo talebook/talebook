@@ -333,6 +333,8 @@ def materialize_annotation(session, run, connection, record, data, payload_hash,
         session.add(source)
     annotation.book_id = int(data["book_id"])
     annotation.annotation_type = data.get("annotation_type") or "note"
+    if annotation.annotation_type == "highlight":
+        annotation.is_private = True
     annotation.cfi = locate_epub_quote(calibre_db, annotation.book_id, data.get("quote_text"))
     annotation.chapter = str(data.get("chapter") or "")[:500]
     annotation.quote_text = str(data.get("quote_text") or "")
