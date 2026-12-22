@@ -1200,7 +1200,9 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
 
     def parse_url_path(self, url_path: str) -> str:
         filename = url_path.split("/")[-1]
-        bid, fmt = filename.split(".")
+        bid, dot, fmt = filename.rpartition(".")
+        if not dot or not (bid.isascii() and bid.isdigit()) or not fmt:
+            raise web.HTTPError(404, reason=_("书籍不存在"))
         fmt = fmt.lower()
         logging.error("download %s bid=%s, fmt=%s" % (filename, bid, fmt))
         book = self.get_book_or_404(bid)
