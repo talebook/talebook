@@ -10434,7 +10434,7 @@ paths:
   /api/done/:
     get:
       summary: 完成第三方登录并跳转
-      description: 访客可访问，仍受站点访问码与资源可见性约束。
+      description: 访客可访问；未建立有效登录身份、开启 auto_login 或账号无登录权限时返回 403，仍受站点访问码与资源可见性约束。
       security: []
       responses:
         '302':
