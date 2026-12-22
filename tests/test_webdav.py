@@ -17,8 +17,11 @@ import pytest
 
 pytest.importorskip("wsgidav")
 
-from tests.test_main import TestApp  # noqa: E402
-from tests.test_main import setUpModule as init, get_db  # noqa: E402
+from tests.test_main import (
+    TestApp,  # noqa: E402
+    get_db,
+)
+from tests.test_main import setUpModule as init  # noqa: E402
 
 
 logger = logging.getLogger(__name__)
@@ -29,6 +32,7 @@ def setUpModule():
     # ponytail: WebDAV auth queries DB directly, mock user_id patch doesn't help;
     # seed a real admin user so tests can authenticate via Basic Auth.
     from datetime import datetime
+
     from webserver.models import Reader
 
     session = get_db()
@@ -56,6 +60,20 @@ def setUpModule():
         other.set_secure_password("other_dav")
         session.add(other)
     other.active = True
+    session.commit()
+
+    owner = session.query(Reader).filter(Reader.username == "owner_dav").first()
+    if not owner:
+        owner = Reader()
+        owner.username = "owner_dav"
+        owner.name = "Owner DAV"
+        owner.email = "owner_dav@talebook.local"
+        owner.permission = ""
+        owner.create_time = datetime.now()
+        owner.set_secure_password("owner_dav")
+        session.add(owner)
+    owner.admin = False
+    owner.active = True
     session.commit()
 
 
@@ -186,6 +204,130 @@ class TestWebDav(TestApp):
             item.scope = original_scope
             item.collector_id = original_collector_id
             session.commit()
+
+    def test_private_book_metadata_hidden_in_webdav_sections(self):
+        """WebDAV 标签/作者列表应隐藏仅属于他人私有书的名称。"""
+        from urllib.parse import quote, unquote
+
+        from tests.test_main import BID_EPUB, BID_TXT, temporary_book_scope
+        from webserver import loader
+        from webserver.models import Reader
+        from webserver.webdav.dav_provider import MyBooksDavProvider, safe_filename
+        from webserver.webdav.handler import WebDAVHandler
+
+        loader.get_settings()["ENABLE_WEBDAV_SERVICE"] = True
+        WebDAVHandler.reset_app()
+        cache = self.get_app().settings["cache"]
+        session = get_db()
+        owner = session.query(Reader).filter(Reader.username == "owner_dav").first()
+
+        unique_tag = "私有标签TB688"
+        unique_author = "私有作者TB688"
+        book_id = BID_EPUB
+        original_tags = cache.field_for("tags", book_id)
+        original_authors = cache.field_for("authors", book_id)
+        public_tag = cache.field_for("tags", BID_TXT)[0]
+        public_author = cache.field_for("authors", BID_TXT)[0]
+        cache.set_field("tags", {book_id: list(original_tags or []) + [unique_tag]})
+        cache.set_field("authors", {book_id: list(original_authors or []) + [unique_author]})
+
+        def propfind_names(path, username):
+            response = self.fetch(
+                path,
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header(username, username), "Depth": "1"},
+                allow_nonstandard_methods=True,
+            )
+            self.assertEqual(response.code, 207)
+            return unquote(response.body.decode("utf-8"))
+
+        try:
+            with temporary_book_scope(book_id, "private", collector_id=owner.id):
+                other_tags = propfind_names("/books/%s/" % quote("标签"), "other_dav")
+                self.assertNotIn(unique_tag, other_tags)
+                self.assertIn(public_tag, other_tags)
+
+                other_authors = propfind_names("/books/%s/" % quote("作者"), "other_dav")
+                self.assertNotIn(unique_author, other_authors)
+                self.assertIn(public_author, other_authors)
+
+                owner_tags = propfind_names("/books/%s/" % quote("标签"), "owner_dav")
+                self.assertIn(unique_tag, owner_tags)
+                owner_authors = propfind_names("/books/%s/" % quote("作者"), "owner_dav")
+                self.assertIn(unique_author, owner_authors)
+
+                admin_tags = propfind_names("/books/%s/" % quote("标签"), "admin")
+                self.assertIn(unique_tag, admin_tags)
+                admin_authors = propfind_names("/books/%s/" % quote("作者"), "admin")
+                self.assertIn(unique_author, admin_authors)
+
+                # 用户 B 不能通过私有标签目录直接下载该书。
+                mi = cache.get_metadata(book_id, get_cover=False)
+                filename = "%d.%s.epub" % (book_id, safe_filename(mi.title))
+                direct_path = "/books/%s/%s/%s" % (quote("标签"), quote(unique_tag), quote(filename))
+                denied = self.fetch(
+                    direct_path,
+                    method="GET",
+                    headers={"Authorization": self._auth_header("other_dav", "other_dav")},
+                )
+                self.assertEqual(denied.code, 404)
+
+                provider = MyBooksDavProvider(cache, get_session_func=get_db)
+                owner_resource = provider.get_resource_inst(
+                    "/%s/%s/%s" % ("标签", unique_tag, filename),
+                    {"wsgidav.auth.user_name": "owner_dav", "wsgidav.provider": provider},
+                )
+                self.assertIsNotNone(owner_resource)
+        finally:
+            cache.set_field("tags", {book_id: original_tags})
+            cache.set_field("authors", {book_id: original_authors})
+
+    def test_private_book_category_hidden_from_other_webdav_user(self):
+        """分类目录使用可见书籍集合生成，不暴露他人私有书独有分类。"""
+        from tests.test_main import temporary_book_scope
+        from webserver.models import Reader
+        from webserver.webdav.dav_provider import MyBooksDavProvider
+
+        session = get_db()
+        owner = session.query(Reader).filter(Reader.username == "owner_dav").first()
+
+        class Category:
+            def __init__(self, name):
+                self.name = name
+
+        class FakeCache:
+            field_metadata = {"#category": {}}
+
+            def __init__(self):
+                self.requested_book_ids = []
+
+            def all_book_ids(self):
+                return {1, 2}
+
+            def get_categories(self, book_ids=None):
+                self.requested_book_ids.append(book_ids)
+                if book_ids is None:
+                    return {"#category": [Category("公开分类"), Category("私有分类")]}
+                names = [Category("公开分类")] if 2 in book_ids else []
+                return {"#category": names}
+
+        cache = FakeCache()
+        provider = MyBooksDavProvider(cache, get_session_func=get_db)
+        expected = {
+            "other_dav": ["公开分类"],
+            "owner_dav": ["公开分类", "私有分类"],
+            "admin": ["公开分类", "私有分类"],
+        }
+        with temporary_book_scope(1, "private", collector_id=owner.id):
+            for username, names in expected.items():
+                with self.subTest(username=username):
+                    collection = provider.handle_category(
+                        "/分类",
+                        {"wsgidav.auth.user_name": username, "wsgidav.provider": provider},
+                        ["分类"],
+                    )
+                    self.assertEqual(collection.get_member_names(), names)
+        self.assertIn({2}, cache.requested_book_ids)
 
 
 if __name__ == "__main__":

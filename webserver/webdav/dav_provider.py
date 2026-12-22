@@ -425,6 +425,25 @@ class MyBooksDavProvider(DAVProvider):
                         logging.error(f"Failed to handle as filesystem path: {e}")
             return None
 
+    def _get_visible_book_ids(self, environ):
+        """Return book ids visible to the current WebDAV user."""
+        user_id = self._get_user_id_from_environ(environ)
+        private_ids = self._get_other_private_book_ids(user_id)
+        if not private_ids:
+            return None
+        return set(self.cache.all_book_ids()) - private_ids
+
+    def _get_visible_field_names(self, field, environ):
+        """Return field values attached to at least one visible book, or None if unfiltered."""
+        visible_ids = self._get_visible_book_ids(environ)
+        if visible_ids is None:
+            return None
+        names = set()
+        for values in self.cache.all_field_for(field, visible_ids).values():
+            if values:
+                names.update(values)
+        return names
+
     def handle_category(self, path, environ, parts):
         if len(parts) == 1:
             children = []
@@ -432,7 +451,11 @@ class MyBooksDavProvider(DAVProvider):
                 # Talebook has no custom '#category' column by default, so the
                 # 分类 section is empty unless that column has been created.
                 if "#category" in self.cache.field_metadata:
-                    all_cats = self.cache.get_categories()
+                    visible_ids = self._get_visible_book_ids(environ)
+                    if visible_ids is None:
+                        all_cats = self.cache.get_categories()
+                    else:
+                        all_cats = self.cache.get_categories(book_ids=visible_ids)
                     if "#category" in all_cats:
                         for cat in all_cats["#category"]:
                             name = cat.name if hasattr(cat, "name") else str(cat)
@@ -470,7 +493,10 @@ class MyBooksDavProvider(DAVProvider):
         if len(parts) == 1:
             children = []
             try:
+                visible_names = self._get_visible_field_names("tags", environ)
                 for tag in self.cache.all_field_names("tags"):
+                    if visible_names is not None and tag not in visible_names:
+                        continue
                     if tag is None or len(tag) < 2 or tag[0] in INVALID_TAG_CHARS:
                         continue
                     tag_str = safe_xml(str(tag))
@@ -501,7 +527,10 @@ class MyBooksDavProvider(DAVProvider):
         if len(parts) == 1:
             children = []
             try:
+                visible_names = self._get_visible_field_names("authors", environ)
                 for author in self.cache.all_field_names("authors"):
+                    if visible_names is not None and author not in visible_names:
+                        continue
                     author_str = safe_xml(str(author))
                     child_path = path if path.endswith("/") else path + "/"
                     child_path = child_path + author_str
