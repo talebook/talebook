@@ -12,9 +12,9 @@
     <link rel="stylesheet" type="text/css" href='{{static_url("readium/css/bootstrap.css")}}'>
     <link rel="stylesheet" type="text/css" href='{{static_url("readium/css/viewer.css")}}'>
     <link rel="stylesheet" type="text/css" href='{{static_url("readium/css/readium_js.css")}}'>
-    <title>{{book.title}}</title>
+    <title>{{book.title | e}}</title>
 
-    <script>
+    <script nonce="{{ csp_nonce }}">
         var i18n_url = "{{RES}}/static/readium/";
         var base_url = "{{RES}}/static/readium/lib/";
         var epub_url = "{{RES}}{{epub_dir}}";
