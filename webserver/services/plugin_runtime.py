@@ -496,8 +496,8 @@ class PluginRuntime:
         self.sleeper = sleeper
         self.calibre_db = calibre_db
 
-    def enabled_providers(self, capability):
-        """返回已安装、启用且处于 active 状态的指定能力 provider。"""
+    def enabled_providers(self, capability=None):
+        """返回已安装、启用且处于 active 状态的 provider，可按能力筛选。"""
         enabled_keys = {
             plugin_key
             for (plugin_key,) in self.session.query(PluginInstallation.plugin_key)
@@ -510,8 +510,34 @@ class PluginRuntime:
         return [
             provider
             for provider in self.registry.providers()
-            if provider.manifest["id"] in enabled_keys and capability in (provider.manifest.get("capabilities") or [])
+            if provider.manifest["id"] in enabled_keys
+            and (capability is None or capability in provider.manifest["capabilities"])
         ]
+
+    def discover_plugins(self, capability=None, *, book_formats=None):
+        """返回可用于发现入口的插件摘要，按需匹配书籍工具格式。"""
+        if book_formats is not None:
+            capability = capability or "integrations.tool"
+            book_formats = {fmt.upper() for fmt in book_formats}
+
+        plugins = []
+        for provider in self.enabled_providers(capability):
+            manifest = provider.manifest
+            if book_formats is not None and (
+                "integrations.tool" not in manifest["capabilities"] or book_formats.isdisjoint(provider.supported_formats)
+            ):
+                continue
+            ui = manifest.get("ui") or {}
+            plugins.append(
+                {
+                    "plugin_key": manifest["id"],
+                    "name": manifest["name"],
+                    "capabilities": list(manifest["capabilities"]),
+                    "icon": ui.get("icon") or "mdi-puzzle-outline",
+                    "route": ui.get("manage_route") or None,
+                }
+            )
+        return plugins
 
     def prepare_run(
         self,
