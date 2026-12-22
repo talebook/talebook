@@ -982,6 +982,7 @@ class BookEdit(BaseHandler):
             "rating",
             "language",
         ]
+        clear_tags = False
         for key, val in data.items():
             if key in KEYS:
                 # 处理DELETE魔术字符串
@@ -996,9 +997,11 @@ class BookEdit(BaseHandler):
                 if is_delete:
                     # 设置为空值，不同字段类型使用不同的空值
                     if key in ["authors", "tags"]:
-                        # 列表类型使用空列表
-                        # mi.set(key, [" "])
-                        pass
+                        # 列表类型使用空列表。Calibre 的 set_metadata 把空 tags 视为 null 而跳过，
+                        # 空 authors 会被规范化为 Unknown，所以 tags 还要单独调用 set_tags 清空。
+                        mi.set(key, [])
+                        if key == "tags":
+                            clear_tags = True
                     else:
                         # 其他类型使用空字符串
                         mi.set(key, " ")
@@ -1025,7 +1028,7 @@ class BookEdit(BaseHandler):
                     }
                 mi.set("pubdate", content)
 
-        if "tags" in data and not data["tags"]:
+        if clear_tags or ("tags" in data and not data["tags"]):
             self.db.set_tags(bid, [])
 
         set_metadata_preserving_external_paths(self.db, self.session, bid, mi)

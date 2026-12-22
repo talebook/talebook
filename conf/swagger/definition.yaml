@@ -2884,7 +2884,7 @@ paths:
         minimum: 0
     post:
       summary: 编辑书籍元数据或上传封面
-      description: 需要登录，并拥有此书或具有管理员权限。 封面请求使用 cover 文件。部分元数据支持 __DELETE__ 清空值。
+      description: 需要登录，并拥有此书或具有管理员权限。 封面请求使用 cover 文件。单值字段支持 __DELETE__ 清空值；tags 与 authors 同时接受 __DELETE__ 或空数组，tags 清空为空集合，authors 清空后落为 Calibre 的 Unknown 占位作者。
       security:
       - userCookie: []
         sessionTime: []
