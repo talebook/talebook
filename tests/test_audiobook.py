@@ -8,6 +8,7 @@ from unittest import mock
 from tests import test_main
 from webserver import main, models
 from webserver.handlers import audiobook as audiobook_handlers
+from webserver.handlers.base import BaseHandler
 from webserver.services.audiobook import AudiobookScheduler, AudiobookStorage, stable_json_hash, stable_site_uuid
 
 
@@ -182,6 +183,138 @@ class TestAudiobookAPI(AudiobookFixture, test_main.TestWithAdminUser):
         self.assertEqual(self.fetch("/api/audiobooks").code, 404)
         self.assertEqual(self.fetch(f"/api/audiobooks/{edition_id}/manifest").code, 404)
         self.assertEqual(self.fetch(f"/api/audiobook-editions/{edition_id}").code, 404)
+
+    def _first_chapter(self, edition_id):
+        session = test_main.get_db()
+        return (
+            session.query(models.AudiobookChapter)
+            .filter(models.AudiobookChapter.edition_id == edition_id)
+            .order_by(models.AudiobookChapter.number)
+            .first()
+        )
+
+    def test_bookmark_create_and_list_for_published_visible_edition(self):
+        edition_id = self.seed_published_edition()
+        chapter = self._first_chapter(edition_id)
+
+        created = self.json(
+            f"/api/audio/{edition_id}/bookmarks",
+            method="POST",
+            body=json.dumps(
+                {
+                    "chapter_id": chapter.id,
+                    "position_ms": 650,
+                    "segment_id": "c1-s1",
+                    "note": "保留这一段",
+                }
+            ),
+        )
+        self.assertEqual(created["err"], "ok")
+        bookmark = created["bookmark"]
+        self.assertEqual(bookmark["edition_id"], edition_id)
+        self.assertEqual(bookmark["chapter_id"], chapter.id)
+        self.assertEqual(bookmark["position_ms"], 650)
+        self.assertEqual(bookmark["note"], "保留这一段")
+
+        listed = self.json(f"/api/audio/{edition_id}/bookmarks")
+        self.assertEqual(listed["err"], "ok")
+        self.assertEqual([item["id"] for item in listed["bookmarks"]], [bookmark["id"]])
+
+        clamped = self.json(
+            f"/api/audio/{edition_id}/bookmarks",
+            method="POST",
+            body=json.dumps({"chapter_id": chapter.id, "position_ms": -50}),
+        )
+        self.assertEqual(clamped["err"], "ok")
+        self.assertEqual(clamped["bookmark"]["position_ms"], 0)
+
+    def test_bookmark_rejects_unpublished_missing_and_invisible_editions(self):
+        edition_id = self.seed_published_edition()
+        session = test_main.get_db()
+        chapter = self._first_chapter(edition_id)
+        bookmark_count = session.query(models.AudiobookBookmark).count()
+        self.assertEqual(bookmark_count, 0)
+        bookmark_url = f"/api/audio/{edition_id}/bookmarks"
+        payload = json.dumps({"chapter_id": chapter.id, "position_ms": 100})
+
+        edition = session.get(models.AudiobookEdition, edition_id)
+        edition.status = "draft"
+        session.commit()
+        draft = self.json(bookmark_url, method="POST", body=payload)
+        self.assertEqual(draft["err"], "not_found")
+        draft_list = self.json(bookmark_url)
+        self.assertEqual(draft_list["err"], "not_found")
+
+        missing = self.json("/api/audio/999999/bookmarks", method="POST", body=payload)
+        self.assertEqual(missing["err"], "not_found")
+        missing_list = self.json("/api/audio/999999/bookmarks")
+        self.assertEqual(missing_list["err"], "not_found")
+
+        edition = session.get(models.AudiobookEdition, edition_id)
+        edition.status = "published"
+        session.commit()
+        with test_main.temporary_book_scope(test_main.BID_EPUB, "private", collector_id=1):
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                other = self.json(bookmark_url, method="POST", body=payload)
+                self.assertEqual(other["err"], "not_found")
+                other_list = self.json(bookmark_url)
+                self.assertEqual(other_list["err"], "not_found")
+                self.assertNotIn("bookmarks", other_list)
+        self.assertEqual(test_main.get_db().query(models.AudiobookBookmark).count(), 0)
+
+        with test_main.temporary_book_scope(test_main.BID_EPUB, "private", collector_id=2):
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                owned = self.json(bookmark_url, method="POST", body=payload)
+                self.assertEqual(owned["err"], "ok")
+                owned_list = self.json(bookmark_url)
+                self.assertEqual([item["id"] for item in owned_list["bookmarks"]], [owned["bookmark"]["id"]])
+        self.assertEqual(test_main.get_db().query(models.AudiobookBookmark).count(), 1)
+
+    def test_bookmark_requires_read_permission(self):
+        edition_id = self.seed_published_edition()
+        session = test_main.get_db()
+        chapter = self._first_chapter(edition_id)
+        user = session.get(models.Reader, 2)
+        original_permission = user.permission
+        user.permission = "R"
+        session.commit()
+        try:
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                response = self.json(
+                    f"/api/audio/{edition_id}/bookmarks",
+                    method="POST",
+                    body=json.dumps({"chapter_id": chapter.id, "position_ms": 100}),
+                )
+                self.assertEqual(response["err"], "user.no_permission")
+                listed = self.json(f"/api/audio/{edition_id}/bookmarks")
+                self.assertEqual(listed["err"], "user.no_permission")
+        finally:
+            session = test_main.get_db()
+            user = session.get(models.Reader, 2)
+            user.permission = original_permission
+            session.commit()
+        self.assertEqual(test_main.get_db().query(models.AudiobookBookmark).count(), 0)
+
+    def test_bookmark_invalid_payload_returns_params_invalid(self):
+        edition_id = self.seed_published_edition()
+        chapter = self._first_chapter(edition_id)
+        bookmark_url = f"/api/audio/{edition_id}/bookmarks"
+        invalid_bodies = [
+            "{",
+            "[]",
+            json.dumps({"chapter_id": "bad"}),
+            json.dumps({"chapter_id": True}),
+            json.dumps({"chapter_id": chapter.id, "position_ms": "bad"}),
+            json.dumps({"chapter_id": chapter.id, "position_ms": True}),
+            json.dumps({"chapter_id": chapter.id + 9999}),
+            json.dumps({}),
+        ]
+        for body in invalid_bodies:
+            with self.subTest(body=body):
+                response = self.json(bookmark_url, method="POST", body=body)
+                self.assertEqual(response["err"], "params.invalid")
+                self.assertNotIn("Traceback", response.get("msg", ""))
+        self.assertEqual(test_main.get_db().query(models.AudiobookBookmark).count(), 0)
 
     def test_comic_is_rejected_as_audiobook_source_even_with_epub(self):
         comic = {

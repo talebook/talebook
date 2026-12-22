@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="TB-687 有声书书签接口的版本可见性、发布状态、阅读权限与非法参数校验方案及验证记录。">
+  <title>有声书书签写入权限与参数校验 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: auto; padding: 1.5rem; color: #172235; background: #fff; font: 1rem/1.7 system-ui, sans-serif; }
+    header, section { border-bottom: 1px solid #cbd5e1; padding-bottom: 1rem; margin-bottom: 1rem; }
+    code { padding: .08em .3em; border-radius: 4px; background: #eef2f7; overflow-wrap: anywhere; }
+    pre { padding: 1rem; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: .55rem .7rem; border: 1px solid #cbd5e1; text-align: left; vertical-align: top; }
+    th { background: #f8fafc; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>有声书书签写入权限与参数校验</h1>
+    <p>2026-12-20 · webserver · ACTIVE · TB-687（来源：TB-636 QA 循环第 17 轮）</p>
+  </header>
+  <main>
+    <section id="request">
+      <h2>1. 原始诉求与目标</h2>
+      <p>修复 <code>POST /api/audio/&lt;edition_id&gt;/bookmarks</code> 只核对章节归属、未校验有声版本存在性、发布状态与当前访问者权限的问题，同时消除非法 JSON、非法 <code>chapter_id</code> 或 <code>position_ms</code> 导致的异常响应。</p>
+      <ul>
+        <li>未发布、不存在或当前访问者不可见的有声版本，读写书签均返回 <code>not_found</code>，不得落库，且不泄露版本或既有书签信息。</li>
+        <li>当前登录用户没有阅读权限时返回 <code>user.no_permission</code>，不得写入或读取书签。</li>
+        <li>已发布且可见的版本保持既有书签写入与读取能力；非法请求体或参数返回 <code>params.invalid</code>，不得返回异常堆栈。</li>
+        <li>产品权限口径沿用领域规格 <code>spec/有声书.md</code> 5.5「播放跟随原书的查看权限」，本修复使实现与既有规格一致，不改变规格定义。</li>
+      </ul>
+    </section>
+    <section id="scope">
+      <h2>2. 范围与边界</h2>
+      <ul>
+        <li>仅调整 <code>webserver/handlers/audiobook.py</code> 中的 <code>AudiobookBookmarks</code> <code>GET</code>/<code>POST</code>，以及书签序列化与对应 Swagger 说明和回归测试。</li>
+        <li>不在本次处理其他有声书接口、全局登录/激活或浏览能力位等相邻问题。</li>
+        <li>保持 <code>position_ms</code> 负数按既有行为收敛到 0，不引入接口字段变化。</li>
+      </ul>
+    </section>
+    <section id="design">
+      <h2>3. 实现方案</h2>
+      <table>
+        <thead><tr><th>项目</th><th>处理方式</th></tr></thead>
+        <tbody>
+          <tr><td>版本校验</td><td>书签读写共用版本校验：加载 <code>AudiobookEdition</code>，要求存在、<code>status == "published"</code> 且 <code>can_view_book(edition.book_id)</code>；否则返回 <code>not_found</code>。随后检查当前用户 <code>can_read()</code>，不满足返回 <code>user.no_permission</code>。</td></tr>
+          <tr><td>请求参数</td><td>捕获 <code>_json_body</code> 的 <code>ValueError</code> 并返回 <code>params.invalid</code>；校验 <code>chapter_id</code> 与 <code>position_ms</code> 可转为整数且不接受布尔值，非法或章节不属于该版本时返回 <code>params.invalid</code>。</td></tr>
+          <tr><td>书签序列化</td><td>为 <code>AudiobookBookmark</code> 增加 <code>to_dict()</code>，将 <code>create_time</code> 序列化为 ISO 字符串。验证时发现原实现直接返回 <code>datetime</code> 会使既有成功写入/读取请求在 JSON 编码阶段返回 500，本修复一并保证已发布可见版本的正常读写。</td></tr>
+          <tr><td>接口文档</td><td>更新 <code>conf/swagger/definition.yaml</code> 中书签 <code>GET</code>/<code>POST</code> 的说明与常见错误列表，补充 <code>not_found</code>、<code>user.no_permission</code>。</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section id="impact">
+      <h2>4. 影响范围与风险</h2>
+      <ul>
+        <li>涉及接口：<code>GET /api/audio/&lt;edition_id&gt;/bookmarks</code>、<code>POST /api/audio/&lt;edition_id&gt;/bookmarks</code>。</li>
+        <li>涉及文件：<code>webserver/handlers/audiobook.py</code>、<code>webserver/models.py</code>、<code>conf/swagger/definition.yaml</code>、<code>tests/test_audiobook.py</code>。</li>
+        <li>兼容性：既有已发布且可见版本的书签请求保持成功；新增 <code>not_found</code> 与 <code>user.no_permission</code> 错误仅作用于原本不应成功的越权/不可见/未发布请求。无界面影响，不涉及前端交互变更。</li>
+        <li>风险：若已有客户端依赖旧实现忽略版本状态或非法参数后仍成功落库，行为会改为明确错误；该行为符合规格且是本次修复目标。</li>
+      </ul>
+    </section>
+    <section id="tests">
+      <h2>5. 测试结果</h2>
+      <ul>
+        <li>通过 Calibre 内置 Python 执行 <code>tests/test_audiobook.py</code> 与 <code>tests/test_swagger.py</code>，共 26 项通过；其中新增覆盖已发布可见版本读写、草稿/不存在/他人私有版本拒绝且不落库、所有者私有版本可写、无阅读权限拒绝、非法请求体与参数返回 <code>params.invalid</code>、负数位置收敛到 0。</li>
+        <li>执行 <code>python -m ruff check webserver/handlers/audiobook.py webserver/models.py tests/test_audiobook.py</code>，检查通过。</li>
+        <li>执行 <code>python scripts/check_design_docs.py</code> 校验本方案，通过。</li>
+        <li>未执行项：未进行浏览器/前端界面验证；本次为纯后端接口权限与参数修复，无界面变更。</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

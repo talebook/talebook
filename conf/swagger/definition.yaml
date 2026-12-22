@@ -16930,14 +16930,14 @@ paths:
         minimum: 0
     get:
       summary: 列出指定有声版本的个人书签
-      description: 需要登录。
+      description: 需要登录，且仅可访问已发布、当前访问者可见并具有阅读权限的有声版本。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 not_found、user.no_permission、user.need_login。
           content:
             application/json:
               schema:
@@ -16982,14 +16982,14 @@ paths:
       - user - audiobook | 有声书
     post:
       summary: 为有声书章节添加书签
-      description: 需要登录。
+      description: 需要登录，且仅可为已发布、当前访问者可见并具有阅读权限的有声版本添加书签。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、not_found、user.no_permission、user.need_login。
           content:
             application/json:
               schema:

@@ -1372,12 +1372,23 @@ class PlaybackSessionUpdate(BaseHandler):
 
 
 class AudiobookBookmarks(BaseHandler):
+    def _bookmark_edition(self, edition_id):
+        edition = self.session.get(AudiobookEdition, int(edition_id))
+        if not edition or edition.status != "published" or not self.can_view_book(edition.book_id):
+            return None, {"err": "not_found", "msg": _("有声版本不存在")}
+        if not self.current_user.can_read():
+            return None, {"err": "user.no_permission", "msg": _("无权收听有声书")}
+        return edition, None
+
     @js
     @auth
     def get(self, edition_id):
+        edition, error = self._bookmark_edition(edition_id)
+        if error:
+            return error
         rows = (
             self.session.query(AudiobookBookmark)
-            .filter(AudiobookBookmark.reader_id == self.user_id(), AudiobookBookmark.edition_id == int(edition_id))
+            .filter(AudiobookBookmark.reader_id == self.user_id(), AudiobookBookmark.edition_id == edition.id)
             .order_by(AudiobookBookmark.create_time.desc())
             .all()
         )
@@ -1386,15 +1397,34 @@ class AudiobookBookmarks(BaseHandler):
     @js
     @auth
     def post(self, edition_id):
-        body = _json_body(self)
-        chapter = self.session.get(AudiobookChapter, int(body.get("chapter_id", 0)))
-        if not chapter or chapter.edition_id != int(edition_id):
+        edition, error = self._bookmark_edition(edition_id)
+        if error:
+            return error
+        try:
+            body = _json_body(self)
+        except ValueError:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        raw_chapter_id = body.get("chapter_id", 0)
+        try:
+            if isinstance(raw_chapter_id, bool):
+                raise ValueError
+            chapter = self.session.get(AudiobookChapter, int(raw_chapter_id))
+        except (TypeError, ValueError):
+            chapter = None
+        if not chapter or chapter.edition_id != edition.id:
             return {"err": "params.invalid", "msg": _("章节无效")}
+        raw_position_ms = body.get("position_ms", 0)
+        try:
+            if isinstance(raw_position_ms, bool):
+                raise ValueError
+            position_ms = max(0, int(raw_position_ms))
+        except (TypeError, ValueError):
+            return {"err": "params.invalid", "msg": _("播放位置无效")}
         row = AudiobookBookmark(
             reader_id=self.user_id(),
-            edition_id=int(edition_id),
+            edition_id=edition.id,
             chapter_id=chapter.id,
-            position_ms=max(0, int(body.get("position_ms", 0))),
+            position_ms=position_ms,
             segment_id=str(body.get("segment_id", ""))[:64],
             note=str(body.get("note", ""))[:1000],
             create_time=utcnow(),
