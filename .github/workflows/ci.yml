@@ -122,8 +122,8 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
-      - name: Test metadata contract and pagination components
-        run: npx vitest run --maxWorkers=1 test/utils/metadata-pagination.spec.ts test/components/MetaList.spec.ts test/components/useMetadataPage.spec.ts test/components/LocalLibraryContent.spec.ts test/components/LibraryChipFilter.spec.ts
+      - name: Test i18n locale keys, metadata contract and pagination components
+        run: npx vitest run --maxWorkers=1 test/utils/i18n-locale-keys.spec.ts test/utils/metadata-pagination.spec.ts test/components/MetaList.spec.ts test/components/useMetadataPage.spec.ts test/components/LocalLibraryContent.spec.ts test/components/LibraryChipFilter.spec.ts
       - run: npx playwright install --with-deps chromium
       - run: npm run build
       - name: Run library browser regressions (including picker and keyboard cases)
