@@ -139,18 +139,33 @@ class ProxyImageHandler(BaseHandler):
         return
 
 
+def _redact_settings_values(txt):
+    """把转换日志中出现的配置值替换为 XXX，避免泄露 cookie_secret 等设置。"""
+    # 长值优先替换，避免短值先替换后破坏长值的完整匹配；空字符串会在每个字符之间插入
+    # XXX，必须跳过。
+    hidden_values = sorted((v for v in CONF.values() if isinstance(v, str) and v), key=len, reverse=True)
+    for hidden in hidden_values:
+        txt = txt.replace(hidden, "XXX")
+    return txt
+
+
 class ProgressHandler(BaseHandler):
     def get(self, id):
         book_id = int(id)
+        # 转换日志跟随书籍可见性：私有书籍仅其所有者与管理员可见，不存在与不可见都
+        # 统一返回 404，避免探测。阅读页（book/readium.html）靠这个接口展示转换进度。
+        self.get_book_or_404(book_id)
+
         path = ConvertService().get_path_progress(book_id)
         if not os.path.exists(path):
             raise web.HTTPError(404, reason="nothing")
-        txt = open(path).read()
+        with open(path, "r", errors="replace") as f:
+            txt = _redact_settings_values(f.read())
 
-        # erase all settings values from txt content
-        for hidden in CONF.values():
-            if isinstance(hidden, str):
-                txt.replace(hidden, "XXX")
+        # 日志内容是命令输出，按纯文本返回，避免被浏览器当作 HTML 解析。
+        self.set_header("Content-Type", "text/plain; charset=utf-8")
+        self.set_header("Cache-Control", "no-store")
+        self.set_header("X-Content-Type-Options", "nosniff")
         self.write(txt)
 
 
