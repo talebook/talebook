@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="把封面 URL 的版本键从书籍时间戳改为封面文件修改时间，让直接覆盖 cover.jpg 后网页端也能立即看到新封面。" />
+    <title>封面缓存键改用封面文件修改时间 · ACTIVE</title>
+    <style>
+      body { max-width: 48rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+      h2 { margin-block: 1.5rem .5rem; }
+      code { overflow-wrap: anywhere; }
+      table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+      th, td { padding: .4rem .6rem; border: 1px solid #d7dfeb; text-align: left; vertical-align: top; }
+      th { background: #f6f7fb; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>封面缓存键改用封面文件修改时间</h1>
+      <p>创建日期 <time datetime="2026-12-20">2026-12-20</time> · webserver · ACTIVE</p>
+      <p>需求来源 TB-665（父工单 TB-662，对应 <a href="https://github.com/talebook/talebook/issues/404">talebook/talebook#404</a> 评论里“覆盖 cover.jpg 无效、换浏览器后生效”的现象）</p>
+      <p>影响范围 <code>webserver/utils.py</code>、<code>webserver/handlers/admin.py</code>、<code>webserver/handlers/audiobook.py</code>、<code>tests/test_main.py</code>、<code>tests/test_cover_cache_key.py</code>、<code>spec/元数据.md</code></p>
+
+      <h2>原始诉求</h2>
+      <p>#404 的评论里，读者直接覆盖书库目录下的 <code>cover.jpg</code> 后网页仍显示旧封面，换一个没有缓存的浏览器才生效。父工单 TB-662 的排查结论：服务端读图路径没有问题，是封面地址的版本参数 <code>?t=</code> 取自书籍 <code>timestamp</code>（<code>webserver/utils.py</code> 的 <code>SimpleBookFormatter</code>），直接改文件不走任何书籍写入，<code>timestamp</code> 不变，地址也就不变。</p>
+      <p>另一处放大因素是部署层的缓存策略：<code>conf/nginx/talebook.conf</code> 等三份 nginx 配置对 <code>/get/</code> 统一加了 <code>expires max</code>，浏览器会把同一个封面地址缓存十年。地址不变，旧图就一直被命中。</p>
+
+      <h2>目标与边界</h2>
+      <p>目标：让“直接覆盖书库里的封面文件”在网页端自然生效——下一次书籍接口返回的封面地址就会变化，不需要用户手动清缓存，也不需要应用内先写一次封面。</p>
+      <p>非目标：不修改封面读取接口 <code>webserver/handlers/files.py</code> 的响应头，不改动 nginx 配置，不改动封面上传与在线元数据写入路径，也不改变封面以外的字段或接口结构。</p>
+
+      <h2>方案</h2>
+      <p><code>SimpleBookFormatter</code> 生成封面地址时改用书库句柄读取封面文件的修改时间：<code>db.cover_last_modified(book_id, index_is_id=True)</code>。Calibre 的实现是对书库目录里的 <code>cover.jpg</code> 做 <code>os.stat</code>，所以无论是应用内写入还是直接覆盖文件，只要文件变了版本键就会变。版本键取微秒级整数，避免同一秒内连续写封面得到同一个键；没有书库句柄、读取抛异常或取不到值时退回原来的书籍 <code>timestamp</code>。</p>
+      <p><code>BookFormatter</code> 把 <code>self.db</code> 传进 <code>SimpleBookFormatter</code>；<code>admin.py</code> 的后台图书列表与 <code>audiobook.py</code> 的任务列表是另外两处直接实例化 <code>SimpleBookFormatter</code> 的地方，同样传入 <code>self.db</code>。领域规格 <code>spec/元数据.md</code> 的封面一节与实现对照表同步更新。</p>
+
+      <h2>关键决策</h2>
+      <table>
+        <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>未选方案</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>修复位置</td>
+            <td>封面 URL 的版本键改为封面文件 mtime</td>
+            <td>从根因上让地址跟随封面内容变化；与 nginx 对 <code>/get/</code> 的长缓存策略兼容，不需要改部署配置，也不引入额外的回源校验请求。</td>
+            <td>在 <code>files.py</code> 加 <code>Cache-Control: no-cache</code> / <code>ETag</code> 并处理条件 304。nginx 对 <code>/get/</code> 的 <code>expires max</code> 会覆盖后端响应头，必须同时改三份 nginx 配置才生效，影响面更大，还会让每次浏览书库都对每个封面回源校验一次。</td>
+          </tr>
+          <tr>
+            <td>mtime 精度</td>
+            <td>微秒级整数</td>
+            <td>脚本或批量操作可能在同一个秒内连续替换封面，秒级精度会得到相同版本键。</td>
+            <td>沿用秒级时间戳，同一秒内的替换不生效。</td>
+          </tr>
+          <tr>
+            <td>读取失败</td>
+            <td>退回书籍时间戳并记录告警日志</td>
+            <td>书库替身或异常情况下列表仍能生成可用地址，不因版本键读取失败而让整个书籍接口报错。</td>
+            <td>直接抛出异常，会让封面之外的书籍数据也拿不到。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>风险与遗留</h2>
+      <ul>
+        <li>列表接口每本书多一次对 <code>cover.jpg</code> 的 <code>stat</code>，开销远小于读图本身。</li>
+        <li>OPDS、有声书工作室卡片和用户阅读历史里手工拼接的封面地址没有带版本参数，不在本次改动范围内，覆盖文件后这些入口仍可能命中旧缓存，已作为后续项记录。</li>
+        <li>直接覆盖文件后，已打开的书库页面需要重新请求书籍接口（刷新页面）才会拿到新地址；这是版本键方案的正常行为。</li>
+      </ul>
+
+      <h2>测试结果</h2>
+      <ul>
+        <li><code>python -m pytest tests/test_cover_cache_key.py tests/test_windows_compat.py -q</code> 通过 9 项：覆盖封面 mtime 生成版本键、只改 mtime 不改书籍时间戳时地址变化、微秒精度、无书库句柄 / 读取异常 / 取不到值时退回书籍时间戳。</li>
+        <li><code>python -m ruff check ./webserver ./tests/test_cover_cache_key.py ./tests/test_main.py</code> 与 <code>python -m ruff format --diff ./webserver</code> 均通过。</li>
+        <li><code>python scripts/check_spec.py</code> 通过 25 篇规格文档；<code>python scripts/check_design_docs.py</code> 通过。</li>
+        <li>未执行：<code>tests/test_main.py::TestFile::test_cover_url_version_follows_cover_file_mtime</code> 需要真实的 Calibre 书库与 Tornado 应用，本机无法安装 Calibre，留给 CI 执行。替代验证为上述 <code>SimpleBookFormatter</code> 单测与 Calibre 源码核对（<code>LegacyDB.cover_last_modified</code> → <code>backend.cover_last_modified</code> 对 <code>cover.jpg</code> 做 <code>os.stat</code>）。</li>
+      </ul>
+    </main>
+  </body>
+</html>
