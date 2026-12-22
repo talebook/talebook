@@ -2238,6 +2238,20 @@
       "successNew": "Converted to {direction}, saved as new book #{id}",
       "successOverwrite": "Converted to {direction}, overwrote book #{id}"
     },
+    "epubMerge": {
+      "title": "Merge EPUBs",
+      "instructions": "Add at least two EPUBs, put them in reading order, then preview and save as a new book. The source books are kept.",
+      "addBook": "Add to merge",
+      "order": "Reading order",
+      "moveUp": "Move {title} up",
+      "moveDown": "Move {title} down",
+      "remove": "Remove {title}",
+      "chapters": "Table of contents",
+      "newTitle": "New book title (optional)",
+      "previewReady": "Previewed {title}",
+      "saved": "The merged EPUB was saved as a new book.",
+      "openBook": "View new book"
+    },
     "epubBeautify": {
       "title": "EPUB Beautify",
       "description": "Beautify EPUB table of contents, chapter titles and typography (12 presets × 4 TOC styles).",

@@ -2244,6 +2244,20 @@
       "successNew": "已转换为 {direction} 并另存为新书 #{id}",
       "successOverwrite": "已转换为 {direction} 并替换原书 #{id}"
     },
+    "epubMerge": {
+      "title": "EPUB 合并",
+      "instructions": "选择至少两本 EPUB，按阅读顺序排列，再预览并另存为新书。原书会保留。",
+      "addBook": "加入合并",
+      "order": "合并顺序",
+      "moveUp": "上移《{title}》",
+      "moveDown": "下移《{title}》",
+      "remove": "移除《{title}》",
+      "chapters": "章节目录",
+      "newTitle": "新书标题（可选）",
+      "previewReady": "已预览《{title}》",
+      "saved": "已将合并结果另存为新书。",
+      "openBook": "查看新书"
+    },
     "epubBeautify": {
       "title": "EPUB 美化",
       "description": "美化 EPUB 的目录、章节名与字体排版（12 套预设 × 4 种目录形式）。",

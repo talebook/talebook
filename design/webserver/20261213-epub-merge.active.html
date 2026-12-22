@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>整本 EPUB 合并</title>
+  <style>
+    body { margin: 0 auto; padding: 2rem 1.25rem; max-width: 50rem; font: 1rem/1.65 system-ui, sans-serif; }
+    header { border-bottom: 1px solid; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>整本 EPUB 合并</h1>
+    <p>2026-12-13 · webserver · ACTIVE · TB-626</p>
+  </header>
+  <main>
+    <h2>原始诉求与目标</h2>
+    <p>管理员在书库中挑选两本或更多 EPUB，预览并调整分卷次序，将整本内容作为独立书籍入库。原书继续保留。选书或合并失败时显示原因，可以修改或重试。</p>
+    <h2>方案</h2>
+    <p>沿用书籍工具的插件入口、授权、预览、运行审计与另存。预览按所选顺序显示书名和章节目录，调整顺序后重新预览。首卷提供书库元数据和默认标题，可指定新书标题。任一源书为私有时，新书归发起合并的管理员私有。</p>
+    <p>为每卷保留独立的 EPUB 容器子路径，保持正文、样式和资源之间的相对链接。读取 EPUB 2 NCX 或 EPUB 3 导航，按卷生成 EPUB 3 清单、阅读顺序和导航目录。嵌入字体的混淆随新书标识更新。缺失、不可读或采用其他加密方式的输入会在另存前返回失败。<a href="https://www.w3.org/TR/epub-33/">W3C EPUB 3.3</a></p>
+    <h2>影响范围</h2>
+    <p>书籍工具插件、管理界面、Swagger 和 <code>spec/插件/EPUB合并.md</code>。</p>
+    <h2>测试结果</h2>
+    <ul>
+      <li><code>pytest -q tests/test_epub_merge.py tests/test_swagger.py</code> 通过 5 项。两本书的图片文件同名，章节和样式仍引用各自图片。另用 Talebook 随附的 EPUB.js 在 Edge 中打开合并结果，逐章解码并核对了红色和蓝色图片。</li>
+      <li><code>playwright test test/e2e/epub-merge.spec.ts</code> 通过。测试使用模拟 API，在 320 像素宽度下验证选书、调整顺序、键盘焦点、预览失效、保存失败后重试和新书入口。</li>
+      <li>按 <code>interface-review full</code> 审查相对 <code>master</code> 的整项变更，覆盖书籍详情及插件中心入口、工具页、共用选书、章节目录和结果提示。修正了移动端的排序图标，复测无高或中级别问题。环境没有 Chrome DevTools MCP，浏览器验证使用 Playwright 和 Edge。</li>
+      <li>通过替代 Calibre 写入的本地检查验证处理器、合并插件、SQLite 私有权限和入库失败清理。<code>pytest -q tests/test_epub_merge_plugin.py</code> 在初始化真实书库时因缺少 Calibre 停止。真实书库的入库、回滚和权限仍待独立 QA 复核。</li>
+    </ul>
+  </main>
+</body>
+</html>
