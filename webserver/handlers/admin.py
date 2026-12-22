@@ -687,6 +687,8 @@ class AdminTestDB(BaseHandler):
         # After install: require admin
         if CONF.get("installed", True):
             if not self.current_user:
+                if getattr(self, "inactive_user", None) is not None:
+                    return {"err": "user.activation_required", "msg": _("账号尚未激活")}
                 return {"err": "user.need_login", "msg": _("请先登录")}
             if not self.admin_user:
                 return {"err": "permission", "msg": _("无权访问此接口")}
@@ -1484,7 +1486,10 @@ class AdminSystemLogDownload(BaseHandler):
     async def get(self):
         if not self.current_user:
             self.set_status(403)
-            self.finish({"err": "user.need_login", "msg": _("请先登录")})
+            if getattr(self, "inactive_user", None) is not None:
+                self.finish({"err": "user.activation_required", "msg": _("账号尚未激活")})
+            else:
+                self.finish({"err": "user.need_login", "msg": _("请先登录")})
             return
         if not self.admin_user:
             self.set_status(403)

@@ -120,13 +120,21 @@ def readest_export_html():
 
 def require_online_read_permission(handler, structured=False):
     """Apply the permission policy shared by /read and reader resources."""
-    guest_like = not handler.current_user or demo_mode.is_demo_restricted(CONF, handler.current_user)
+    user = handler.current_user
+    if getattr(handler, "inactive_user", None) is not None:
+        if structured:
+            handler.set_status(403)
+            handler.write({"err": "user.activation_required", "msg": _("请先激活账号")})
+            handler.finish()
+            return False
+        raise web.HTTPError(403, reason=_("无权在线阅读，请先登录注册邮箱激活账号。"))
+    guest_like = not user or demo_mode.is_demo_restricted(CONF, user)
     if guest_like:
         if not CONF["ALLOW_GUEST_READ"]:
             handler.redirect("/login")
             return False
-    elif handler.current_user.can_read():
-        if not handler.current_user.is_active():
+    elif user.can_read():
+        if not user.is_active():
             if structured:
                 handler.set_status(403)
                 handler.write({"err": "user.activation_required", "msg": _("请先激活账号")})
@@ -1157,6 +1165,8 @@ class BookDelete(BaseHandler):
 
 def book_download_denial(handler):
     user = handler.current_user
+    if getattr(handler, "inactive_user", None) is not None:
+        return "inactive", _("无权操作，请先登录注册邮箱激活账号。")
     # 演示账号遵循访客下载权限。
     if not user or demo_mode.is_demo_restricted(CONF, user):
         if not CONF["ALLOW_GUEST_DOWNLOAD"]:
@@ -1461,11 +1471,14 @@ class BookUploadBase(BaseHandler):
     }
 
     def check_upload_permission(self):
+        user = self.current_user
+        if getattr(self, "inactive_user", None) is not None:
+            return {"err": "user.activation_required", "msg": _("账号尚未激活")}
         # 检查访客上传权限
-        if not self.current_user:
+        if not user:
             if not CONF.get("ALLOW_GUEST_UPLOAD", False):
                 return {"err": "user.need_login", "msg": _("请先登录")}
-        elif not self.current_user.can_upload():
+        elif not user.can_upload():
             return {"err": "permission", "msg": _("无权操作")}
         return None
 
@@ -2259,15 +2272,18 @@ class BookSendToDevice(BaseHandler):
         book = self.get_book(book_id, raise_exception=False)
         if not book:
             return {"err": "book.not_found", "msg": _("书籍已不存在")}
+        user = self.current_user
+        if getattr(self, "inactive_user", None) is not None:
+            return {"err": "user.activation_required", "msg": _("账号尚未激活")}
 
         # 检查用户权限
         if not CONF["ALLOW_GUEST_PUSH"]:
-            if not self.current_user:
+            if not user:
                 return {"err": "user.need_login", "msg": _("请先登录")}
             else:
-                if not self.current_user.can_push():
+                if not user.can_push():
                     return {"err": "permission", "msg": _("无权操作")}
-                elif not self.current_user.is_active():
+                elif not user.is_active():
                     return {"err": "permission", "msg": _("无权操作，请先激活账号。")}
 
         # 解析请求参数
@@ -2466,14 +2482,17 @@ class BookSendToMail(BaseHandler):
         book = self.get_book(book_id, raise_exception=False)
         if not book:
             return {"err": "book.not_found", "msg": _("书籍已不存在")}
+        user = self.current_user
+        if getattr(self, "inactive_user", None) is not None:
+            return {"err": "user.activation_required", "msg": _("账号尚未激活")}
 
         if not CONF["ALLOW_GUEST_PUSH"]:
-            if not self.current_user:
+            if not user:
                 return {"err": "user.need_login", "msg": _("请先登录")}
             else:
-                if not self.current_user.can_push():
+                if not user.can_push():
                     return {"err": "permission", "msg": _("无权限进行推送，请联系管理员检查权限")}
-                elif not self.current_user.is_active():
+                elif not user.is_active():
                     return {"err": "permission", "msg": _("无权限进行操作，请先激活账号。")}
 
         # 解析请求参数

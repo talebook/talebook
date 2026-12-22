@@ -565,6 +565,14 @@ class TestUser(TestWithUserLogin):
         session = get_db()
         user = session.query(models.Reader).filter(models.Reader.username == "active").first()
         user.permission = ""
+        user.active = False
+        session.commit()
+        d = self.json("/api/user/sign_in", method="POST", body="username=active&password=active66")
+        self.assertEqual(d["err"], "user.activation_required")
+
+        session = get_db()
+        user = session.query(models.Reader).filter(models.Reader.username == "active").first()
+        user.active = True
         session.commit()
         d = self.json("/api/user/sign_in", method="POST", body="username=active&password=active66")
         self.assertEqual(d["err"], "ok")

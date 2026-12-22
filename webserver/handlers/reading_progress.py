@@ -111,6 +111,8 @@ class ProgressHandler(BaseHandler):
         return bool(self.cache.library_id) and progress_service.supports_conditional_progress(self.session)
 
     def authenticated_account(self):
+        if getattr(self, "inactive_user", None) is not None:
+            return None
         reader = self.current_user
         if reader is None or not reader.can_login() or demo_mode.is_demo_restricted(CONF, reader):
             return None
@@ -119,6 +121,7 @@ class ProgressHandler(BaseHandler):
     def refresh_principal(self):
         # Re-read authorization inside the write transaction after the file preflight.
         self.admin_user = None
+        self.inactive_user = None
         self.current_user = self.get_current_user()
         if self.admin_user is not None and not self.admin_user.is_admin():
             self.admin_user = None
@@ -133,6 +136,8 @@ class ReadingProgressCapability(ProgressHandler):
         try:
             progress_service.lock_progress_transaction(self.session)
             self.refresh_principal()
+            if getattr(self, "inactive_user", None) is not None:
+                return {"err": "user.activation_required", "msg": _("账号尚未激活")}
             account = self.authenticated_account()
             if account is None:
                 return {"err": "user.need_login"}
@@ -168,6 +173,8 @@ class ConditionalReadingProgress(ProgressHandler):
         return await self.handle_progress(int(book_id), book_format.upper(), data)
 
     def check_access(self, book_id, data):
+        if getattr(self, "inactive_user", None) is not None:
+            return "user.activation_required"
         account = self.authenticated_account()
         if account is None:
             return "user.need_login"

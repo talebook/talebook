@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def handler_mock(current_user=object()):
     handler = mock.Mock()
     handler.current_user = current_user
+    handler.inactive_user = None
     handler.redirect.return_value = "redirected"
     handler.html_page.return_value = "rendered"
     return handler
