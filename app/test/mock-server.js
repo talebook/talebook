@@ -1870,6 +1870,10 @@ router.post('/api/book/:id/media_type', eventHandler(async (event) => {
   };
 }));
 
+router.get('/api/book/:id/versions', eventHandler(() => ({
+  err: 'ok', can_edit: false, version_type: null, versions: [],
+})));
+
 router.get('/api/book/:id', eventHandler((event) => {
   const id = getRouterParam(event, 'id');
   console.log(`[Mock] Book request id: ${id}`);
