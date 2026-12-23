@@ -48,6 +48,7 @@ class TestNetworkSave(TestWithUserLogin):
                 "/c/": text("content.html"),
                 "/toc": text("toc.html"),
                 "/book/1001": text("bookinfo.html"),
+                "/book/3003": text("bookinfo.html"),
             }
         )
 
@@ -84,7 +85,7 @@ class TestNetworkSave(TestWithUserLogin):
         ) as assemble:
             d = self.json("/api/book-sources/save", method="POST", body=body)
         self.assertEqual(d["err"], "ok")
-        self.assertEqual(d["tag"], "online_save:%s:/book/1001" % source_key)
+        self.assertEqual(d["tag"], "online_save:1:%s:/book/1001" % source_key)
         self.assertEqual(assemble.call_args.kwargs["max_workers"], 3)
 
         m_import.assert_called()
@@ -132,8 +133,8 @@ class TestNetworkSave(TestWithUserLogin):
         from webserver.services.background_service import BackgroundService, BackgroundTask
         from webserver.services.booksource.save_service import SaveOnlineBookService
 
-        tag = SaveOnlineBookService.make_tag(self.sid, "/book/2002")
-        task = BackgroundService().add_task(BackgroundTask.SERVICE_TYPE_ONLINE_SAVE, "[online]x", tag=tag)
+        tag = SaveOnlineBookService.make_tag(1, self.sid, "/book/2002")
+        task = BackgroundService().add_task(BackgroundTask.SERVICE_TYPE_ONLINE_SAVE, "[online]x", tag=tag, owner_id=1)
         BackgroundService().update_progress(task.id, 40, {"total": 100, "done": 40})
 
         d = self.json("/api/network/save/status?source_id=%d&book_url=/book/2002" % self.sid)
@@ -142,6 +143,168 @@ class TestNetworkSave(TestWithUserLogin):
         self.assertEqual(d["status"], "running")
         self.assertEqual(d["done"], 40)
         self.assertEqual(d["total"], 100)
+
+    def test_background_task_tag_query_filters_owner(self):
+        from webserver.services.background_service import BackgroundService, BackgroundTask
+
+        tag = "online_save:shared-tag"
+        service = BackgroundService()
+        task_a = service.add_task(BackgroundTask.SERVICE_TYPE_ONLINE_SAVE, "[online]a", tag=tag, owner_id=1)
+        task_b = service.add_task(BackgroundTask.SERVICE_TYPE_ONLINE_SAVE, "[online]b", tag=tag, owner_id=2)
+        self.addCleanup(service.cancel_task, task_a.id)
+        self.addCleanup(service.cancel_task, task_b.id)
+
+        a = service.get_task_by_tag(tag, owner_id=1)
+        b = service.get_task_by_tag(tag, owner_id=2)
+        self.assertEqual(a["id"], task_a.id)
+        self.assertEqual(a["owner_id"], 1)
+        self.assertEqual(b["id"], task_b.id)
+        self.assertEqual(b["owner_id"], 2)
+        self.assertIsNone(service.get_task_by_tag(tag, owner_id=3))
+
+    def test_save_status_is_isolated_between_users(self):
+        from webserver.services.background_service import BackgroundService, BackgroundTask
+        from webserver.services.booksource.save_service import SaveOnlineBookService
+
+        book_url = "/book/3001"
+        tag = SaveOnlineBookService.make_tag(1, self.sid, book_url)
+        task = BackgroundService().add_task(BackgroundTask.SERVICE_TYPE_ONLINE_SAVE, "[online]a", tag=tag, owner_id=1)
+        self.addCleanup(BackgroundService().cancel_task, task.id)
+        BackgroundService().update_progress(task.id, 40, {"total": 100, "done": 40, "book_id": FAKE_BOOK_ID})
+        query = "?source_id=%d&book_url=%s" % (self.sid, book_url)
+
+        for path in ("/api/book-sources/save/status", "/api/network/save/status"):
+            with mock.patch("webserver.handlers.base.BaseHandler.user_id", return_value=2):
+                hidden = self.json(path + query)
+            self.assertEqual(hidden["err"], "ok")
+            self.assertFalse(hidden["found"])
+            for field in ("status", "progress", "done", "total", "book_id", "error"):
+                self.assertNotIn(field, hidden)
+
+        own = self.json("/api/book-sources/save/status" + query)
+        self.assertTrue(own["found"])
+        self.assertEqual(own["status"], "running")
+        self.assertEqual(own["progress"], 40)
+        self.assertEqual(own["done"], 40)
+        self.assertEqual(own["total"], 100)
+        self.assertEqual(own["book_id"], FAKE_BOOK_ID)
+
+        BackgroundService().complete_task(task.id, error_message="raw upstream failure")
+        for path in ("/api/book-sources/save/status", "/api/network/save/status"):
+            with mock.patch("webserver.handlers.base.BaseHandler.user_id", return_value=2):
+                hidden = self.json(path + query)
+            self.assertEqual(hidden["err"], "ok")
+            self.assertFalse(hidden["found"])
+            for field in ("status", "progress", "done", "total", "book_id", "error"):
+                self.assertNotIn(field, hidden)
+        own = self.json("/api/network/save/status" + query)
+        self.assertEqual(own["status"], "failed")
+        self.assertEqual(own["error"], "raw upstream failure")
+        self.assertEqual(own["book_id"], FAKE_BOOK_ID)
+
+    def test_save_status_requires_save_permission(self):
+        session = get_db()
+        user = session.get(models.Reader, 2)
+        previous_permission = user.permission
+        try:
+            user.set_permission("S")
+            session.commit()
+            with mock.patch("webserver.handlers.base.BaseHandler.user_id", return_value=2):
+                for path in ("/api/book-sources/save/status", "/api/network/save/status"):
+                    d = self.json(path + "?source_id=%d&book_url=/book/3004" % self.sid)
+                    self.assertEqual(d["err"], "permission.not_permit")
+                    self.assertNotIn("found", d)
+                d = self.json(
+                    "/api/book-sources/save",
+                    method="POST",
+                    body=json.dumps({"source_id": self.sid, "book_url": "/book/3004", "fmt": "txt"}),
+                )
+                self.assertEqual(d["err"], "permission.not_permit")
+        finally:
+            session = get_db()
+            user = session.get(models.Reader, 2)
+            user.permission = previous_permission
+            session.commit()
+
+    @mock.patch("webserver.services.booksource.save_service.SaveOnlineBookService.save_online_book")
+    def test_same_user_repeat_save_reuses_running_task(self, save_online_book):
+        from webserver.services.background_service import BackgroundService, BackgroundTask
+        from webserver.services.booksource.save_service import SaveOnlineBookService
+
+        book_url = "/book/3002"
+        tag = SaveOnlineBookService.make_tag(1, self.sid, book_url)
+        task = BackgroundService().add_task(BackgroundTask.SERVICE_TYPE_ONLINE_SAVE, "[online]a", tag=tag, owner_id=1)
+        self.addCleanup(BackgroundService().cancel_task, task.id)
+        body = json.dumps({"source_id": self.sid, "book_url": book_url, "fmt": "epub", "clean": False})
+        d = self.json("/api/book-sources/save", method="POST", body=body)
+        self.assertEqual(d["err"], "ok")
+        self.assertEqual(d["tag"], tag)
+        save_online_book.assert_not_called()
+        self.assertEqual(BackgroundService().get_task_by_tag(tag, owner_id=1)["id"], task.id)
+
+    @mock.patch("webserver.services.booksource.save_service.ConvertService")
+    @mock.patch("webserver.services.AsyncService.async_mode", return_value=False)
+    @mock.patch("webserver.services.booksource.engine.build_session")
+    @mock.patch("calibre.db.legacy.LibraryDatabase.set_cover")
+    @mock.patch("calibre.db.legacy.LibraryDatabase.get_metadata")
+    @mock.patch("calibre.db.legacy.LibraryDatabase.books_with_same_title", return_value=[])
+    @mock.patch("calibre.db.legacy.LibraryDatabase.import_book", return_value=FAKE_BOOK_ID)
+    def test_other_user_save_uses_own_task_and_notifies_b_owner(
+        self, m_import, m_same, m_meta, m_cover, m_session, m_async, m_convert
+    ):
+        m_session.return_value = self._fake_session()
+        m_meta.return_value = mock.MagicMock(cover_data=None)
+
+        from webserver.plugins.runtime.domains import SourceContent
+        from webserver.services.async_service import AsyncService
+        from webserver.services.background_service import BackgroundService, BackgroundTask
+        from webserver.services.booksource.save_service import SaveOnlineBookService
+        from webserver.services.source_catalog import SourceCatalogService
+
+        book_url = "/book/3003"
+        tag_a = SaveOnlineBookService.make_tag(1, self.sid, book_url)
+        task_a = BackgroundService().add_task(BackgroundTask.SERVICE_TYPE_ONLINE_SAVE, "[online]a", tag=tag_a, owner_id=1)
+        self.addCleanup(BackgroundService().cancel_task, task_a.id)
+        BackgroundService().update_progress(task_a.id, 40, {"total": 100, "done": 40, "book_id": 111111})
+        clean_options = []
+
+        def prepare_reader(catalog_self, binding, extra_config=None):
+            clean_options.append(dict(extra_config or {}))
+            return lambda chapter: SourceContent(title=chapter.title, content="正文-%s" % chapter.external_id)
+
+        body = json.dumps({"source_id": self.sid, "book_url": book_url, "fmt": "epub", "clean": False})
+        with mock.patch("webserver.handlers.base.BaseHandler.user_id", return_value=2):
+            with mock.patch.object(SourceCatalogService, "prepare_chapter_reader", new=prepare_reader):
+                with mock.patch.object(AsyncService, "add_msg") as add_msg:
+                    d = self.json("/api/book-sources/save", method="POST", body=body)
+
+        self.assertEqual(d["err"], "ok")
+        tag_b = SaveOnlineBookService.make_tag(2, self.sid, book_url)
+        self.assertEqual(d["tag"], tag_b)
+        self.assertNotEqual(d["tag"], tag_a)
+        self.assertEqual(clean_options, [{"clean": False}])
+        m_convert.return_value.convert_and_save.assert_called_once()
+        convert_args = m_convert.return_value.convert_and_save.call_args.args
+        self.assertEqual(convert_args[0], 2)
+        self.assertEqual(convert_args[3], "epub")
+        add_msg.assert_called_once()
+        self.assertEqual(add_msg.call_args.args[0], 2)
+        self.assertEqual(add_msg.call_args.args[1], "success")
+
+        b_task = BackgroundService().get_task_by_tag(tag_b, owner_id=2)
+        self.assertIsNotNone(b_task)
+        self.assertNotEqual(b_task["id"], task_a.id)
+        self.assertEqual(b_task["status"], "completed")
+        self.assertEqual(b_task["owner_id"], 2)
+        with mock.patch("webserver.handlers.base.BaseHandler.user_id", return_value=2):
+            b_status = self.json("/api/book-sources/save/status?source_id=%d&book_url=%s" % (self.sid, book_url))
+        self.assertTrue(b_status["found"])
+        self.assertEqual(b_status["status"], "completed")
+        self.assertEqual(b_status["book_id"], FAKE_BOOK_ID)
+        a_status = self.json("/api/network/save/status?source_id=%d&book_url=%s" % (self.sid, book_url))
+        self.assertEqual(a_status["status"], "running")
+        self.assertEqual(a_status["progress"], 40)
+        self.assertEqual(a_status["book_id"], 111111)
 
 
 def test_chapter_assembly_fetches_concurrently_and_preserves_toc_order(tmp_path):

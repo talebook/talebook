@@ -92,9 +92,9 @@ def _attach_cover(mi, cover_url, plugin_key="", max_concurrency=DEFAULT_HOST_CON
 
 class SaveOnlineBookService(AsyncService):
     @staticmethod
-    def make_tag(source_id, book_url):
-        """前后端一致的任务定位键：按书源 + 书籍 URL 唯一。"""
-        return "online_save:%s:%s" % (source_id, book_url)
+    def make_tag(user_id, source_id, book_url):
+        """前后端一致的任务定位键：按用户 + 书源 + 书籍 URL 唯一，避免跨用户串用任务。"""
+        return "online_save:%s:%s:%s" % (user_id, source_id, book_url)
 
     @AsyncService.register_service
     def save_online_book(self, user_id, source_key, book_url, fmt="txt", clean=True, task_id=None):
