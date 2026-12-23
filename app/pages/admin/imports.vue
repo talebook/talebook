@@ -443,6 +443,17 @@
 
                 <section class="settings-section">
                     <v-switch
+                        v-model="settingsDraft.series_from_folder"
+                        color="primary"
+                        :label="t('admin.imports.settings.seriesFromFolder')"
+                        :hint="t('admin.imports.settings.seriesFromFolderHint')"
+                        :disabled="settingsSaving"
+                        persistent-hint
+                    />
+                </section>
+
+                <section class="settings-section">
+                    <v-switch
                         v-model="settingsDraft.auto_watch_enabled"
                         color="primary"
                         :label="t('admin.imports.settings.autoWatch')"
@@ -610,6 +621,7 @@ const count_done = ref(0);
 const count_failed = ref(0);
 const import_mode = ref('copy');
 const auto_watch_enabled = ref(false);
+const series_from_folder = ref(false);
 const directory_check = ref(null);
 const watch_status = ref({ state: 'off', queued: 0, running: 0, failed: 0, last_scan_at: null });
 const opdsImportDialogVisible = ref(false);
@@ -621,6 +633,7 @@ const settingsDraft = ref({
     scan_upload_path: '/data/books/imports/',
     import_mode: 'copy',
     auto_watch_enabled: false,
+    series_from_folder: false,
     directory_check: null,
 });
 const directoryChecking = ref(false);
@@ -802,6 +815,7 @@ const applyImportSettings = (settings) => {
     scan_dir.value = settings.scan_upload_path || scan_dir.value;
     import_mode.value = settings.import_mode || 'copy';
     auto_watch_enabled.value = Boolean(settings.auto_watch_enabled);
+    series_from_folder.value = Boolean(settings.series_from_folder);
     directory_check.value = settings.directory_check || null;
     watch_status.value = settings.watch_status || watch_status.value;
 };
@@ -811,6 +825,7 @@ const resetSettingsDraft = () => {
         scan_upload_path: scan_dir.value,
         import_mode: import_mode.value,
         auto_watch_enabled: auto_watch_enabled.value,
+        series_from_folder: series_from_folder.value,
         directory_check: directory_check.value,
     };
     settingsError.value = '';
@@ -843,10 +858,12 @@ const closeSettingsDialog = () => {
         path: settingsDraft.value.scan_upload_path,
         mode: settingsDraft.value.import_mode,
         watch: settingsDraft.value.auto_watch_enabled,
+        series: settingsDraft.value.series_from_folder,
     }) !== JSON.stringify({
         path: scan_dir.value,
         mode: import_mode.value,
         watch: auto_watch_enabled.value,
+        series: series_from_folder.value,
     });
     if (draftChanged && !window.confirm(t('admin.imports.settings.discardConfirm'))) {
         return;
@@ -907,6 +924,7 @@ const saveImportSettings = () => {
             scan_upload_path: settingsDraft.value.scan_upload_path,
             import_mode: settingsDraft.value.import_mode,
             auto_watch_enabled: settingsDraft.value.auto_watch_enabled,
+            series_from_folder: settingsDraft.value.series_from_folder,
         }),
     }).then((rsp) => {
         if (rsp.err !== 'ok') {

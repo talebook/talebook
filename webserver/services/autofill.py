@@ -115,7 +115,10 @@ class AutoFillService(AsyncService):
         refer_mi.title = title
         refer_mi.title_sort = utils.get_title_sort(refer_mi.title)
 
+        series, series_index = mi.series, mi.series_index
         mi.smart_update(refer_mi, replace_metadata=True)
+        if series:
+            mi.series, mi.series_index = series, series_index
         session = self.session if self.session_maker else None
         set_metadata_preserving_external_paths(self.db, session, book_id, mi, ignore_errors=True)
         logging.info(_("自动更新书籍 id=[%d] 的信息，title=%s"), book_id, mi.title)

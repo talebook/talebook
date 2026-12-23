@@ -24,6 +24,7 @@ settings = {
     "scan_upload_path"   : "/data/books/imports/",
     "import_mode"   : "copy",
     "import_auto_watch_enabled": False,
+    "import_series_from_folder": False,
     "import_allowed_roots": ["/data/books/imports/"],
     "import_watch_interval_seconds": 30,
     "import_scan_batch_size": 500,

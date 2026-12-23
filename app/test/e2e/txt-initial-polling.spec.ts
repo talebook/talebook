@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { Router } from 'vue-router';
 
+const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
+
 const ready = {
     err: 'ok', msg: '已解析',
     data: { name: '排队测试', content: [{ title: '第一章', start: 0, end: -1 }] },
@@ -47,7 +49,8 @@ async function tickAndPoll(page: Page, calls: { polls: number }) {
 }
 
 test.beforeEach(async ({ request }) => {
-    await request.post('http://127.0.0.1:8080/_test/reset', { data: { installed: true, loggedIn: false } });
+    const response = await request.post(`${mockApi}/_test/reset`, { data: { installed: true, loggedIn: false } });
+    expect(response.ok()).toBe(true);
 });
 
 test('keeps polling beyond the estimate and opens exactly once when ready', async ({ page }) => {
