@@ -3,7 +3,8 @@ info:
   title: Talebook API
   version: '1.0'
   description: 展开接口查看参数、请求体、权限和响应。业务错误通常使用 HTTP 200 与 err 字段。调用方可传 X-Talebook-App-Version 检测版本变更。版本不一致时返回
-    HTTP 409，维护期间返回 HTTP 503（内部就绪接口除外）。
+    HTTP 409，维护期间返回 HTTP 503（内部就绪接口除外）。本文件记录 `/api/*` HTTP API；Kobo 设备的 `/kobo/<token>/*` 协议端点使用每读者同步地址凭证，
+    不属于本 Swagger 契约，详见 `spec/外部访问.md`。
 servers:
 - url: ../../
 tags:
@@ -10222,6 +10223,311 @@ paths:
               - email
       tags:
       - user - account | 账户
+  /api/user/kobo:
+    get:
+      summary: 获取当前账号的 Kobo 同步地址
+      description: 需要登录。返回是否启用、当前同步凭证与设备数量；未生成时 token 与 endpoint_path 为 null。响应头 Cache-Control 设为 private, no-store。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  enabled:
+                    type: boolean
+                  token:
+                    type: string
+                    nullable: true
+                  endpoint_path:
+                    type: string
+                    nullable: true
+                    example: /kobo/0123456789abcdef0123456789abcdef
+                  device_count:
+                    type: integer
+      tags:
+      - user - account | 账户
+    post:
+      summary: 生成或读取当前账号的 Kobo 同步地址
+      description: 需要登录。已有凭证时直接返回原地址；管理员关闭 Kobo 同步时返回 kobo.disabled。响应头 Cache-Control 设为 private, no-store。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 kobo.disabled、db.error、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  enabled:
+                    type: boolean
+                  token:
+                    type: string
+                  endpoint_path:
+                    type: string
+                  device_count:
+                    type: integer
+      tags:
+      - user - account | 账户
+    delete:
+      summary: 重置当前账号的 Kobo 同步地址
+      description: 需要登录。立即撤销旧地址与已登记的设备身份，已推送状态会重新计算。响应头 Cache-Control 设为 private, no-store。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+      tags:
+      - user - account | 账户
+  /api/v3/content/{content_id}/annotations:
+    parameters:
+    - name: content_id
+      in: path
+      required: true
+      description: Kobo 书籍的 EntitlementId（Calibre 书籍 UUID）。
+      schema:
+        type: string
+    get:
+      summary: 读取 Kobo 设备可见的划线、笔记与书签
+      description: 由 Kobo 阅读服务协议调用。必须携带 Bearer 凭证（Authorization 请求头，取自 /v1/auth/device 或 OAuth 端点返回的 AccessToken）；X-Kobo-Deviceid 只作设备分区与归属校验，不能单独认证。缺失、无效凭证或设备归属与 Bearer 不一致返回 401，未知书籍返回 404，避免设备清空本地标注。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 返回 annotations 与 nextPageOffsetToken，并带 ETag。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  annotations:
+                    type: array
+                    items:
+                      type: object
+                  nextPageOffsetToken:
+                    type: string
+                    nullable: true
+      tags:
+      - user - annotations | 笔记与评论
+    patch:
+      summary: 写入 Kobo 设备创建、修改或删除的标注
+      description: 由 Kobo 阅读服务协议调用。必须携带 Bearer 凭证（Authorization 请求头），X-Kobo-Deviceid 只作设备归属校验；缺失、无效或归属不匹配返回 401。更新 updatedAnnotations 并按 deletedAnnotationIds 删除，缺失或非法 clientLastModifiedUtc 的更新按无效跳过，成功返回 204。
+      security:
+      - koboBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                updatedAnnotations:
+                  type: array
+                  items:
+                    type: object
+                deletedAnnotationIds:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '204':
+          description: 已接受并提交。
+      tags:
+      - user - annotations | 笔记与评论
+  /api/v3/content/checkforchanges:
+    post:
+      summary: 查询书籍标注是否发生变化
+      description: 由 Kobo 阅读服务协议调用。必须携带 Bearer 凭证（Authorization 请求头），X-Kobo-Deviceid 只作设备归属校验；缺失、无效或归属不匹配返回 401。请求为 ContentId 与 etag 列表，返回需要重新拉取标注的 ContentId 列表。
+      security:
+      - koboBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+                properties:
+                  ContentId:
+                    type: string
+                  etag:
+                    type: string
+      responses:
+        '200':
+          description: 发生变化的 ContentId 数组。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+      tags:
+      - user - annotations | 笔记与评论
+  /api/UserStorage/{subpath}:
+    parameters:
+    - name: subpath
+      in: path
+      required: true
+      description: Kobo 用户存储子路径（可为单级或多级路径）。
+      schema:
+        type: string
+    get:
+      summary: 读取 Kobo 用户存储占位响应
+      description: 由 Kobo Reading Services 协议调用。必须携带 Bearer 凭证（Authorization 请求头）；X-Kobo-Deviceid 只作设备归属校验，缺失、无效或归属不匹配返回 401。路径以 Metadata 结尾时返回 continuationToken 与空 metadata 列表，其余返回空对象。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空存储结构。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  continuationToken:
+                    type: string
+                    nullable: true
+                  metadata:
+                    type: array
+                    items:
+                      type: object
+      tags:
+      - user - annotations | 笔记与评论
+    post:
+      summary: Kobo 用户存储写入占位响应
+      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - annotations | 笔记与评论
+    put:
+      summary: Kobo 用户存储替换占位响应
+      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - annotations | 笔记与评论
+    patch:
+      summary: Kobo 用户存储局部更新占位响应
+      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - annotations | 笔记与评论
+    delete:
+      summary: Kobo 用户存储删除占位响应
+      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - annotations | 笔记与评论
+  /api/internal/notebooks:
+    get:
+      summary: 读取 Kobo 笔记本占位响应
+      description: 由 Kobo Reading Services 协议调用。必须携带 Bearer 凭证（Authorization 请求头）；X-Kobo-Deviceid 只作设备归属校验，缺失、无效或归属不匹配返回 401。返回空笔记本列表。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空笔记本列表。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                  totalResults:
+                    type: integer
+                    example: 0
+      tags:
+      - user - annotations | 笔记与评论
+    post:
+      summary: Kobo 笔记本写入占位响应
+      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空笔记本列表。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空笔记本列表。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                  totalResults:
+                    type: integer
+                    example: 0
+      tags:
+      - user - annotations | 笔记与评论
   /api/user/devices:
     get:
       summary: 列出个人和实例默认推送设备
@@ -21868,3 +22174,7 @@ components:
       type: apiKey
       in: cookie
       name: lt
+    koboBearer:
+      type: http
+      scheme: bearer
+      description: Kobo 同步地址中的每读者随机凭证（/v1/auth/device 与 OAuth 端点返回的 AccessToken）；只用于 Kobo Reading Services，不是网页登录会话。

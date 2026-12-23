@@ -779,6 +779,34 @@
     "closedTitle": "WebDAV 服务已关闭",
     "closedMessage": "当前 WebDAV 服务已关闭，您需要联系管理员开启 WebDAV 服务后才能使用。"
   },
+  "kobo": {
+    "title": "Kobo 同步",
+    "description": "通过 Kobo 阅读器的同步功能推送书库，并在设备与本站之间双向同步阅读进度、高亮、标注和笔记。",
+    "active": "已开启",
+    "disabled": "Kobo 同步已被管理员关闭。",
+    "intro": "为当前账号生成专属同步地址后，在 Kobo 设备中配置该地址即可开始同步。该地址包含账号凭证，请勿分享。",
+    "generate": "生成同步地址",
+    "generated": "Kobo 同步地址已生成",
+    "generateFailed": "生成 Kobo 同步地址失败",
+    "loadFailed": "无法读取 Kobo 同步地址，请稍后重试",
+    "retry": "重试",
+    "setupHint": "在 Kobo 设备连接电脑后，编辑 .kobo/Kobo/Kobo eReader.conf，在 [ApplicationPreferences] 下加入以下配置：",
+    "steps": {
+      "findConfig": "用 USB 连接 Kobo，找到 .kobo/Kobo/Kobo eReader.conf 文件。",
+      "addEndpoint": "在 [ApplicationPreferences] 小节中加入 api_endpoint 配置并保存。",
+      "reconnect": "断开设备并重新连接网络，等待 Kobo 自动同步书库。"
+    },
+    "notesHint": "同步仅推送 EPUB 格式的书籍；在 Kobo 设备上创建的划线、笔记与阅读位置会同步回本站。",
+    "reset": "重置同步地址",
+    "resetTitle": "重置 Kobo 同步地址",
+    "resetConfirm": "重置后原地址立即失效，已连接的 Kobo 设备需要重新配置新地址。",
+    "resetDone": "Kobo 同步地址已重置",
+    "resetFailed": "重置 Kobo 同步地址失败",
+    "copy": "复制地址",
+    "copied": "已复制同步地址",
+    "copyFailed": "复制失败，请手动选择地址",
+    "deviceCount": "已登记 {count} 台 Kobo 设备"
+  },
   "welcomePage": {
     "inputTitle": "请输入访问密码",
     "inputLabel": "访问密码",

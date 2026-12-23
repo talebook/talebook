@@ -771,6 +771,60 @@ class AnnotationSource(Base, SQLAlchemyMixin):
         }
 
 
+class KoboToken(Base, SQLAlchemyMixin):
+    """每个读者唯一的 Kobo 同步凭证，用于设备 URL 认证。"""
+
+    __tablename__ = "kobo_tokens"
+
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), primary_key=True)
+    token = Column(String(64), unique=True, nullable=False, index=True)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class KoboDevice(Base, SQLAlchemyMixin):
+    """Kobo 设备记录：设备通过带同步凭证的请求登记；device_id 只作为数据分区键，不单独用于认证。"""
+
+    __tablename__ = "kobo_devices"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    device_id = Column(String(128), unique=True, nullable=False, index=True)
+    model = Column(String(128), default="", nullable=False)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    last_seen_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class KoboSyncedBook(Base, SQLAlchemyMixin):
+    """按读者与设备记录已经推送给某台 Kobo 的书籍快照，用于增量同步与移除。"""
+
+    __tablename__ = "kobo_synced_books"
+    __table_args__ = (UniqueConstraint("reader_id", "device_key", "book_id", name="uq_kobo_synced_book"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    device_key = Column(String(128), default="", nullable=False, index=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    book_uuid = Column(String(64), default="", nullable=False)
+    title = Column(String(500), default="", nullable=False)
+    last_modified = Column(DateTime)
+    state_sent_time = Column(DateTime)
+    sent_time = Column(DateTime)
+    removed_at = Column(DateTime)
+    dismissed = Column(Boolean, default=False, nullable=False)
+
+
+class KoboReadingState(Base, SQLAlchemyMixin):
+    """设备上报或同步给设备的 Kobo ReadingState 原始结构，与本站阅读状态互补。"""
+
+    __tablename__ = "kobo_reading_state"
+
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
+    state = Column(MutableDict.as_mutable(JSONType), default={})
+    update_time = Column(DateTime)
+
+
 class BookSourceModel(Base, SQLAlchemyMixin):
     """网络书源（Legado 书源 JSON）。"""
 

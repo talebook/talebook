@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Talebook Kobo Sync 设备书库推送与私有划线笔记双向同步方案（含 QA Finding 1–6 整改）">
+<title>Kobo 设备同步 · ACTIVE</title>
+<style>
+body{margin:0;background:#f5f7fb;color:#1f2937;font:15px/1.7 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:960px;margin:0 auto;padding:28px 18px 56px}
+section{margin:16px 0;padding:22px;background:#fff;border:1px solid #d7dfeb;border-radius:14px}
+h1{margin:0 0 10px;font-size:30px}h2{margin:0 0 12px;font-size:20px}h3{margin:18px 0 8px;font-size:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chip{padding:4px 10px;border-radius:999px;background:#eef2f7;font-size:12px}.chip.active{background:#e6f5ee;color:#1f7a53}
+table{width:100%;border-collapse:collapse;margin:10px 0}th,td{padding:9px;border-bottom:1px solid #d7dfeb;text-align:left;vertical-align:top}th{color:#5a6475;width:24%}
+code{background:#eff2f6;padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}pre{overflow-x:auto;padding:12px;background:#263244;color:#eef3f8;border-radius:10px}
+.pending{color:#9a5c09;font-weight:700}.verified{color:#1f7a53;font-weight:700}
+.note{background:#f8fafc;border-left:3px solid #7c93b5;padding:10px 12px;margin:10px 0}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Kobo 设备同步：书库推送与私有划线笔记双向同步</h1>
+<p>为 Talebook 增加 Kobo Sync 协议端点，让 Kobo 阅读器自动拉取书库、下载 EPUB、同步阅读状态，并把设备上的高亮、笔记与书签和本站私有划线笔记双向同步。</p>
+<div class="chips"><span class="chip active">状态：ACTIVE</span><span class="chip">创建日期：2026-12-20</span><span class="chip">所属模块：webserver</span><span class="chip">影响：webserver、conf/nginx、docker/windows、app/components、app/i18n、conf/swagger、spec/外部访问.md、spec/划线笔记.md、spec/阅读状态.md</span><span class="chip">来源：TB-660 / talebook#1100</span></div>
+<p class="note"><strong>复审整改：</strong>本方案已按 QA Review Finding 1–6 完成修复：设备 id 仅作数据分区键且禁止跨读者转移，Reading Services 只接受 Bearer 凭证；同步状态令牌改为 HMAC-SHA256 签名并带有效期与凭证绑定；设备与同步快照唯一冲突在 flush 与外层 commit 均回滚重读重试一次；设备标注缺失或非法时间戳按无效跳过；<code>/api/user/kobo</code> 统一 <code>Cache-Control: private, no-store</code>；Swagger 补齐 <code>/api/UserStorage/{subpath}</code> 与 <code>/api/internal/notebooks</code> 并增加路由覆盖断言。</p>
+</header>
+
+<section>
+<h2>1. 原始诉求</h2>
+<p>用户希望增加 Kobo Sync：支持 Kobo 系列阅读器，能够把书库的书同步到 Kobo，同时高亮、标注、笔记等支持双向同步。参考 talebook/talebook Issue #1100；该 issue 只有需求描述，没有额外验收细节。</p>
+</section>
+
+<section>
+<h2>2. 目标与非目标</h2>
+<table>
+<tr><th>目标</th><td>提供每读者 Kobo 同步地址；实现初始化、认证、书库增量同步、元数据、封面、EPUB 下载与阅读状态读写；通过 Kobo Reading Services 协议双向同步设备私有高亮、笔记、书签及删除；在个人中心设备页提供生成、复制与重置地址入口；补全反向代理与领域规格；按 QA 复审意见修复认证、令牌、并发、陈旧保护、缓存与 Swagger 问题。</td></tr>
+<tr><th>非目标</th><td>不代理 Kobo 官方商店；不推送 MOBI/PDF/TXT/AZW3 等非 EPUB 书籍；不实现 Kobo 书架/集合（tags）同步；不生成 KEPUB，网页新建标注在非 KEPUB 渲染器中的精确落点作为已知限制记录；不修改现有 KOSync 代理。</td></tr>
+</table>
+</section>
+
+<section>
+<h2>3. 现状与可行路径</h2>
+<p>仓库已有：Calibre 书库读取与书籍格式路径（<code>BaseHandler.get_books</code>、<code>db.get_data_as_dict</code>）；按读者保存的 <code>ReadingState</code> 进度与三态已读状态；权威划线笔记模型 <code>Annotation</code> 与外部副本映射 <code>AnnotationSource</code>；文件/封面访问与权限检查；现有 <code>/api/kosync</code> 仅是浏览器往外部 KOSync 服务器的代理，不能承担 Kobo 设备服务端协议。</p>
+<p>可行路径是新增 Kobo 服务端协议处理器与服务层：用 URL 中的每读者随机凭证识别读者；<code>X-Kobo-Deviceid</code> 只作为设备数据分区键与归属校验，首次登记后其他读者使用同一设备 id 会被拒绝（403）且不转移归属；站点根路径的 Reading Services 必须携带 Bearer 凭证（URL 同步凭证，由 <code>/v1/auth/device</code> 或 OAuth 端点下发），设备头存在时其登记读者必须与 Bearer 一致，缺失或冲突一律 401。同步状态令牌 <code>x-kobo-synctoken</code> 由服务端使用 HMAC-SHA256 签名，绑定协议版本、读者、设备分区、当前凭证摘要、签发与过期时间，伪造/过期/旧版本/错凭证/错设备/未来签发均不进入增量分支而触发全量重建。唯一约束冲突在 flush 与外层 commit 两处捕获并回滚重读重试一次。用 <code>kobo_tokens</code>、<code>kobo_devices</code>、<code>kobo_synced_books</code>、<code>kobo_reading_state</code> 持久化凭证、设备、每设备推送快照与设备阅读状态；把 Kobo 标注映射到 <code>Annotation</code> + <code>AnnotationSource</code>，只同步作者私有记录。</p>
+</section>
+
+<section>
+<h2>4. 方案</h2>
+<h3>4.1 模块与数据</h3>
+<ul>
+<li><code>webserver/kobo.py</code>：纯协议辅助（HMAC-SHA256 签名同步令牌的签发/校验、UUID/颜色/时间戳/位置规范化、标注内容哈希与 ETag）。令牌载荷含 <code>v</code>、<code>reader_id</code>、<code>device_key</code>、<code>credential</code>、<code>issued_at</code>、<code>expires_at</code>，常量时间比较签名；密钥优先取 <code>PLUGIN_SECRET_KEY</code>，其次取非默认 <code>cookie_secret</code>，都未配置时使用进程随机密钥（仅进程内可验证，重启/跨进程会触发全量重建）。</li>
+<li><code>webserver/services/kobo.py</code>：<code>KoboService</code>，处理令牌与设备、可见书籍筛选、书库增量批次、阅读状态读写、EPUB 引文定位、标注下发与写入；<code>remember_device</code> 对已有设备校验归属，冲突抛 <code>KoboDeviceConflict</code> 且不修改 <code>reader_id</code>；<code>reader_for_reading_services</code> 仅接受有效 Bearer，并校验已登记设备归属；<code>apply_annotation_patch</code> 对缺失/非法 <code>clientLastModifiedUtc</code> 直接跳过。</li>
+<li><code>webserver/handlers/kobo.py</code>：Kobo 协议端点（<code>/kobo/&lt;token&gt;/...</code>、<code>/api/v3/content/...</code>、<code>/api/UserStorage/...</code>、<code>/api/internal/notebooks</code>）与 <code>GET/POST/DELETE /api/user/kobo</code>；<code>run_with_conflict_retry</code> 统一捕获写入 flush 与外层 commit 的 <code>IntegrityError</code>，回滚后重试一次；认证失败按原因返回 401 或 403；<code>GET/POST/DELETE /api/user/kobo</code> 均显式设置 <code>Cache-Control: private, no-store</code>。</li>
+<li><code>webserver/models.py</code>：新增 <code>KoboToken</code>、<code>KoboDevice</code>、<code>KoboSyncedBook</code>、<code>KoboReadingState</code>；<code>KoboDevice.device_id</code> 全局唯一但只作为分区键，不单独用于认证。</li>
+<li><code>conf/swagger/definition.yaml</code>：为 <code>/api/*</code> 的 Kobo 相关端点补齐契约，新增 <code>koboBearer</code> 安全方案与 <code>/api/UserStorage/{subpath}</code>（GET/POST/PUT/PATCH/DELETE）、<code>/api/internal/notebooks</code>（GET/POST），并在文档说明中明确 <code>/kobo/&lt;token&gt;/*</code> 协议端点不纳入 Swagger 的边界。</li>
+</ul>
+<h3>4.2 关键行为</h3>
+<table>
+<tr><th>认证与设备</th><td>设备 URL token 识别读者并登记设备；<code>X-Kobo-Deviceid</code> 只作为数据分区键，已登记到其他读者时请求返回 403 且归属不变；Reading Services 只接受有效 Bearer 凭证（同步地址凭证），设备头仅作归属校验，缺失、无效或不匹配返回 401，不回退到仅凭设备头认证。令牌与日志脱敏：<code>KoboBaseHandler._request_summary()</code> 将访问日志中的 <code>/kobo/&lt;token&gt;</code> 替换为 <code>[redacted]</code>，Nginx 的 <code>location ^~ /kobo/</code> 关闭原始 URI access log，应用与代理日志均不记录 URL 凭证。</td></tr>
+<tr><th>同步状态令牌</th><td><code>x-kobo-synctoken</code> 为 HMAC-SHA256 签名令牌（<code>SYNC_TOKEN_VERSION = 2</code>，有效期 30 天），绑定读者、设备分区与当前 URL 凭证摘要；缺失、伪造签名、过期、签发时间晚于当前、旧版 base64 令牌、凭证/设备/读者不匹配的令牌均判定无效，走全量快照重建并下发新签名令牌；有效令牌才进入增量分支。</td></tr>
+<tr><th>书库</th><td>只筛选读者可见且含 EPUB/KEPUB 的书籍；按读者+设备记录 <code>last_modified</code>、<code>state_sent_time</code>、<code>removed_at</code>、<code>dismissed</code>；单批 100 条并返回 <code>x-kobo-sync: continue</code>；书籍消失时下发 <code>IsRemoved</code>，设备 DELETE 后不再推送。</td></tr>
+<tr><th>阅读状态</th><td>映射 ReadyToRead/Reading/Finished 与本站 0/1/2 已读状态；设备书签百分比与 Kobo 位置写回本站进度；本站更晚的进度/状态在下次同步下发。原地重复上报不刷新时间戳。</td></tr>
+<tr><th>标注</th><td>仅同步作者私有 highlight/note/bookmark；设备上传按 <code>source_annotation_id</code> 映射到权威记录；设备更新必须携带合法 <code>clientLastModifiedUtc</code>，缺失或非法按无效跳过，不覆盖本站内容；按设备时间与内容指纹做陈旧保护，本站修改时间更晚时保留本站内容；设备删除同步删除本站记录；本站新增/修改在 ETag 中体现并重新下发；仅下发已有设备位置或可从 EPUB 定位到引文的标注。</td></tr>
+<tr><th>并发写入</th><td><code>kobo_devices.device_id</code> 与 <code>koboSyncedBook(reader_id, device_key, book_id)</code> 的唯一约束冲突在 flush 及外层 commit 均捕获 <code>IntegrityError</code>，回滚后重新读取当前行并重试一次（设备冲突重读时仍校验归属，绝不改写 <code>reader_id</code>）；阅读状态、设备移除与标注补丁同样走外层提交重试。</td></tr>
+<tr><th>兼容与契约边界</th><td>初始化资源指向本站，提供 OAuth 简化端点与未实现 Kobo 端点的 200 空结构；下载仍检查可见性、激活、下载权限与下载人机验证；封面与文件按同步凭证认证。Nginx（<code>talebook.conf</code>、<code>dev.conf</code>、<code>server-side-render.conf</code>）独立代理 <code>/kobo/</code>，Windows 容器代理同步放行 <code>/kobo/</code>。Swagger 只记录 <code>/api/*</code> 接口，<code>/kobo/&lt;token&gt;/*</code> 由每读者同步地址凭证保护、不纳入 Swagger。</td></tr>
+</table>
+<h3>4.3 前端</h3>
+<p><code>app/components/KoboSetupCard.vue</code> 挂在 <code>/me/devices</code>：展示启用状态、加载失败提示与重试、生成/复制/重置同步地址与配置步骤；重置使用带后果说明的确认对话框。文案放在三种语言包的 <code>kobo.*</code>。本轮 Finding 1–6 整改未修改任何前端文件。</p>
+<h3>4.4 QA Finding 1–6 整改对照</h3>
+<table>
+<tr><th>Finding</th><th>修复</th><th>回归测试</th></tr>
+<tr><td>1 High：设备身份可重绑定，Reading Services 可仅凭设备头认证</td><td><code>remember_device</code> 冲突抛 <code>KoboDeviceConflict</code>，处理器回滚并返回 403，不修改归属；<code>reader_for_reading_services</code> 强制有效 Bearer 并校验设备归属；spec 与 Swagger 同步更新</td><td><code>test_device_id_cannot_cross_readers_or_authenticate_reading_services</code>、<code>test_reading_services_require_bearer_and_matching_device</code></td></tr>
+<tr><td>2 Medium：<code>x-kobo-synctoken</code> 无签名、无过期，可伪造</td><td>版本 2 HMAC-SHA256 签名载荷，含读者/设备/凭证摘要/签发与过期时间，常量时间比较；缺密钥时进程随机兜底（fail closed）</td><td><code>test_sync_token_is_signed_and_owner_scoped</code>、<code>test_forged_expired_or_legacy_sync_token_rebuilds_full_snapshot</code>、<code>test_old_sync_token_is_rejected_after_token_reset</code></td></tr>
+<tr><td>3 Medium：唯一约束并发冲突未处理</td><td>flush 与外层 commit 捕获 <code>IntegrityError</code>，回滚重读并重试一次；设备冲突重读不改归属</td><td><code>test_device_registration_retries_concurrent_unique_conflicts</code>、<code>test_library_sync_retries_concurrent_synced_book_conflict</code>、<code>test_device_registration_retries_outer_commit_conflict</code>、<code>test_library_sync_retries_outer_commit_conflict</code></td></tr>
+<tr><td>4 Medium：缺失/非法时间戳被当作当前时间，覆盖较新本站内容</td><td><code>apply_annotation_patch</code> 对缺失/非法 <code>clientLastModifiedUtc</code> 直接跳过；保留本站更晚的修改与已有内容</td><td><code>test_annotation_patch_requires_valid_timestamp_and_respects_local_edit</code></td></tr>
+<tr><td>5 Low：GET/DELETE <code>/api/user/kobo</code> 未显式禁缓存</td><td><code>UserKobo.get/post/delete</code> 均显式设置 <code>Cache-Control: private, no-store</code></td><td><code>test_user_kobo_responses_disable_caching</code></td></tr>
+<tr><td>6 Low：Swagger 遗漏 Kobo 相关 <code>/api/*</code> 路由</td><td>补齐 <code>/api/UserStorage/{subpath}</code> 全部方法与 <code>/api/internal/notebooks</code> GET/POST，新增 <code>koboBearer</code> 与协议边界说明</td><td><code>test_swagger_documents_every_registered_api_route</code>、<code>test_swagger_kobo_reading_services_contract_and_protocol_boundary</code></td></tr>
+</table>
+</section>
+
+<section>
+<h2>5. 影响范围、风险与回滚</h2>
+<p>影响后端路由与模型、Nginx 配置、Windows 容器 Nginx 配置、前端设备页与 i18n、Swagger 及领域规格（<code>spec/外部访问.md</code>、<code>spec/划线笔记.md</code>、<code>spec/阅读状态.md</code>、<code>spec/索引.md</code>）。无 Calibre 书库 schema 改动；新增业务表由现有自动迁移创建。</p>
+<ul>
+<li>Kobo 私有协议缺少官方文档，按公开的自托管实现（Calibre-Web/Calibre-Web-Automated、Legejo、Kavita）对协议进行兼容；未实现端点返回空结构降低设备中断风险。</li>
+<li>Reading Services 强制 Bearer 凭证且不回退设备头：若某些真实设备固件只发送 <code>X-Kobo-Deviceid</code> 而不发送认证端点下发的 Bearer，标注读写请求会返回 401（fail closed），不会跨读者泄露或改写私有标注。兼容取舍是优先保证认证安全；后续若真机验证发现固件只带设备头，可在 <code>/v1/auth/device</code> 下发独立设备密钥并让设备携带后再放开。</li>
+<li>同步状态令牌签名密钥优先取 <code>PLUGIN_SECRET_KEY</code> / 非默认 <code>cookie_secret</code>；两者都未配置时使用进程内随机密钥，重启或多 worker 间旧令牌会失效并按全量快照重建（不可伪造但牺牲跨重启/跨进程增量）。生产部署建议保留自动生成的随机 <code>cookie_secret</code> 或配置 <code>PLUGIN_SECRET_KEY</code>。</li>
+<li>并发唯一冲突虽已回滚重试一次，但持续高冲突仍会在重试耗尽后失败，需依赖数据库/客户端重试；当前只覆盖设备登记、书库同步、阅读状态、设备移除与标注补丁写入路径。</li>
+<li>不转换 KEPUB：网页创建的标注依赖 EPUB 文本定位生成近似位置，在设备非 KEPUB 渲染器上的落点精确度有限；设备创建并回传的原始位置可原样往返。此项建议作为后续迭代（接入 kepubify）验收时确认。</li>
+<li><code>/kobo/&lt;token&gt;/*</code> 协议端点不在 Swagger 中，只在 <code>spec/外部访问.md</code> 记录；<code>/api/*</code> 路由已有自动覆盖断言，后续新增 API 路由若未写 Swagger 会导致 <code>tests/test_swagger.py</code> 失败。</li>
+<li>单书全部标注与引文扫描在当前请求内完成，大书库/大量标注会放大延迟；后续可加缓存。</li>
+<li>回滚可移除新增处理器、模型与前端卡片；新增表数据可保留或清理，不影响既有书库与阅读数据。</li>
+</ul>
+</section>
+
+<section>
+<h2>6. 测试结果</h2>
+<h3>6.1 后端与静态检查</h3>
+<table>
+<tr><th>检查项</th><th>实际命令</th><th>结果</th></tr>
+<tr><td>Kobo 单元与集成测试</td><td><code>calibre-debug.exe -e run_kobo_tests.py -- -q -p no:cacheprovider C:/t660/tests/test_kobo_sync.py</code></td><td class="verified">27 passed（含 Finding 1–5 回归：双读者设备冲突与 Bearer 401、签名/伪造/过期/旧令牌重置、设备与同步快照 flush 及外层 commit 冲突重试、缺失/非法时间戳与本站较新修改保护、GET/POST/DELETE 禁缓存）</td></tr>
+<tr><td>相关后端回归</td><td><code>pytest tests/test_swagger.py tests/test_models.py tests/test_annotations.py tests/test_reading_state.py tests/test_kosync_proxy.py tests/test_demo_mode.py</code></td><td class="verified">114 passed（其中 <code>test_swagger.py</code> 4 passed，包含 <code>/api/*</code> 路由覆盖与 Kobo Reading Services 契约/边界断言）</td></tr>
+<tr><td>更大范围回归</td><td><code>pytest tests/test_main.py tests/test_nginx_capability.py tests/test_nginx_cache_permissions.py tests/test_demo_mode_policy.py tests/test_kosync_transport.py tests/test_reader_identity.py</code></td><td class="verified">179 passed，16 skipped</td></tr>
+<tr><td>后端 lint 与格式</td><td><code>ruff check ./webserver --no-cache</code>；<code>ruff format --diff ./webserver --output-format concise --no-cache</code>；变更测试文件另跑 ruff check/format</td><td class="verified">All checks passed；210 files already formatted；变更测试文件 2 files already formatted</td></tr>
+<tr><td>领域规格校验</td><td><code>python scripts/check_spec.py</code></td><td class="verified">25 spec document(s) passed</td></tr>
+<tr><td>内部方案校验</td><td><code>python scripts/check_design_docs.py</code></td><td class="verified">225 design document(s) passed</td></tr>
+</table>
+<p>测试运行时使用 <code>C:/t660</code> 镜像检出配合 Calibre 自带 Python 与 <code>run_kobo_tests.py</code> 启动脚本，变更文件已在运行前同步且与仓库工作区哈希一致。测试镜像缺少 <code>AGENTS.md</code> 与 <code>.agents</code> 时 <code>tests/test_project_instructions.py</code> 的 7 个用例报文件不存在；<code>test_check_spec.py</code>、<code>test_check_design_docs.py</code> 的子进程用例在 <code>calibre-debug.exe</code> 下会把 <code>--root</code> 当作 Calibre 参数，因此改用上述脚本直接校验（真实仓库下另用项目 Python 复跑）。</p>
+
+<h3>6.2 前端与浏览器验证</h3>
+<p><strong>说明：</strong>Finding 1–6 整改仅修改后端、Swagger、spec 与测试文件，前端文件（<code>KoboSetupCard.vue</code>、<code>devices.vue</code>、三份语言包）与上一轮验证时完全一致，因此沿用以下结果，未重复运行前端测试与 Playwright 渲染。</p>
+<table>
+<tr><th>检查项</th><th>实际命令 / 步骤</th><th>结果</th></tr>
+<tr><td>组件测试</td><td><code>npx vitest run test/components/KoboSetupCard.spec.ts --config vitest.config.ts</code></td><td class="verified">3 passed（已配置、生成、重置确认、加载失败重试、禁用状态）</td></tr>
+<tr><td>前端 lint</td><td><code>npx eslint --ext .js,.vue,.ts,.tsx .</code>；变更文件单独复跑</td><td class="verified">0 errors（全仓 573 条既有 warning；变更文件 0 error 0 warning）</td></tr>
+<tr><td>i18n 文案检查</td><td>三种语言包 <code>kobo.*</code> 键结构一致；文案无字面量 <code>@</code> 或 <code>&lt;</code></td><td class="verified">通过</td></tr>
+<tr><td>浏览器渲染验证</td><td>短生命周期 mock API（127.0.0.1:8080）+ Nuxt dev（127.0.0.1:3000）+ 项目内 Playwright Chromium 访问 <code>/me/devices</code>；检查已配置（1280×900、390×844）、重置确认与空态、禁用态；结束后停止进程并释放端口</td><td class="verified">页面正常渲染，390px 无横向溢出，<code>consoleErrors=[]</code>；截图见 <code>.github/pr-screenshots/tb-660-kobo-*.png</code>（随 PR 附件提供）</td></tr>
+</table>
+<p><strong>未验证项：</strong>当前运行环境没有 Chrome DevTools MCP，浏览器验证改用项目依赖的 Playwright Chromium 对 mock API 完成；未在 Docker 全栈与真实 Kobo 设备上联调，列入验收剩余风险。</p>
+
+<h3>6.3 本地界面审查（interface-review full 模式）</h3>
+<p><strong>本轮未重跑：</strong>Finding 1–6 整改未修改任何界面文件，<code>app/components/KoboSetupCard.vue</code>、<code>app/pages/me/devices.vue</code> 与三份语言包与下列 full 模式审查时逐字节一致，既有 Approve 结论继续有效。</p>
+<table>
+<tr><th>字段</th><th>值</th></tr>
+<tr><td>Target</td><td>working（上一轮界面实现工作区变更；本轮后端整改不涉及界面）</td></tr>
+<tr><td>Base ref</td><td><code>origin/master</code> at <code>c5863f5b</code></td></tr>
+<tr><td>Head ref</td><td>分支 <code>agent/talebook/07c9736a395f</code></td></tr>
+<tr><td>Files in scope</td><td><code>app/components/KoboSetupCard.vue</code>、<code>app/pages/me/devices.vue</code>、<code>app/i18n/locales/{zh-CN,en-US,ru-RU}.json</code>；排除后端协议、Nginx、Swagger、spec、design 与测试文件（不渲染界面）</td></tr>
+<tr><td>Surfaces expanded</td><td><code>/me/devices</code> 页面、<code>RoutePageToolbar</code>、<code>AccountContent</code> 设备区；其他页面未受影响</td></tr>
+</table>
+<table>
+<tr><th>Domain</th><th>Evidence inspected</th><th>Result</th></tr>
+<tr><td>Accessibility</td><td>图标复制按钮 <code>aria-label</code>、原生按钮与对话框焦点管理、错误提示 <code>v-alert</code>、键盘可达性</td><td>Clear</td></tr>
+<tr><td>Layout</td><td>1280×900 与 390×844 实际渲染、长 URL 与配置块换行、按钮组换行</td><td>Clear</td></tr>
+<tr><td>Writing</td><td>三种语言 <code>kobo.*</code> 文案、确认对话框后果说明、错误与重试文案</td><td>Clear</td></tr>
+<tr><td>Typography</td><td>Vuetify 字体层级、等宽 URL/配置块、窄屏换行</td><td>Clear</td></tr>
+<tr><td>Colors</td><td>主题语义色 <code>primary</code> / <code>warning</code> / <code>success</code>、深浅背景对比与状态文本冗余</td><td>Clear</td></tr>
+<tr><td>UI</td><td>加载、空态、已配置、禁用、错误与重置确认状态；发现 1 项已修复</td><td>1 MEDIUM 已修复</td></tr>
+</table>
+<table>
+<tr><th>#</th><th>Severity</th><th>Domain</th><th>Status</th><th>Location</th><th>Before</th><th>After</th><th>Why</th></tr>
+<tr><td>1</td><td>MEDIUM</td><td>UI</td><td>Introduced（已修复）</td><td><code>app/components/KoboSetupCard.vue:36-55</code>、<code>:190</code></td><td>初次加载失败仅 <code>console.error</code>，界面回落为未配置状态并显示「生成同步地址」</td><td>新增错误提示与重试按钮，失败时不显示生成按钮；补充 <code>kobo.loadFailed</code>、<code>kobo.retry</code> 与组件测试</td><td>已有同步地址的读者会误以为未配置，且看不到失败原因</td></tr>
+</table>
+<p><strong>Considered but Rejected：</strong></p>
+<ul>
+<li><code>app/components/KoboSetupCard.vue:57-68</code> 去掉 URL 旁的图标复制按钮：保留，图标按钮有 <code>aria-label</code> 且下方有带文字复制按钮，方便快速复制。</li>
+<li><code>app/components/KoboSetupCard.vue:93-99</code> 重置按钮改用中性色：保留 <code>warning</code> 语义色并配合带后果说明的确认对话框，不是仅靠颜色传达破坏性。</li>
+<li><code>app/components/KoboSetupCard.vue:105</code> 设备数量复数词形：保留简单计数占位；信息可读且不影响操作，不为此引入额外 i18n 复数规则。</li>
+</ul>
+<p><strong>Pre-existing：</strong>在本次触及的界面范围内未记录需单列的历史遗留问题。</p>
+<p><strong>Verification：</strong>只读检查 <code>git status</code> / <code>git diff</code> 与源码；组件测试 3 passed；变更文件 eslint 0 error 0 warning；Playwright Chromium 渲染已配置（桌面/移动）、重置确认、空态与禁用态并检查 <code>consoleErrors=[]</code>。审查阶段未写入 <code>.git</code>。未验证项：真实 Chrome DevTools MCP 会话与真实 Kobo 设备联调。</p>
+<p><strong>Verdict：</strong>Approve（修复 1 项 MEDIUM 后复查无遗留 HIGH / MEDIUM / LOW 问题；本轮无界面变更，结论沿用）。</p>
+
+<h3>6.4 剩余风险</h3>
+<ul>
+<li>Kobo 私有协议缺少官方文档，按公开自托管实现兼容；未在真实 Kobo 设备上做端到端验收，设备固件差异（尤其 Reading Services 是否携带 Bearer）可能影响同步；服务端按 fail closed 拒绝仅设备头请求。</li>
+<li>未配置 <code>PLUGIN_SECRET_KEY</code> 且 <code>cookie_secret</code> 为默认值时，同步状态令牌使用进程内随机密钥，重启/多 worker 会触发全量重建；正式部署需保留非默认 <code>cookie_secret</code> 或配置 <code>PLUGIN_SECRET_KEY</code>。</li>
+<li>Chrome DevTools MCP 不可用，界面验证由 Playwright Chromium + mock API 替代；未在 Docker 全栈环境做真实数据渲染验收。</li>
+<li>前端自动测试与浏览器验证均使用 mock API；真实后端已在后端集成测试中覆盖，但前后端联调仍建议在验收阶段补测。</li>
+</ul>
+</section>
+<footer style="color:#5a6475;font-size:12px">Talebook internal design · webserver · 2026-12-20</footer>
+</main>
+</body>
+</html>
