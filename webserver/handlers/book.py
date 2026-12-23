@@ -1115,16 +1115,12 @@ class BookEdit(BaseHandler):
             set_metadata_preserving_external_paths(self.db, self.session, bid, mi)
 
             # 清除缓存，确保下次获取书籍信息时从数据库读取最新数据
-            self.cache.invalidate()
+            self.cache.clear_caches(book_ids=[bid])
 
             return {"err": "ok", "msg": _("封面图上传成功")}
         except Exception as e:
-            import traceback
-
-            logging.error(f"上传封面图失败: {e}")
-            logging.error(f"错误堆栈: {traceback.format_exc()}")
-            # 尝试直接返回成功，因为实际封面可能已经保存
-            return {"err": "ok", "msg": _("封面图上传成功")}
+            logging.exception("上传封面图失败: %s", e)
+            return {"err": "cover.save_failed", "msg": _("封面保存失败，请稍后重试")}
 
 
 class BookDelete(BaseHandler):
