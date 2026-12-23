@@ -2950,7 +2950,7 @@ paths:
                   format: binary
               required:
               - cover
-        description: 提交元数据 JSON，或用 multipart 独立上传封面。
+        description: 提交元数据 JSON，或用 multipart 独立上传 JPEG、PNG、GIF 或 WebP 封面，文件最大 5 MB。
       tags:
       - user - book_detail | 书籍详情与操作
   /api/book/{book_id}/favorite:

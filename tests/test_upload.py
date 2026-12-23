@@ -10,6 +10,7 @@ import unittest
 import urllib.parse
 import warnings
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -683,33 +684,16 @@ class TestUploadChunkGuestPermission(TestApp):
         self.assertEqual(d["err"], "user.need_login")
 
 
-class TestCoverUploadSecurity(TestWithUserLogin):
-    """封面图上传魔数校验的安全测试"""
-
-    def setUp(self):
-        super().setUp()
-        self._patcher_get = mock.patch("calibre.db.legacy.LibraryDatabase.get_metadata")
-        self._patcher_set = mock.patch("calibre.db.legacy.LibraryDatabase.set_metadata")
-        self._patcher_get.start().return_value = mock.MagicMock()
-        self._patcher_set.start()
-
-    def tearDown(self):
-        self._patcher_set.stop()
-        self._patcher_get.stop()
-        super().tearDown()
-
+class TestCoverUpload(TestWithUserLogin):
     def _upload_cover(self, filename, content_type, data, bid=1):
-        body = (
+        part = (
             f"------TalebookTestBoundary\r\n"
             f'Content-Disposition: form-data; name="cover"; filename="{filename}"\r\n'
             f"Content-Type: {content_type}\r\n\r\n"
-        ).encode() + data + b"\r\n------TalebookTestBoundary--\r\n"
-        headers = {
-            "Content-Type": "multipart/form-data; boundary=----TalebookTestBoundary"
-        }
-        rsp = self.fetch(
-            f"/api/book/{bid}/edit", method="POST", body=body, headers=headers
-        )
+        ).encode()
+        body = part + data + b"\r\n------TalebookTestBoundary--\r\n"
+        headers = {"Content-Type": "multipart/form-data; boundary=----TalebookTestBoundary"}
+        rsp = self.fetch(f"/api/book/{bid}/edit", method="POST", body=body, headers=headers)
         self.assertEqual(rsp.code, 200)
         return json.loads(rsp.body)
 
@@ -728,23 +712,73 @@ class TestCoverUploadSecurity(TestWithUserLogin):
         d = self._upload_cover("cover.png", "image/png", b"MZ\x90\x00" + b"\x00" * 500)
         self.assertEqual(d["err"], "params.cover.type")
 
-    def test_cover_valid_jpeg_passes_magic(self):
-        """合法 JPEG 魔数（\\xff\\xd8\\xff）通过魔数校验，不返回 params.cover.type"""
-        jpeg_data = b"\xff\xd8\xff\xe0" + b"\x00" * 200
-        d = self._upload_cover("cover.jpg", "image/jpeg", jpeg_data)
-        self.assertNotEqual(d["err"], "params.cover.type")
+    def test_non_webp_riff_rejected(self):
+        d = self._upload_cover("cover.webp", "image/webp", b"RIFF\x04\x00\x00\x00WAVE")
+        self.assertEqual(d["err"], "params.cover.type")
 
-    def test_cover_valid_png_passes_magic(self):
-        """合法 PNG 魔数通过魔数校验，不返回 params.cover.type"""
-        png_data = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
-        d = self._upload_cover("cover.png", "image/png", png_data)
-        self.assertNotEqual(d["err"], "params.cover.type")
+    def test_damaged_webp_preserves_existing_cover(self):
+        db = self.get_app().settings["legacy"]
+        previous_cover = db.cover(1, index_is_id=True)
+        d = self._upload_cover("cover.webp", "image/webp", b"RIFF\x04\x00\x00\x00WEBP")
+        self.assertEqual(d["err"], "params.cover.invalid")
+        self.assertEqual(db.cover(1, index_is_id=True), previous_cover)
 
-    def test_cover_valid_gif_passes_magic(self):
-        """合法 GIF 魔数（GIF89a）通过魔数校验，不返回 params.cover.type"""
-        gif_data = b"GIF89a" + b"\x00" * 200
-        d = self._upload_cover("cover.gif", "image/gif", gif_data)
-        self.assertNotEqual(d["err"], "params.cover.type")
+    def test_real_images_are_saved_and_served(self):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        app = self.get_app()
+        db = app.settings["legacy"]
+        formats = [
+            ("cover.jpg", "image/jpeg", "JPEG"),
+            ("cover.png", "image/png", "PNG"),
+            ("cover.gif", "image/gif", "GIF"),
+            ("cover.webp", "image/webp", "WEBP"),
+            ("cover.WEBP", "application/octet-stream", "WEBP"),
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for filename, mime, fmt in formats:
+                with self.subTest(filename=filename, mime=mime):
+                    metadata = Metadata(f"Cover upload {fmt} {mime}", ["Test"])
+                    metadata.timestamp = datetime(2020, 1, 1, tzinfo=timezone.utc)
+                    bid = db.create_book_entry(metadata)
+                    self.addCleanup(db.delete_book, bid)
+
+                    path = Path(tmpdir) / filename
+                    if fmt == "WEBP":
+                        image = Image.new("RGBA", (90, 120), (255, 0, 0, 0))
+                        image.paste("blue", (20, 20, 70, 100))
+                    else:
+                        image = Image.new("RGB", (90, 120), "blue")
+                    image.save(path, fmt)
+
+                    before = self.json(f"/api/book/{bid}")["book"]["img"]
+                    d = self._upload_cover(path.name, mime, path.read_bytes(), bid)
+                    self.assertEqual(d["err"], "ok")
+                    book = self.json(f"/api/book/{bid}")["book"]
+                    self.assertNotEqual(book["img"], before)
+                    for url, size in ((book["img"], (90, 120)), (book["thumb"], (60, 80))):
+                        url = urllib.parse.urlsplit(url)
+                        rsp = self.fetch(urllib.parse.urlunsplit(("", "", url.path, url.query, "")))
+                        self.assertEqual(rsp.code, 200)
+                        self.assertEqual(rsp.headers["Content-Type"], "image/jpeg")
+                        with Image.open(io.BytesIO(rsp.body)) as delivered:
+                            self.assertEqual(delivered.format, "JPEG")
+                            self.assertEqual(delivered.size, size)
+                            red, green, blue = delivered.getpixel((size[0] // 2, size[1] // 2))
+                            self.assertLess(max(red, green), 35)
+                            self.assertGreater(blue, 220)
+                            if fmt == "WEBP":
+                                self.assertGreater(min(delivered.getpixel((2, 2))), 235)
+                        if size == (90, 120):
+                            self.assertEqual(rsp.body, db.cover(bid, index_is_id=True))
+
+    def test_cover_write_failure_returns_error(self):
+        with io.BytesIO() as image_file:
+            Image.new("RGB", (30, 40), "blue").save(image_file, format="WEBP")
+            cover = image_file.getvalue()
+        with mock.patch("webserver.handlers.book.set_metadata_preserving_external_paths", side_effect=OSError):
+            d = self._upload_cover("cover.webp", "image/webp", cover)
+        self.assertEqual(d["err"], "params.cover.save")
 
 
 class TestProxyImageHandlerSSRF(TestApp):

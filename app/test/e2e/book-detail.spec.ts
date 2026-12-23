@@ -57,6 +57,13 @@ test.describe('Book Detail Page', () => {
         });
     }
 
+    test('offers WebP alongside the existing cover formats in the edit page', async ({ page }) => {
+        await page.goto(`/book/${bookId}/edit`);
+        const picker = page.locator('input[type="file"]');
+        await expect(picker).toHaveAttribute('accept', /image\/jpeg, image\/png, image\/gif, image\/webp/);
+        await expect(page.getByText('支持 JPG、PNG、GIF、WebP 格式，大小不超过 5 MB')).toBeVisible({ timeout: 15_000 });
+    });
+
     test('displays book details', async ({ page }) => {
         await page.goto(`/book/${bookId}`);
 
