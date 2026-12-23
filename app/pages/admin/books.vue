@@ -12,7 +12,7 @@
             </v-chip>
         </v-card-title>
         <v-card-text class="pb-0"> {{ t('admin.books.message.bookTableInfo') }}</v-card-text>
-        <v-card-actions class="pt-0">
+        <v-card-actions class="pt-0 flex-wrap">
             <v-btn
                 :disabled="loading"
                 variant="outlined"
@@ -42,6 +42,16 @@
                 <v-icon start>
                     mdi-book-sync
                 </v-icon>{{ t('admin.books.kindleConvert') }}
+            </v-btn>
+            <v-btn
+                v-if="books_selected.length > 0"
+                ref="writeMetaTrigger"
+                :disabled="loading"
+                variant="outlined"
+                color="primary"
+                @click="openWriteMeta"
+            >
+                {{ t('admin.books.writeMeta.action') }} ({{ books_selected.length }})
             </v-btn>
             <v-btn
                 v-if="books_selected.length > 0"
@@ -458,6 +468,92 @@
             </v-card>
         </v-dialog>
 
+        <v-dialog
+            v-model="writeMetaDialog"
+            :persistent="writeMetaBusy"
+            aria-labelledby="write-metadata-title"
+            max-width="620"
+            @after-leave="writeMetaTrigger?.$el.focus()"
+        >
+            <v-card>
+                <v-card-title
+                    id="write-metadata-title"
+                    class="text-wrap"
+                >
+                    {{ t('admin.books.writeMeta.action') }}
+                </v-card-title>
+                <v-card-text
+                    class="overflow-y-auto"
+                    style="max-height: 55vh"
+                >
+                    <p v-if="writeMetaResults === null">
+                        {{ t('admin.books.writeMeta.confirm', { count: writeMetaIds.length }) }}
+                    </p>
+                    <p
+                        role="status"
+                        :class="{ 'mb-2': writeMetaBusy }"
+                    >
+                        <template v-if="writeMetaBusy">
+                            {{ t('admin.books.writeMeta.progress', {
+                                done: writeMetaResults.length,
+                                total: writeMetaIds.length,
+                            }) }}
+                        </template>
+                        <template v-else-if="writeMetaResults !== null">
+                            {{ t('admin.books.writeMeta.summary', writeMetaCounts) }}
+                        </template>
+                    </p>
+                    <v-progress-linear
+                        v-if="writeMetaBusy"
+                        :model-value="100 * writeMetaResults.length / writeMetaIds.length"
+                        :aria-label="t('admin.books.writeMeta.action')"
+                        color="primary"
+                    />
+                    <template v-else-if="writeMetaResults !== null">
+                        <ul
+                            v-if="writeMetaIssues.length"
+                            class="mt-3 pl-5"
+                        >
+                            <li
+                                v-for="result in writeMetaIssues"
+                                :key="result.id"
+                                class="mb-2"
+                            >
+                                <strong>#{{ result.id }}{{ result.title ? ' · ' + result.title : '' }}</strong>
+                                <br>
+                                {{ result.msg }}
+                            </li>
+                        </ul>
+                    </template>
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer />
+                    <template v-if="writeMetaResults === null || writeMetaBusy">
+                        <v-btn
+                            :disabled="writeMetaBusy"
+                            @click="writeMetaDialog = false"
+                        >
+                            {{ t('common.cancel') }}
+                        </v-btn>
+                        <v-btn
+                            color="primary"
+                            :loading="writeMetaBusy"
+                            @click="writeSelectedMetadata"
+                        >
+                            {{ t('admin.books.writeMeta.submit') }}
+                        </v-btn>
+                    </template>
+                    <v-btn
+                        v-else
+                        ref="writeMetaCloseButton"
+                        @click="writeMetaDialog = false"
+                    >
+                        {{ t('common.close') }}
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+
         <!-- 批量删除确认对话框 -->
         <v-dialog
             v-model="delete_dialog"
@@ -499,7 +595,7 @@
 
 <script setup>
 import { withBasePath } from '@/utils/base-path';
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
 
@@ -518,6 +614,23 @@ const kindle_convert_dialog = ref(false);
 const coverFile = ref(null);
 
 const books_selected = ref([]);
+const writeMetaDialog = ref(false);
+const writeMetaTrigger = ref(null);
+const writeMetaCloseButton = ref(null);
+const writeMetaBusy = ref(false);
+const writeMetaIds = ref([]);
+const writeMetaResults = ref(null);
+const writeMetaStatus = (result) => {
+    if (result.err === 'unconfirmed') return 'unconfirmed';
+    if (result.err !== 'ok') return 'failed';
+    return result.formats.some(format => format.err !== 'ok') ? 'partial' : 'succeeded';
+};
+const writeMetaIssues = computed(() => (writeMetaResults.value || []).filter(result => writeMetaStatus(result) !== 'succeeded'));
+const writeMetaCounts = computed(() => {
+    const counts = { succeeded: 0, partial: 0, failed: 0, unconfirmed: 0 };
+    for (const result of writeMetaResults.value || []) counts[writeMetaStatus(result)]++;
+    return counts;
+});
 const search = ref('');
 const items = ref([]);
 const total = ref(0);
@@ -687,6 +800,54 @@ const confirm_delete_books = () => {
         .finally(() => {
             loading.value = false;
         });
+};
+
+const openWriteMeta = () => {
+    writeMetaIds.value = [...books_selected.value];
+    writeMetaResults.value = null;
+    writeMetaDialog.value = true;
+};
+
+const writeSelectedMetadata = async () => {
+    if (writeMetaBusy.value) return;
+    writeMetaBusy.value = true;
+    writeMetaResults.value = [];
+    const titles = new Map(items.value.map(item => [item.id, item.title]));
+    // Match the server's per-request limit. Keep later batches independent of earlier results.
+    const batchSize = 5;
+    try {
+        for (let start = 0; start < writeMetaIds.value.length; start += batchSize) {
+            const ids = writeMetaIds.value.slice(start, start + batchSize);
+            let response;
+            try {
+                response = await $backend('/admin/book/savemeta', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ idlist: ids }),
+                });
+            } catch {
+                response = null;
+            }
+
+            if (response?.err === 'ok' && Array.isArray(response.results)) {
+                writeMetaResults.value.push(...response.results);
+            } else {
+                const confirmedError = ['params.error.idlist', 'permission.not_admin', 'user.need_login', 'demo.read_only']
+                    .includes(response?.err);
+                const msg = confirmedError && response.msg ? response.msg : t('admin.books.writeMeta.unconfirmed');
+                writeMetaResults.value.push(...ids.map(id => ({
+                    id,
+                    title: titles.get(id),
+                    err: confirmedError ? 'failed' : 'unconfirmed',
+                    msg,
+                })));
+            }
+        }
+    } finally {
+        writeMetaBusy.value = false;
+        await nextTick();
+        writeMetaCloseButton.value?.$el.focus();
+    }
 };
 
 // Edit Field Logic
