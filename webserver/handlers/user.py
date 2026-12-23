@@ -408,6 +408,7 @@ class UserInfo(BaseHandler):
                 "FEEDBACK": CONF["ALLOW_FEEDBACK"],
             },
             "upload": {
+                "max_books": CONF["MAX_UPLOAD_BOOKS"],
                 "chunk_enabled": CONF.get("UPLOAD_CHUNK_ENABLED", True),
                 "chunk_threshold": utils.parse_size_safe(CONF.get("UPLOAD_CHUNK_THRESHOLD", "8MB"), "8MB"),
                 "chunk_size": utils.parse_size_safe(CONF.get("UPLOAD_CHUNK_SIZE", "4MB"), "4MB"),
