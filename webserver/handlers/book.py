@@ -1606,16 +1606,15 @@ class BookUploadBase(BaseHandler):
         same_author_book_id = None
 
         if books:
-            # 区分同名同作者和同名不同作者的书籍
-            candidates = self.db.get_data_as_dict(ids=books)
-            if fmt in MANAGED_DOCUMENT_FORMATS:
-                candidates = [
-                    book
-                    for book in candidates
-                    if self.current_user
-                    and self.current_user.can_edit()
-                    and (self.is_admin() or self.is_book_owner(book["id"], self.user_id()))
-                ]
+            # 区分同名同作者和同名不同作者的书籍。只有当前用户可编辑且为管理员
+            # 或书籍所有者时，才允许把上传格式合并到已有书籍、修改其元数据。
+            candidates = [
+                book
+                for book in self.db.get_data_as_dict(ids=books)
+                if self.current_user
+                and self.current_user.can_edit()
+                and (self.is_admin() or self.is_book_owner(book["id"], self.user_id()))
+            ]
             for b in matching_import_books(mi, fmt, candidates):
                 book_authors = b.get("authors", [])
                 mi_authors = mi.authors

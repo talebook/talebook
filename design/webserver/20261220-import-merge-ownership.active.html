@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>上传与在线保存同名合并所有权过滤 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>上传与在线保存同名合并所有权过滤</h1>
+      <p>2026-12-20 · webserver · ACTIVE · TB-652</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p>上传书籍和在线书源保存在做「同名同作者自动合并」时，候选书籍来自全库 <code>books_with_same_title</code>，没有按当前用户的可见性与所有权过滤。除 <code>djvu</code>/<code>uvz</code> 外的 EPUB、PDF、TXT、AZW3 等上传格式以及在线书源保存路径，都可能把普通用户的新格式写入他人的 <code>scope=private</code> 书籍，或修改其封面与元数据，并可能通过 <code>samebook</code> 响应探测对方私有书籍 ID 与已有格式。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>所有同名合并候选必须先经过与书籍写权限一致的可编辑性校验：当前用户存在且具备编辑权限，并且是管理员或该书籍的收藏者（保留 <code>auto_login</code> 既有语义）。他人私藏、他人公开书以及缺少所有权记录的书籍都不再作为合并目标，而是创建当前用户的新书；用户自己的同名同作者书籍仍按原逻辑追加格式。只修复上传与在线书源保存的合并路径，不改动书籍编辑、格式转换、扫描导入等其他写入流程。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>在 <code>webserver/handlers/book.py</code> 的 <code>BookUploadBase.import_uploaded_book</code> 中，将原先仅对 <code>MANAGED_DOCUMENT_FORMATS</code> 生效的候选过滤移到所有格式共用的候选筛选：仅保留 <code>self.current_user</code> 可编辑且满足 <code>is_admin()</code> 或 <code>is_book_owner(book_id, user_id)</code> 的候选。过滤发生在 <code>matching_import_books</code> 与 <code>samebook</code> 响应之前，因此不存在的可编辑候选会直接走新建书籍分支，也不会返回他人书籍 ID。</p>
+      <p>在 <code>webserver/services/booksource/save_service.py</code> 中新增 <code>_can_modify_book(session, book_id, user_id)</code>，按同一规则（读者存在且 <code>can_edit()</code>，管理员或 <code>Item.collector_id == user_id</code>，兼容 <code>auto_login</code>）判断候选可编辑性。<code>_do_save</code> 将 <code>user_id</code> 传入 <code>_import_file</code> / <code>_import_txt</code>；两者在作者匹配前通过 <code>_editable_merge_books</code> 过滤全库候选，无权限时改为 <code>import_book</code> 新建。保持 <code>_import_file</code> / <code>_import_txt</code> 的 <code>user_id</code> 参数可选，兼容既有直接调用测试。</p>
+      <p><code>_save_meta</code> 在写封面、元数据与 <code>OnlineBookMeta</code> 前读取已有 <code>Item</code>，若书籍已有归属且当前用户无编辑权限则记录日志并跳过写入；新导入书籍尚无 <code>Item</code> 时继续由 <code>_save_meta</code> 创建归属于保存用户的记录。过滤规则与 <code>spec/书籍.md</code> 5.1「收藏者是写权限唯一依据、管理员不受限」一致，本修复让实现回归既有规格，产品行为未改变，无需修改规格文档。</p>
+    </section>
+    <section>
+      <h2>影响与风险</h2>
+      <p>普通用户不再能向他人私有或公开书籍追加格式、覆盖封面/元数据或通过 <code>samebook</code> 获知对方书籍信息；自己的同名同作者书籍合并与管理员既有能力保持不变。管理员与 <code>auto_login</code> 单用户模式保持原行为。测试中直接调用 <code>_import_file</code> / <code>_import_txt</code> 且未传 <code>user_id</code> 的旧用例会视为无可编辑候选并走新建路径，与安全默认一致。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <p>新增 <code>tests/test_import_merge_permissions.py</code> 共 9 项用例：上传路径覆盖他人私有/公开书籍不合并并为当前用户新建（响应返回新书籍 ID 且不写入原书）、TXT 路径不合并他人私有书、所有者仍可向自己的书追加格式；在线保存路径覆盖 <code>_import_file</code> / <code>_import_txt</code> 的他人私有书隔离与所有者合并，以及 <code>_save_meta</code> 拒绝无权限写入和所有者正常写入。</p>
+      <p>使用 Windows Calibre 8.5 运行环境（<code>calibre-debug.exe -e</code>，Python 3.11 依赖）运行定向 pytest：</p>
+      <ul>
+        <li><code>tests/test_import_merge_permissions.py</code>：9 passed；</li>
+        <li>单独运行 <code>tests/test_managed_documents.py</code>（10 passed）、<code>tests/test_network_save.py</code>（10 passed）、<code>tests/test_tomato_source_flow.py</code>（5 passed）、<code>tests/test_book_write_permissions.py</code>（6 passed）、<code>tests/test_network_library.py</code>（24 passed）、<code>tests/test_upload.py</code>（74 passed）全部通过；</li>
+        <li><code>ruff check</code> 与 <code>ruff format --check</code> 对修改的 <code>webserver/handlers/book.py</code>、<code>webserver/services/booksource/save_service.py</code> 与新增测试文件均通过；</li>
+        <li>多文件合并运行 <code>test_upload.py</code> 与 <code>test_managed_documents.py</code> 时出现既有夹具冲突：前面用例创建并删除临时书推进 Calibre 书籍序号后，新书 <code>book_id</code> 与固定 <code>tests/cases/users.db</code> 中的陈旧 <code>Item</code> 记录重复导致 <code>UNIQUE constraint failed: items.book_id</code>；单独运行两者均通过，该失败与本次改动无关。</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

@@ -12,7 +12,7 @@ import traceback
 
 from webserver import loader
 from webserver.i18n import _
-from webserver.models import Item, OnlineBookMeta
+from webserver.models import Item, OnlineBookMeta, Reader
 from webserver.plugins.runtime.safe_http import DEFAULT_HOST_CONCURRENCY, HOST_CONCURRENCY_CONFIG_KEY, SafeHttpClient
 from webserver.plugins.source.legado import DEFAULT_SAVE_CONCURRENCY, SAVE_CONCURRENCY_KEY
 from webserver.plugins.source.legado import PLUGIN_ID as LEGADO_PLUGIN_ID
@@ -39,6 +39,22 @@ def _engine_config():
 def _safe_filename(name):
     name = re.sub(r"[\\/:*?\"<>|\r\n\t]", "_", name or "online")
     return name.strip()[:80] or "online"
+
+
+def _can_modify_book(session, book_id, user_id):
+    """当前保存任务所属用户是否可向已有书籍追加格式或写入元数据。
+
+    与上传入口的合并候选过滤保持一致：需要具备编辑权限，且为管理员或书籍所有者。
+    """
+    if not user_id or book_id is None:
+        return False
+    reader = session.get(Reader, user_id)
+    if not reader or not reader.can_edit():
+        return False
+    if reader.is_admin() or int(CONF.get("auto_login", 0) or 0):
+        return True
+    item = session.get(Item, int(book_id))
+    return bool(item and item.collector_id == user_id)
 
 
 def _build_metadata(detail):
@@ -119,7 +135,7 @@ class SaveOnlineBookService(AsyncService):
 
         if source.download_mode == "single_book":
             book_file = catalog.read(source, "download", detail)
-            book_id = self._import_file(detail, book_file)
+            book_id = self._import_file(detail, book_file, user_id)
             if not book_id:
                 raise RuntimeError(_("导入本地书库失败"))
             self._save_meta(book_id, user_id, detail, [], source)
@@ -154,7 +170,7 @@ class SaveOnlineBookService(AsyncService):
             max_workers=save_workers,
         )
 
-        book_id = self._import_txt(detail, txt_path)
+        book_id = self._import_txt(detail, txt_path, user_id)
         if not book_id:
             raise RuntimeError(_("导入本地书库失败"))
 
@@ -168,7 +184,12 @@ class SaveOnlineBookService(AsyncService):
         else:
             self.add_msg(user_id, "success", _("《%s》已保存到本地书库") % detail.title)
 
-    def _import_file(self, detail, book_file):
+    def _editable_merge_books(self, books, user_id):
+        if not books or not user_id:
+            return []
+        return [book for book in books if _can_modify_book(self.session, book.get("id"), user_id)]
+
+    def _import_file(self, detail, book_file, user_id=None):
         upload_dir = os.path.realpath(CONF["upload_path"])
         os.makedirs(upload_dir, exist_ok=True)
         format_name = str(book_file.format or "").upper()
@@ -186,7 +207,11 @@ class SaveOnlineBookService(AsyncService):
             same_author_book_id = None
             try:
                 books = self.db.books_with_same_title(metadata)
-                for book in self.db.get_data_as_dict(ids=books) if books else []:
+                candidates = self._editable_merge_books(
+                    self.db.get_data_as_dict(ids=books) if books else [],
+                    user_id,
+                )
+                for book in candidates:
                     if set(book.get("authors", [])) == set(metadata.authors):
                         same_author_book_id = book.get("id")
                         if format_name in (book.get("available_formats", "") or ""):
@@ -198,17 +223,20 @@ class SaveOnlineBookService(AsyncService):
                 return same_author_book_id
             return self.db.import_book(metadata, [path])
 
-    def _import_txt(self, detail, txt_path):
+    def _import_txt(self, detail, txt_path, user_id=None):
         mi = _build_metadata(detail)
         same_author_book_id = None
         try:
             books = self.db.books_with_same_title(mi)
-            if books:
-                for b in self.db.get_data_as_dict(ids=books):
-                    if set(b.get("authors", [])) == set(mi.authors):
-                        same_author_book_id = b.get("id")
-                        if "TXT" in (b.get("available_formats", "") or ""):
-                            return same_author_book_id
+            candidates = self._editable_merge_books(
+                self.db.get_data_as_dict(ids=books) if books else [],
+                user_id,
+            )
+            for b in candidates:
+                if set(b.get("authors", [])) == set(mi.authors):
+                    same_author_book_id = b.get("id")
+                    if "TXT" in (b.get("available_formats", "") or ""):
+                        return same_author_book_id
         except Exception as e:
             logging.info("save online: dedupe check failed: %s", e)
 
@@ -218,6 +246,10 @@ class SaveOnlineBookService(AsyncService):
         return self.db.import_book(mi, [txt_path])
 
     def _save_meta(self, book_id, user_id, detail, chapters, source):
+        existing_item = self.session.query(Item).filter(Item.book_id == book_id).first()
+        if existing_item and not _can_modify_book(self.session, book_id, user_id):
+            logging.warning("save online: skip metadata for book %s without permission", book_id)
+            return False
         # cover
         mi = self.db.get_metadata(book_id, index_is_id=True)
         max_concurrency = (source.connection.config or {}).get(
@@ -231,7 +263,6 @@ class SaveOnlineBookService(AsyncService):
             except Exception as e:
                 logging.info("save online: set cover failed: %s", e)
 
-        existing_item = self.session.query(Item).filter(Item.book_id == book_id).first()
         if not existing_item:
             item = Item()
             item.book_id = book_id
@@ -248,6 +279,7 @@ class SaveOnlineBookService(AsyncService):
         if not meta.status_manual:
             meta.serialize_status = status
         meta.save()
+        return True
 
 
 def assemble_from_chapters(
