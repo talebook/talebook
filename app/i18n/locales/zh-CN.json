@@ -619,6 +619,7 @@
       "kindle": "Kindle",
       "save": "保存",
       "passwordMinLength": "密码长度至少为 8 个字符",
+      "currentPasswordRequired": "请输入当前密码",
       "nicknameMinLength": "昵称长度至少为 2 个字符",
       "invalidEmailFormat": "邮箱格式不正确",
       "passwordsNotSame": "两次输入的密码不一致",
