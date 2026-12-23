@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Talebook 内部方案：为 BookRefer / BookSaveMeta / BookConverter / BookToPDF 补齐 can_edit 权限位校验。" />
+    <link rel="icon" href="data:," />
+    <title>书籍写接口补齐编辑权限位校验 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#evidence"><span class="rail-index">04</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">08</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <header class="hero">
+        <h1>书籍写接口补齐编辑权限位校验</h1>
+        <p class="sub">为元数据改写、元数据写回文件、格式转换与 PDF 转换四个接口补上 <code>can_edit()</code> 判定，使管理员关闭某账号的编辑权限后，该账号即使仍是书籍所有者也无法再改写书库文件或新增格式。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：<code>webserver/handlers/book.py</code> 四个书籍写接口；<code>spec/元数据.md</code>、<code>spec/书籍.md</code> 已描述该规则，无需修改</span>
+          <span class="chip">需求来源：TB-667（父任务 TB-636 第三轮 QA 排查）</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“多个书籍修改接口只校验所有者/管理员，漏掉 <code>can_edit()</code> 权限位检查，管理员撤销用户的编辑权限后这些接口仍可执行。”<br /><br />“四个接口统一加入 <code>self.current_user.can_edit()</code> 检查（保持原有 <code>is_admin() or is_book_owner()</code> 判断），与 <code>BookEdit</code> 等接口保持一致；注意 <code>BookRefer</code>/<code>BookSaveMeta</code> 的报错码与提示保持一致风格。”</div>
+            <p>触发背景：第三轮 QA 排查发现同一文件内 <code>BookEdit</code>、<code>BookSetScope</code>、<code>BookSetMediaType</code>、<code>BookDeleteFormat</code>、<code>BookSeparate</code> 都按「编辑权限 且 （管理员 或 所有者）」判定，而 <code>BookRefer</code>、<code>BookSaveMeta</code>、<code>BookConverter</code>、<code>BookToPDF</code> 只判断了「管理员 或 所有者」。管理员在后台关闭某账号的编辑权限后，该账号若仍是书籍所有者，仍可通过这四个接口改写元数据、写回文件、转换或新增格式。</p>
+          </section>
+
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul><li>四个接口统一为 <code>can_edit()</code> 且（管理员 或 所有者），与 <code>BookEdit</code> 等接口一致。</li><li>权限字符串含大写 <code>E</code>（显式禁用编辑）的书籍所有者调用四个接口返回 <code>user.no_permission</code>，且不产生任何文件或元数据写入。</li><li>管理员或被允许编辑的所有者行为不变。</li><li>补充覆盖四个接口的双向回归测试（禁用 → 拒绝；允许 → 成功）。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不修改其他写接口（<code>BookUpload</code>、<code>BookDelete</code>、批注、阅读状态等）的权限逻辑；相关任务由并行 issue 负责。</li><li>不改变 <code>Reader.has_permission()</code> 的三态语义（未设置即默认允许）。</li><li>不改动前端管理后台的权限开关。</li><li>不重构 <code>book.py</code> 中的权限判定为公共函数，避免与并行 PR（TB-642/TB-658/TB-659）冲突。</li></ul></article>
+            </div>
+          </section>
+
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <p>以「谁可以对一本书执行写操作」为行，说明修复后各角色的覆盖关系。管理员与所有者的区别只在所有权，编辑权限位对两者都是硬性前提。</p>
+            <div class="matrix-legend" aria-label="功能矩阵图例">
+              <span class="matrix-yes">允许</span>
+              <span class="matrix-conditional">条件允许</span>
+              <span class="matrix-no">拒绝</span>
+            </div>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>用户任务 / 功能</th><th>游客</th><th>所有者（编辑权限开）</th><th>所有者（编辑权限关）</th><th>管理员（编辑权限开）</th><th>管理员（编辑权限关）</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">元数据</th>
+                    <td><strong>联网套用元数据 / 封面</strong><br /><span class="matrix-note"><code>BookRefer.post</code>，会 <code>smart_update</code> 并写回元数据与封面</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">允许</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">允许</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td>禁用编辑返回 <code>user.no_permission</code>，且未调用元数据源与写回</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">元数据</th>
+                    <td><strong>把元数据写回书籍文件</strong><br /><span class="matrix-note"><code>BookSaveMeta.post</code> → <code>save_book_meta()</code></span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">允许</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">允许</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td>禁用编辑返回 <code>user.no_permission</code>，未调用 <code>save_book_meta()</code></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">文件格式</th>
+                    <td><strong>转换为其他格式</strong><br /><span class="matrix-note"><code>BookConverter.post</code>，含 EPUB → CBZ</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">允许</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">允许</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td>禁用编辑返回 <code>user.no_permission</code>，未提交转换任务</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">文件格式</th>
+                    <td><strong>转换为 PDF</strong><br /><span class="matrix-note"><code>BookToPDF.post</code></span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">允许</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">允许</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td>禁用编辑返回 <code>user.no_permission</code>，未提交转换任务</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="evidence" class="card">
+            <h2>4. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>四个接口只判断管理员/所有者</td><td><code>webserver/handlers/book.py</code> 的 <code>BookConverter.post</code>、<code>BookToPDF.post</code>、<code>BookRefer.post</code>、<code>BookSaveMeta.post</code></td><td>编辑权限位在这些路径上完全未参与判定，属于遗漏</td></tr>
+                  <tr><td>同文件其他写接口已正确判定</td><td><code>BookEdit.post</code>、<code>BookSetScope.post</code>、<code>BookSetMediaType.post</code>、<code>BookDeleteFormat.post</code>、<code>BookSeparate.post</code></td><td>说明目标语义已在同文件内确立，修复只需对齐</td></tr>
+                  <tr><td>权限位语义为三态</td><td><code>webserver/models.py</code> 的 <code>Reader.has_permission()</code> / <code>can_edit()</code>：小写允许、大写禁止、缺失默认允许</td><td>空权限账号默认可编辑，只有显式 <code>E</code> 才会被拒绝；不会误伤存量账号</td></tr>
+                  <tr><td>规格已要求该语义</td><td><code>spec/元数据.md</code> 5.2「编辑权限」、<code>spec/书籍.md</code> 5.3 格式操作</td><td>本次是代码对齐既有规格，规格文档无需修改</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>已确认四个 handler 的判定条件与 <code>BookEdit</code> 不一致；「关闭编辑权限后仍能改写」由条件缺失直接推出，并由新增回归测试在禁用 <code>can_edit()</code> 的前提下复现（修复前会返回 <code>ok</code>）。未验证的部分：真实文件系统写入的副作用不在单元测试中直接观察，测试通过 mock 断言写回/转换入口未被调用。</div>
+          </section>
+
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>在四个接口原有的判定前补上 <code>self.current_user.can_edit()</code>，条件写成 <code>not can_edit() or not (is_admin() or is_book_owner(...))</code>，与 <code>BookEdit</code> 完全一致；失败统一返回 <code>user.no_permission</code>。权限判定放在任何读取参数、提交转换、写回元数据之前，保证拒绝时没有副作用。</div>
+
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>已登录请求</b><p><code>@js</code> + <code>@auth</code> 已保证登录；书籍 ID 来自路由。</p></article>
+              <article class="step"><span class="label">Guard</span><b>能力权限 + 所有权</b><p><code>can_edit()</code> 必须为真；管理员或所有者满足其一。</p></article>
+              <article class="step"><span class="label">Core</span><b>执行写操作</b><p>改写元数据、写回文件、提交转换任务。</p></article>
+              <article class="step"><span class="label">Output</span><b>结果语义不变</b><p>成功仍返回 <code>ok</code> 与原有提示；拒绝返回 <code>user.no_permission</code>。</p></article>
+            </div>
+
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>判定表达式</td><td>与 <code>BookEdit</code> 相同的单行条件，先 <code>can_edit()</code> 再所有权</td><td>同文件已有五处一致写法，评审与后续维护成本最低</td><td>提取公共 <code>_can_write_book()</code> 辅助方法：会扩大 diff，且与并行 PR 修改同文件时冲突面更大</td></tr>
+                  <tr><td>管理员是否豁免编辑权限</td><td>不豁免：管理员同样需要 <code>can_edit()</code></td><td><code>spec/元数据.md</code> 5.2 只说明「管理员不受所有者限制」，能力权限是独立一层；<code>BookEdit</code> 亦如此</td><td>对管理员跳过 <code>can_edit()</code>：会与既有接口语义分裂</td></tr>
+                  <tr><td><code>BookConverter</code> 的 CBZ 分支</td><td>删除分支内重复的 <code>can_edit()</code> 检查，统一由入口判定</td><td>入口已覆盖，分支内重复判断是死代码</td><td>保留两处判断：行为相同但易被误读为不同权限要求</td></tr>
+                  <tr><td>错误码与文案</td><td>沿用各接口原有 <code>user.no_permission</code> 与提示文案</td><td>前端按 <code>err</code> 分支处理，改文案无收益且可能破坏既有断言</td><td>统一改写为新的错误码</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <pre aria-label="修改后的权限判定"><code>if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
+    return {"err": "user.no_permission", "msg": _("无权限")}</code></pre>
+          </section>
+
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p><code>webserver/handlers/book.py</code> 四个写接口；<code>tests/test_book_write_permissions.py</code> 新增回归测试。权限判定收紧只影响「编辑权限被显式禁用（含 <code>E</code>）」的账号；权限为空的存量账号仍默认允许，因此常规使用无变化。涉及产品行为，但 <code>spec/元数据.md</code> 与 <code>spec/书籍.md</code> 已描述该规则，无需更新规格。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>成功路径的返回值与提示、书籍可见性、<code>BookEdit</code> 等既有接口、管理员后台权限开关、权限位三态存储与默认允许语义均不变。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>误把「管理员」排除在编辑权限之外，导致被显式禁用编辑的管理员无法操作 → 触发条件为管理员账号被设置了含 <code>E</code> 的权限 → 通过新增测试与 <code>BookEdit</code> 的既有行为对照确认一致；若确有站点需要管理员强制放行，应在权限层调整该账号，而不是在单个接口开特例。</div>
+            <div class="callout"><strong>回滚：</strong>单文件单行条件回退即可，无数据迁移、无配置变更、无兼容性负担。</div>
+          </section>
+
+          <section id="tests" class="card">
+            <h2>7. 测试计划与结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>单元 / 回归</td><td><code>calibre-debug.exe -e run_tests.py tests/test_book_write_permissions.py -q</code></td><td>新增 8 项（四个接口 × 禁用/允许）与既有 6 项全部通过</td><td class="verified">通过（14 passed）</td></tr>
+                  <tr><td>权限回归（禁用）</td><td>同上：<code>TestBookEditPermissionFlag</code> 四个 <code>test_edit_disabled_owner_cannot_*</code></td><td>返回 <code>user.no_permission</code>，元数据源、写回、转换入口均未被调用</td><td class="verified">通过</td></tr>
+                  <tr><td>权限回归（允许）</td><td>同上：四个 <code>test_owner_with_edit_permission_can_*</code></td><td>返回 <code>ok</code>，写回与转换入口按原参数调用</td><td class="verified">通过</td></tr>
+                  <tr><td>质量门禁</td><td><code>python scripts/check_design_docs.py</code>、<code>python scripts/check_spec.py</code></td><td>方案与规格校验通过</td><td class="verified">通过</td></tr>
+                  <tr><td>全量后端</td><td><code>make pytest</code></td><td>全部通过</td><td class="pending">未执行（见下方说明）</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout warn"><strong>环境说明：</strong>本机没有可直接导入 Tornado/Calibre 的独立 Python 环境，测试通过项目内置的 calibre-debug 嵌入式解释器运行；与本次改动直接相关的测试文件已完整执行。全量 <code>make pytest</code> 受本机环境限制未执行，剩余风险为其他模块的回归未被本地覆盖，交由 CI 校验。</div>
+          </section>
+
+          <section id="decisions" class="card">
+            <h2>8. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-20：</strong>确定四个接口统一采用与 <code>BookEdit</code> 相同的单行条件，不提取公共辅助方法，以缩小 diff 并减少与并行 PR（TB-642/TB-658/TB-659）的冲突。</li>
+              <li><strong>2026-12-20：</strong>确认管理员同样受 <code>can_edit()</code> 约束，依据 <code>spec/元数据.md</code> 5.2 与 <code>BookEdit</code> 既有实现；因此不需要修改规格文档。</li>
+              <li><strong>2026-12-20：</strong><code>BookConverter</code> 的 CBZ 分支删除重复的 <code>can_edit()</code> 检查，行为由入口判定统一覆盖。</li>
+            </ol>
+          </section>
+        </main>
+      </div>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-20</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>
