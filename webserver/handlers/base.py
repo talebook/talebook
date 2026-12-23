@@ -4,6 +4,7 @@
 
 import asyncio
 import base64
+import binascii
 import datetime
 import logging
 import os
@@ -197,8 +198,13 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         auth_header = self.request.headers.get("Authorization", "")
         if not auth_header.startswith("Basic "):
             return False
-        auth_decoded = base64.decodebytes(auth_header[6:].encode("ascii")).decode("UTF-8")
-        username, password = auth_decoded.split(":", 2)
+        try:
+            auth_decoded = base64.decodebytes(auth_header[6:].encode("ascii")).decode("UTF-8")
+        except (binascii.Error, UnicodeError):
+            return False
+        username, sep, password = auth_decoded.partition(":")
+        if not sep:
+            return False
         user = self.session.query(Reader).filter(Reader.username == username).first()
         if not user:
             return False
