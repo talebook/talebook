@@ -748,23 +748,167 @@ class TestCoverUploadSecurity(TestWithUserLogin):
 
 
 class TestProxyImageHandlerSSRF(TestApp):
-    """ProxyImageHandler SSRF 防护集成测试"""
+    """ProxyImageHandler SSRF 与响应加固集成测试"""
+
+    @staticmethod
+    def _response(body=b"FAKEIMG", content_type="image/jpeg", status=200, headers=None, chunks=None):
+        fake_response = mock.MagicMock()
+        fake_response.status_code = status
+        fake_response.headers = {"Content-Type": content_type}
+        if headers:
+            fake_response.headers.update(headers)
+        if chunks is None:
+            chunks = [body] if body else []
+        fake_response.iter_content.return_value = iter(chunks)
+        return fake_response
 
     @mock.patch("requests.get")
     def test_valid_url_proxied_with_safe_options(self, mock_get):
-        """合法白名单 URL 应以 allow_redirects=False 和 timeout=10 调用 requests.get"""
-        fake_response = mock.MagicMock()
-        fake_response.headers = {"Content-Type": "image/jpeg"}
-        fake_response.content = b"FAKEIMG"
+        """合法白名单 URL 应以 allow_redirects=False、timeout=10、stream=True 调用 requests.get"""
+        fake_response = self._response()
         mock_get.return_value = fake_response
 
         rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/test.jpg")
         self.assertEqual(rsp.code, 200)
         self.assertEqual(rsp.body, b"FAKEIMG")
+        self.assertEqual(rsp.headers.get("Content-Type"), "image/jpeg")
+        self.assertEqual(rsp.headers.get("Content-Length"), str(len(b"FAKEIMG")))
+        self.assertEqual(rsp.headers.get("X-Content-Type-Options"), "nosniff")
         mock_get.assert_called_once()
         _, kwargs = mock_get.call_args
         self.assertFalse(kwargs.get("allow_redirects", True))
         self.assertEqual(kwargs.get("timeout"), 10)
+        self.assertTrue(kwargs.get("stream"))
+        fake_response.close.assert_called_once()
+
+    @mock.patch("requests.get")
+    def test_gzip_upstream_body_returned_without_encoding_headers(self, mock_get):
+        """上游 gzip 响应由 requests 解压后，不得继续转发 Content-Encoding 与原始 Content-Length"""
+        body = b"\x89PNG\r\n\x1a\n" + b"decompressed-image-bytes"
+        fake_response = self._response(
+            body=body,
+            headers={
+                "Content-Encoding": "gzip",
+                "Content-Length": "9999",
+                "Content-Type": "image/png",
+            },
+        )
+        mock_get.return_value = fake_response
+
+        rsp = self.fetch("/get/pcover?url=https://img1.bcebos.com/cover.png")
+        self.assertEqual(rsp.code, 200)
+        self.assertEqual(rsp.body, body)
+        self.assertIsNone(rsp.headers.get("Content-Encoding"))
+        self.assertEqual(rsp.headers.get("Content-Length"), str(len(body)))
+        self.assertEqual(rsp.headers.get("Content-Type"), "image/png")
+
+    @mock.patch("requests.get")
+    def test_upstream_set_cookie_not_forwarded(self, mock_get):
+        """上游 Set-Cookie 与其他非白名单响应头不得下发到客户端"""
+        fake_response = self._response(
+            headers={
+                "Set-Cookie": "session=evil; Path=/; Domain=example.com",
+                "Location": "https://evil.example/",
+                "X-Upstream-Secret": "secret",
+                "Cache-Control": "public, max-age=3600",
+                "ETag": '"abc123"',
+                "Last-Modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+            }
+        )
+        mock_get.return_value = fake_response
+
+        rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/cover.jpg")
+        self.assertEqual(rsp.code, 200)
+        self.assertEqual(rsp.headers.get_list("Set-Cookie"), [])
+        self.assertIsNone(rsp.headers.get("Location"))
+        self.assertIsNone(rsp.headers.get("X-Upstream-Secret"))
+        self.assertEqual(rsp.headers.get("Cache-Control"), "public, max-age=3600")
+        self.assertEqual(rsp.headers.get("ETag"), '"abc123"')
+        self.assertEqual(rsp.headers.get("Last-Modified"), "Wed, 21 Oct 2015 07:28:00 GMT")
+
+    @mock.patch("requests.get")
+    def test_html_upstream_rejected(self, mock_get):
+        """上游返回 text/html 时必须以错误拒绝，不能以 200 同源下发"""
+        html = b"<html><body><script>alert(1)</script></body></html>"
+        fake_response = self._response(body=html, content_type="text/html; charset=UTF-8")
+        mock_get.return_value = fake_response
+
+        rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/error")
+        self.assertEqual(rsp.code, 502)
+        self.assertNotIn(b"<script>", rsp.body)
+        self.assertNotIn(b"alert(1)", rsp.body)
+        fake_response.close.assert_called_once()
+
+    @mock.patch("requests.get")
+    def test_svg_upstream_rejected(self, mock_get):
+        """SVG 可携带脚本，即使声明 image/* 也必须拒绝"""
+        fake_response = self._response(
+            body=b"<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'></svg>",
+            content_type="image/svg+xml",
+        )
+        mock_get.return_value = fake_response
+
+        rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/cover.svg")
+        self.assertEqual(rsp.code, 502)
+        self.assertNotIn(b"<svg", rsp.body)
+
+    @mock.patch("requests.get")
+    def test_upstream_error_status_rejected(self, mock_get):
+        """上游 404 映射为 404，其他非 2xx 映射为 502，且不透传上游响应体"""
+        for upstream_status, expected_status in ((404, 404), (500, 502), (403, 502)):
+            with self.subTest(upstream_status=upstream_status):
+                fake_response = self._response(
+                    body=b"<html>upstream error</html>",
+                    content_type="text/html",
+                    status=upstream_status,
+                )
+                mock_get.return_value = fake_response
+
+                rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/missing.jpg")
+                self.assertEqual(rsp.code, expected_status)
+                self.assertNotIn(b"upstream error", rsp.body)
+                fake_response.close.assert_called_once()
+
+    @mock.patch("requests.get")
+    def test_oversized_response_rejected(self, mock_get):
+        """超过体积上限的响应体必须被拒绝，不下发部分图片"""
+        from webserver.handlers.files import ProxyImageHandler
+
+        fake_response = self._response(chunks=[b"12345", b"67890"])
+        mock_get.return_value = fake_response
+
+        with mock.patch.object(ProxyImageHandler, "MAX_IMAGE_BYTES", 8):
+            rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/huge.jpg")
+
+        self.assertEqual(rsp.code, 502)
+        self.assertNotIn(b"12345", rsp.body)
+        fake_response.close.assert_called_once()
+
+    @mock.patch("requests.get")
+    def test_upstream_timeout_returns_bad_gateway(self, mock_get):
+        """上游请求异常返回 502，而不是抛 500"""
+        import requests
+
+        mock_get.side_effect = requests.exceptions.Timeout("timed out")
+
+        rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/slow.jpg")
+        self.assertEqual(rsp.code, 502)
+
+    @mock.patch("requests.get")
+    def test_common_cdn_covers_proxied(self, mock_get):
+        """豆瓣与番茄封面的常见请求保持可用"""
+        cases = [
+            ("http://img9.doubanio.com/view/photo/s_ratio_poster/public/p1.jpg", b"DOUBAN"),
+            ("https://p3-sign.byteimg.com/tos-cn-i/tomato.jpeg", b"TOMATO"),
+        ]
+        for url, payload in cases:
+            with self.subTest(url=url):
+                mock_get.return_value = self._response(body=payload)
+                escaped = urllib.parse.quote(url, safe="")
+                rsp = self.fetch("/get/pcover?url=" + escaped)
+                self.assertEqual(rsp.code, 200)
+                self.assertEqual(rsp.body, payload)
+                self.assertEqual(mock_get.call_args.kwargs.get("stream"), True)
 
     def test_file_scheme_rejected(self):
         """file:// scheme 必须被拒绝，返回 yoho"""
@@ -799,9 +943,7 @@ class TestProxyImageHandlerSSRF(TestApp):
     @mock.patch("requests.get")
     def test_safe_url_rebuilt_without_fragment(self, mock_get):
         """传给 requests.get 的 URL 不应包含 fragment"""
-        fake_response = mock.MagicMock()
-        fake_response.headers = {}
-        fake_response.content = b""
+        fake_response = self._response(body=b"x")
         mock_get.return_value = fake_response
 
         self.fetch("/get/pcover?url=http://img1.bcebos.com/img.jpg%23evil")
