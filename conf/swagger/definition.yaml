@@ -10115,14 +10115,14 @@ paths:
   /api/user/update:
     post:
       summary: 更新个人资料或密码
-      description: 需要登录。 修改密码时提供旧密码及两次一致的新密码。
+      description: 需要登录。 请求体必须是 JSON 对象，昵称、密码、Kindle 邮箱字段若存在必须为字符串。 非法 JSON 或字段类型错误返回 params.invalid。 修改密码时提供旧密码及两次一致的新密码。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login。
           content:
             application/json:
               schema:
