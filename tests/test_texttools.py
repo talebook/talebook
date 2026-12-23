@@ -680,31 +680,33 @@ class TestUnifiedBookToolRoutes(TestApp):
         patterns = [route[0] for route in routes() if route[1] is PluginExec]
         self.assertEqual(patterns, [r"/api/plugins/([a-z0-9.-]+)/exec/([a-z0-9_.]+)"])
 
-    @mock.patch("webserver.handlers.plugin_booktools._sync_book_meta")
-    @mock.patch("webserver.handlers.plugin_booktools.overwrite_format", return_value="/tmp/backup.txt")
-    @mock.patch("webserver.handlers.plugin_booktools.import_as_new_book", return_value=9401)
-    def test_legacy_tool_aliases_accept_original_shapes(self, _import, _overwrite, _sync):
-        cases = (
-            ("text-replace/preview", {"book_id": BID_TXT, "pattern": "a"}, "samples"),
-            ("text-replace/run", {"book_id": BID_TXT, "pattern": "a", "replacement": "b"}, "matches"),
-            ("txt-fixer/analyze", {"book_id": BID_TXT}, "sample"),
-            ("txt-fixer/run", {"book_id": BID_TXT}, "encoding"),
-            ("zh-converter/run", {"book_id": BID_TXT, "direction": "t2s", "output_mode": "replace"}, "direction"),
-            ("epub-beautify/preview", {"book_id": BID_EPUB}, "analysis"),
-            ("epub-beautify/run", {"book_id": BID_EPUB, "preset": "classic"}, "stats"),
-        )
+    def test_deprecated_plugin_routes_are_gone(self):
+        from webserver.handlers import routes
+
+        patterns = [route[0] for route in routes()]
+        for legacy in (
+            "/features/",
+            "/metadata/search",
+            "/source/search",
+            "/reviews/lookup",
+            "/tools/text-replace",
+            "/tools/txt-fixer",
+            "/tools/zh-converter",
+            "/tools/epub-beautify",
+        ):
+            with self.subTest(legacy=legacy):
+                self.assertFalse(any(legacy in pattern for pattern in patterns), legacy)
+
+    def test_legacy_book_tool_alias_is_gone(self):
+        # 旧 POST 路径不再有专属 handler，落到静态文件兜底后返回 405。
         with mock.patch.object(BaseHandler, "user_id", return_value=1):
-            for path, body, field in cases:
-                with self.subTest(path=path):
-                    d = self.json("/api/plugins/tools/" + path, method="POST", body=json.dumps(body))
-                    self.assertEqual(d["err"], "ok", d)
-                    self.assertIn(field, d)
-                    if path == "zh-converter/run":
-                        self.assertEqual(d["output_mode"], "replace")
-            d = self.json("/api/plugins/tools/epub-beautify/presets")
-            self.assertEqual(d["err"], "ok", d)
-            self.assertIn("presets", d)
-            self.assertNotIn("options", d)
+            response = self.fetch(
+                "/api/plugins/tools/text-replace/preview",
+                method="POST",
+                body=json.dumps({"book_id": BID_TXT}),
+                request_timeout=60,
+            )
+        self.assertEqual(response.code, 405)
 
     def test_admin_only_action_rejects_reader(self):
         with mock.patch.object(BaseHandler, "user_id", return_value=2):

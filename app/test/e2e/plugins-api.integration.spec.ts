@@ -87,9 +87,7 @@ test.describe('Plugin API integration against Tornado', () => {
         await expect.poll(async () => (await readRun(rollback.id)).status).toBe('rolled_back');
         const data = { params: { term: 'fixture feature' } };
         const canonical = await json(await request.post(exec(pluginKey, 'lookup'), { data }));
-        const legacy = await json(await request.post(`${readerPath}/${pluginKey}/features/lookup`, { data }));
         expect(canonical.data).toEqual({ term: 'fixture feature' });
-        expect(legacy.data).toEqual(canonical.data);
         const detail = await json(await request.get(`${readerPath}/${pluginKey}`));
         expect(detail.plugin.extra_features).toHaveProperty('lookup');
         expect(detail.connections.map((item: { id: number }) => item.id)).toContain(connection.id);
@@ -121,69 +119,50 @@ test.describe('Plugin API integration against Tornado', () => {
         await json(await request.post(action, {
             data: { params, credentials: { api_key: 'unverified-fixture' } },
         }), 'provider_unauthorized');
-        const legacy = await json(await request.post(`${readerPath}/${weread}/features/search`, { data: { params } }));
-        expect(legacy.connection.id).toBe(connection.id);
-        expect(legacy.data).toEqual(data);
     });
 
-    test('returns the same probe results through canonical actions and legacy adapters', async ({ request }) => {
+    test('returns probe results through canonical actions', async ({ request }) => {
         await signIn(request, 'fixture_admin');
         const { installations } = await json(await request.get(adminPath));
         const installation = installations.find((item: { plugin_key: string }) => item.plugin_key === pluginKey);
         const { connections } = await json(await request.get(`${adminPath}/connections`));
         const connection = connections.find((item: { installation_id: number; role: string }) => item.installation_id === installation.id && item.role === 'builtin');
         const queries = [
-            { action: 'metadata.search', old: 'metadata/search', capability: 'metadata.lookup', params: { title: 'Fixture metadata', authors: ['Fixture author'] }, legacyQuery: { title: 'Fixture metadata', authors: ['Fixture author'] }, item: { title: 'Fixture metadata', authors: ['Fixture author'] } },
-            { action: 'source.search', old: 'source/search', capability: 'sources.search', params: { query: 'Fixture source' }, legacyQuery: 'Fixture source', item: { title: 'Fixture source', external_id: 'fixture-book' } },
-            { action: 'review.lookup', old: 'reviews/lookup', capability: 'reviews.lookup', params: { isbn: '9787506365437' }, legacyQuery: { isbn: '9787506365437' }, item: { source: 'Fixture Reviews', external_id: '9787506365437' } },
+            { action: 'metadata.search', capability: 'metadata.lookup', params: { title: 'Fixture metadata', authors: ['Fixture author'] }, item: { title: 'Fixture metadata', authors: ['Fixture author'] } },
+            { action: 'source.search', capability: 'sources.search', params: { query: 'Fixture source' }, item: { title: 'Fixture source', external_id: 'fixture-book' } },
+            { action: 'review.lookup', capability: 'reviews.lookup', params: { isbn: '9787506365437' }, item: { source: 'Fixture Reviews', external_id: '9787506365437' } },
         ];
         for (const query of queries) {
             const canonical = await json(await request.post(exec(pluginKey, query.action), { data: { params: query.params, connection_id: connection.id } }));
             expect(canonical).toMatchObject({ capability: query.capability, items: [query.item] });
-            const legacy = await json(await request.post(`${adminPath}/${pluginKey}/${query.old}`, { data: { query: query.legacyQuery } }));
-            expect(legacy).toEqual(canonical);
         }
         await json(await request.post(exec(pluginKey, 'source.search'), {
             data: { params: { query: 'Fixture source' }, connection_id: 999999 },
         }), 'plugin.connection_forbidden');
     });
 
-    test('serves book tools and preserves the legacy routes and response shapes', async ({ request }) => {
+    test('serves book tools and rejects the removed legacy paths', async ({ request }) => {
         await signIn(request, 'fixture_admin');
         const toolsPath = `${readerPath}/tools`;
         const tool = (name: string, action: string) => exec(`talebook.tool.${name}`, `tool.${action}`);
         expect((await json(await request.get(`${toolsPath}/books`, { params: { book_id: 2 } }))).books).toMatchObject([{ id: 2 }]);
         expect((await json(await request.get(`${toolsPath}/book-actions`, { params: { book_id: 1 } }))).actions).toEqual(expect.arrayContaining([expect.objectContaining({ plugin_key: 'talebook.tool.epub-beautify' })]));
         const describe = await json(await request.post(tool('epub-beautify', 'describe'), { data: {} }));
-        const legacyPresets = await json(await request.get(`${toolsPath}/epub-beautify/presets`));
         expect(describe.output_modes).toEqual(['new']);
         expect(describe.options.presets.length).toBeGreaterThan(0);
-        expect(legacyPresets.presets).toEqual(describe.options.presets);
+        expect((await request.get(`${toolsPath}/epub-beautify/presets`)).status()).toBe(404);
 
         const rule = { pattern: '自由', replacement: '世界', use_regex: false };
         const previews = [
-            { name: 'text-replace', verb: 'preview', canonical: { book_id: 2, params: rule }, legacy: { book_id: 2, ...rule }, field: 'matches' },
-            { name: 'txt-fixer', verb: 'analyze', canonical: { book_id: 2 }, legacy: { book_id: 2 }, field: 'encoding' },
-            { name: 'epub-beautify', verb: 'preview', canonical: { book_id: 1 }, legacy: { book_id: 1 }, field: 'analysis' },
+            { name: 'text-replace', canonical: { book_id: 2, params: rule }, field: 'matches' },
+            { name: 'txt-fixer', canonical: { book_id: 2 }, field: 'encoding' },
+            { name: 'epub-beautify', canonical: { book_id: 1 }, field: 'analysis' },
         ];
         for (const preview of previews) {
             const result = await json(await request.post(tool(preview.name, 'preview'), { data: preview.canonical }));
-            const legacy = await json(await request.post(`${toolsPath}/${preview.name}/${preview.verb}`, { data: preview.legacy }));
             expect(result).toHaveProperty(preview.field);
-            expect(legacy[preview.field]).toEqual(result[preview.field]);
         }
-        const conversions = [
-            { name: 'text-replace', legacy: { book_id: 2, ...rule, suffix: '（Playwright）' } },
-            { name: 'txt-fixer', legacy: { book_id: 2, output_mode: 'new' } },
-            { name: 'epub-beautify', legacy: { book_id: 1, preset: 'classic', suffix: '（Playwright）' } },
-            { name: 'zh-converter', legacy: { book_id: 2, direction: 't2s', output_mode: 'replace', backup: false } },
-        ];
-        for (const conversion of conversions) {
-            const legacy = await json(await request.post(`${toolsPath}/${conversion.name}/run`, { data: conversion.legacy }));
-            expect(legacy.output_mode).toBe(conversion.legacy.output_mode === 'replace' ? 'replace' : 'new');
-            expect(typeof legacy.book_id).toBe('number');
-            expect(legacy).not.toHaveProperty('run_id');
-        }
+        expect((await request.post(`${toolsPath}/text-replace/preview`, { data: { book_id: 2, ...rule } })).status()).toBe(405);
         const result = await json(await request.post(tool('zh-converter', 'run'), { data: { book_id: 2, params: { direction: 's2t' }, output_mode: 'new' } }));
         expect(result).toMatchObject({ output_mode: 'new', direction: 's2t' });
         expect(result.book_id).not.toBe(2);
@@ -207,7 +186,6 @@ test.describe('Plugin API integration against Tornado', () => {
             await json(await request.post(exec(pluginKey, action), { data: {} }), 'permission.not_admin');
         }
         await json(await request.post(exec(txtPlugin, 'tool.run'), { data: { book_id: 2 } }), 'permission.not_admin');
-        await json(await request.post(`${readerPath}/tools/txt-fixer/run`, { data: { book_id: 2 } }), 'permission.not_admin');
         await json(await request.post(previewUrl, { data: { book_id: 2 } }));
         await json(await request.post(previewUrl, { data: '{', headers: { 'Content-Type': 'application/json' } }), 'plugin.request_invalid');
         await json(await request.post(previewUrl, { data: [] }), 'plugin.request_invalid');
