@@ -344,6 +344,8 @@ class NetworkStatus(NetworkBaseHandler):
     @auth
     def get(self):
         book_id = _int(self.get_argument("book_id", "0"), 0)
+        if not self.can_view_book(book_id):
+            return {"err": "params.not_found", "msg": _("书籍不存在")}
         meta = self.session.query(OnlineBookMeta).filter(OnlineBookMeta.book_id == book_id).first()
         if not meta:
             return {"err": "ok", "meta": None}
@@ -352,11 +354,30 @@ class NetworkStatus(NetworkBaseHandler):
     @js
     @auth
     def post(self):
-        req = tornado.escape.json_decode(self.request.body)
-        book_id = req.get("book_id")
+        try:
+            req = tornado.escape.json_decode(self.request.body)
+        except Exception:
+            return {"err": "params.error", "msg": _("请求参数格式错误")}
+        if not isinstance(req, dict):
+            return {"err": "params.error", "msg": _("请求参数格式错误")}
+
+        raw_book_id = req.get("book_id")
+        if isinstance(raw_book_id, bool):
+            return {"err": "params.error", "msg": _("请求参数格式错误")}
+        try:
+            book_id = int(raw_book_id)
+        except (TypeError, ValueError):
+            return {"err": "params.error", "msg": _("请求参数格式错误")}
+        if isinstance(raw_book_id, float) and raw_book_id != book_id:
+            return {"err": "params.error", "msg": _("请求参数格式错误")}
+
         status = req.get("serialize_status")
         if status not in (OnlineBookMeta.SERIAL, OnlineBookMeta.FINISHED, OnlineBookMeta.UNKNOWN):
             return {"err": "params.error", "msg": _("非法的连载状态")}
+
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
+            return {"err": "user.no_permission", "msg": _("无权限，非管理员或书籍所有者无法操作")}
+
         meta = self.session.query(OnlineBookMeta).filter(OnlineBookMeta.book_id == book_id).first()
         if not meta:
             return {"err": "params.not_found", "msg": _("该书不是网络书或未保存")}

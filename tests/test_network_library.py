@@ -2,6 +2,7 @@
 # -*- coding: UTF-8 -*-
 """网络书库用户接口测试。"""
 
+import contextlib
 import datetime
 import json
 import time
@@ -10,13 +11,61 @@ from unittest import mock
 
 from tests.test_booksource_admin import CSS_SOURCE
 from tests.test_booksource_engine import FakeSession, text
-from tests.test_main import BID_EPUB, TestWithUserLogin, get_db
+from tests.test_main import (
+    BID_EPUB,
+    TestWithUserLogin,
+    get_db,
+    temporary_book_scope,
+)
 from tests.test_main import setUpModule as init
 from webserver import models
+from webserver.handlers.base import BaseHandler
 
 
 def setUpModule():
     init()
+
+
+@contextlib.contextmanager
+def temporary_online_book(book_id, **fields):
+    session = get_db()
+    session.query(models.OnlineBookMeta).filter(models.OnlineBookMeta.book_id == book_id).delete()
+    session.commit()
+    meta = models.OnlineBookMeta(
+        book_id=book_id,
+        source_url=fields.pop("source_url", "http://source.example/book"),
+        origin_book_url=fields.pop("origin_book_url", "http://origin.example/book"),
+    )
+    for key, value in fields.items():
+        setattr(meta, key, value)
+    meta.save()
+    try:
+        yield meta
+    finally:
+        session = get_db()
+        session.query(models.OnlineBookMeta).filter(models.OnlineBookMeta.book_id == book_id).delete()
+        session.commit()
+
+
+def online_book_meta(book_id):
+    session = get_db()
+    return session.query(models.OnlineBookMeta).filter(models.OnlineBookMeta.book_id == book_id).first()
+
+
+@contextlib.contextmanager
+def temporary_user_permission(user_id, permission):
+    session = get_db()
+    user = session.get(models.Reader, user_id)
+    original = user.permission
+    user.permission = permission
+    session.commit()
+    try:
+        yield
+    finally:
+        session = get_db()
+        user = session.get(models.Reader, user_id)
+        user.permission = original
+        session.commit()
 
 
 def Q(s):
@@ -463,3 +512,170 @@ class TestNetworkLibrary(TestWithUserLogin):
 
         session.query(models.OnlineBookMeta).filter(models.OnlineBookMeta.book_id == 123456).delete()
         session.commit()
+
+    def test_status_requires_login(self):
+        with mock.patch.object(BaseHandler, "user_id", return_value=None):
+            d = self.json("/api/network/status?book_id=123456")
+            self.assertEqual(d["err"], "user.need_login")
+            d = self.json(
+                "/api/network/status",
+                method="POST",
+                body=json.dumps({"book_id": 123456, "serialize_status": "finished"}),
+            )
+            self.assertEqual(d["err"], "user.need_login")
+
+    def test_status_get_private_book_hidden_from_other_user(self):
+        with temporary_online_book(
+            BID_EPUB,
+            source_url="http://secret.example/source",
+            origin_book_url="http://secret.example/origin",
+            last_chapter="秘密章节",
+        ):
+            with temporary_book_scope(BID_EPUB, "private", collector_id=1):
+                with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                    rsp = self.fetch(f"/api/network/status?book_id={BID_EPUB}")
+                    self.assertEqual(rsp.code, 200)
+                    raw = rsp.body.decode("utf-8")
+                    d = json.loads(raw)
+                    self.assertEqual(d["err"], "params.not_found")
+                    self.assertNotIn("meta", d)
+                    self.assertNotIn("secret.example", raw)
+                    self.assertNotIn("秘密章节", raw)
+
+    def test_status_get_private_book_visible_to_owner_and_admin(self):
+        with temporary_online_book(
+            BID_EPUB,
+            source_url="http://owner.example/source",
+            origin_book_url="http://owner.example/origin",
+            last_chapter="最新章节",
+        ):
+            with temporary_book_scope(BID_EPUB, "private", collector_id=2):
+                for user_id in (2, 1):
+                    with self.subTest(user_id=user_id), mock.patch.object(BaseHandler, "user_id", return_value=user_id):
+                        d = self.json(f"/api/network/status?book_id={BID_EPUB}")
+                        self.assertEqual(d["err"], "ok")
+                        self.assertEqual(d["meta"]["source_url"], "http://owner.example/source")
+                        self.assertEqual(d["meta"]["last_chapter"], "最新章节")
+
+    def test_status_get_public_book_visible_to_other_user(self):
+        with temporary_online_book(BID_EPUB, source_url="http://public.example/source"):
+            with temporary_book_scope(BID_EPUB, "public", collector_id=1):
+                with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                    d = self.json(f"/api/network/status?book_id={BID_EPUB}")
+                    self.assertEqual(d["err"], "ok")
+                    self.assertEqual(d["meta"]["source_url"], "http://public.example/source")
+
+    def test_status_post_other_user_cannot_update_private_book(self):
+        with temporary_online_book(BID_EPUB, serialize_status=models.OnlineBookMeta.SERIAL):
+            with temporary_book_scope(BID_EPUB, "private", collector_id=1):
+                with temporary_user_permission(2, "e"):
+                    with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                        d = self.json(
+                            "/api/network/status",
+                            method="POST",
+                            body=json.dumps({"book_id": BID_EPUB, "serialize_status": "finished"}),
+                        )
+                meta = online_book_meta(BID_EPUB)
+                self.assertEqual(d["err"], "user.no_permission")
+                self.assertEqual(meta.serialize_status, models.OnlineBookMeta.SERIAL)
+                self.assertFalse(meta.status_manual)
+
+    def test_status_post_non_owner_cannot_update_public_book(self):
+        with temporary_online_book(BID_EPUB, serialize_status=models.OnlineBookMeta.SERIAL):
+            with temporary_book_scope(BID_EPUB, "public", collector_id=1):
+                with temporary_user_permission(2, "e"):
+                    with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                        d = self.json(
+                            "/api/network/status",
+                            method="POST",
+                            body=json.dumps({"book_id": BID_EPUB, "serialize_status": "finished"}),
+                        )
+                meta = online_book_meta(BID_EPUB)
+                self.assertEqual(d["err"], "user.no_permission")
+                self.assertEqual(meta.serialize_status, models.OnlineBookMeta.SERIAL)
+                self.assertFalse(meta.status_manual)
+
+    def test_status_post_owner_without_edit_permission_denied(self):
+        with temporary_online_book(BID_EPUB, serialize_status=models.OnlineBookMeta.SERIAL):
+            with temporary_book_scope(BID_EPUB, "public", collector_id=2):
+                with temporary_user_permission(2, "E"):
+                    with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                        d = self.json(
+                            "/api/network/status",
+                            method="POST",
+                            body=json.dumps({"book_id": BID_EPUB, "serialize_status": "finished"}),
+                        )
+                meta = online_book_meta(BID_EPUB)
+                self.assertEqual(d["err"], "user.no_permission")
+                self.assertEqual(meta.serialize_status, models.OnlineBookMeta.SERIAL)
+                self.assertFalse(meta.status_manual)
+
+    def test_status_post_owner_with_edit_permission_can_update(self):
+        with temporary_online_book(BID_EPUB, serialize_status=models.OnlineBookMeta.SERIAL):
+            with temporary_book_scope(BID_EPUB, "private", collector_id=2):
+                with temporary_user_permission(2, "e"):
+                    with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                        d = self.json(
+                            "/api/network/status",
+                            method="POST",
+                            body=json.dumps({"book_id": BID_EPUB, "serialize_status": "finished"}),
+                        )
+                meta = online_book_meta(BID_EPUB)
+                self.assertEqual(d["err"], "ok")
+                self.assertEqual(d["meta"]["serialize_status"], "finished")
+                self.assertTrue(d["meta"]["status_manual"])
+                self.assertEqual(meta.serialize_status, "finished")
+                self.assertTrue(meta.status_manual)
+
+    def test_status_post_admin_can_update(self):
+        with temporary_online_book(BID_EPUB, serialize_status=models.OnlineBookMeta.SERIAL):
+            with temporary_book_scope(BID_EPUB, "private", collector_id=2):
+                with temporary_user_permission(1, "e"):
+                    with mock.patch.object(BaseHandler, "user_id", return_value=1):
+                        d = self.json(
+                            "/api/network/status",
+                            method="POST",
+                            body=json.dumps({"book_id": BID_EPUB, "serialize_status": "finished"}),
+                        )
+                meta = online_book_meta(BID_EPUB)
+                self.assertEqual(d["err"], "ok")
+                self.assertEqual(d["meta"]["serialize_status"], "finished")
+                self.assertTrue(d["meta"]["status_manual"])
+                self.assertEqual(meta.serialize_status, "finished")
+                self.assertTrue(meta.status_manual)
+
+    def test_status_post_admin_without_edit_permission_denied(self):
+        with temporary_online_book(BID_EPUB, serialize_status=models.OnlineBookMeta.SERIAL):
+            with temporary_book_scope(BID_EPUB, "private", collector_id=2):
+                with temporary_user_permission(1, "E"):
+                    with mock.patch.object(BaseHandler, "user_id", return_value=1):
+                        d = self.json(
+                            "/api/network/status",
+                            method="POST",
+                            body=json.dumps({"book_id": BID_EPUB, "serialize_status": "finished"}),
+                        )
+                meta = online_book_meta(BID_EPUB)
+                self.assertEqual(d["err"], "user.no_permission")
+                self.assertEqual(meta.serialize_status, models.OnlineBookMeta.SERIAL)
+                self.assertFalse(meta.status_manual)
+
+    def test_status_post_rejects_invalid_payload(self):
+        with temporary_online_book(BID_EPUB, serialize_status=models.OnlineBookMeta.SERIAL):
+            with temporary_book_scope(BID_EPUB, "public", collector_id=1):
+                bodies = [
+                    "{",
+                    json.dumps(["not", "dict"]),
+                    json.dumps({"serialize_status": "finished"}),
+                    json.dumps({"book_id": "abc", "serialize_status": "finished"}),
+                    json.dumps({"book_id": None, "serialize_status": "finished"}),
+                    json.dumps({"book_id": True, "serialize_status": "finished"}),
+                    json.dumps({"book_id": 1.5, "serialize_status": "finished"}),
+                    json.dumps({"book_id": BID_EPUB, "serialize_status": "bogus"}),
+                ]
+                for body in bodies:
+                    with self.subTest(body=body):
+                        d = self.json("/api/network/status", method="POST", body=body)
+                        self.assertEqual(d["err"], "params.error")
+                meta = online_book_meta(BID_EPUB)
+                self.assertEqual(meta.serialize_status, models.OnlineBookMeta.SERIAL)
+                self.assertFalse(meta.status_manual)
