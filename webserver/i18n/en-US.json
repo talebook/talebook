@@ -255,6 +255,7 @@
     "百度百科查询失败": "Baidu Baike query failed",
     "目录中没有找到符合要求的书籍文件！": "No matching book files found in directory!",
     "私有书籍": "Private Books",
+    "系统异常": "Internal error",
     "系统异常，请重试或更换注册信息": "System error, please try again or change registration info",
     "系统繁忙": "System busy",
     "自动填充元数据时出错 id=%d: %s": "Error auto-filling metadata id=%d: %s",

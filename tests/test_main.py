@@ -1700,23 +1700,44 @@ class TestJsonResponse(TestApp):
     def run_js(self, handler, func):
         asyncio.run(webserver.handlers.base.js(func)(handler))
 
-    def assertHeaders(self, headers):
+    def test_err_returns_generic_message_and_logs_exception(self):
+        f = FakeHandler()
+        f.request.headers = {"Origin": "https://evil.example"}
+        f.request.host = "talebook.example"
+        f.site_url = "http://talebook.example"
+        with mock.patch("webserver.handlers.base.logging.exception") as log_exception:
+            self.run_js(f, lambda x: self.raise_(RuntimeError("secret /srv/app/db.sqlite")))
+        self.assertEqual(f.rsp["err"], "exception")
+        self.assertEqual(f.rsp["msg"], webserver.i18n.gettext("系统异常"))
+        self.assertNotIn("RuntimeError", json.dumps(f.rsp))
+        self.assertNotIn("/srv/app", json.dumps(f.rsp))
+        log_exception.assert_called_once()
         self.assertEqual(
-            headers,
-            {
-                "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Credentials": "true",
-                "Cache-Control": "max-age=0",
-            },
+            f.rsp_headers,
+            {"Cache-Control": "max-age=0"},
         )
 
-    def test_err(self):
+    def test_cors_rejects_arbitrary_origin(self):
         f = FakeHandler()
-        with mock.patch("traceback.format_exc", return_value=""):
-            self.run_js(f, lambda x: self.raise_(RuntimeError()))
-        self.assertTrue(isinstance(f.rsp["msg"], str))
-        self.assertEqual(f.rsp["err"], "exception")
-        self.assertHeaders(f.rsp_headers)
+        f.request.headers = {"Origin": "https://evil.example"}
+        f.request.host = "talebook.example"
+        f.site_url = "http://talebook.example"
+        f.set_cors_headers()
+        self.assertEqual(f.rsp_headers, {})
+
+    def test_cors_allows_only_site_origin(self):
+        f = FakeHandler()
+        f.request.headers = {"Origin": "http://talebook.example"}
+        f.request.host = "talebook.example"
+        f.site_url = "http://talebook.example/base"
+        f.set_cors_headers()
+        self.assertEqual(
+            f.rsp_headers,
+            {
+                "Access-Control-Allow-Origin": "http://talebook.example",
+                "Access-Control-Allow-Credentials": "true",
+            },
+        )
 
     def test_finish(self):
         f = FakeHandler()
@@ -1724,6 +1745,68 @@ class TestJsonResponse(TestApp):
             self.run_js(f, lambda x: self.raise_(web.Finish()))
         self.assertEqual(f.rsp, None)
         self.assertEqual(f.rsp_headers, {})
+
+
+class TestCorsHeaders(TestWithUserLogin):
+    evil_origin = "https://evil.example"
+
+    def test_api_does_not_reflect_arbitrary_origin(self):
+        response = self.fetch("/api/index", headers={"Origin": self.evil_origin})
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+        self.assertNotIn(self.evil_origin, response.body.decode("utf-8"))
+
+    def test_api_allows_only_same_origin(self):
+        origin = self.get_url("").rstrip("/")
+        response = self.fetch("/api/index", headers={"Origin": origin})
+        self.assertEqual(response.code, 200)
+        self.assertEqual(response.headers.get("Access-Control-Allow-Origin"), origin)
+        self.assertEqual(response.headers.get("Access-Control-Allow-Credentials"), "true")
+
+    def test_streaming_list_does_not_reflect_arbitrary_origin(self):
+        response = self.fetch(
+            "/api/library?stream=1", headers={"Origin": self.evil_origin}, request_timeout=60
+        )
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+
+    def test_streaming_scoped_books_does_not_reflect_arbitrary_origin(self):
+        response = self.fetch(
+            "/api/scopedbooks?stream=1", headers={"Origin": self.evil_origin}, request_timeout=60
+        )
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+
+    def test_streaming_refer_does_not_reflect_arbitrary_origin(self):
+        with mock.patch.object(webserver.handlers.book.BookRefer, "_build_search_tasks", return_value={}):
+            response = self.fetch(
+                "/api/book/1/refer?stream=1", headers={"Origin": self.evil_origin}, request_timeout=60
+            )
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+
+    def test_unhandled_exception_returns_generic_error_and_logs_traceback(self):
+        with (
+            mock.patch.object(
+                webserver.handlers.book.utils.BookFormatter,
+                "format",
+                side_effect=RuntimeError("secret /srv/app/database.db"),
+            ),
+            mock.patch("webserver.handlers.base.logging.exception") as log_exception,
+        ):
+            response = self.fetch("/api/book/1")
+        self.assertEqual(response.code, 200)
+        data = json.loads(response.body)
+        self.assertEqual(data["err"], "exception")
+        self.assertEqual(data["msg"], webserver.i18n.gettext("系统异常"))
+        self.assertNotIn("RuntimeError", response.body.decode("utf-8"))
+        self.assertNotIn("/srv/app", response.body.decode("utf-8"))
+        self.assertNotIn("Traceback", response.body.decode("utf-8"))
+        log_exception.assert_called_once()
 
 
 class TestInviteMode(TestApp):

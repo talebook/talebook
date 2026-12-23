@@ -10,6 +10,7 @@ import os
 import threading
 import time
 from collections import defaultdict
+from urllib.parse import urlsplit
 
 from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import func as sql_func
@@ -71,16 +72,11 @@ def js(func):
         except web.Finish:
             return
         except Exception:
-            import traceback
-
-            logging.error(traceback.format_exc())
-            msg = 'Exception:<br><pre style="white-space:pre-wrap;word-break:keep-all">%s</pre>' % traceback.format_exc()
-            rsp = {"err": "exception", "msg": msg}
+            logging.exception("Unhandled exception in %s", getattr(func, "__name__", "handler"))
+            rsp = {"err": "exception", "msg": _("系统异常")}
         if self._finished:
             return
-        origin = self.request.headers.get("origin", "*")
-        self.set_header("Access-Control-Allow-Origin", origin)
-        self.set_header("Access-Control-Allow-Credentials", "true")
+        self.set_cors_headers()
         if "Cache-Control" not in self._headers:
             self.set_header("Cache-Control", "max-age=0")
         self.write(rsp)
@@ -236,6 +232,39 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             self.write({"err": "not_installed"})
             self.set_status(200)
             raise web.Finish()
+
+    def set_cors_headers(self):
+        """Emit CORS headers only for this site's own origin.
+
+        The JSON API is meant to be called same-origin. Never reflect arbitrary
+        Origin values, and never pair a wildcard origin with credentials.
+        """
+        origin = self.request.headers.get("Origin") or self.request.headers.get("origin", "")
+        if not origin:
+            return
+        try:
+            parsed = urlsplit(origin)
+        except ValueError:
+            return
+        request_host = getattr(self.request, "host", "")
+        site_url = getattr(self, "site_url", "")
+        try:
+            site_host = urlsplit(site_url).netloc if site_url else ""
+        except ValueError:
+            site_host = ""
+        allowed_hosts = {host.lower() for host in (request_host, site_host) if host}
+        if (
+            parsed.scheme in ("http", "https")
+            and parsed.netloc
+            and parsed.netloc.lower() in allowed_hosts
+            and not parsed.username
+            and not parsed.password
+            and parsed.path in ("", "/")
+            and not parsed.query
+            and not parsed.fragment
+        ):
+            self.set_header("Access-Control-Allow-Origin", origin)
+            self.set_header("Access-Control-Allow-Credentials", "true")
 
     def set_hosts(self):
         # site_url为完整路径，用于发邮件等
@@ -816,9 +845,7 @@ class ListHandler(BaseHandler):
             count = len(all_books)
             books = all_books[start : start + delta]
 
-        origin = self.request.headers.get("origin", "*")
-        self.set_header("Access-Control-Allow-Origin", origin)
-        self.set_header("Access-Control-Allow-Credentials", "true")
+        self.set_cors_headers()
         self.set_header("Cache-Control", "max-age=0")
         self.set_header("Content-Type", "application/x-ndjson")
         self.set_header("X-Accel-Buffering", "no")
