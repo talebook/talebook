@@ -151,7 +151,7 @@ export default defineNuxtPlugin((nuxtApp) => {
       }
       var msg = '';
       if (rsp.status === 413) {
-        msg = '服务器响应了413异常状态码。<br/>可能是上传的文件过大，超过了服务器设置的上传大小。';
+        msg = '服务器响应了413异常状态码。\n可能是上传的文件过大，超过了服务器设置的上传大小。';
         showAlert('error', msg);
         throw msg;
       }
@@ -172,7 +172,7 @@ export default defineNuxtPlugin((nuxtApp) => {
       }
 
       if (rsp.status !== 200) {
-        msg = '服务器异常，状态码: ' + rsp.status + '<br/>请查阅服务器日志:<br/>talebook.log';
+        msg = '服务器异常，状态码: ' + rsp.status + '\n请查阅服务器日志:\ntalebook.log';
         showAlert('error', msg);
         throw msg;
       }
@@ -181,7 +181,7 @@ export default defineNuxtPlugin((nuxtApp) => {
       try {
         data = await rsp.json();
       } catch (err) {
-        msg = '服务器异常，响应非JSON<br/>请查阅服务器日志:<br/>talebook.log';
+        msg = '服务器异常，响应非JSON\n请查阅服务器日志:\ntalebook.log';
         showAlert('error', msg);
         throw msg;
       }
@@ -247,7 +247,8 @@ export default defineNuxtPlugin((nuxtApp) => {
 
 // 502 时展示的启动状态提示：由 docker/start.sh + webserver/self_check.py 写入的
 // /status.json 提供 phase 与失败 step 的 code（枚举），文案只从下面这份固定白名单里取，
-// 不拼接 status.json 里的任何自由文本，避免把后端日志/环境变量/路径带到页面上（v-html 渲染）。
+// 不拼接 status.json 里的任何自由文本，避免把后端日志/环境变量/路径带到页面上；
+// 告警按纯文本渲染，这里只拼接换行和固定文案，不再拼接 HTML。
 const STATUS_CODE_HINTS = {
   permission_denied: '检测到 /data 目录写入失败，请检查挂载卷的 PUID/PGID 与目录权限设置。',
   nginx_config_invalid: 'Nginx 配置校验失败，请检查是否覆盖了自定义证书或配置文件。',
@@ -258,7 +259,7 @@ const STATUS_CODE_HINTS = {
 
 const STATUS_STARTING_MSG = '服务器正在启动中，请稍候...';
 const STATUS_FAILED_FALLBACK_MSG = '服务器启动失败。';
-const STATUS_PAGE_LINK = `<br/><a href="${withBasePath('/status_page.html')}" target="_blank">查看详细启动状态</a>`;
+const STATUS_PAGE_LINK = `\n查看详细启动状态: ${withBasePath('/status_page.html')}`;
 
 // 根据 /status.json 的内容为 502 场景生成提示：拿不到该文件（老镜像/尚未生成）或
 // phase 还在 starting，保留原有的通用"启动中"提示；phase 为 failed 时换成具体建议，

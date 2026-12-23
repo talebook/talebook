@@ -70,6 +70,9 @@ describe('resolveStatusAlert', () => {
         expect(alert.type).toBe('error');
         expect(alert.msg).toContain('PUID/PGID');
         expect(alert.msg).toContain('/status_page.html');
+        // 告警按纯文本渲染：提示中不应再包含 HTML 标签，换行使用 \n 保留。
+        expect(alert.msg).not.toMatch(/<[a-z]/i);
+        expect(alert.msg).toContain('\n');
     });
 
     it('phase 为 failed 但 code 未知时，展示兜底文案', () => {
