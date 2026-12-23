@@ -15,6 +15,11 @@ from webserver.plugins.meta.base import MetaSourceMixin, meta_manifest
 from .api import KEY
 
 
+# 自动补全与搜索页都需要多条候选才能按书名/作者筛选。豆瓣的每条候选都要再抓一次
+# 详情页，因此上限比 NeoDB 低，避免把自动补全的请求量放大到触发反爬。
+SEARCH_MAX_COUNT = 3
+
+
 class DoubanV2MetaPlugin:
     """豆瓣(V2)信息源插件 —— 仅使用 subject_search 接口，不发二次详情请求。"""
 
@@ -24,7 +29,7 @@ class DoubanV2MetaPlugin:
         query = isbn or title
         if not query:
             return []
-        items, search_url = api.search(query, max_count=1)
+        items, search_url = api.search(query, max_count=SEARCH_MAX_COUNT)
         results = []
         for item in items:
             try:
