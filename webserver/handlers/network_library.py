@@ -281,7 +281,13 @@ class NetworkSave(NetworkBaseHandler):
         title = source.name[:20]
         task = BackgroundService().add_task(BackgroundTask.SERVICE_TYPE_ONLINE_SAVE, "[online]%s" % title, tag=tag)
         SaveOnlineBookService().save_online_book(
-            self.user_id(), source.key, book_url, fmt, clean, task_id=task.id if task else None
+            self.user_id(),
+            source.key,
+            book_url,
+            fmt,
+            clean,
+            task_id=task.id if task else None,
+            is_admin=self.is_admin(),
         )
         return {"err": "ok", "tag": tag, "msg": _("已开始后台保存，完成后将通知您")}
 

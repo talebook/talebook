@@ -182,6 +182,22 @@ class TestOnlineSaveMergePermissions(TestWithUserLogin):
         self.assertEqual(args[1], "EPUB")
         self.assertTrue(args[3])
 
+    def test_import_file_admin_owner_mode_merges_other_users_book(self):
+        service = _service([{"id": BID_EPUB, "authors": ["吴承恩"], "available_formats": "TXT"}])
+        detail = _detail()
+        book_file = BookFile(filename="book.epub", content=b"epub content", format="epub")
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.dict(save_service.CONF, {"upload_path": tmpdir}):
+            with temporary_book_scope(BID_EPUB, "private", collector_id=2):
+                book_id = service._import_file(detail, book_file, user_id=3, is_admin=True)
+
+        self.assertEqual(book_id, BID_EPUB)
+        service.db.import_book.assert_not_called()
+        service.db.add_format.assert_called_once()
+        args = service.db.add_format.call_args.args
+        self.assertEqual(args[0], BID_EPUB)
+        self.assertEqual(args[1], "EPUB")
+        self.assertTrue(args[3])
+
     def test_import_txt_does_not_merge_other_users_book(self):
         service = _service([{"id": BID_EPUB, "authors": ["吴承恩"], "available_formats": "EPUB"}])
         detail = _detail()
@@ -202,6 +218,18 @@ class TestOnlineSaveMergePermissions(TestWithUserLogin):
             txt_path = str(Path(tmpdir) / "book.txt")
             with temporary_book_scope(BID_EPUB, "private", collector_id=2):
                 book_id = service._import_txt(detail, txt_path, user_id=2)
+
+        self.assertEqual(book_id, BID_EPUB)
+        service.db.import_book.assert_not_called()
+        service.db.add_format.assert_called_once_with(BID_EPUB, "TXT", txt_path, True)
+
+    def test_import_txt_admin_owner_mode_merges_other_users_book(self):
+        service = _service([{"id": BID_EPUB, "authors": ["吴承恩"], "available_formats": "EPUB"}])
+        detail = _detail()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            txt_path = str(Path(tmpdir) / "book.txt")
+            with temporary_book_scope(BID_EPUB, "private", collector_id=2):
+                book_id = service._import_txt(detail, txt_path, user_id=3, is_admin=True)
 
         self.assertEqual(book_id, BID_EPUB)
         service.db.import_book.assert_not_called()
@@ -228,6 +256,29 @@ class TestOnlineSaveMergePermissions(TestWithUserLogin):
         after = session.query(OnlineBookMeta).filter(OnlineBookMeta.book_id == BID_EPUB).first()
         after_state = (after.source_url, after.last_chapter, after.serialize_status) if after else None
         self.assertEqual(after_state, before_state)
+
+    def test_save_meta_allows_admin_owner_mode_for_existing_book(self):
+        book_id = 777778
+        service = _service([])
+        service.db.get_metadata.return_value = mock.MagicMock(cover_data=None)
+        source = SimpleNamespace(connection=SimpleNamespace(config={}), plugin_key="test.source")
+        detail = _detail()
+        try:
+            with (
+                temporary_book_scope(book_id, "private", collector_id=2),
+                mock.patch.object(save_service, "_attach_cover") as attach,
+            ):
+                result = service._save_meta(book_id, 3, detail, [], source, is_admin=True)
+                self.assertIs(result, True)
+                attach.assert_called_once()
+                service.db.get_metadata.assert_called_once_with(book_id, index_is_id=True)
+                session = get_db()
+                meta = session.query(OnlineBookMeta).filter(OnlineBookMeta.book_id == book_id).first()
+                self.assertIsNotNone(meta)
+        finally:
+            session = get_db()
+            session.query(OnlineBookMeta).filter(OnlineBookMeta.book_id == book_id).delete()
+            session.commit()
 
     def test_save_meta_allows_owner_of_existing_book(self):
         book_id = 777777

@@ -3,6 +3,7 @@
 """网络小说保存到本地书库测试。"""
 
 import json
+import tempfile
 import threading
 import time
 from unittest import mock
@@ -11,9 +12,11 @@ import pytest
 
 from tests.test_booksource_admin import CSS_SOURCE
 from tests.test_booksource_engine import FakeSession, text
-from tests.test_main import TestWithUserLogin, get_db
+from tests.test_main import BID_TXT, TestWithUserLogin, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init
 from webserver import models
+from webserver.handlers.base import BaseHandler
+from webserver.services.booksource import save_service
 
 
 def setUpModule():
@@ -112,6 +115,39 @@ class TestNetworkSave(TestWithUserLogin):
         d = self.json("/api/network/save", method="POST", body=body)
         self.assertEqual(d["err"], "ok")
         m_convert.return_value.convert_and_save.assert_called_once()
+
+    @mock.patch("webserver.services.booksource.save_service.SaveOnlineBookService._save_meta", return_value=True)
+    @mock.patch("webserver.services.AsyncService.async_mode", return_value=False)
+    @mock.patch("webserver.services.booksource.engine.build_session")
+    @mock.patch("calibre.db.legacy.LibraryDatabase.books_with_same_title")
+    @mock.patch("calibre.db.legacy.LibraryDatabase.get_data_as_dict")
+    @mock.patch("calibre.db.legacy.LibraryDatabase.add_format")
+    @mock.patch("calibre.db.legacy.LibraryDatabase.import_book", return_value=FAKE_BOOK_ID)
+    def test_owner_mode_admin_save_merges_other_users_book(
+        self, m_import, m_add, m_data, m_same, m_session, m_async, m_save_meta
+    ):
+        m_session.return_value = self._fake_session()
+        m_same.return_value = {BID_TXT}
+        m_data.return_value = [{"id": BID_TXT, "authors": ["佚名"], "available_formats": "EPUB"}]
+        body = json.dumps({"source_id": self.sid, "book_url": "/book/1001", "fmt": "txt", "clean": True})
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.dict(save_service.CONF, {"upload_path": tmpdir}),
+            temporary_book_scope(BID_TXT, "private", collector_id=2),
+            mock.patch.object(BaseHandler, "user_id", return_value=3),
+            mock.patch.object(
+                BaseHandler,
+                "get_secure_cookie",
+                side_effect=lambda key: b"1" if key == "admin_id" else None,
+            ),
+        ):
+            d = self.json("/api/book-sources/save", method="POST", body=body)
+        self.assertEqual(d["err"], "ok")
+        m_import.assert_not_called()
+        m_add.assert_called_once()
+        self.assertEqual(m_add.call_args.args[0], BID_TXT)
+        self.assertEqual(m_add.call_args.args[1], "TXT")
+        m_save_meta.assert_called_once()
 
     def test_save_source_not_found(self):
         body = json.dumps({"source_id": 99999, "book_url": "/x", "fmt": "txt"})

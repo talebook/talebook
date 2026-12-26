@@ -41,17 +41,19 @@ def _safe_filename(name):
     return name.strip()[:80] or "online"
 
 
-def _can_modify_book(session, book_id, user_id):
+def _can_modify_book(session, book_id, user_id, is_admin=False):
     """当前保存任务所属用户是否可向已有书籍追加格式或写入元数据。
 
     与上传入口的合并候选过滤保持一致：需要具备编辑权限，且为管理员或书籍所有者。
+    ``is_admin`` 显式承接请求线程中的管理员身份（例如 /admin/owner 模拟用户模式），
+    避免后台任务只按被模拟用户重新加载而丢失管理员权限。
     """
     if not user_id or book_id is None:
         return False
     reader = session.get(Reader, user_id)
     if not reader or not reader.can_edit():
         return False
-    if reader.is_admin() or int(CONF.get("auto_login", 0) or 0):
+    if is_admin or reader.is_admin() or int(CONF.get("auto_login", 0) or 0):
         return True
     item = session.get(Item, int(book_id))
     return bool(item and item.collector_id == user_id)
@@ -113,10 +115,10 @@ class SaveOnlineBookService(AsyncService):
         return "online_save:%s:%s" % (source_id, book_url)
 
     @AsyncService.register_service
-    def save_online_book(self, user_id, source_key, book_url, fmt="txt", clean=True, task_id=None):
+    def save_online_book(self, user_id, source_key, book_url, fmt="txt", clean=True, task_id=None, is_admin=False):
         # 任务由调用方（handler）在请求线程里同步创建并传入 task_id，避免前端轮询早于任务注册的竞态
         try:
-            self._do_save(user_id, source_key, book_url, fmt, clean, task_id)
+            self._do_save(user_id, source_key, book_url, fmt, clean, task_id, is_admin=is_admin)
             if task_id:
                 BackgroundService().complete_task(task_id)
         except Exception as e:
@@ -126,7 +128,7 @@ class SaveOnlineBookService(AsyncService):
             if task_id:
                 BackgroundService().complete_task(task_id, error_message=str(e))
 
-    def _do_save(self, user_id, source_key, book_url, fmt, clean, task_id):
+    def _do_save(self, user_id, source_key, book_url, fmt, clean, task_id, is_admin=False):
         catalog = SourceCatalogService(self.session, CONF, user_id)
         source = catalog.get(source_key)
         detail = catalog.read(source, "get_book", book_url)
@@ -135,10 +137,10 @@ class SaveOnlineBookService(AsyncService):
 
         if source.download_mode == "single_book":
             book_file = catalog.read(source, "download", detail)
-            book_id = self._import_file(detail, book_file, user_id)
+            book_id = self._import_file(detail, book_file, user_id, is_admin=is_admin)
             if not book_id:
                 raise RuntimeError(_("导入本地书库失败"))
-            self._save_meta(book_id, user_id, detail, [], source)
+            self._save_meta(book_id, user_id, detail, [], source, is_admin=is_admin)
             if task_id:
                 BackgroundService().update_progress(task_id, 100, {"total": 1, "done": 1, "book_id": book_id})
             self.add_msg(user_id, "success", _("《%s》已保存到本地书库") % detail.title)
@@ -170,11 +172,11 @@ class SaveOnlineBookService(AsyncService):
             max_workers=save_workers,
         )
 
-        book_id = self._import_txt(detail, txt_path, user_id)
+        book_id = self._import_txt(detail, txt_path, user_id, is_admin=is_admin)
         if not book_id:
             raise RuntimeError(_("导入本地书库失败"))
 
-        self._save_meta(book_id, user_id, detail, chapters, source)
+        self._save_meta(book_id, user_id, detail, chapters, source, is_admin=is_admin)
         if task_id:
             BackgroundService().update_progress(task_id, 100, {"total": total, "done": total, "book_id": book_id})
 
@@ -184,12 +186,12 @@ class SaveOnlineBookService(AsyncService):
         else:
             self.add_msg(user_id, "success", _("《%s》已保存到本地书库") % detail.title)
 
-    def _editable_merge_books(self, books, user_id):
+    def _editable_merge_books(self, books, user_id, is_admin=False):
         if not books or not user_id:
             return []
-        return [book for book in books if _can_modify_book(self.session, book.get("id"), user_id)]
+        return [book for book in books if _can_modify_book(self.session, book.get("id"), user_id, is_admin=is_admin)]
 
-    def _import_file(self, detail, book_file, user_id=None):
+    def _import_file(self, detail, book_file, user_id=None, is_admin=False):
         upload_dir = os.path.realpath(CONF["upload_path"])
         os.makedirs(upload_dir, exist_ok=True)
         format_name = str(book_file.format or "").upper()
@@ -210,6 +212,7 @@ class SaveOnlineBookService(AsyncService):
                 candidates = self._editable_merge_books(
                     self.db.get_data_as_dict(ids=books) if books else [],
                     user_id,
+                    is_admin=is_admin,
                 )
                 for book in candidates:
                     if set(book.get("authors", [])) == set(metadata.authors):
@@ -223,7 +226,7 @@ class SaveOnlineBookService(AsyncService):
                 return same_author_book_id
             return self.db.import_book(metadata, [path])
 
-    def _import_txt(self, detail, txt_path, user_id=None):
+    def _import_txt(self, detail, txt_path, user_id=None, is_admin=False):
         mi = _build_metadata(detail)
         same_author_book_id = None
         try:
@@ -231,6 +234,7 @@ class SaveOnlineBookService(AsyncService):
             candidates = self._editable_merge_books(
                 self.db.get_data_as_dict(ids=books) if books else [],
                 user_id,
+                is_admin=is_admin,
             )
             for b in candidates:
                 if set(b.get("authors", [])) == set(mi.authors):
@@ -245,9 +249,9 @@ class SaveOnlineBookService(AsyncService):
             return same_author_book_id
         return self.db.import_book(mi, [txt_path])
 
-    def _save_meta(self, book_id, user_id, detail, chapters, source):
+    def _save_meta(self, book_id, user_id, detail, chapters, source, is_admin=False):
         existing_item = self.session.query(Item).filter(Item.book_id == book_id).first()
-        if existing_item and not _can_modify_book(self.session, book_id, user_id):
+        if existing_item and not _can_modify_book(self.session, book_id, user_id, is_admin=is_admin):
             logging.warning("save online: skip metadata for book %s without permission", book_id)
             return False
         # cover
