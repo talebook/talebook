@@ -550,6 +550,16 @@ class UserDevices(BaseHandler):
             )
         return {"err": "ok", "devices": result, "device_types": device_types}
 
+    def _zero_port_device_types(self):
+        """返回默认端口为 0 的设备类型（如 Kindle 邮箱推送）。"""
+        providers = PluginRuntime(self.session, CONF).registry.providers()
+        return {
+            (provider.manifest.get("ui") or {}).get("device_type")
+            for provider in providers
+            if PUSH_CAPABILITY in (provider.manifest.get("capabilities") or [])
+            and (provider.manifest.get("ui") or {}).get("default_port") == 0
+        } - {None, ""}
+
     @js
     @auth
     def post(self):
@@ -559,23 +569,59 @@ class UserDevices(BaseHandler):
         except Exception:
             return {"err": "params.invalid", "msg": _("参数无效")}
 
-        devices_data = data.get("devices", [])
-        if not isinstance(devices_data, list):
+        if not isinstance(data, dict):
             return {"err": "params.invalid", "msg": _("参数无效")}
 
-        # Replace all existing devices for this user
+        devices_data = data.get("devices", [])
+        if not isinstance(devices_data, list) or len(devices_data) > 50:
+            return {"err": "params.invalid", "msg": _("参数无效")}
+
+        zero_port_types = self._zero_port_device_types()
+        validated_devices = []
+        for d in devices_data:
+            if not isinstance(d, dict):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+
+            fields = {}
+            for key, default, max_length in (
+                ("name", "", 64),
+                ("type", "duokan", 32),
+                ("ip", "", 128),
+                ("schema", "http", 8),
+                ("mailbox", "", 256),
+            ):
+                value = d.get(key, default)
+                if not isinstance(value, str) or len(value) > max_length:
+                    return {"err": "params.invalid", "msg": _("参数无效")}
+                fields[key] = value
+
+            raw_port = d.get("port", 12121)
+            if isinstance(raw_port, bool) or not isinstance(raw_port, (int, str)):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+            try:
+                port = int(raw_port)
+            except (TypeError, ValueError):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+            min_port = 0 if fields["type"].lower() in zero_port_types else 1
+            if not min_port <= port <= 65535:
+                return {"err": "params.invalid", "msg": _("参数无效")}
+
+            validated_devices.append(
+                {
+                    "name": fields["name"],
+                    "device_type": fields["type"],
+                    "ip": fields["ip"],
+                    "port": port,
+                    "schema": fields["schema"],
+                    "mailbox": fields["mailbox"],
+                }
+            )
+
+        # Replace all existing devices for this user only after every item passes validation
         self.session.query(Device).filter(Device.reader_id == user_id).delete()
         result = []
-        for d in devices_data:
-            device = Device(
-                reader_id=user_id,
-                name=d.get("name", ""),
-                device_type=d.get("type", "duokan"),
-                ip=d.get("ip", ""),
-                port=int(d.get("port", 12121)),
-                schema=d.get("schema", "http"),
-                mailbox=d.get("mailbox", ""),
-            )
+        for fields in validated_devices:
+            device = Device(reader_id=user_id, **fields)
             self.session.add(device)
             result.append(device.to_dict())
         try:

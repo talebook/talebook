@@ -621,6 +621,122 @@ class TestUser(TestWithUserLogin):
         self.assertEqual(d["err"], "ok")
 
 
+class TestUserDeviceValidation(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        session = get_db()
+        session.query(models.Device).filter(models.Device.reader_id == 1).delete()
+        session.commit()
+
+    def tearDown(self):
+        session = get_db()
+        session.query(models.Device).filter(models.Device.reader_id == 1).delete()
+        session.commit()
+        super().tearDown()
+
+    def post_devices(self, payload):
+        return self.json("/api/user/devices", method="POST", body=json.dumps(payload))
+
+    def personal_devices(self):
+        session = get_db()
+        devices = session.query(models.Device).filter(models.Device.reader_id == 1).order_by(models.Device.id).all()
+        return [device.to_dict() for device in devices]
+
+    def test_devices_post_rejects_invalid_items_without_modifying_existing(self):
+        existing = {
+            "name": "Existing",
+            "type": "boox",
+            "ip": "192.168.1.10",
+            "port": 8080,
+            "schema": "http",
+            "mailbox": "",
+        }
+        response = self.post_devices({"devices": [existing]})
+        self.assertEqual(response["err"], "ok")
+
+        invalid_payloads = [
+            {"devices": [{"port": "abc"}]},
+            {"devices": [{"port": 0}]},
+            {"devices": [{"type": "kindle", "port": -1}]},
+            {"devices": [{"type": "kindle", "port": 65536}]},
+            {"devices": [{"port": 65536}]},
+            {"devices": [{"port": None}]},
+            {"devices": [{"port": True}]},
+            {"devices": [1]},
+            {"devices": [{"name": 123}]},
+            {"devices": [{"name": "x" * 65}]},
+            {"devices": [{"type": "x" * 33}]},
+            {"devices": [{"ip": "x" * 129}]},
+            {"devices": [{"schema": "x" * 9}]},
+            {"devices": [{"mailbox": "x" * 257}]},
+            {"devices": [existing, {"port": "bad"}]},
+            {"devices": [{"name": "device-%d" % index} for index in range(51)]},
+            [existing],
+            None,
+        ]
+        for payload in invalid_payloads:
+            with self.subTest(payload=str(payload)[:80]):
+                response = self.post_devices(payload)
+                self.assertEqual(response["err"], "params.invalid")
+                self.assertEqual(self.personal_devices(), [existing])
+
+    def test_devices_post_accepts_zero_port_for_kindle_default_port(self):
+        response = self.post_devices(
+            {
+                "devices": [
+                    {
+                        "name": "Kindle",
+                        "type": "kindle",
+                        "port": 0,
+                        "schema": "http",
+                        "mailbox": "reader@kindle.com",
+                    },
+                    {"name": "Kindle string port", "type": "kindle", "port": "0"},
+                ]
+            }
+        )
+        self.assertEqual(response["err"], "ok")
+        saved = self.personal_devices()
+        self.assertEqual(saved[0]["type"], "kindle")
+        self.assertEqual(saved[0]["port"], 0)
+        self.assertEqual(saved[0]["mailbox"], "reader@kindle.com")
+        self.assertEqual(saved[1]["port"], 0)
+
+    def test_devices_post_accepts_defaults_boundaries_and_max_list(self):
+        max_lengths = {
+            "name": "n" * 64,
+            "type": "t" * 32,
+            "ip": "i" * 128,
+            "port": 1,
+            "schema": "s" * 8,
+            "mailbox": "m" * 256,
+        }
+        devices = [
+            {"name": "Defaults"},
+            {"name": "String port", "type": "kindle", "port": "65535"},
+            max_lengths,
+        ]
+        devices.extend({"name": "device-%d" % index, "port": 12121} for index in range(47))
+
+        response = self.post_devices({"devices": devices})
+        self.assertEqual(response["err"], "ok")
+        saved = self.personal_devices()
+        self.assertEqual(len(saved), 50)
+        self.assertEqual(
+            saved[0],
+            {
+                "name": "Defaults",
+                "type": "duokan",
+                "ip": "",
+                "port": 12121,
+                "schema": "http",
+                "mailbox": "",
+            },
+        )
+        self.assertEqual(saved[1]["port"], 65535)
+        self.assertEqual(saved[2], max_lengths)
+
+
 class TestFile(TestWithUserLogin):
     def test_get_cover(self):
         rsp = self.fetch("/get/cover/1.jpg", follow_redirects=False)
