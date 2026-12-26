@@ -184,12 +184,30 @@ class ComicManifestHandler(ComicHandlerMixin, BaseHandler):
 
 
 class ComicPageHandler(ComicHandlerMixin, BaseHandler):
+    def _page_token_matches_request(self):
+        try:
+            book_id = int(self.path_args[0])
+            page_index = int(self.path_args[1])
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return False
+        if not self.get_argument("token", ""):
+            return False
+        revision = self.get_argument("revision", "")
+        try:
+            self.page_token_user(book_id, page_index, revision)
+        except (ComicArchiveError, TypeError, ValueError):
+            return False
+        return True
+
     def should_be_invited(self):
-        # A valid page-scoped signed token is checked in get(). Invalid tokens
-        # only reach this handler and cannot unlock any other application route.
-        if self.get_argument("token", ""):
+        if not self.need_invited() or self.invited_code_is_ok():
             return
-        return super().should_be_invited()
+        # Cookie-free image requests may use a valid page-scoped signed token.
+        # Any logged-in session and any invalid/forged token must still pass
+        # the normal invitation gate.
+        if self.current_user is None and self._page_token_matches_request():
+            return
+        return self.send_error_of_not_invited()
 
     async def get(self, book_id, page_index):
         try:

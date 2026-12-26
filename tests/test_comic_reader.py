@@ -5,13 +5,16 @@ import io
 import json
 import os
 import tempfile
+import time
 import zipfile
 from unittest import mock
 
+import tornado.web
 from PIL import Image
 
 from tests.test_main import BID_EPUB, TestApp, TestWithUserLogin, get_db, mock_permission, testdir
 from tests.test_main import setUpModule as init
+from webserver import main
 from webserver.handlers.base import BaseHandler
 from webserver.models import Item, Reader, ReadingState
 from webserver.services.comic_archive import (
@@ -259,6 +262,39 @@ class TestComicReaderApi(TestWithUserLogin):
             finally:
                 self.user.return_value = 1
         assert revoked.code == 403
+
+    def test_invite_mode_requires_grant_even_with_page_token(self):
+        manifest = self.manifest()
+        page_url = manifest["pages"][0]["url"]
+        forged_url = "/api/book/1/comic/pages/0?revision=none&token=forged"
+        secret = str(self._app.settings["cookie_secret"])
+        invited = tornado.web.create_signed_value(secret, "invited", str(int(time.time()))).decode("ascii")
+        invited_headers = {"Cookie": "invited=" + invited}
+
+        with mock.patch.dict(main.CONF, {"INVITE_MODE": True}):
+            rejected = self.fetch(page_url)
+            assert rejected.code == 200
+            assert json.loads(rejected.body)["err"] == "not_invited"
+            assert not rejected.body.startswith(b"\x89PNG")
+
+            forged_session = self.fetch(forged_url)
+            assert json.loads(forged_session.body)["err"] == "not_invited"
+
+            granted = self.fetch(page_url, headers=invited_headers)
+            assert granted.code == 200
+            assert granted.headers["Content-Type"].startswith("image/png")
+            assert granted.body.startswith(b"\x89PNG")
+
+            try:
+                self.user.return_value = None
+                anonymous = self.fetch(page_url)
+                anonymous_forged = self.fetch(forged_url)
+            finally:
+                self.user.return_value = 1
+            assert anonymous.code == 200
+            assert anonymous.headers["Content-Type"].startswith("image/png")
+            assert anonymous.body.startswith(b"\x89PNG")
+            assert json.loads(anonymous_forged.body)["err"] == "not_invited"
 
     def test_image_rejects_stale_revision_and_page_bounds(self):
         manifest = self.manifest()
