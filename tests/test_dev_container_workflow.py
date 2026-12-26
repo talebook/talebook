@@ -76,6 +76,18 @@ def test_build_workflow_publishes_docker_hub_and_ghcr_from_the_same_build():
         assert manifest["env"]["GHCR_REGISTRY"] == "${{ env.GHCR_REGISTRY }}"
 
 
+def test_windows_image_publish_retries_transient_ghcr_unknown_blob():
+    job = workflow("build.yml")["jobs"]["build-windows"]
+    run = workflow_step(job, "Publish Windows image")["run"]
+
+    assert "$maxAttempts = 6" in run
+    assert "for ($attempt = 1; $attempt -le $maxAttempts; $attempt++)" in run
+    assert "Select-String -SimpleMatch -Quiet 'unknown blob'" in run
+    assert "Retrying the same image push" in run
+    assert "Start-Sleep -Seconds $delay" in run
+    assert "$retryDelays = @(5, 15, 30, 60, 60)" in run
+
+
 def test_build_workflow_filters_docker_jobs_to_image_inputs():
     jobs = workflow("build.yml")["jobs"]
     changes = jobs["changes"]
