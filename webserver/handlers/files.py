@@ -13,6 +13,7 @@ from webserver import constants, demo_mode, loader
 from webserver.handlers.base import BaseHandler
 from webserver.handlers.captcha import require_book_captcha
 from webserver.i18n import _
+from webserver.services.book_access_service import BookAccessService
 from webserver.services.convert import ConvertService
 
 
@@ -160,7 +161,7 @@ class EpubReader(BaseHandler):
         # 忽略演示账号自身的权限位（该账号默认拥有完整权限，用于伪装管理员体验）。
         guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
         if guest_like:
-            if not CONF["ALLOW_GUEST_READ"]:
+            if not CONF["ALLOW_GUEST_READ"] and not BookAccessService.share_read_granted(self, bid):
                 return self.redirect("/login")
         elif self.current_user.can_read():
             if not self.current_user.is_active():

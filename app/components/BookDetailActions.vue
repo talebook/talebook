@@ -252,6 +252,16 @@
                                 </template>
                                 <v-list-item-title>{{ book.scope === 'private' ? t('book.setPublic') : t('book.setPrivate') }}</v-list-item-title>
                             </v-list-item>
+                            <v-list-item
+                                v-if="canShare"
+                                data-testid="book-action-share"
+                                @click="emit('share')"
+                            >
+                                <template #prepend>
+                                    <v-icon>mdi-share-variant-outline</v-icon>
+                                </template>
+                                <v-list-item-title>{{ t('share.entry') }}</v-list-item-title>
+                            </v-list-item>
                             <v-divider />
                             <v-list-item @click="emit('delete-book')">
                                 <template #prepend>
@@ -282,6 +292,7 @@ defineProps({
     hasMixedMediaFormats: { type: Boolean, default: false },
     bookToolActions: { type: Array, default: () => [] },
     settingMediaType: { type: Boolean, default: false },
+    canShare: { type: Boolean, default: false },
 });
 
 const emit = defineEmits([
@@ -295,6 +306,7 @@ const emit = defineEmits([
     'set-media-type',
     'get-refer',
     'set-scope',
+    'share',
     'delete-book',
 ]);
 

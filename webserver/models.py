@@ -1414,6 +1414,66 @@ class PluginPermission(Base, SQLAlchemyMixin):
     revoked_at = Column(DateTime)
 
 
+class BookShare(Base, SQLAlchemyMixin):
+    """管理员创建的匿名分享链接，每本书至多一条。取消为 status=0，删除为物理删除。"""
+
+    __tablename__ = "book_shares"
+
+    STATUS_ACTIVE = 1
+    STATUS_CANCELLED = 0
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    book_id = Column(Integer, nullable=False, unique=True)
+    token = Column(String(64), nullable=False, unique=True)
+    password = Column(String(32), nullable=False, default="")
+    allow_read = Column(Boolean, nullable=False, default=True)
+    allow_download = Column(Boolean, nullable=False, default=False)
+    expire_time = Column(DateTime, nullable=True)
+    max_views = Column(Integer, nullable=False, default=0)
+    view_count = Column(Integer, nullable=False, default=0)
+    status = Column(Integer, nullable=False, default=STATUS_ACTIVE)
+    creator_id = Column(Integer, ForeignKey("readers.id"), nullable=False)
+    create_time = Column(DateTime, nullable=False)
+    update_time = Column(DateTime, nullable=False)
+
+    __table_args__ = (Index("ix_book_shares_status", "status", "update_time"),)
+
+    def __init__(
+        self,
+        book_id,
+        token,
+        creator_id,
+        password="",
+        allow_read=True,
+        allow_download=False,
+        expire_time=None,
+        max_views=0,
+    ):
+        super(BookShare, self).__init__()
+        self.book_id = book_id
+        self.token = token
+        self.creator_id = creator_id
+        self.password = password or ""
+        self.allow_read = allow_read
+        self.allow_download = allow_download
+        self.expire_time = expire_time
+        self.max_views = max_views or 0
+        self.view_count = 0
+        self.status = self.STATUS_ACTIVE
+        now = datetime.datetime.now()
+        self.create_time = now
+        self.update_time = now
+
+    def is_expired(self, now=None):
+        return self.expire_time is not None and self.expire_time <= (now or datetime.datetime.now())
+
+    def is_exhausted(self):
+        return self.max_views > 0 and self.view_count >= self.max_views
+
+    def is_valid(self, now=None):
+        return self.status == self.STATUS_ACTIVE and not self.is_expired(now) and not self.is_exhausted()
+
+
 def user_syncdb(engine):
     from webserver.migrate_db import ensure_studio_draft_capacity
 

@@ -33,6 +33,7 @@ from webserver.handlers.captcha import book_captcha_enabled, require_book_captch
 from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import (
     AudiobookEdition,
+    BookShare,
     Item,
     ReadingState,
 )
@@ -50,6 +51,8 @@ from webserver.services.aliases import AliasService, clean_aliases, find_simplif
 from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
+from webserver.services.book_access_service import BookAccessService
+from webserver.services.book_share_service import BookShareService
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
@@ -118,11 +121,11 @@ def readest_export_html():
     raise web.HTTPError(503, reason=_("暂时无法使用 Readest"))
 
 
-def require_online_read_permission(handler, structured=False):
+def require_online_read_permission(handler, structured=False, book_id=None):
     """Apply the permission policy shared by /read and reader resources."""
     guest_like = not handler.current_user or demo_mode.is_demo_restricted(CONF, handler.current_user)
     if guest_like:
-        if not CONF["ALLOW_GUEST_READ"]:
+        if not CONF["ALLOW_GUEST_READ"] and not BookAccessService.share_read_granted(handler, book_id):
             handler.redirect("/login")
             return False
     elif handler.current_user.can_read():
@@ -1151,18 +1154,23 @@ class BookDelete(BaseHandler):
 
         self.session.query(ScanFile).filter(ScanFile.book_id == bid).delete()
         AliasService(self.session).delete_book_aliases(bid)
+        self.session.query(BookShare).filter(BookShare.book_id == bid).delete(synchronize_session=False)
         if external_indexed:
             self.session.query(Item).filter(Item.book_id == bid).delete()
         self.session.commit()
+        BookShareService.invalidate_cache()
         self.add_msg("success", _("删除书籍《%s》") % book["title"])
         return {"err": "ok", "msg": _("删除成功")}
 
 
-def book_download_denial(handler):
+def book_download_denial(handler, book_id=None, allow_share_read=False):
     user = handler.current_user
     # 演示账号遵循访客下载权限。
     if not user or demo_mode.is_demo_restricted(CONF, user):
-        if not CONF["ALLOW_GUEST_DOWNLOAD"]:
+        share_allowed = BookAccessService.share_download_granted(handler, book_id)
+        if allow_share_read:
+            share_allowed = share_allowed or BookAccessService.share_read_granted(handler, book_id)
+        if not CONF["ALLOW_GUEST_DOWNLOAD"] and not share_allowed:
             return "not_login", _("请先登录")
     elif not user.can_save():
         return "permission", _("无权操作")
@@ -1188,11 +1196,21 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         self.is_inline = self.get_argument("inline", "") == "1"
         BaseHandler.initialize(self)
 
+    def _request_book_id(self):
+        filename = self.request.path.rstrip("/").split("/")[-1]
+        bid, dot, _fmt = filename.rpartition(".")
+        return int(bid) if dot and bid.isascii() and bid.isdigit() else None
+
     def prepare(self):
         BaseHandler.prepare(self)
-        if self.is_inline and not self.is_opds and not require_online_read_permission(self):
+        book_id = self._request_book_id()
+        if self.is_inline and not self.is_opds and not require_online_read_permission(self, book_id=book_id):
             return
-        denial = book_download_denial(self)
+        denial = book_download_denial(
+            self,
+            book_id=book_id,
+            allow_share_read=self.is_inline and not self.is_opds,
+        )
         if denial:
             code, reason = denial
             if code == "not_login":
@@ -1969,7 +1987,7 @@ class BookRead(BaseHandler):
 
     def get(self, id):
         guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
-        if not require_online_read_permission(self):
+        if not require_online_read_permission(self, book_id=id):
             return
 
         book = self.get_book_or_404(id)
@@ -2011,7 +2029,7 @@ class BookRead(BaseHandler):
         if "fmt_pdf" in book:
             # PDF类书籍需要检查下载权限。
             if guest_like:
-                if not CONF["ALLOW_GUEST_DOWNLOAD"]:
+                if not CONF["ALLOW_GUEST_DOWNLOAD"] and not BookAccessService.share_read_granted(self, book_id):
                     return self.redirect("/login")
             elif not self.current_user.can_save():
                 raise web.HTTPError(403, reason=_("无权在线阅读PDF类书籍"))
@@ -2058,7 +2076,7 @@ class BookReaderBootstrap(BaseHandler):
         if self.get_argument("engine", "") != "readest":
             self.set_status(400)
             return {"err": "reader.engine_unsupported"}
-        if not require_online_read_permission(self, structured=True):
+        if not require_online_read_permission(self, structured=True, book_id=id):
             return
         book = self.get_book(id, raise_exception=False)
         if not book:
@@ -2146,7 +2164,9 @@ class BookReaderResource(BaseHandler, web.StaticFileHandler):
 
     def prepare(self):
         BaseHandler.prepare(self)
-        if not require_online_read_permission(self):
+        match = re.search(r"/read/resource/([0-9]+)\.epub", self.request.path, re.IGNORECASE)
+        book_id = match.group(1) if match else None
+        if not require_online_read_permission(self, book_id=book_id):
             return
 
     def parse_url_path(self, url_path):
@@ -2173,11 +2193,10 @@ class BookReaderResource(BaseHandler, web.StaticFileHandler):
 
 class TxtRead(BaseHandler):
     @js
-    @auth
     def get(self):
         bid = self.get_argument("id", "")
         book = self.get_book(bid)
-        if not require_online_read_permission(self, structured=True):
+        if not require_online_read_permission(self, structured=True, book_id=bid):
             return
         if not require_book_captcha(self, bid, "read"):
             return
@@ -2208,7 +2227,7 @@ class BookTxtInit(BaseHandler):
         bid = self.get_argument("id", "")
         test_ready = self.get_argument("test", "")
         book = self.get_book(bid)
-        if not require_online_read_permission(self, structured=True):
+        if not require_online_read_permission(self, structured=True, book_id=bid):
             return
         if not require_book_captcha(self, bid, "read"):
             return

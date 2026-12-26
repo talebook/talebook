@@ -19,10 +19,11 @@ from webserver.constants import DOWNLOAD_FILENAME_FORMATS
 from webserver.handlers.admin_opds_sources import AdminOpdsSources
 from webserver.handlers.base import BaseHandler, auth, is_admin, js, reader_identity_error
 from webserver.i18n import _
-from webserver.models import Item, Reader, ScanFile, is_duplicate_key_error
+from webserver.models import BookShare, Item, Reader, ScanFile, is_duplicate_key_error
 from webserver.services.aliases import AliasService
 from webserver.services.autofill import AutoFillService
 from webserver.services.batch_convert import BatchConvertService
+from webserver.services.book_share_service import BookShareService
 from webserver.services.external_index import delete_external_index_book_record, is_external_index_book
 from webserver.services.mail import MailService
 from webserver.services.opds_import import OPDSImportService
@@ -539,6 +540,7 @@ class AdminSettings(BaseHandler):
             "SHOW_NETWORK_LIBRARY",
             "OPDS_ENABLED",
             "ENABLE_WEBDAV_SERVICE",
+            "ENABLE_SHARE_LINK",
             "WEBDAV_SYNC_FOLDER",
             "WEBDAV_SYNC_FOLDER_NAME",
             "autoreload",
@@ -1050,7 +1052,9 @@ class AdminBookDelete(BaseHandler):
                     permanent = bool(item and item.scope == "private")
                     self.db.delete_book(bid, permanent=permanent)
                 alias_service.delete_book_aliases(bid)
+                self.session.query(BookShare).filter(BookShare.book_id == bid).delete(synchronize_session=False)
                 self.session.commit()
+                BookShareService.invalidate_cache()
                 deleted_count += 1
             except Exception as e:
                 self.session.rollback()
