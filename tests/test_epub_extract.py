@@ -45,6 +45,10 @@ class TestEpubExtractContentType(TestWithUserLogin):
             "OEBPS/evil.html": MALICIOUS_XHTML,
             "OEBPS/legacy.html": NON_STRICT_HTML,
             "OEBPS/legacy.htm": NON_STRICT_HTML,
+            "OEBPS/utf16.xhtml": '<?xml version="1.0" encoding="UTF-16"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>你好</p></body></html>'.encode(
+                "utf-16"
+            ),
+            "OEBPS/utf16.xml": '<?xml version="1.0" encoding="UTF-16"?><root>你好</root>'.encode("utf-16"),
             "OEBPS/evil.svg": b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
             "OEBPS/payload.js": b"alert(document.domain)",
             "OEBPS/unknown.bin": b"<script>alert(1)</script>",
@@ -113,8 +117,43 @@ class TestEpubExtractContentType(TestWithUserLogin):
 
     def test_xhtml_returns_renderable_type_for_legacy_reader_iframes(self):
         response = self.fetch_member("OEBPS/evil.xhtml")
-        self.assertEqual(response.headers.get("Content-Type"), "application/xhtml+xml; charset=utf-8")
+        self.assertEqual(response.headers.get("Content-Type"), "application/xhtml+xml")
+        self.assert_sandboxed_document_headers(response)
         self.assertIn(b"<script>alert(document.domain)</script>", response.body)
+
+    def test_utf16_xml_documents_do_not_force_utf8_charset(self):
+        for member, expected_type in (
+            ("OEBPS/utf16.xhtml", "application/xhtml+xml"),
+            ("OEBPS/utf16.xml", "application/xml"),
+        ):
+            with self.subTest(member=member):
+                response = self.fetch_member(member)
+                self.assertEqual(response.code, 200)
+                # XML 类型不带 charset，让 XML 解析器按 BOM/encoding 声明识别 UTF-16，
+                # 避免 HTTP charset=utf-8 覆盖合法声明导致章节解析失败。
+                self.assertEqual(response.headers.get("Content-Type"), expected_type)
+                self.assertNotIn("charset=", response.headers.get("Content-Type", "").lower())
+                self.assert_sandboxed_document_headers(response)
+                self.assertEqual(response.body, self.members[member])
+                self.assertTrue(response.body.startswith(b"\xff\xfe"))
+
+    def test_readium_reader_sandboxes_chapter_iframes(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        readium_js = os.path.join(root, "app", "public", "static", "readium", "lib", "Readium.js")
+        with open(readium_js, encoding="utf-8") as f:
+            source = f.read()
+        sandbox_attr = 'setAttribute("sandbox", "allow-same-origin")'
+        # 无论章节通过 iframe src 直接加载，还是 XHR 读取后以 Blob URL 注入，
+        # 都必须禁用脚本（不得包含 allow-scripts）。
+        iframe_loader = source.split("ReadiumSDK.Views.IFrameLoader = function", 1)[1].split('define("iframeLoader"', 1)[0]
+        zip_iframe_loader = source.split("define('epub-fetch/iframe_zip_loader'", 1)[1].split("define('Readium'", 1)[0]
+        for loader in (iframe_loader, zip_iframe_loader):
+            self.assertIn(sandbox_attr, loader)
+            sandbox_lines = [line.strip() for line in loader.splitlines() if 'setAttribute("sandbox"' in line]
+            self.assertTrue(sandbox_lines)
+            for line in sandbox_lines:
+                self.assertIn('"allow-same-origin"', line)
+                self.assertNotIn('"allow-scripts"', line)
 
     def test_script_and_unknown_members_are_not_served_as_html(self):
         for member in ("OEBPS/payload.js", "OEBPS/unknown.bin"):
@@ -130,7 +169,7 @@ class TestEpubExtractContentType(TestWithUserLogin):
         expected = {
             "OEBPS/style.css": "text/css; charset=utf-8",
             "OEBPS/cover.jpg": "image/jpeg",
-            "META-INF/container.xml": "application/xml; charset=utf-8",
+            "META-INF/container.xml": "application/xml",
             "OEBPS/content.opf": "application/oebps-package+xml",
             "OEBPS/toc.ncx": "application/x-dtbncx+xml",
         }

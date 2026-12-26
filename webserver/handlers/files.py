@@ -45,14 +45,16 @@ EPUB_STATIC_CONTENT_TYPES = {
 # .html/.htm 常包含非严格 HTML，使用 text/html 避免浏览器按 XML 严格解析报错；
 # .xhtml 按 XHTML/XML 规范返回严格类型。两者都受沙箱 CSP 的 script-src 'none' 与
 # sandbox（无 allow-scripts）约束，不能执行内嵌脚本。
+# XML 系列文档不附带 charset：XML 解析器按 BOM 与文档内 encoding 声明（如 UTF-16）
+# 决定编码，固定 charset=utf-8 会覆盖合法声明并导致章节解析失败。
 EPUB_DOCUMENT_CONTENT_TYPES = {
     ".htm": "text/html; charset=utf-8",
     ".html": "text/html; charset=utf-8",
     ".ncx": "application/x-dtbncx+xml",
     ".opf": "application/oebps-package+xml",
     ".svg": "image/svg+xml",
-    ".xhtml": "application/xhtml+xml; charset=utf-8",
-    ".xml": "application/xml; charset=utf-8",
+    ".xhtml": "application/xhtml+xml",
+    ".xml": "application/xml",
 }
 EPUB_DEFAULT_CONTENT_TYPE = "application/octet-stream"
 # 阅读器需要读取章节正文，因此不能改成附件或纯文本。沙箱关闭脚本、表单、弹窗与顶层跳转，
