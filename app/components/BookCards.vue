@@ -41,6 +41,16 @@
                                 <div class="book-title">
                                     {{ book.title }}
                                     <v-chip
+                                        v-if="showSeriesIndex && hasSeriesIndex(book.series_index)"
+                                        size="x-small"
+                                        color="secondary"
+                                        variant="tonal"
+                                        class="series-index-chip"
+                                        data-testid="series-index-chip"
+                                    >
+                                        {{ $t('book.seriesIndexValue', { index: formatSeriesIndex(book.series_index) }) }}
+                                    </v-chip>
+                                    <v-chip
                                         v-if="book.state?.read_state === 2"
                                         size="x-small"
                                         color="primary"
@@ -108,6 +118,7 @@
 <script setup>
 import { computed } from 'vue';
 import BookReadBadge from '@/components/BookReadBadge.vue';
+import { formatSeriesIndex, hasSeriesIndex } from '@/utils/series-index';
 
 const props = defineProps({
     books: {
@@ -115,6 +126,10 @@ const props = defineProps({
         default: () => [],
     },
     showEmptyState: {
+        type: Boolean,
+        default: false,
+    },
+    showSeriesIndex: {
         type: Boolean,
         default: false,
     },
@@ -143,6 +158,10 @@ const render_books = computed(() => {
     font-weight: bold;
 }
 .read-chip {
+    margin-left: 6px;
+    vertical-align: middle;
+}
+.series-index-chip {
     margin-left: 6px;
     vertical-align: middle;
 }

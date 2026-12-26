@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Talebook 内部方案模板：用于记录原始诉求、目标边界、实现方案、风险与测试结果。" />
+    <link rel="icon" href="data:," />
+    <title>补齐丛书卷序的读取、编辑与排序 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#evidence"><span class="rail-index">04</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">08</span><span class="rail-title">决策记录</span></a>
+    </nav>
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+    <div class="page">
+      <header class="hero">
+        <h1>补齐丛书卷序的读取、编辑与排序</h1>
+        <p class="sub">Talebook 已保存 Calibre 的 series_index，但 Web API 与编辑页没有暴露，丛书详情页按评分和 ID 排序。本次让读者看到可信卷序，让编辑者读写卷序并对缺失、重复值得到非阻断提示。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-26</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：<code>webserver/</code>、<code>app/</code>、<code>spec/元数据.md</code>、<code>conf/swagger/definition.yaml</code></span>
+          <span class="chip">需求来源：TB-155 调研（开发者确认推进）</span>
+        </div>
+      </header>
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“看看 issues 中有没有什么推荐实现的功能” → 推荐先推进 TB-155 丛书卷序；开发者回复“可以”。</div>
+            <p>TB-155 的 MVP 要求补齐 Web 链路中的 <code>series_index</code>：编辑页可读写、丛书详情默认按卷序排序并显示，缺值或重复值给出非阻断提示。直接需求来自 GitHub #289 与 #942：一次导入一套小说或按文件夹整理后，需要按卷序阅读。</p>
+          </section>
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul><li>书籍 API 返回 <code>series_index</code>（只有已设置丛书时返回数值），编辑接口校验并保存整数或小数卷序。</li><li>丛书详情默认按卷序升序排列，缺失/非法值置底；可按卷序、书名、出版日期切换排序。</li><li>丛书详情和书籍详情显示卷序；对缺失/重复卷序给出非阻断警告。</li><li>保持 Calibre <code>metadata.db</code> 单一事实源，OPDS 输出和现有筛选、私有书过滤不变。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不新增第二套 series 表、不做类型化有序书组或书籍宇宙关系图。</li><li>不在本次实现批量重排/拖排界面和上一册/下一册导航，留作后续独立议题。</li><li>不写回 EPUB、不自动推断文件夹即丛书、不改变权限或私有书可见性规则。</li><li>不新增 API 路径或修改现有端点路由。</li></ul></article>
+            </div>
+          </section>
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <p>丛书卷序是公开元数据的展示与排序；编辑与保存遵循现有书籍编辑权限。</p>
+            <div class="matrix-legend" aria-label="功能矩阵图例">
+              <span class="matrix-yes">支持</span>
+              <span class="matrix-conditional">条件支持</span>
+              <span class="matrix-no">不支持 / 不在范围</span>
+            </div>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>用户任务</th><th>游客</th><th>登录用户</th><th>管理员</th><th>Web</th><th>移动端</th><th>API</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">丛书浏览</th><td><strong>按卷序查看丛书</strong><br /><span class="matrix-note">读者按阅读顺序找到下一册</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td>默认按 <code>series_index</code> 升序，缺失值置底，私有书被过滤；无卷序时不返回数值</td></tr>
+                  <tr><th scope="row">书籍编辑</th><td><strong>编辑卷序</strong><br /><span class="matrix-note">维护同一丛书内的阅读顺序</span></td><td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td><td class="matrix-cell"><span class="matrix-state matrix-conditional">条件</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td>可编辑且为所有者；接受数字和数值字符串，非法值返回 <code>params.series_index.invalid</code> 且不写库</td></tr>
+                  <tr><th scope="row">丛书浏览</th><td><strong>发现缺失或重复卷序</strong><br /><span class="matrix-note">非阻断地提醒编辑者清理</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td>响应给出缺失书籍 ID 与重复卷序分组；页面显示警告但列表仍返回</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section id="evidence" class="card">
+            <h2>4. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>Web API 不返回卷序</td><td><code>webserver/utils.py</code> 的 <code>SimpleBookFormatter.format()</code> 只输出 <code>series</code></td><td>Calibre 已有字段在序列化层丢失</td></tr>
+                  <tr><td>编辑页不能编辑卷序</td><td><code>app/pages/book/[bid]/edit.vue</code> 只渲染 <code>book.series</code>；<code>webserver/handlers/book.py</code> 的 <code>BookEdit.KEYS</code> 没有 <code>series_index</code></td><td>编辑链路需要解析、校验并写入 <code>mi.series_index</code></td></tr>
+                  <tr><td>丛书详情不是按卷序</td><td><code>webserver/handlers/meta.py</code> 的 <code>MetaBooks.get()</code> 对所有分类统一按评分/ID 倒序</td><td>把丛书当普通分类，导致卷序错乱</td></tr>
+                  <tr><td>OPDS 已读取卷序</td><td><code>webserver/handlers/opds.py</code> 使用 <code>series_index</code> 与 <code>sort_by = "series"</code></td><td>数据存在，仅 Web 读取/编辑/排序链路缺失，不需要迁移数据库</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>代码断点已核对；本地没有 Calibre 运行环境，接口级测试由 CI 的 <code>make pytest</code> 验证。解析、排序、警告与前端工具函数用纯逻辑测试和组件测试覆盖。</div>
+          </section>
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>直接读写 Calibre 现有 <code>series</code> / <code>series_index</code> 字段，不新增数据库表。后端把解析、排序和警告集中在 <code>webserver/services/series_index.py</code>，格式化层输出 <code>series_index</code>，<code>BookEdit</code> 校验写入，<code>MetaBooks</code> 对丛书详情按卷序排序并返回警告；前端只在编辑页与展示层接入。</div>
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>元数据提交</b><p><code>POST /api/book/&lt;id&gt;/edit</code> 传入 <code>series_index</code></p></article>
+              <article class="step"><span class="label">Guard</span><b>解析与权限</b><p>保持现有权限；解析数值字符串/数字，空值与 <code>__DELETE__</code> 回到 1；负数、<code>NaN</code>、非数字拒绝</p></article>
+              <article class="step"><span class="label">Core</span><b>写入 Calibre</b><p>设置 <code>mi.series_index</code> 后走既有 <code>set_metadata_preserving_external_paths()</code></p></article>
+              <article class="step"><span class="label">Output</span><b>展示与排序</b><p>API 返回数值；丛书详情按卷序升序并附警告；页面显示卷序标签</p></article>
+            </div>
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>数据存储</td><td>复用 Calibre <code>series_index</code></td><td>与 OPDS、Calibre 桌面端和现有测试夹具兼容，无迁移成本</td><td>新建 Talebook series 表：产生双事实源</td></tr>
+                  <tr><td>无丛书时的序列化</td><td>返回 <code>null</code></td><td>Calibre 对无丛书书籍仍存默认 1.0，直接返回会误导 UI 显示卷序</td><td>总是返回原始 1.0：页面出现虚假卷序标签</td></tr>
+                  <tr><td>空值/删除标记</td><td>恢复 Calibre 默认值 <code>1.0</code></td><td>Calibre 丛书项需要数值位置；清空表单后保持可预测状态</td><td>写入 null：可能破坏下游 OPDS/格式化</td></tr>
+                  <tr><td>丛书排序</td><td>默认 <code>series_index</code> 升序，缺失/非法值置底；支持 <code>sort=title|pubdate</code></td><td>直接满足按卷序阅读并保留切回标题/日期排序</td><td>按评分/ID 排序：与阅读顺序无关</td></tr>
+                  <tr><td>警告数据</td><td>响应附带 <code>series_index_warnings</code>，不阻断列表</td><td>对缺失与重复值非阻断提示，便于编辑者发现</td><td>后端拒绝加载：无权重读者被阻断</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <pre aria-label="请求与响应示例"><code>POST /api/book/1/edit
+{"series": "魔戒", "series_index": "2.5"}
+
+GET /api/book/1
+→ book.series = "魔戒", book.series_index = 2.5
+
+GET /api/series/%E9%AD%94%E6%88%92
+→ books 按 series_index 升序，响应包含 series_index_warnings</code></pre>
+          </section>
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p>代码：<code>webserver/services/series_index.py</code>（新增纯逻辑）、<code>webserver/utils.py</code>、<code>webserver/handlers/book.py</code>、<code>webserver/handlers/meta.py</code>、<code>app/pages/book/[bid]/edit.vue</code>、<code>app/pages/book/[bid]/index.vue</code>、<code>app/components/BookList.vue</code>、<code>app/components/BookCards.vue</code>、<code>app/utils/series-index.js</code>；接口文档 <code>conf/swagger/definition.yaml</code>；规格 <code>spec/元数据.md</code>；后端国际化 <code>webserver/i18n/*.json</code> 与前端 <code>app/i18n/locales/*.json</code>。无数据库结构、权限、部署或配置变更。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>现有权限校验、私有书过滤、评分/ID 排序对其他分类的影响、OPDS 输出格式、Calibre <code>metadata.db</code> 字段语义、书籍编辑对其他字段的校验和封面分支、API 路由路径均不变。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>①<code>series_index</code> 在不同 Calibre 版本中的输入类型不一致 → 由解析函数接受 int/float/数值字符串并拒绝 NaN/Inf/负数，测试覆盖；②非法 JSON 或字符串导致 500 → <code>BookEdit</code> 捕获返回参数错误；③丛书排序改变既有列表顺序 → 仅对 <code>meta == "series"</code> 生效，非丛书分类保留原排序；④前端警告影响布局 → 只在有缺失/重复时渲染非阻断 alert。</div>
+            <div class="callout"><strong>回滚：</strong>代码回滚为单次提交；无数据库迁移或持久化清理。已保存的卷序是普通 Calibre 元数据，回滚后仍保留，不影响书库完整性。</div>
+          </section>
+          <section id="tests" class="card">
+            <h2>7. 测试计划与结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>纯逻辑 / 接口单元</td><td><code>pytest -q tests/test_series_index.py</code></td><td>解析边界、排序/缺失置底/警告、编辑校验与持久化</td><td class="verified">7 项纯逻辑测试通过；Calibre 依赖的接口用例待 CI 执行</td></tr>
+                  <tr><td>相关回归</td><td><code>pytest -q tests/test_swagger.py</code>；<code>pytest tests/test_meta_pagination.py tests/test_book_edit_clear_lists.py</code></td><td>Swagger 与既有分类分页、清空语义不回归</td><td class="verified">Swagger 2 项通过；其余需 Calibre/Docker，本地未执行</td></tr>
+                  <tr><td>前端单元 / 组件</td><td><code>npx vitest run test/utils/series-index.spec.ts test/components/BookList.nuxt.spec.ts test/components/BookCards.nuxt.spec.ts</code></td><td>卷序格式、警告渲染、排序控件与卡片标签</td><td class="verified">3 个文件 10 项测试通过</td></tr>
+                  <tr><td>静态门禁</td><td><code>ruff check webserver tests/test_series_index.py</code>、<code>ruff format --check webserver/...</code>、<code>python scripts/check_spec.py</code>、定向 <code>npx eslint</code></td><td>代码风格、规格与接口文档校验通过</td><td class="verified">ruff、check_spec、eslint 均无错误</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout warn"><strong>执行记录与环境限制：</strong>本机没有 Calibre Python 包，Docker daemon 也未运行，因此依赖 Calibre 的接口/持久化/元数据回归用例无法在本机执行，将由 CI 的 <code>make pytest</code> 覆盖；前端只完成 Vitest 组件测试和 ESLint，未启动真实后端与浏览器做渲染验收。定向界面审查按 <code>interface-review</code> 的可审查范围核对编辑页、书籍详情、丛书列表与卡片：新增控件均有可读标签、非阻断警告有 <code>role="status"</code>、三语言文案同步；未发现 HIGH/MEDIUM 问题，真实渲染状态标记为 Not verified。</div>
+          </section>
+          <section id="decisions" class="card">
+            <h2>8. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-26：</strong>按 TB-155 的 MVP 选择直接复用 Calibre <code>series_index</code>，本次先交付 API、编辑、排序、展示与警告；批量重排与上下册导航留待后续。</li>
+              <li><strong>2026-12-26：</strong>明确无丛书时 API 返回 <code>series_index: null</code>，清空卷序恢复 1.0，避免 UI 虚假卷序。</li>
+            </ol>
+          </section>
+        </main>
+      </div>
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-26</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          // 保留第一节作为页首默认项，遇到还未进入阅读区的章节就停止查找。
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          // 一帧内只测量一次章节位置，合并滚动和窗口尺寸变化。
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>
