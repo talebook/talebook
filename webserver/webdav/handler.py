@@ -2,6 +2,7 @@
 import logging
 import threading
 
+from tornado import web
 from tornado.web import RequestHandler
 from tornado.wsgi import WSGIContainer
 
@@ -63,8 +64,23 @@ class WebDAVHandler(BaseHandler):
                 logging.info("[WebDAV] WSGI app initialized")
         return WebDAVHandler._wsgi_container
 
+    def send_error_of_demo_read_only(self):
+        # Keep the WebDAV-facing 403 response while sharing the unified demo policy.
+        self.set_status(403)
+        self.finish("Demo mode is read-only")
+        raise web.Finish()
+
+    def send_error_of_not_invited(self):
+        self.set_header("WWW-Authenticate", 'Basic realm="Talebook"')
+        self.set_status(401)
+        raise web.Finish()
+
     def prepare(self):
         """Called before any HTTP method handler."""
+        # Run the shared gates (maintenance mode, upgrade request counting,
+        # version header, auth, installed/invite checks and demo policy).
+        super().prepare()
+
         if demo_mode.is_demo_mode(CONF) and self.request.method not in demo_mode.READ_ONLY_METHODS:
             self.set_status(403)
             self.finish("Demo mode is read-only")

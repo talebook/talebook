@@ -457,14 +457,10 @@ class OpdsHandler(BaseHandler):
             return self.send_opds_disabled()
 
     def prepare(self):
-        self.set_hosts()
-        self.set_i18n()
-        self.process_auth_header()
-        self.should_be_installed()
-        # 跳过私人图书馆模式检查，让OPDS服务不受限制
-        self.should_be_invited()
-        # 检查 OPDS 是否启用，统一放到基类中
-        # self.should_enable_opds()
+        # Share the common request gates with all other handlers:
+        # maintenance mode, upgrade request counting, version header, auth,
+        # installed/invite checks and demo policy.
+        super().prepare()
 
     def categories(self):
         return self.db.get_categories()

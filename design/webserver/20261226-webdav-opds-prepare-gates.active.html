@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="让 WebDAV 与 OPDS 处理器复用 BaseHandler.prepare 的公共门禁：维护模式 503、升级请求计数、演示只读与邀请校验。" />
+    <title>WebDAV 与 OPDS 复用公共请求门禁 · ACTIVE</title>
+    <style>
+      body { max-width: 48rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+      h2 { margin-block: 1.5rem .5rem; }
+      code { overflow-wrap: anywhere; }
+      table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+      th, td { padding: .4rem .6rem; border: 1px solid #d7dfeb; text-align: left; vertical-align: top; }
+      th { background: #f6f7fb; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>WebDAV 与 OPDS 复用公共请求门禁</h1>
+      <p>创建日期 <time datetime="2026-12-26">2026-12-26</time> · webserver · ACTIVE</p>
+      <p>需求来源 TB-701（父工单 TB-636 QA 循环第 22 轮）</p>
+      <p>影响范围 <code>webserver/webdav/handler.py</code>、<code>webserver/handlers/opds.py</code>、<code>tests/test_webdav.py</code>、<code>tests/test_prepare_gates.py</code>、<code>spec/外部访问.md</code></p>
+
+      <h2>原始诉求</h2>
+      <p>WebDAV 与 OPDS 处理器重写了 <code>prepare()</code>，没有执行 <code>BaseHandler.prepare()</code> 的公共前置管线。结果是维护模式开启时这两个入口仍可读写书库；在途长传输不计入 <code>BaseHandler.upgrade_requests</code>，升级就绪探针会误判空闲；演示只读限制没有复用统一策略，邀请门禁也没有与普通入口一致。</p>
+
+      <h2>目标与边界</h2>
+      <p>目标：让 WebDAV 与 OPDS 都先执行 <code>BaseHandler.prepare()</code> 的公共门禁，再执行各自额外逻辑；维护模式下返回 503 且不触达书库或 WSGI，请求在途时计数加一、结束或异常时在 <code>on_finish</code> 减一。</p>
+      <p>非目标：不改变 WebDAV 资源模型、OPDS 目录生成与书籍可见性过滤，不改变升级执行器与健康探针本身的判定逻辑。</p>
+
+      <h2>方案</h2>
+      <p><code>WebDAVHandler.prepare()</code> 与 <code>OpdsHandler.prepare()</code> 首先调用 <code>super().prepare()</code>。由此统一获得：维护模式 503、<code>X-Talebook-Version</code> 响应头与旧前端版本校验、<code>upgrade_requests</code> 计数、<code>set_hosts/set_i18n</code>、Basic Auth 处理、安装状态检查、演示模式统一策略与邀请门禁。</p>
+      <p>WebDAV 保留自己的根路径重定向与 WSGI 委托；为了不改变既有对外表现，它覆盖 <code>send_error_of_demo_read_only()</code> 仍返回 403 文本，并覆盖 <code>send_error_of_not_invited()</code> 返回 401 与 Basic 质询。原手工演示写方法拦截保留，作为对既有演示站行为的兼容。OPDS 继续使用自身的 401 Basic 质询覆盖。</p>
+
+      <h2>关键决策</h2>
+      <table>
+        <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>未选方案</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>门禁复用方式</td>
+            <td>两个处理器直接调用 <code>BaseHandler.prepare()</code></td>
+            <td>与所有其它入口执行同一条管线，后续在基类增加门禁时自动覆盖外部通道，不维护第二份检查列表。</td>
+            <td>抽取单独的 <code>prepare_gates()</code> 供各方调用，需要改动基类与调用约定，收益与直接调用基类相同。</td>
+          </tr>
+          <tr>
+            <td>WebDAV 演示只读响应</td>
+            <td>覆盖为 403 文本并保留既有手工写方法拦截</td>
+            <td>保持现有 WebDAV 客户端与测试依赖的 403 语义，同时仍执行统一演示策略。</td>
+            <td>直接返回统一 JSON 200，会改变 WebDAV 客户端看到的响应并破坏既有测试。</td>
+          </tr>
+          <tr>
+            <td>WebDAV 邀请拒绝响应</td>
+            <td>401 + <code>WWW-Authenticate: Basic</code></td>
+            <td>WebDAV 客户端依赖 Basic 质询发起认证，与 OPDS 行为一致。</td>
+            <td>返回基类 JSON 200 <code>not_invited</code>，同步客户端无法弹出认证。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>风险与遗留</h2>
+      <ul>
+        <li><code>BaseHandler.process_auth_header()</code> 使有效 Basic 凭据签发邀请凭证，这是既有全站行为，本次保持一致，未扩大或缩小该语义。</li>
+        <li>WebDAV 的演示模式写请求对真实管理员仍被原有手工拦截拒绝，维持既有测试与行为。</li>
+        <li>维护模式检查在 <code>prepare()</code> 最前执行，长传输期间进入维护模式不会中断已经开始的请求，只拒绝新请求；在途请求会被升级计数观察。</li>
+      </ul>
+
+      <h2>测试结果</h2>
+      <ul>
+        <li><code>pytest -q tests/test_webdav.py tests/test_prepare_gates.py</code> 通过 11 项：维护模式 WebDAV/OPDS 返回 503 且不进入 WSGI/渲染、WebDAV/OPDS 在途计数递增并在异常时归还、健康探针 busy=true、邀请模式下匿名 WebDAV 得到 401 质询。</li>
+        <li><code>pytest -q tests/test_main.py -k "opds or Opds or Invite" tests/test_demo_mode.py tests/test_demo_mode_policy.py tests/test_upgrade_api.py</code> 通过 18 项、1 项跳过、127 项未选。</li>
+        <li><code>python -m ruff check</code> 与 <code>python -m ruff format --check</code> 对改动源码与新增测试通过。</li>
+        <li>测试在 Windows 上通过 calibre-debug 的 Python 运行；因工作目录路径超过 Calibre 书库路径长度限制，复制到短路径 <code>C:/tb701</code> 执行。</li>
+        <li><code>python scripts/check_spec.py</code> 通过 25 篇规格文档；<code>python scripts/check_design_docs.py</code> 通过 229 份方案文档。</li>
+      </ul>
+    </main>
+  </body>
+</html>

@@ -192,3 +192,85 @@ if __name__ == "__main__":
     import unittest
 
     unittest.main()
+
+    def test_maintenance_mode_rejects_webdav_requests(self):
+        """MAINTENANCE marker blocks WebDAV before any library/WSGI work."""
+        from webserver import loader
+        from webserver.handlers.base import BaseHandler
+        from webserver.webdav.handler import WebDAVHandler
+
+        loader.get_settings()["ENABLE_WEBDAV_SERVICE"] = True
+        original_handle = WebDAVHandler._handle_request
+        with (
+            mock.patch("webserver.services.application_upgrade.MAINTENANCE") as maintenance,
+            mock.patch.object(WebDAVHandler, "_handle_request", side_effect=AssertionError("WSGI must not run")),
+        ):
+            maintenance.exists.return_value = True
+            rsp = self.fetch(
+                "/books/",
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header("admin", "admin")},
+                allow_nonstandard_methods=True,
+            )
+        self.assertEqual(rsp.code, 503)
+        self.assertIn(b"maintenance", rsp.body)
+
+        # Marker removed: requests work again and the counter returns to baseline.
+        baseline = BaseHandler.upgrade_requests
+        with mock.patch.object(WebDAVHandler, "_handle_request", original_handle):
+            rsp = self.fetch(
+                "/books/",
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header("admin", "admin")},
+                allow_nonstandard_methods=True,
+            )
+        self.assertEqual(rsp.code, 207)
+        self.assertEqual(BaseHandler.upgrade_requests, baseline)
+
+    def test_invite_mode_challenges_webdav_without_invite(self):
+        """INVITE_MODE rejects anonymous WebDAV access with a Basic challenge."""
+        from webserver import loader
+
+        conf = loader.get_settings()
+        original_mode = conf.get("INVITE_MODE")
+        conf["INVITE_MODE"] = True
+        try:
+            rsp = self.fetch("/books/", method="PROPFIND", allow_nonstandard_methods=True)
+            self.assertEqual(rsp.code, 401)
+            self.assertIn("WWW-Authenticate", rsp.headers)
+        finally:
+            conf["INVITE_MODE"] = original_mode
+
+    def test_webdav_requests_are_counted_for_upgrade_probe(self):
+        """In-flight WebDAV requests increment upgrade_requests and always release it."""
+        from webserver.handlers.base import BaseHandler
+        from webserver.webdav.handler import WebDAVHandler
+
+        baseline = BaseHandler.upgrade_requests
+        observed = []
+        original_handle = WebDAVHandler._handle_request
+
+        def spy(handler):
+            observed.append(BaseHandler.upgrade_requests)
+            return original_handle(handler)
+
+        with mock.patch.object(WebDAVHandler, "_handle_request", spy):
+            rsp = self.fetch(
+                "/books/",
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header("admin", "admin")},
+                allow_nonstandard_methods=True,
+            )
+        self.assertEqual(rsp.code, 207)
+        self.assertEqual(observed, [baseline + 1])
+        self.assertEqual(BaseHandler.upgrade_requests, baseline)
+
+        with mock.patch.object(WebDAVHandler, "_handle_request", side_effect=RuntimeError("boom")):
+            rsp = self.fetch(
+                "/books/",
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header("admin", "admin")},
+                allow_nonstandard_methods=True,
+            )
+        self.assertEqual(rsp.code, 500)
+        self.assertEqual(BaseHandler.upgrade_requests, baseline)
