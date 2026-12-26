@@ -869,6 +869,13 @@
                     </div>
                 </section>
 
+                <BookReviewPanel
+                    v-if="book.id > 0"
+                    class="book-reviews"
+                    :book-id="book.id"
+                    :is-login="Boolean(store.user?.is_login)"
+                />
+
                 <AnnotationPanel
                     v-if="book.id > 0 && store.user.is_login"
                     class="book-annotations"
@@ -891,6 +898,7 @@ import { useMainStore } from '@/stores/main';
 import BookCards_Small from '~/components/BookCards_Small.vue';
 import BookConvertDialog from '~/components/BookConvertDialog.vue';
 import BookDetailActions from '~/components/BookDetailActions.vue';
+import BookReviewPanel from '~/components/BookReviewPanel.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
 import { READING_STATE, useBookReadingState } from '~/composables/useBookReadingState';
 import { readerPathForBook } from '~/utils/comic-reader';

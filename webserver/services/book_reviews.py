@@ -100,6 +100,8 @@ def serialize_review(site_url, row, reader, viewer_id=None, admin=False):
 
 
 class BookReviewService:
+    invalidate_stats = staticmethod(invalidate_stats)
+
     @staticmethod
     def requires_approval():
         return CONF.get("REVIEW_REQUIRES_APPROVAL", False) is True

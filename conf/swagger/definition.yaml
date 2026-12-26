@@ -4477,6 +4477,9 @@ paths:
                               type: boolean
                             is_demo:
                               type: boolean
+                            allow_review:
+                              type: boolean
+                              description: 是否允许该账号发表书评。
                             extra:
                               type: object
                             create_time:
@@ -4585,6 +4588,9 @@ paths:
                   type: boolean
                 admin:
                   type: boolean
+                allow_review:
+                  type: boolean
+                  description: 是否允许该账号发表书评；仅接受布尔值。
                 permission:
                   type: string
                   description: 用户权限代码。
@@ -4801,6 +4807,10 @@ paths:
                         type: string
                       INVITE_MODE:
                         type: boolean
+                      REVIEW_REQUIRES_APPROVAL:
+                        type: boolean
+                        default: false
+                        description: 新提交或重新提交的书评是否需要管理员审核后才公开。
                       INVITE_CODE:
                         type: string
                         format: password
@@ -7657,6 +7667,51 @@ paths:
                           type: boolean
                         online_readable:
                           type: boolean
+                  recent_reviews_count:
+                    type: integer
+                  recent_reviews:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        book_id:
+                          type: integer
+                        reader_id:
+                          type: integer
+                        nickname:
+                          type: string
+                        avatar:
+                          type: string
+                        rating:
+                          type: integer
+                          minimum: 0
+                          maximum: 10
+                        comment:
+                          type: string
+                        status:
+                          type: string
+                          enum:
+                          - pending
+                          - approved
+                          - hidden
+                        update_time:
+                          type: string
+                          nullable: true
+                        is_own:
+                          type: boolean
+                        book:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            title:
+                              type: string
+                            author:
+                              type: string
+                            img:
+                              type: string
                   new_books:
                     type: array
                     items:
@@ -21707,6 +21762,398 @@ paths:
                 theme: {}
       tags:
       - user - theme | 主题
+  /api/book/{book_id}/social-stats:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 获取单本书的评分与社交统计
+      description: 访客可访问，受站点访问码与书籍可见性约束；统计结果缓存 60 秒，书评、收藏或阅读状态变化后立即失效。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 book.not_found。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  rating_count:
+                    type: integer
+                  rating_average:
+                    type: number
+                    nullable: true
+                  reading_count:
+                    type: integer
+                  finished_count:
+                    type: integer
+                  favorite_count:
+                    type: integer
+                  recommend_count:
+                    type: integer
+              example:
+                err: ok
+                rating_count: 2
+                rating_average: 7.5
+                reading_count: 1
+                finished_count: 3
+                favorite_count: 4
+                recommend_count: 2
+      tags:
+      - user - annotations | 笔记与评论
+  /api/book/{book_id}/reviews:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 列出单本书的公开书评
+      description: 访客可访问，受书籍可见性约束。只返回已通过且未删除的书评；登录读者自己的待审或隐藏书评会置顶返回。最多返回 50 条，不暴露邮箱和其他账号隐私。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 book.not_found。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  total:
+                    type: integer
+                  reviews:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        book_id:
+                          type: integer
+                        reader_id:
+                          type: integer
+                        nickname:
+                          type: string
+                        avatar:
+                          type: string
+                        rating:
+                          type: integer
+                          minimum: 0
+                          maximum: 10
+                        comment:
+                          type: string
+                          maxLength: 5000
+                        status:
+                          type: string
+                          enum:
+                          - pending
+                          - approved
+                          - hidden
+                        update_time:
+                          type: string
+                          nullable: true
+                        is_own:
+                          type: boolean
+      tags:
+      - user - annotations | 笔记与评论
+  /api/book/{book_id}/review:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 获取当前读者对本书的书评
+      description: 需要登录。未提交或已删除时 review 为 null。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  review:
+                    type: object
+                    nullable: true
+                    properties:
+                      id:
+                        type: integer
+                      book_id:
+                        type: integer
+                      reader_id:
+                        type: integer
+                      nickname:
+                        type: string
+                      avatar:
+                        type: string
+                      rating:
+                        type: integer
+                        minimum: 0
+                        maximum: 10
+                      comment:
+                        type: string
+                        maxLength: 5000
+                      status:
+                        type: string
+                        enum:
+                        - pending
+                        - approved
+                        - hidden
+                      update_time:
+                        type: string
+                        nullable: true
+                      is_own:
+                        type: boolean
+      tags:
+      - user - annotations | 笔记与评论
+    post:
+      summary: 提交或编辑当前读者的书评
+      description: 需要登录。每位读者每本书仅一条书评，重复提交视为编辑；评分必须为 0 到 10 的整数，书评最多 5000 字。被管理员禁止发表书评的账号返回 review.banned。审核开关开启时状态为 pending，否则为 approved。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - rating
+              properties:
+                rating:
+                  type: integer
+                  minimum: 0
+                  maximum: 10
+                comment:
+                  type: string
+                  maxLength: 5000
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、params.invalid、review.banned、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  review:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      book_id:
+                        type: integer
+                      reader_id:
+                        type: integer
+                      rating:
+                        type: integer
+                      comment:
+                        type: string
+                      status:
+                        type: string
+                        enum:
+                        - pending
+                        - approved
+                        - hidden
+      tags:
+      - user - annotations | 笔记与评论
+    delete:
+      summary: 软删除当前读者对本书的书评
+      description: 需要登录。删除后书评不再公开展示，读者可再次提交恢复或重新创建记录。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、review.not_found、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  deleted:
+                    type: boolean
+                    example: true
+      tags:
+      - user - annotations | 笔记与评论
+  /api/admin/book-reviews:
+    get:
+      summary: 分页列出待审核或已审核的书评
+      description: 需要站点管理员权限。可按状态筛选，响应包含管理员可见的隐藏前状态、首次提交时间与删除时间字段。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - pending
+          - approved
+          - hidden
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 1
+          minimum: 1
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、permission.not_admin、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  page_size:
+                    type: integer
+                  reviews:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        book_id:
+                          type: integer
+                        reader_id:
+                          type: integer
+                        nickname:
+                          type: string
+                        avatar:
+                          type: string
+                        rating:
+                          type: integer
+                          minimum: 0
+                          maximum: 10
+                        comment:
+                          type: string
+                          maxLength: 5000
+                        status:
+                          type: string
+                          enum:
+                          - pending
+                          - approved
+                          - hidden
+                        update_time:
+                          type: string
+                          nullable: true
+                        is_own:
+                          type: boolean
+                        prev_status:
+                          type: string
+                          nullable: true
+                          enum:
+                          - pending
+                          - approved
+                          - hidden
+                          - null
+                        create_time:
+                          type: string
+                          nullable: true
+                        deleted_at:
+                          type: string
+                          nullable: true
+      tags:
+      - admin - system | 系统管理
+    post:
+      summary: 审核或物理删除一条书评
+      description: 需要站点管理员权限。action 为 approve、hide、restore 或 delete；restore 只适用于隐藏状态并还原隐藏前状态；delete 物理删除书评及投票记录。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              - action
+              properties:
+                id:
+                  type: integer
+                action:
+                  type: string
+                  enum:
+                  - approve
+                  - hide
+                  - restore
+                  - delete
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、review.not_found、permission.not_admin、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  deleted:
+                    type: boolean
+                  review:
+                    type: object
+                    nullable: true
+      tags:
+      - admin - system | 系统管理
 components:
   parameters:
     AudiobookStudioProject:
