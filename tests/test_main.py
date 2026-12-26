@@ -390,6 +390,17 @@ class TestAppWithoutLogin(TestApp):
             installation.status = original_status
             session.commit()
 
+    def test_guest_send_to_device_kindle_rejects_invalid_mailbox(self):
+        with mock.patch.dict(webserver.handlers.book.CONF, {"ALLOW_GUEST_PUSH": True}):
+            with mock.patch("webserver.handlers.book.PluginRuntime") as runtime_cls:
+                with mock.patch("webserver.services.mail.MailService.send_book") as send_book:
+                    data = {"device_type": "kindle", "mailbox": "not-an-email"}
+                    result = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
+
+        self.assertEqual(result["err"], "email.invalid")
+        runtime_cls.assert_not_called()
+        send_book.assert_not_called()
+
     def test_user_devices_get(self):
         d = self.json("/api/user/devices")
         self.assertEqual(d["err"], "user.need_login")
@@ -954,6 +965,33 @@ class TestBook(TestWithUserLogin):
         data = {"device_type": "kindle", "mailbox": ""}
         d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
         self.assertEqual(d["err"], "params.missing")
+
+    def test_send_to_device_kindle_rejects_invalid_mailbox(self):
+        invalid_mailboxes = [
+            ("not-an-email", "email.invalid"),
+            ("user@example", "email.invalid"),
+            ("user@example..com", "email.invalid"),
+            ("a" * 250 + "@example.com", "email.invalid"),
+            (123, "params.invalid"),
+            (["unittest@kindle.com"], "params.invalid"),
+            ({"address": "unittest@kindle.com"}, "params.invalid"),
+        ]
+        for mailbox, expected_err in invalid_mailboxes:
+            with self.subTest(mailbox=mailbox):
+                with mock.patch("webserver.handlers.book.PluginRuntime") as runtime_cls:
+                    with mock.patch("webserver.services.mail.MailService.send_book") as send_book:
+                        data = {"device_type": "kindle", "mailbox": mailbox}
+                        d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
+                self.assertEqual(d["err"], expected_err)
+                runtime_cls.assert_not_called()
+                send_book.assert_not_called()
+
+    def test_send_to_device_kindle_accepts_padded_valid_mailbox(self):
+        with mock.patch("webserver.services.mail.MailService.send_book", return_value="Yo") as send_book:
+            data = {"device_type": "kindle", "mailbox": "  unittest@kindle.com  "}
+            d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
+        self.assertEqual(d["err"], "ok")
+        send_book.assert_called_once()
 
     def test_send_to_device_missing_type_url(self):
         data = {"device_type": "", "device_url": ""}
