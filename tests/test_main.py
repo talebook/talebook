@@ -4,6 +4,7 @@
 import asyncio
 import base64
 import contextlib
+import datetime
 import json
 import logging
 import os
@@ -632,6 +633,21 @@ class TestFile(TestWithUserLogin):
     def test_get_opf(self):
         rsp = self.fetch("/get/opf/1", follow_redirects=False)
         self.assertEqual(rsp.code, 200)
+
+    def test_cover_url_version_follows_cover_file_mtime(self):
+        """封面地址的 t 取封面文件 mtime：直接覆盖 cover.jpg 后地址随之变化，不再依赖书籍 timestamp"""
+        db = self.get_app().settings["legacy"]
+        cover_mtime = db.cover_last_modified(BID_EPUB, index_is_id=True)
+        before = self.json("/api/book/%d" % BID_EPUB)["book"]["img"]
+        self.assertEqual(before.split("?t=")[-1], str(int(cover_mtime.timestamp() * 1000000)))
+
+        newer = cover_mtime + datetime.timedelta(seconds=1)
+        with mock.patch.object(db, "cover_last_modified", return_value=newer):
+            after = self.json("/api/book/%d" % BID_EPUB)["book"]["img"]
+
+        self.assertEqual(before.split("?t=")[0], after.split("?t=")[0])
+        self.assertEqual(after.split("?t=")[-1], str(int(newer.timestamp() * 1000000)))
+        self.assertNotEqual(before, after)
 
 
 class TestBook(TestWithUserLogin):
