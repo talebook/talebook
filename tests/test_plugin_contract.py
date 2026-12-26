@@ -285,6 +285,7 @@ def test_concrete_plugins_live_outside_the_platform_runtime():
         "talebook.push.kindle": "webserver.plugins.push.kindle",
         "talebook.push.dangdang": "webserver.plugins.push.dangdang",
         "talebook.push.purelibro": "webserver.plugins.push.purelibro",
+        "talebook.push.koreader": "webserver.plugins.push.koreader",
     }
     providers = {provider.manifest["id"]: provider for provider in REGISTRY.providers()}
     register_source = (plugins_dir / "register.py").read_text(encoding="utf-8")

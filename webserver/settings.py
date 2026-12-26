@@ -192,6 +192,7 @@ settings = {
     'ALLOW_FEEDBACK' : True,
     'OPDS_ENABLED' : True,
     'ENABLE_WEBDAV_SERVICE' : True,
+    'ENABLE_KOREADER_SERVICE' : True,
     'WEBDAV_SYNC_FOLDER' : False,
     'WEBDAV_SYNC_FOLDER_NAME' : 'reader',
     'WEBDAV_SYNC_ROOT' : '/data',
