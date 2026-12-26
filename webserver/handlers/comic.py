@@ -253,6 +253,8 @@ class ComicProgressHandler(ComicHandlerMixin, BaseHandler):
 
     async def _context(self, book_id):
         book, archive_path, archive_format = self.get_authorized_comic(book_id)
+        if not require_book_captcha(self, book_id, "read"):
+            return None
         manifest = await self.load_comic_manifest(archive_path, archive_format)
         return book, manifest
 
@@ -260,9 +262,12 @@ class ComicProgressHandler(ComicHandlerMixin, BaseHandler):
     @auth
     async def get(self, book_id):
         try:
-            _book, manifest = await self._context(book_id)
+            context = await self._context(book_id)
         except ComicArchiveError as error:
             return self.error_envelope(error)
+        if context is None:
+            return
+        _book, manifest = context
 
         state = (
             self.session.query(ReadingState)
@@ -277,9 +282,12 @@ class ComicProgressHandler(ComicHandlerMixin, BaseHandler):
     @auth
     async def post(self, book_id):
         try:
-            _book, manifest = await self._context(book_id)
+            context = await self._context(book_id)
         except ComicArchiveError as error:
             return self.error_envelope(error)
+        if context is None:
+            return
+        _book, manifest = context
 
         if len(self.request.body) > MAX_COMIC_PROGRESS_BYTES:
             return {"err": "comic.progress_invalid", "msg": _("漫画阅读进度数据过大")}

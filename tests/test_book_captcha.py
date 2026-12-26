@@ -6,10 +6,11 @@ import time
 import urllib.parse
 from unittest import mock
 
-from tests.test_main import BID_EPUB, BID_PDF, BID_TXT, TestWithUserLogin, mock_permission, temporary_book_scope
+from tests.test_main import BID_EPUB, BID_PDF, BID_TXT, TestWithUserLogin, get_db, mock_permission, temporary_book_scope
 from tests.test_main import setUpModule as init
 from webserver.handlers.base import BaseHandler
 from webserver.handlers.captcha import CONF
+from webserver.models import ReadingState
 
 
 def setUpModule():
@@ -256,3 +257,102 @@ class TestBookCaptcha(TestWithUserLogin):
                 self.assertEqual(page.code, 200)
                 self.assertEqual(page.headers["Cache-Control"], "private, no-store")
                 self.assertTrue(page.body.startswith(b"\x89PNG"))
+
+    def test_legacy_reading_progress_requires_read_grant(self):
+        session = get_db()
+        state = session.query(ReadingState).filter(ReadingState.book_id == BID_EPUB, ReadingState.reader_id == 1).first()
+        previous_progress = dict(state.get_progress()) if state else None
+        created = state is None
+        payload = {"progress": {"cfi": "epubcfi(/6/4!/4/2/2)", "percentage": 42}}
+        try:
+            denied_get = self.fetch(f"/api/book/{BID_EPUB}/progress")
+            self.assertEqual(denied_get.code, 403)
+            self.assertEqual(json.loads(denied_get.body)["err"], "captcha.required")
+            denied_post = self.fetch(f"/api/book/{BID_EPUB}/progress", method="POST", body=json.dumps(payload))
+            self.assertEqual(denied_post.code, 403)
+            self.assertEqual(json.loads(denied_post.body)["err"], "captcha.required")
+            session = get_db()
+            check = session.query(ReadingState).filter(ReadingState.book_id == BID_EPUB, ReadingState.reader_id == 1).first()
+            self.assertEqual(dict(check.get_progress()) if check else None, previous_progress)
+
+            headers = {"Cookie": self.cookies(self.grant())}
+            granted_get = self.json(f"/api/book/{BID_EPUB}/progress", headers=headers)
+            self.assertEqual(granted_get["err"], "ok")
+            granted_post = self.json(
+                f"/api/book/{BID_EPUB}/progress", method="POST", body=json.dumps(payload), headers=headers
+            )
+            self.assertEqual(granted_post["err"], "ok")
+            self.assertEqual(granted_post["progress"], payload["progress"])
+            self.assertEqual(self.json(f"/api/book/{BID_EPUB}/progress", headers=headers)["progress"], payload["progress"])
+        finally:
+            session = get_db()
+            state = session.query(ReadingState).filter(ReadingState.book_id == BID_EPUB, ReadingState.reader_id == 1).first()
+            if state:
+                if created:
+                    session.delete(state)
+                else:
+                    state.set_progress(previous_progress)
+            session.commit()
+
+    def test_comic_progress_requires_read_grant(self):
+        import os
+        import tempfile
+
+        from tests.test_comic_reader import fake_comic, write_comic
+
+        session = get_db()
+        state = session.query(ReadingState).filter(ReadingState.book_id == BID_EPUB, ReadingState.reader_id == 1).first()
+        previous_progress = dict(state.get_progress()) if state else None
+        previous_online_read = state.online_read if state else None
+        created = state is None
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "captcha.cbz")
+            write_comic(path)
+            with mock.patch.object(BaseHandler, "get_book", return_value=fake_comic(path)):
+                try:
+                    denied_get = self.fetch("/api/book/1/comic/progress")
+                    self.assertEqual(denied_get.code, 403)
+                    self.assertEqual(json.loads(denied_get.body)["err"], "captcha.required")
+                    headers = {"Cookie": self.cookies(self.grant())}
+                    manifest = self.json("/api/book/1/comic/pages", headers=headers)
+                    page = manifest["pages"][0]
+                    payload = {
+                        "progress": {
+                            "kind": "comic",
+                            "version": 1,
+                            "pageId": page["id"],
+                            "pageIndex": 0,
+                            "percent": 33.33,
+                            "completed": False,
+                        }
+                    }
+                    denied_post = self.fetch("/api/book/1/comic/progress", method="POST", body=json.dumps(payload))
+                    self.assertEqual(denied_post.code, 403)
+                    self.assertEqual(json.loads(denied_post.body)["err"], "captcha.required")
+                    session = get_db()
+                    check = (
+                        session.query(ReadingState)
+                        .filter(ReadingState.book_id == BID_EPUB, ReadingState.reader_id == 1)
+                        .first()
+                    )
+                    self.assertEqual(dict(check.get_progress()) if check else None, previous_progress)
+
+                    saved = self.json("/api/book/1/comic/progress", method="POST", body=json.dumps(payload), headers=headers)
+                    self.assertEqual(saved["err"], "ok")
+                    loaded = self.json("/api/book/1/comic/progress", headers=headers)
+                    self.assertEqual(loaded["err"], "ok")
+                    self.assertEqual(loaded["progress"], saved["progress"])
+                finally:
+                    session = get_db()
+                    state = (
+                        session.query(ReadingState)
+                        .filter(ReadingState.book_id == BID_EPUB, ReadingState.reader_id == 1)
+                        .first()
+                    )
+                    if state:
+                        if created:
+                            session.delete(state)
+                        else:
+                            state.set_progress(previous_progress)
+                            state.online_read = previous_online_read
+                    session.commit()

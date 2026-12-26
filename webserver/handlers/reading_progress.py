@@ -75,6 +75,8 @@ class BookReadingProgress(BaseHandler):
         book = self.get_book(book_id, raise_exception=False)
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍已不存在")}
+        if not require_book_captcha(self, book_id, "read"):
+            return
         user_id = self.user_id()
         data = tornado.escape.json_decode(self.request.body)
         progress = data.get("progress")
@@ -92,6 +94,8 @@ class BookReadingProgress(BaseHandler):
     @auth
     def get(self, id):
         book_id = int(id)
+        if not require_book_captcha(self, book_id, "read"):
+            return
         user_id = self.user_id()
         reading_state = (
             self.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()
