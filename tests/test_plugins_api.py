@@ -25,7 +25,7 @@ from webserver.plugins.runtime import (
     UpstreamAuthError,
     UpstreamRateLimitError,
 )
-from webserver.services.plugin_runtime import REGISTRY
+from webserver.services.plugin_runtime import REGISTRY, grant_declared_permissions_if_missing
 
 
 def setUpModule():
@@ -58,6 +58,7 @@ class TestPluginsApi(TestWithAdminUser):
         installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == plugin_key).one()
         previous = bool(installation.enabled)
         installation.enabled = True
+        grant_declared_permissions_if_missing(session, installation, 1)
         session.commit()
 
         def restore():
@@ -630,6 +631,7 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
         )
         if installation is not None:
             installation.enabled = True
+            grant_declared_permissions_if_missing(session, installation, 1)
         session.commit()
 
     def setUp(self):
@@ -1362,3 +1364,40 @@ class TestUserPluginConnectionAuthorization(OrdinaryUserMixin, TestWithUserLogin
         self.assertEqual(created["err"], "ok")
         self.assertEqual(created["connection"]["owner_type"], "user")
         self.assertEqual(created["connection"]["owner_id"], 1)
+
+    def test_ordinary_user_catalog_does_not_materialize_disabled_plugin_permissions(self):
+        catalog = self.json("/api/plugins")
+        self.assertEqual(catalog["err"], "ok")
+        session = get_db()
+        installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == self.plugin_key).one()
+        self.assertFalse(installation.enabled)
+        self.assertEqual(
+            session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id).count(), 0
+        )
+
+        user = session.get(Reader, 1)
+        user.admin = True
+        session.commit()
+        try:
+            enabled = self.json(
+                "/api/admin/plugins/installations/%d/state" % installation.id,
+                method="POST",
+                body=json.dumps({"enabled": True}),
+            )
+        finally:
+            session = get_db()
+            user = session.get(Reader, 1)
+            user.admin = False
+            session.commit()
+
+        self.assertEqual(enabled["err"], "ok")
+        approved = (
+            get_db()
+            .query(PluginPermission)
+            .filter(
+                PluginPermission.installation_id == installation.id,
+                PluginPermission.revoked_at.is_(None),
+            )
+            .all()
+        )
+        self.assertEqual({item.permission for item in approved}, {"plugin_records.write"})

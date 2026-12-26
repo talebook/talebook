@@ -183,12 +183,12 @@ def ensure_builtin_definitions(session, registry=REGISTRY):
     return definitions
 
 
-def ensure_builtin_installations(session, installed_by, settings, registry=REGISTRY, approve_disabled=True):
+def ensure_builtin_installations(session, installed_by, settings, registry=REGISTRY, approve_disabled=False):
     """幂等物化全部内置插件；平台只暴露启停，不暴露安装动作。
 
-    ``approve_disabled=False`` 用于普通用户触发的读取路径：仍然按
-    ``initial_enabled(settings)`` 物化安装记录，但不为默认关闭的新安装
-    预先批准权限，避免用户请求代替管理员完成权限审批。
+    默认不为 ``initial_enabled`` 为假的插件预批准声明权限：任何普通用户
+    触发的读取路径仍然可以按设置物化安装记录，但权限审批必须等管理员
+    启用插件时由 ``grant_declared_permissions_if_missing`` 完成。
     """
     ensure_builtin_definitions(session, registry)
     installations = []
