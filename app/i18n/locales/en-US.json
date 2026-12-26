@@ -293,7 +293,15 @@
     "ownerActions": "Owner controls",
     "introduction": "Introduction",
     "addedBy": "Added by",
-    "addedAt": "Added at"
+    "addedAt": "Added at",
+    "seriesIndex": "Series index",
+    "seriesIndexHint": "Whole or decimal numbers (for example 1, 2.5); leave empty to use 1",
+    "seriesIndexValue": "Series index {index}",
+    "sortBySeriesIndex": "By series index",
+    "sortByTitle": "By title",
+    "sortByPubdate": "By publication date",
+    "seriesIndexDuplicateWarning": "Duplicate series indexes: {indexes}",
+    "seriesIndexMissingWarning": "{count} books have no valid series index"
   },
   "authorAliases": {
     "manage": "Manage author aliases",

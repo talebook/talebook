@@ -379,5 +379,7 @@
     "返回书单": "Back to book list",
     "退出登录": "Sign out",
     "验证码": "Verification code",
-    "验证": "Verify"
+    "验证": "Verify",
+    "卷序参数错误，请输入数字": "Series index parameter error, please enter a number",
+    "请先设置丛书再填写卷序": "Please set a series before entering a series index"
 }

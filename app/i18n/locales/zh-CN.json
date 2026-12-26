@@ -297,7 +297,15 @@
     "ownerActions": "管理操作",
     "introduction": "内容简介",
     "addedBy": "上传者",
-    "addedAt": "上传时间"
+    "addedAt": "上传时间",
+    "seriesIndex": "卷序",
+    "seriesIndexHint": "支持整数和小数（如 1、2.5）；留空恢复为 1",
+    "seriesIndexValue": "卷序 {index}",
+    "sortBySeriesIndex": "按卷序",
+    "sortByTitle": "按书名",
+    "sortByPubdate": "按出版日期",
+    "seriesIndexDuplicateWarning": "存在重复卷序：{indexes}",
+    "seriesIndexMissingWarning": "有 {count} 本书未设置有效卷序"
   },
   "authorAliases": {
     "manage": "管理作者别名",

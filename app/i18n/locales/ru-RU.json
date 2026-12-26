@@ -293,7 +293,15 @@
     "ownerActions": "Управление для владельца",
     "introduction": "Описание",
     "addedBy": "Добавил",
-    "addedAt": "Дата добавления"
+    "addedAt": "Дата добавления",
+    "seriesIndex": "Номер в серии",
+    "seriesIndexHint": "Целые или дробные числа (например, 1, 2.5); оставьте пустым для значения 1",
+    "seriesIndexValue": "Номер в серии {index}",
+    "sortBySeriesIndex": "По номеру в серии",
+    "sortByTitle": "По названию",
+    "sortByPubdate": "По дате публикации",
+    "seriesIndexDuplicateWarning": "Повторяющиеся номера в серии: {indexes}",
+    "seriesIndexMissingWarning": "У {count} книг не указан корректный номер в серии"
   },
   "authorAliases": {
     "manage": "Управление вариантами имени автора",
