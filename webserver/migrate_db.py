@@ -294,6 +294,18 @@ def ensure_studio_draft_capacity(engine):
             connection.exec_driver_sql("ALTER TABLE audiobook_studios MODIFY COLUMN draft LONGTEXT NULL")
 
 
+def ensure_reader_session_version(engine):
+    """Add readers.session_version for upgrades whose startup only runs syncdb."""
+    inspector = inspect(engine)
+    if "readers" not in inspector.get_table_names():
+        return
+    if any(column["name"] == "session_version" for column in inspector.get_columns("readers")):
+        return
+    logger.info("Adding readers.session_version column")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE readers ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
+
+
 def compare_and_migrate(engine):
     """Compare model definitions with database schema and perform migration"""
     logger.info("=" * 60)

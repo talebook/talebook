@@ -12,7 +12,7 @@ from social_sqlalchemy.storage import SQLAlchemyMixin
 from sqlalchemy import create_engine
 from sqlalchemy.orm import scoped_session, sessionmaker
 from tornado.testing import AsyncHTTPTestCase
-from tornado.web import Application, create_signed_value
+from tornado.web import Application, create_signed_value, decode_signed_value
 
 from webserver import loader, models
 from webserver.handlers import user as user_handlers
@@ -214,6 +214,147 @@ class TestSessionInvalidation(AsyncHTTPTestCase):
         new_login, new_cookies = self.sign_in("tb674_reader", RESET_PASSWORD)
         self.assertEqual(new_login["err"], "ok")
         self.assertEqual(self.json_response(self.protected(new_cookies))["err"], "params.invalid")
+
+    def create_reader(self, username, *, admin=False):
+        now = datetime.datetime.now()
+        with self.SessionMaker.begin() as session:
+            reader = models.Reader(
+                username=username,
+                name=username,
+                email=f"{username}@example.com",
+                active=True,
+                admin=admin,
+                permission="",
+                create_time=now,
+                update_time=now,
+                access_time=now,
+                extra={"kindle_email": ""},
+            )
+            reader.set_secure_password(OLD_PASSWORD)
+            session.add(reader)
+            session.flush()
+            return reader.id
+
+    def signed_cookie_value(self, name, value):
+        decoded = decode_signed_value(COOKIE_SECRET, name, value)
+        return decoded.decode("utf-8") if isinstance(decoded, bytes) else decoded
+
+    def test_syncdb_adds_session_version_to_existing_readers_table(self):
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        models.Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE readers DROP COLUMN session_version")
+            conn.exec_driver_sql(
+                "INSERT INTO readers (username, name, email, active, admin, permission, extra) "
+                "VALUES ('legacy_user', 'Legacy', 'legacy@example.com', 1, 0, '', '{}')"
+            )
+
+        with engine.connect() as conn:
+            columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(readers)")}
+        self.assertNotIn("session_version", columns)
+
+        models.user_syncdb(engine)
+        models.user_syncdb(engine)
+
+        with engine.connect() as conn:
+            columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(readers)")}
+            version = conn.exec_driver_sql("SELECT session_version FROM readers WHERE username = 'legacy_user'").scalar_one()
+        self.assertIn("session_version", columns)
+        self.assertEqual(version, 0)
+
+        session = sessionmaker(bind=engine)()
+        try:
+            reader = session.query(models.Reader).filter_by(username="legacy_user").one()
+            self.assertEqual(reader.session_version, 0)
+        finally:
+            session.close()
+
+    def test_cross_account_session_version_cookie_rejected_after_reset(self):
+        attacker_id = self.create_reader("tb674_attacker")
+        self.assertNotEqual(attacker_id, self.reader_id)
+        _, attacker_cookies = self.sign_in("tb674_attacker", OLD_PASSWORD)
+        self.assertEqual(self.json_response(self.protected(attacker_cookies))["err"], "params.invalid")
+        attacker_response, attacker_data = self.change_password(attacker_cookies, OLD_PASSWORD, NEW_PASSWORD)
+        self.assertEqual(attacker_data["err"], "ok")
+        self.apply_cookies(attacker_cookies, attacker_response)
+
+        _, victim_cookies = self.sign_in("tb674_reader", OLD_PASSWORD)
+        victim_old_cookies = dict(victim_cookies)
+        body = urlencode({"username": "tb674_reader", "email": "tb674_reader@example.com"})
+        with mock.patch("webserver.models.secrets.token_urlsafe", return_value=RESET_PASSWORD):
+            response = self.request(
+                victim_cookies,
+                "/api/user/reset",
+                method="POST",
+                body=body,
+                content_type="application/x-www-form-urlencoded",
+            )
+        self.assertEqual(self.json_response(response)["err"], "ok")
+
+        with self.SessionMaker() as session:
+            victim = session.get(models.Reader, self.reader_id)
+            attacker = session.get(models.Reader, attacker_id)
+            self.assertEqual(victim.session_version, 1)
+            self.assertEqual(attacker.session_version, 1)
+
+        # Both accounts share the numeric version 1; only the user binding differs.
+        attacker_claim = self.signed_cookie_value("session_version", attacker_cookies["session_version"])
+        victim_claim = self.signed_cookie_value("session_version", victim_old_cookies["session_version"])
+        self.assertEqual(attacker_claim, f"{attacker_id}:1")
+        self.assertEqual(victim_claim, f"{self.reader_id}:0")
+        self.assertEqual(attacker_claim.split(":")[1], "1")
+        mixed_cookies = {
+            "user_id": victim_old_cookies["user_id"],
+            "lt": victim_old_cookies["lt"],
+            "session_version": attacker_cookies["session_version"],
+        }
+        response = self.protected(mixed_cookies)
+        data = self.json_response(response)
+        self.assertEqual(data["err"], "user.need_login")
+        updates = self.response_cookies(response)
+        for key in ("user_id", "lt", "session_version"):
+            self.assertEqual(updates.get(key), "")
+
+        fresh_login, fresh_cookies = self.sign_in("tb674_reader", RESET_PASSWORD)
+        self.assertEqual(fresh_login["err"], "ok")
+        self.assertEqual(self.json_response(self.protected(fresh_cookies))["err"], "params.invalid")
+        self.assertEqual(self.json_response(self.protected(attacker_cookies))["err"], "params.invalid")
+
+    def test_cross_account_admin_session_version_cookie_rejected(self):
+        second_admin_id = self.create_reader("tb674_admin2", admin=True)
+        first_admin_id = self.create_reader("tb674_admin1", admin=True)
+        target_id = self.create_reader("tb674_target2")
+        _, first_admin_cookies = self.sign_in("tb674_admin1", OLD_PASSWORD)
+        _, second_admin_cookies = self.sign_in("tb674_admin2", OLD_PASSWORD)
+
+        for jar in (first_admin_cookies, second_admin_cookies):
+            response = self.request(jar, f"/api/admin/users/owner?user_id={target_id}")
+            self.assertIn(response.code, (301, 302))
+            self.apply_cookies(jar, response)
+            self.assertTrue(jar.get("admin_session_version"))
+        self.assertEqual(self.signed_cookie_value("admin_id", first_admin_cookies["admin_id"]), str(first_admin_id))
+        self.assertEqual(self.signed_cookie_value("admin_id", second_admin_cookies["admin_id"]), str(second_admin_id))
+        self.assertEqual(
+            self.signed_cookie_value("admin_session_version", first_admin_cookies["admin_session_version"]),
+            f"{first_admin_id}:0",
+        )
+        self.assertEqual(
+            self.signed_cookie_value("admin_session_version", second_admin_cookies["admin_session_version"]),
+            f"{second_admin_id}:0",
+        )
+
+        mixed_cookies = dict(first_admin_cookies)
+        mixed_cookies["admin_session_version"] = second_admin_cookies["admin_session_version"]
+        response = self.request(mixed_cookies, "/api/admin/users")
+        data = self.json_response(response)
+        self.assertEqual(data["err"], "user.need_login")
+        updates = self.response_cookies(response)
+        for key in ("user_id", "admin_id", "admin_session_version", "lt", "session_version"):
+            self.assertEqual(updates.get(key), "")
+
+        response = self.request(first_admin_cookies, "/api/admin/users")
+        self.assertEqual(self.json_response(response)["err"], "ok")
 
     def sign_legacy_cookie(self, name, value):
         signed = create_signed_value(COOKIE_SECRET, name, str(value))

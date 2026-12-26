@@ -99,7 +99,7 @@ class UserUpdate(BaseHandler):
         try:
             user.save()
             if password_changed:
-                self.set_secure_cookie("session_version", str(user.session_version or 0))
+                self.set_secure_cookie("session_version", self.session_version_claim(user.id, user.session_version))
             self.add_msg("success", _("Settings saved."))
             return {"err": "ok"}
         except:

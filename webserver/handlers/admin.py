@@ -306,9 +306,9 @@ class AdminOwnerMode(BaseHandler):
             if target:
                 admin = self.admin_user or self.current_user
                 self.set_secure_cookie("admin_id", str(admin.id))
-                self.set_secure_cookie("admin_session_version", str(admin.session_version or 0))
+                self.set_secure_cookie("admin_session_version", self.session_version_claim(admin.id, admin.session_version))
                 self.set_secure_cookie("user_id", str(target.id))
-                self.set_secure_cookie("session_version", str(target.session_version or 0))
+                self.set_secure_cookie("session_version", self.session_version_claim(target.id, target.session_version))
         self.redirect("/", 302)
 
 

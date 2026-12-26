@@ -165,6 +165,17 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             return value.decode("utf-8")
         return str(value)
 
+    @staticmethod
+    def session_version_claim(user_id, session_version):
+        return "%s:%s" % (user_id, int(session_version or 0))
+
+    def session_version_matches(self, cookie_key, user):
+        expected = self.session_version_claim(user.id, user.session_version)
+        stored = self._cookie_text(self.get_secure_cookie(cookie_key))
+        # Cookies issued before session_version existed carry no version claim.
+        legacy = self.session_version_claim(user.id, 0)
+        return (stored or legacy) == expected
+
     def clear_auth_cookies(self):
         for key in ("user_id", "admin_id", "admin_session_version", "lt", "session_version"):
             self.clear_cookie(key)
@@ -322,8 +333,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if not uid.isdigit():
             return None
         user = self.session.get(Reader, int(uid))
-        session_version = self._cookie_text(self.get_secure_cookie("session_version")) or "0"
-        if not user or session_version != str(user.session_version or 0):
+        if not user or not self.session_version_matches("session_version", user):
             self.clear_auth_cookies()
             return None
         return user.id
@@ -340,8 +350,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         admin_id = self._cookie_text(self.get_secure_cookie("admin_id"))
         if admin_id:
             admin = self.session.get(Reader, int(admin_id)) if admin_id.isdigit() else None
-            admin_version = self._cookie_text(self.get_secure_cookie("admin_session_version")) or "0"
-            if not admin or admin_version != str(admin.session_version or 0):
+            if not admin or not self.session_version_matches("admin_session_version", admin):
                 self.clear_auth_cookies()
                 return None
             self.admin_user = admin
@@ -360,7 +369,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         logging.info("LOGIN: %s - %d - %s" % (self.request.remote_ip, user.id, user.username))
         self.set_secure_cookie("user_id", str(user.id))
         self.set_secure_cookie("lt", str(int(time.time())))
-        self.set_secure_cookie("session_version", str(getattr(user, "session_version", 0) or 0))
+        self.set_secure_cookie("session_version", self.session_version_claim(user.id, user.session_version))
         if demo_mode.is_demo_restricted(CONF, user):
             return
         user.access_time = datetime.datetime.now()
