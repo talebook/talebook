@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
+import asyncio
 import datetime
 import hashlib
 import logging
@@ -125,7 +126,7 @@ class SignUp(BaseHandler):
         MailService().send_mail(mail_from, mail_to, mail_subject, mail_body)
 
     @js
-    def post(self):
+    async def post(self):
         # 检查是否允许注册
         if not CONF["ALLOW_REGISTER"]:
             return {"err": "register.disabled", "msg": _("注册功能已关闭")}
@@ -179,7 +180,7 @@ class SignUp(BaseHandler):
             logging.exception("Unable to save registered reader")
             return {"err": "db.error", "msg": _("系统异常，请重试或更换注册信息")}
         try:
-            self.send_active_email(user)
+            await asyncio.to_thread(self.send_active_email, user)
         except Exception:
             logging.exception("Unable to send activation email to new reader %s", user.username)
             return {
@@ -192,9 +193,9 @@ class SignUp(BaseHandler):
 class UserSendActive(SignUp):
     @js
     @auth
-    def get(self):
+    async def get(self):
         try:
-            self.send_active_email(self.current_user)
+            await asyncio.to_thread(self.send_active_email, self.current_user)
         except Exception:
             logging.exception("Unable to resend activation email to reader %s", self.current_user.username)
             return {"err": "email.server_error", "msg": _("激活邮件发送失败，请稍后重试或联系管理员")}
@@ -256,7 +257,7 @@ class SignIn(BaseHandler):
 
 class UserReset(BaseHandler):
     @js
-    def post(self):
+    async def post(self):
         # 检查人机验证
         passed, msg = check_captcha(self, "reset")
         if not passed:
@@ -284,9 +285,9 @@ class UserReset(BaseHandler):
         mail_from = CONF["smtp_username"]
         mail_body = CONF["RESET_MAIL_CONTENT"] % args
 
-        # 邮件发送成功后再保存新密码，避免发送失败时旧密码失效且新密码未知
+        # 等待真实发送结果后再保存新密码，避免发送失败时旧密码失效且新密码未知
         try:
-            MailService().send_mail(mail_from, mail_to, mail_subject, mail_body)
+            await asyncio.to_thread(MailService().send_mail, mail_from, mail_to, mail_subject, mail_body)
         except Exception:
             logging.exception("Unable to send password reset email to reader %s", user.username)
             user.password = old_password

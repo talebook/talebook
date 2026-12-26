@@ -7,6 +7,7 @@ from tests.test_main import setUpModule as init
 from webserver import models
 from webserver.handlers.base import BaseHandler
 from webserver.i18n import _
+from webserver.services import AsyncService
 from webserver.services.mail import MailService
 
 
@@ -171,5 +172,83 @@ class TestUserMailFailure(TestWithUserLogin):
             self.assertIsNotNone(message)
             self.assertEqual(message.status, "success")
             self.assertEqual(message.data.get("message"), _("你刚刚重置了密码"))
+        finally:
+            self.delete_user(username)
+
+    def test_send_mail_propagates_failure_when_async_mode_enabled(self):
+        with (
+            mock.patch.object(AsyncService, "async_mode", return_value=True),
+            mock.patch.object(MailService, "do_send_mail", side_effect=RuntimeError("smtp unreachable")),
+        ):
+            with self.assertRaises(RuntimeError):
+                MailService().send_mail("from@example.com", "to@example.com", "subject", "body")
+
+    def test_signup_real_async_mode_returns_friendly_error_when_send_fails(self):
+        username = "tb668_async_sign"
+        email = "tb668_async_sign@example.com"
+        self.delete_user(username)
+        body = urlencode(
+            {
+                "email": email,
+                "nickname": "Mail Async Fail",
+                "username": username,
+                "password": "Password123",
+            }
+        )
+        try:
+            with (
+                mock.patch.object(AsyncService, "async_mode", return_value=True),
+                mock.patch.object(MailService, "do_send_mail", side_effect=RuntimeError("smtp unreachable")),
+            ):
+                d = self.json("/api/user/sign_up", method="POST", body=body)
+            self.assertEqual(d["err"], "email.server_error")
+            self.assertEqual(d["msg"], _("账号已创建，但激活邮件发送失败，请稍后重发激活邮件或联系管理员"))
+            self.assertNotIn("Traceback", d["msg"])
+            user = get_db().query(models.Reader).filter(models.Reader.username == username).first()
+            self.assertIsNotNone(user)
+            self.assertFalse(user.active)
+        finally:
+            self.delete_user(username)
+
+    def test_resend_activation_real_async_mode_returns_friendly_error_when_send_fails(self):
+        username = "tb668_async_active"
+        self.create_user(668006, username, "tb668_async_active@example.com")
+        try:
+            with (
+                mock.patch.object(BaseHandler, "user_id", return_value=668006),
+                mock.patch.object(AsyncService, "async_mode", return_value=True),
+                mock.patch.object(MailService, "do_send_mail", side_effect=RuntimeError("smtp unreachable")),
+            ):
+                d = self.json("/api/user/active/send")
+            self.assertEqual(d["err"], "email.server_error")
+            self.assertEqual(d["msg"], _("激活邮件发送失败，请稍后重试或联系管理员"))
+            self.assertNotIn("Traceback", d["msg"])
+        finally:
+            self.delete_user(username)
+
+    def test_reset_real_async_mode_keeps_old_password_when_send_fails(self):
+        username = "tb668_async_reset"
+        email = "tb668_async_reset@example.com"
+        password = "OldPass123"
+        old_hash = self.create_user(668005, username, email, password)
+        try:
+            with (
+                mock.patch.object(AsyncService, "async_mode", return_value=True),
+                mock.patch.object(MailService, "do_send_mail", side_effect=RuntimeError("smtp unreachable")),
+            ):
+                d = self.json("/api/user/reset", method="POST", body=urlencode({"username": username, "email": email}))
+            self.assertEqual(d["err"], "email.server_error")
+            self.assertEqual(d["msg"], _("邮件发送失败，密码未重置，请稍后重试"))
+            self.assertNotIn("Traceback", d["msg"])
+            session = get_db()
+            user = session.get(models.Reader, 668005)
+            self.assertEqual(user.password, old_hash)
+            self.assertEqual(user.get_secure_password(password), user.password)
+            sign_in = self.json(
+                "/api/user/sign_in",
+                method="POST",
+                body=urlencode({"username": username, "password": password}),
+            )
+            self.assertEqual(sign_in["err"], "ok")
         finally:
             self.delete_user(username)
