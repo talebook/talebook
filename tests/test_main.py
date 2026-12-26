@@ -1494,10 +1494,25 @@ class TestAdmin(TestWithAdminUser):
 
 
 class TestOpds(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        settings = mock.patch.dict(main.CONF, {"OPDS_ENABLED": True})
+        settings.start()
+        self.addCleanup(settings.stop)
+
     def parse_xml(self, text):
         from xml.parsers.expat import ParserCreate
 
         ParserCreate().Parse(text, True)
+
+    def opds_v1_urls(self):
+        return [
+            "/opds/",
+            "/opds/nav/%s" % b"Otitle".hex(),
+            "/opds/category/%s/%s" % (b"tags".hex(), b"I71:tags".hex()),
+            "/opds/categorygroup/%s/%s" % (b"tags".hex(), b"C".hex()),
+            "/opds/search/%s" % urllib.parse.quote("韩寒"),
+        ]
 
     def test_opds(self):
         rsp = self.fetch("/opds/")
@@ -1567,11 +1582,25 @@ class TestOpds(TestWithUserLogin):
         self.assertEqual(rsp.code, 404)
 
     def test_opds_without_login(self):
-        main.CONF["INVITE_MODE"] = True
-        main.CONF["OPDS_ENABLED"] = False
-        rsp = self.fetch("/opds/nav/%s" % b"Otitle".hex())
-        self.assertEqual(rsp.code, 401)
-        main.CONF["INVITE_MODE"] = False
+        with mock.patch.dict(main.CONF, {"INVITE_MODE": True, "OPDS_ENABLED": False}):
+            rsp = self.fetch("/opds/nav/%s" % b"Otitle".hex())
+            self.assertEqual(rsp.code, 401)
+
+    def test_opds_v1_routes_rejected_when_disabled(self):
+        with mock.patch.dict(main.CONF, {"OPDS_ENABLED": False, "INVITE_MODE": False}):
+            for url in self.opds_v1_urls():
+                with self.subTest(url=url):
+                    rsp = self.fetch(url, follow_redirects=False)
+                    self.assertEqual(rsp.code, 302)
+                    self.assertIn("err=opds_disabled", rsp.headers["Location"])
+
+    def test_opds_v1_routes_available_when_enabled(self):
+        with mock.patch.dict(main.CONF, {"OPDS_ENABLED": True, "INVITE_MODE": False}):
+            for url in self.opds_v1_urls():
+                with self.subTest(url=url):
+                    rsp = self.fetch(url)
+                    self.assertEqual(rsp.code, 200, rsp.body)
+                    self.parse_xml(rsp.body)
 
 
 class TestOpds2(TestWithUserLogin):
@@ -1676,7 +1705,15 @@ class TestOpds2(TestWithUserLogin):
             self.assertEqual(response.code, 401)
             self.assertEqual(response.headers["WWW-Authenticate"], "Basic")
         with mock.patch.dict(main.CONF, {"OPDS_ENABLED": False}):
-            self.assertEqual(self.fetch("/opds/v2/", follow_redirects=False).code, 404)
+            for url in (
+                "/opds/v2/",
+                "/opds/v2/nav/" + b"Otitle".hex(),
+                "/opds/v2/category/" + b"tags".hex() + "/" + b"I71:tags".hex(),
+                "/opds/v2/categorygroup/" + b"tags".hex() + "/" + b"C".hex(),
+                "/opds/v2/search?query=" + urllib.parse.quote("韩寒"),
+            ):
+                with self.subTest(url=url):
+                    self.assertEqual(self.fetch(url, follow_redirects=False).code, 404)
         self.assertEqual(self.fetch("/opds/v2/nav/f").code, 404)
 
     def test_v2_links_use_public_proxy_host(self):
@@ -1728,12 +1765,13 @@ class TestJsonResponse(TestApp):
 
 class TestInviteMode(TestApp):
     def setUp(self):
+        self._previous_opds_enabled = main.CONF.get("OPDS_ENABLED", True)
         main.CONF["INVITE_MODE"] = True
         main.CONF["OPDS_ENABLED"] = True
         TestApp.setUp(self)
 
     def tearDown(self):
-        main.CONF["OPDS_ENABLED"] = False
+        main.CONF["OPDS_ENABLED"] = self._previous_opds_enabled
         main.CONF["INVITE_MODE"] = False
         TestApp.tearDown(self)
 
