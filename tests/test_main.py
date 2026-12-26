@@ -523,6 +523,25 @@ def mock_permission(arg=None):
     return AutoResetPermission(arg)
 
 
+@contextlib.contextmanager
+def temporary_push_user_state(user_id=1, permission="", active=True):
+    session = get_db()
+    user = session.get(models.Reader, user_id)
+    original_permission = user.permission
+    original_active = user.active
+    user.permission = permission
+    user.active = active
+    session.commit()
+    try:
+        yield user
+    finally:
+        session = get_db()
+        user = session.get(models.Reader, user_id)
+        user.permission = original_permission
+        user.active = original_active
+        session.commit()
+
+
 class TestWithUserLogin(TestApp):
     @classmethod
     def setUpClass(self):
@@ -786,6 +805,88 @@ class TestBook(TestWithUserLogin):
                 d = self.json("/api/book/1/mailto", method="POST", body=json.dumps({"email": "unittest@gmail.com"}))
                 self.assertEqual(d["err"], "ok")
                 self.assertEqual(m.call_count, 1)
+
+    def test_push_permission_matrix(self):
+        from webserver.plugins.register import PUSH_PROVIDERS_BY_DEVICE
+
+        provider = PUSH_PROVIDERS_BY_DEVICE["boox"]
+        mail_body = json.dumps({"email": "unittest@gmail.com"})
+        device_body = json.dumps({"device_type": "boox", "device_url": "192.168.1.1:8080"})
+
+        with enabled_builtin_plugin(provider.manifest["id"]):
+            with mock.patch.object(provider, "uploader_class") as mock_boox:
+                mock_boox.return_value.upload.return_value = {"success": True}
+                with mock.patch("webserver.services.mail.MailService.send_book", return_value="Yo") as mock_send:
+                    for allow_guest in (True, False):
+                        with mock.patch.dict(webserver.handlers.book.CONF, {"ALLOW_GUEST_PUSH": allow_guest}):
+                            for permission, can_push in (("p", True), ("P", False)):
+                                for active in (True, False):
+                                    with self.subTest(
+                                        allow_guest=allow_guest,
+                                        permission=permission,
+                                        active=active,
+                                    ):
+                                        mock_send.reset_mock()
+                                        mock_boox.reset_mock()
+                                        with temporary_push_user_state(permission=permission, active=active):
+                                            mail_result = self.json(
+                                                "/api/book/1/mailto",
+                                                method="POST",
+                                                body=mail_body,
+                                            )
+                                            device_result = self.json(
+                                                "/api/book/1/send_to_device",
+                                                method="POST",
+                                                body=device_body,
+                                            )
+                                        if can_push and active:
+                                            self.assertEqual(mail_result["err"], "ok")
+                                            self.assertEqual(device_result["err"], "ok")
+                                            self.assertEqual(mock_send.call_count, 1)
+                                            mock_boox.assert_called_once()
+                                        else:
+                                            self.assertEqual(mail_result["err"], "permission")
+                                            self.assertEqual(device_result["err"], "permission")
+                                            mock_send.assert_not_called()
+                                            mock_boox.assert_not_called()
+
+    def test_guest_push_permission_respects_allow_guest_switch(self):
+        from webserver.plugins.register import PUSH_PROVIDERS_BY_DEVICE
+
+        provider = PUSH_PROVIDERS_BY_DEVICE["boox"]
+        mail_body = json.dumps({"email": "unittest@gmail.com"})
+        device_body = json.dumps({"device_type": "boox", "device_url": "192.168.1.1:8080"})
+
+        with enabled_builtin_plugin(provider.manifest["id"]):
+            with mock.patch.object(provider, "uploader_class") as mock_boox:
+                mock_boox.return_value.upload.return_value = {"success": True}
+                with mock.patch("webserver.services.mail.MailService.send_book", return_value="Yo") as mock_send:
+                    with mock.patch.object(BaseHandler, "user_id", return_value=None):
+                        with mock.patch.dict(webserver.handlers.book.CONF, {"ALLOW_GUEST_PUSH": True}):
+                            mail_result = self.json("/api/book/1/mailto", method="POST", body=mail_body)
+                            device_result = self.json(
+                                "/api/book/1/send_to_device",
+                                method="POST",
+                                body=device_body,
+                            )
+                            self.assertEqual(mail_result["err"], "ok")
+                            self.assertEqual(device_result["err"], "ok")
+                            self.assertEqual(mock_send.call_count, 1)
+                            mock_boox.assert_called_once()
+
+                        mock_send.reset_mock()
+                        mock_boox.reset_mock()
+                        with mock.patch.dict(webserver.handlers.book.CONF, {"ALLOW_GUEST_PUSH": False}):
+                            mail_result = self.json("/api/book/1/mailto", method="POST", body=mail_body)
+                            device_result = self.json(
+                                "/api/book/1/send_to_device",
+                                method="POST",
+                                body=device_body,
+                            )
+                            self.assertEqual(mail_result["err"], "user.need_login")
+                            self.assertEqual(device_result["err"], "user.need_login")
+                            mock_send.assert_not_called()
+                            mock_boox.assert_not_called()
 
     def test_send_to_device_kindle(self):
         with mock.patch("webserver.services.mail.MailService.send_book", return_value="Yo") as m:
