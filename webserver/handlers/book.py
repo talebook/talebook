@@ -98,6 +98,24 @@ CONF = loader.get_settings()
 _METADATA_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="metadata-lookup")
 _PDF_UPLOAD_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdf-upload")
 
+# /mailto 与 Kindle 设备推送共用的邮箱地址格式与长度约束。
+_EMAIL_ADDRESS_PATTERN = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+_EMAIL_ADDRESS_MAX_LENGTH = 254
+
+
+def _is_valid_email_address(value):
+    """校验用于推送的邮箱地址：必须是字符串、长度受限且符合邮箱格式。"""
+    if (
+        not isinstance(value, str)
+        or not 0 < len(value) <= _EMAIL_ADDRESS_MAX_LENGTH
+        or _EMAIL_ADDRESS_PATTERN.fullmatch(value) is None
+    ):
+        return False
+    local, _, domain = value.partition("@")
+    if local.startswith(".") or local.endswith(".") or ".." in local:
+        return False
+    return all(domain.split("."))
+
 
 def reader_resource_revision(path):
     # 启动描述和正文请求共用这个标识。两次请求之间文件发生变化时，正文接口会拒绝旧版本。
@@ -2284,6 +2302,18 @@ class BookSendToDevice(BaseHandler):
 
         if not device_type:
             return {"err": "params.missing", "msg": _("设备类型和设备地址不能为空")}
+
+        # Kindle 设备使用邮箱地址：在触达插件运行时前完成类型/格式/长度校验，
+        # 与 /mailto 保持一致，避免非法地址进入 PluginRuntime/MailService。
+        if device_type == "kindle":
+            if mailbox is None or (isinstance(mailbox, str) and not mailbox.strip()):
+                return {"err": "params.missing", "msg": _("Kindle设备需要提供邮箱地址")}
+            if not isinstance(mailbox, str):
+                return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+            mailbox = mailbox.strip()
+            if not _is_valid_email_address(mailbox):
+                return {"err": "email.invalid", "msg": _("邮箱地址格式不正确")}
+
         try:
             PluginRuntime(self.session, CONF).provider_for(
                 PUSH_CAPABILITY,
@@ -2292,20 +2322,14 @@ class BookSendToDevice(BaseHandler):
         except PluginRuntimeError:
             return {"err": "device.unsupported", "msg": _("不支持的设备类型: %s") % device_type}
 
-        # Kindle设备使用邮箱地址，其他设备使用device_url
         if device_type == "kindle":
-            if not mailbox:
-                return {"err": "params.missing", "msg": _("Kindle设备需要提供邮箱地址")}
+            # Kindle设备通过邮件发送
+            return self._send_to_kindle(book, book_id, mailbox)
         else:
             # 地址可省略：回落到该用户上次保存在插件连接里的设备地址。
             device_url = device_url or self._saved_device_url(device_type)
             if not device_url:
                 return {"err": "params.missing", "msg": _("设备类型和设备地址不能为空")}
-
-        # Kindle设备通过邮件发送
-        if device_type == "kindle":
-            return self._send_to_kindle(book, book_id, mailbox)
-        else:
             return self._send_to_other_device(book, book_id, device_type, device_url)
 
     def _send_to_kindle(self, book, book_id, mail_to):
@@ -2490,8 +2514,7 @@ class BookSendToMail(BaseHandler):
             return {"err": "params.missing", "msg": _("邮箱地址不能为空")}
 
         # 验证邮箱地址格式
-        email_pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"
-        if not re.match(email_pattern, mail_to):
+        if not _is_valid_email_address(mail_to):
             return {"err": "email.invalid", "msg": _("邮箱地址格式不正确")}
 
         # 按优先级查找可用格式: EPUB > AZW3 > PDF > MOBI > TXT
