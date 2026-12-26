@@ -142,8 +142,10 @@ def test_image_policy(url):
 
 def test_source_digest_must_match_before_execution():
     with mock.patch.object(venera, "_SOURCE", None):
-        with pytest.raises(venera.VeneraUnsupported, match="摘要不匹配"):
+        with pytest.raises(venera.VeneraUnsupported, match="摘要不匹配") as exc:
             venera.source_script(Http(), 1)
+    assert not isinstance(exc.value, venera.VeneraInvalidChapter)
+    assert exc.value.code == "venera.unsupported"
 
 
 def test_credentials_and_unsupported_sources_are_rejected(provider):
@@ -154,8 +156,11 @@ def test_credentials_and_unsupported_sources_are_rejected(provider):
 
 
 def test_malformed_or_empty_chapters_fail_explicitly(provider):
-    with pytest.raises(venera.VeneraUnsupported):
-        provider.get_chapter(SourceChapter("invalid", ""), {})
+    with mock.patch.object(provider, "_call") as call:
+        with pytest.raises(venera.VeneraInvalidChapter) as exc:
+            provider.get_chapter(SourceChapter("invalid", ""), {})
+    assert exc.value.code == "venera.invalid_chapter"
+    call.assert_not_called()
     with mock.patch.object(provider, "_call", return_value={"images": []}):
         with pytest.raises(venera.VeneraUnsupported, match="没有可读取"):
             provider.get_chapter(SourceChapter(venera.chapter_id(BOOK_ID, EP_ID), ""), {})

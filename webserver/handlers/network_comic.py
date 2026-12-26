@@ -14,7 +14,7 @@ from webserver.handlers.network_library import NetworkBaseHandler
 from webserver.i18n import _, get_language
 from webserver.plugins.runtime.domains import SourceChapter
 from webserver.plugins.runtime.safe_http import EndpointPolicyError
-from webserver.plugins.source.venera import PLUGIN_ID, image_endpoint, public_http
+from webserver.plugins.source.venera import PLUGIN_ID, VeneraInvalidChapter, image_endpoint, public_http
 from webserver.services.plugin_runtime import PluginRuntimeError
 
 
@@ -65,7 +65,7 @@ class OnlineComicPages(NetworkBaseHandler):
             }
         except Exception as exc:
             code = getattr(exc, "code", "source.fetch_failed")
-            if code in ("venera.unsupported", EndpointPolicyError.code):
+            if code in (VeneraInvalidChapter.code, EndpointPolicyError.code):
                 return {"err": "params.invalid", "msg": "漫画章节标识无效或无法读取"}
             return {"err": code, "msg": str(exc)}
 

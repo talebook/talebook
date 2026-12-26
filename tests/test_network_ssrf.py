@@ -124,6 +124,44 @@ def test_engine_blocks_redirect_to_internal_target(target):
     assert session.calls == [("GET", "http://x.com/redirect")]
 
 
+def test_safe_http_client_allows_same_host_https_upgrade_redirect():
+    session = _RedirectSession("https://x.com/final")
+    response = SafeHttpClient(session=session).get("http://x.com/redirect")
+    assert response.status_code == 200
+    assert session.calls == [("GET", "http://x.com/redirect"), ("GET", "https://x.com/final")]
+
+
+def test_same_host_https_upgrade_does_not_allow_later_downgrade():
+    class _Session(_RedirectSession):
+        def __init__(self):
+            super().__init__("")
+
+        def request(self, method, url, data=None, headers=None, timeout=None, **kwargs):
+            self.calls.append((str(method).upper(), url))
+            target = {
+                "http://x.com/start": "https://x.com/middle",
+                "https://x.com/middle": "http://x.com/downgrade",
+            }.get(url)
+            if target:
+                response = FakeResponse("", url)
+                response.status_code = 302
+                response.headers = {"Location": target}
+                return response
+            return FakeResponse(text("content.html"), url)
+
+    session = _Session()
+    with pytest.raises(EndpointPolicyError):
+        SafeHttpClient(session=session).get("http://x.com/start")
+    assert session.calls == [("GET", "http://x.com/start"), ("GET", "https://x.com/middle")]
+
+
+def test_safe_http_client_rejects_cross_host_redirect():
+    session = _RedirectSession("https://evil.example/final")
+    with pytest.raises(EndpointPolicyError):
+        SafeHttpClient(session=session).get("http://x.com/redirect")
+    assert session.calls == [("GET", "http://x.com/redirect")]
+
+
 class TestNetworkSsrfHandlers(TestWithUserLogin):
     def setUp(self):
         super().setUp()
@@ -249,3 +287,16 @@ class TestOnlineComicPagesSsrf(TestWithUserLogin):
         response = self.pages("AAAA")
         self.assertEqual(response["err"], "params.invalid")
         self.assertNotIn("127.0.0.1", response["msg"])
+
+    @mock.patch("webserver.services.source_catalog.SourceCatalogService.read")
+    def test_comic_pages_maps_invalid_chapter_identifier_to_params_invalid(self, m_read):
+        m_read.side_effect = venera.VeneraInvalidChapter("漫画章节标识无效")
+        response = self.pages("AAAA")
+        self.assertEqual(response["err"], "params.invalid")
+
+    @mock.patch("webserver.services.source_catalog.SourceCatalogService.read")
+    def test_comic_pages_keeps_script_and_runtime_failures_visible(self, m_read):
+        m_read.side_effect = venera.VeneraUnsupported("Venera 源脚本摘要不匹配，请管理员检查源版本")
+        response = self.pages("AAAA")
+        self.assertEqual(response["err"], "venera.unsupported")
+        self.assertNotEqual(response["err"], "params.invalid")
