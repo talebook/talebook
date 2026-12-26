@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from queue import Queue
@@ -54,8 +55,17 @@ class TestFilePreparation(unittest.TestCase):
         with mock.patch("calibre.ebooks.metadata.meta.get_metadata", return_value=None) as parse:
             first = self.service._prepare_file(str(self.path))
             st = self.path.stat()
-            self.path.write_bytes(b"%PDF-1.4 modified")
-            os.utime(self.path, ns=(st.st_atime_ns, st.st_mtime_ns))
+            original_signature = file_signature(self.path)
+            # Windows 的 ChangeTime 与 Linux 的 ctime 都可能在同一时钟 tick 内
+            # 保持不变；重写前跨过至少一个 tick，确保变更时间真正前进。
+            for _ in range(100):
+                time.sleep(0.03)
+                self.path.write_bytes(b"%PDF-1.4 modified")
+                os.utime(self.path, ns=(st.st_atime_ns, st.st_mtime_ns))
+                if file_signature(self.path) != original_signature:
+                    break
+            else:
+                self.fail("same-size rewrite with restored mtime did not change file_signature")
             second = self.service._prepare_file(str(self.path))
         self.assertNotEqual(first["hash"], second["hash"])
         self.assertEqual(parse.call_count, 2)

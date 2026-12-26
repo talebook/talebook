@@ -67,8 +67,9 @@ def _book_resource_url(book, cdn_url, api_url):
 class SimpleBookFormatter:
     """格式化calibre book的字段"""
 
-    def __init__(self, calibre_book_item, cdn_url, api_url):
+    def __init__(self, calibre_book_item, cdn_url, api_url, db=None):
         self.book = calibre_book_item
+        self.db = db
         self.resource_url = _book_resource_url(calibre_book_item, cdn_url, api_url)
 
     def get_collector(self):
@@ -87,9 +88,27 @@ class SimpleBookFormatter:
             return f"{v.year:04}-{v.month:02}-{v.day:02}"
         return v
 
+    def cover_version(self):
+        """封面地址的版本键。
+
+        优先取封面文件自身的修改时间：直接覆盖书库里的 cover.jpg 也会改变它，
+        不必先经过应用写入刷新书籍 timestamp。没有书库句柄或读取失败时退回书籍时间戳。
+        """
+        if self.db is not None:
+            try:
+                updated = self.db.cover_last_modified(self.book["id"], index_is_id=True)
+            except Exception:
+                logging.warning(
+                    "读取封面修改时间失败，封面版本键退回书籍时间戳: book_id=%s", self.book.get("id"), exc_info=True
+                )
+                updated = None
+            if updated is not None:
+                return str(int(updated.timestamp() * 1000000))
+        return str(math.floor(self.book["timestamp"].timestamp()))
+
     def format(self):
         b = self.book
-        b["ts"] = str(math.floor(b["timestamp"].timestamp()))
+        b["ts"] = self.cover_version()
         return {
             "id": b["id"],
             "title": b["title"],
@@ -154,7 +173,7 @@ class BookFormatter:
         }
 
     def format(self, with_files=False, with_perms=False):
-        f = SimpleBookFormatter(self.book, self.cdn_url, self.api_url)
+        f = SimpleBookFormatter(self.book, self.cdn_url, self.api_url, self.db)
         data = f.format()
         data.update(
             {
