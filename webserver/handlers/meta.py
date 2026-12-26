@@ -167,6 +167,9 @@ class MetaBooks(ListHandler):
         }
         title = titles.get(meta, _("未知")) % vars()  # noqa: F841
 
+        if not self.can_view_books():
+            return self.render_book_list([], title=title)
+
         if meta == "format":
             # 同样改为一次查询（原实现逐本 formats()，大库下极慢）。
             with self._db_lock:
@@ -212,6 +215,8 @@ class MetaBooks(ListHandler):
 class AuthorAliases(ListHandler):
     @js
     def get(self, name):
+        if not self.can_view_books():
+            return {"err": "permission", "msg": _("无权操作")}
         alias_service = AliasService(self.session)
         group = alias_service.get_author_group(name)
         group["book_count"] = get_visible_author_book_count(self, group["names"])
@@ -221,7 +226,7 @@ class AuthorAliases(ListHandler):
     @js
     @auth
     def post(self, name):
-        if not self.current_user.can_edit() or not self.is_admin():
+        if not self.can_view_books() or not self.current_user.can_edit() or not self.is_admin():
             return {"err": "permission", "msg": _("无权操作")}
 
         try:

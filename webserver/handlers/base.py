@@ -511,6 +511,11 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         user = self.current_user
         return user is None or user.can_view()
 
+    def set_cors_headers(self):
+        origin = self.request.headers.get("origin", "*")
+        self.set_header("Access-Control-Allow-Origin", origin)
+        self.set_header("Access-Control-Allow-Credentials", "true")
+
     def can_view_book(self, book_id):
         """返回当前访问者是否有权查看指定图书。"""
         if not self.can_view_books():

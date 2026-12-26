@@ -2791,7 +2791,10 @@ class BookScoped(BaseHandler):
 
         if not self.can_view_books():
             if stream == "1":
+                self.set_cors_headers()
+                self.set_header("Cache-Control", "max-age=0")
                 self.set_header("Content-Type", "application/x-ndjson")
+                self.set_header("X-Accel-Buffering", "no")
                 self.write(json.dumps({"err": "ok", "title": title, "total": 0}, ensure_ascii=False) + "\n")
                 self.finish()
                 return None
@@ -2818,9 +2821,7 @@ class BookScoped(BaseHandler):
             books_result = self.attach_reading_states([utils.BookFormatter(self, book).format() for book in books])
 
             if stream == "1":
-                origin = self.request.headers.get("origin", "*")
-                self.set_header("Access-Control-Allow-Origin", origin)
-                self.set_header("Access-Control-Allow-Credentials", "true")
+                self.set_cors_headers()
                 self.set_header("Cache-Control", "max-age=0")
                 self.set_header("Content-Type", "application/x-ndjson")
                 self.set_header("X-Accel-Buffering", "no")

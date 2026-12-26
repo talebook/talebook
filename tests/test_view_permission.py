@@ -7,6 +7,7 @@ import json
 from unittest import mock
 
 from tests.test_main import (
+    Q,
     TestApp,
     TestWithAdminUser,
     TestWithUserLogin,
@@ -92,6 +93,23 @@ class TestViewPermission(TestWithUserLogin):
                 self.assertEqual(categories["err"], "ok")
                 self.assertEqual((categories["total"], categories["items"]), (0, []))
 
+        author_name = Q("Unknown Author")
+        author_page = self.json("/api/author/" + author_name)
+        self.assertEqual(author_page["err"], "ok")
+        self.assertEqual((author_page["total"], author_page["books"]), (0, []))
+        self.assertNotIn("canonical_author", author_page)
+        self.assertNotIn("author_aliases", author_page)
+        alias_page = self.json("/api/author/" + author_name + "/alias")
+        self.assertEqual(alias_page["err"], "permission")
+        self.assertNotIn("author", alias_page)
+
+        stream = self.fetch("/api/scopedbooks?stream=1", headers={"Origin": "https://reader.example"})
+        self.assertEqual(stream.code, 200)
+        self.assertEqual(stream.headers.get("Access-Control-Allow-Origin"), "https://reader.example")
+        self.assertEqual(stream.headers.get("Access-Control-Allow-Credentials"), "true")
+        self.assertEqual(stream.headers.get("Content-Type"), "application/x-ndjson")
+        self.assertEqual(json.loads(stream.body.splitlines()[0])["total"], 0)
+
         nav = self.json("/api/book/nav")
         self.assertEqual((nav["err"], nav["navs"]), ("ok", []))
 
@@ -138,6 +156,10 @@ class TestViewPermission(TestWithUserLogin):
                 self.assertEqual(self.json("/api/book/1")["err"], "book.not_found")
                 self.assertEqual(self.json("/api/search?name=A")["total"], 0)
                 self.assertEqual(self.json("/api/tag")["total"], 0)
+                author_page = self.json("/api/author/" + Q("Unknown Author"))
+                self.assertEqual(author_page["total"], 0)
+                self.assertNotIn("canonical_author", author_page)
+                self.assertEqual(self.json("/api/author/" + Q("Unknown Author") + "/alias")["err"], "permission")
 
     def test_default_and_explicit_allow_still_browse(self):
         with mock.patch.object(BaseHandler, "user_id", return_value=2):

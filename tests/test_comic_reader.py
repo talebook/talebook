@@ -260,6 +260,19 @@ class TestComicReaderApi(TestWithUserLogin):
                 self.user.return_value = 1
         assert revoked.code == 403
 
+    def test_page_token_rejected_when_view_permission_disabled(self):
+        manifest = self.manifest()
+        page_url = manifest["pages"][0]["url"]
+        with mock_permission() as user:
+            user.set_permission("V")
+            try:
+                self.user.return_value = None
+                response = self.fetch(page_url)
+            finally:
+                self.user.return_value = 1
+        assert response.code == 404
+        assert self.path.encode() not in response.body
+
     def test_image_rejects_stale_revision_and_page_bounds(self):
         manifest = self.manifest()
         stale = self.fetch("/api/book/1/comic/pages/0?revision=stale")

@@ -940,6 +940,21 @@ description: 高级模式测试
         self.assertEqual(hidden["hidden_book_ids"], [test_main.BID_EPUB])
         self.assertEqual(len(ET.fromstring(self.fetch(hidden_feed).body).findall("./channel/item")), 0)
 
+    def test_podcast_token_rejected_when_view_permission_disabled(self):
+        self.seed_published_edition()
+        created = self.json("/api/me/podcast-subscription", method="POST", body="{}")
+        feed_path = urllib.parse.urlsplit(created["feed_url"]).path
+        feed = self.fetch(feed_path)
+        self.assertEqual(feed.code, 200)
+        root = ET.fromstring(feed.body)
+        enclosure = root.findall("./channel/item")[0].find("enclosure")
+        audio_path = urllib.parse.urlsplit(enclosure.attrib["url"]).path
+
+        with test_main.mock_permission() as user:
+            user.set_permission("V")
+            self.assertEqual(self.fetch(feed_path).code, 404)
+            self.assertEqual(self.fetch(audio_path).code, 404)
+
     def test_podcast_rate_limit_freezes_and_admin_can_unfreeze(self):
         self.seed_published_edition()
         created = self.json("/api/me/podcast-subscription", method="POST", body="{}")
