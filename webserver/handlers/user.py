@@ -550,6 +550,16 @@ class UserDevices(BaseHandler):
             )
         return {"err": "ok", "devices": result, "device_types": device_types}
 
+    def _zero_port_device_types(self):
+        """返回默认端口为 0 的设备类型（如 Kindle 邮箱推送）。"""
+        providers = PluginRuntime(self.session, CONF).registry.providers()
+        return {
+            (provider.manifest.get("ui") or {}).get("device_type")
+            for provider in providers
+            if PUSH_CAPABILITY in (provider.manifest.get("capabilities") or [])
+            and (provider.manifest.get("ui") or {}).get("default_port") == 0
+        } - {None, ""}
+
     @js
     @auth
     def post(self):
@@ -566,6 +576,7 @@ class UserDevices(BaseHandler):
         if not isinstance(devices_data, list) or len(devices_data) > 50:
             return {"err": "params.invalid", "msg": _("参数无效")}
 
+        zero_port_types = self._zero_port_device_types()
         validated_devices = []
         for d in devices_data:
             if not isinstance(d, dict):
@@ -591,7 +602,8 @@ class UserDevices(BaseHandler):
                 port = int(raw_port)
             except (TypeError, ValueError):
                 return {"err": "params.invalid", "msg": _("参数无效")}
-            if not 1 <= port <= 65535:
+            min_port = 0 if fields["type"].lower() in zero_port_types else 1
+            if not min_port <= port <= 65535:
                 return {"err": "params.invalid", "msg": _("参数无效")}
 
             validated_devices.append(

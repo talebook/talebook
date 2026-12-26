@@ -657,6 +657,8 @@ class TestUserDeviceValidation(TestWithUserLogin):
         invalid_payloads = [
             {"devices": [{"port": "abc"}]},
             {"devices": [{"port": 0}]},
+            {"devices": [{"type": "kindle", "port": -1}]},
+            {"devices": [{"type": "kindle", "port": 65536}]},
             {"devices": [{"port": 65536}]},
             {"devices": [{"port": None}]},
             {"devices": [{"port": True}]},
@@ -677,6 +679,28 @@ class TestUserDeviceValidation(TestWithUserLogin):
                 response = self.post_devices(payload)
                 self.assertEqual(response["err"], "params.invalid")
                 self.assertEqual(self.personal_devices(), [existing])
+
+    def test_devices_post_accepts_zero_port_for_kindle_default_port(self):
+        response = self.post_devices(
+            {
+                "devices": [
+                    {
+                        "name": "Kindle",
+                        "type": "kindle",
+                        "port": 0,
+                        "schema": "http",
+                        "mailbox": "reader@kindle.com",
+                    },
+                    {"name": "Kindle string port", "type": "kindle", "port": "0"},
+                ]
+            }
+        )
+        self.assertEqual(response["err"], "ok")
+        saved = self.personal_devices()
+        self.assertEqual(saved[0]["type"], "kindle")
+        self.assertEqual(saved[0]["port"], 0)
+        self.assertEqual(saved[0]["mailbox"], "reader@kindle.com")
+        self.assertEqual(saved[1]["port"], 0)
 
     def test_devices_post_accepts_defaults_boundaries_and_max_list(self):
         max_lengths = {

@@ -10283,7 +10283,7 @@ paths:
       - user - account | 账户
     post:
       summary: 替换当前账号的推送设备
-      description: 需要登录。 省略 devices 或传入空数组会清空个人设备。
+      description: 需要登录。 省略 devices 或传入空数组会清空个人设备。最多 50 条；name 最长 64 字符、type 最长 32 字符、ip 最长 128 字符、schema 最长 8 字符、mailbox 最长 256 字符。port 通常为 1..65535，默认端口为 0 的设备类型（如 kindle）允许 0。
       security:
       - userCookie: []
         sessionTime: []
@@ -10314,21 +10314,30 @@ paths:
               properties:
                 devices:
                   type: array
+                  maxItems: 50
                   items:
                     type: object
                     properties:
                       name:
                         type: string
+                        maxLength: 64
                       type:
                         type: string
+                        maxLength: 32
                       ip:
                         type: string
+                        maxLength: 128
                       port:
                         type: integer
+                        minimum: 0
+                        maximum: 65535
+                        description: 默认端口为 0 的设备类型（如 kindle）允许 0，其余类型为 1..65535。
                       schema:
                         type: string
+                        maxLength: 8
                       mailbox:
                         type: string
+                        maxLength: 256
                         format: email
                         example: reader@example.invalid
       tags:
