@@ -112,9 +112,34 @@ def test_mix_uses_actual_time_and_is_identical_on_retry(tmp_path):
 
     first = mix()
     assert mix() == first
-    pcm = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(output / first["audio"]), "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"]
+    # Output to a file and redirect all standard handles to DEVNULL: on Windows CI
+    # the pytest process can have invalid inherited stdin/stderr handles, and
+    # _get_handles() would fail with OSError [WinError 6] when duplicating them.
+    pcm_path = tmp_path / "chapter-0001.pcm"
+    subprocess.run(
+        [
+            studio._ffmpeg_command(),
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(output / first["audio"]),
+            "-ac",
+            "1",
+            "-ar",
+            "8000",
+            "-f",
+            "s16le",
+            str(pcm_path),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=True,
+        timeout=120,
     )
+    pcm = pcm_path.read_bytes()
     samples = [n[0] for n in struct.iter_unpack("<h", pcm)]
     assert max(abs(n) for n in samples[3200:4000]) < 20
     assert max(abs(n) for n in samples[8080:8720]) > 1000
