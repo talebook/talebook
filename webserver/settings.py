@@ -160,6 +160,11 @@ settings = {
     'ai_api_key'        : "",
     'ai_model'          : "gpt-3.5-turbo",
     'ai_use_thinking'   : False,
+    # 站内 AI 对话助手总开关（默认关闭）；模型凭据沿用上方 ai_* 兼容接口配置。
+    'ai_assistant_enabled': False,
+    'ai_assistant_max_tool_calls': 6,
+    'ai_assistant_max_steps': 4,
+    'ai_assistant_context_turns': 6,
     'BOOKSOURCE_METADATA_TOP_K': 10,
     'BOOKSOURCE_METADATA_WORKERS': 6,
     'BOOKSOURCE_METADATA_TOKEN_TTL': 3600,

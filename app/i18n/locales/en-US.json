@@ -1042,7 +1042,8 @@
         "trashManagement": "Trash Management",
         "updateCheck": "Check for Updates",
         "databaseManagement": "Database Management",
-        "calibreLibrary": "Calibre Library"
+        "calibreLibrary": "Calibre Library",
+        "aiAssistantSettings": "In-site AI Assistant"
       },
       "group": {
         "site": "Site",
@@ -1077,6 +1078,10 @@
         "inviteCode": "Access code",
         "inviteMessage": "Invitation message",
         "allowAudioStudio": "Allow readers to create and publish audiobooks for books they can read",
+        "aiAssistantEnabled": "Enable the in-site AI chat assistant (model credentials use the AI configuration in Plugin Center)",
+        "aiAssistantMaxToolCalls": "Maximum tool calls per turn (1-20)",
+        "aiAssistantMaxSteps": "Maximum reasoning steps per turn (1-10)",
+        "aiAssistantContextTurns": "Recent conversation turns kept (1-20)",
         "allowRegister": "Allow visitor registration (email or social account)",
         "activationEmailTitle": "Activation email title",
         "activationEmailContent": "Activation email content",
@@ -2420,5 +2425,36 @@
     "installedSize": "Application size: about {size} MB",
     "history": "Manage version history",
     "closeHistory": "Close"
+  },
+  "aiAssistant": {
+    "open": "Open AI assistant",
+    "title": "AI Reading Assistant",
+    "subtitle": "Answers based on this library and your permissions",
+    "emptyTitle": "What can I help you with?",
+    "emptyHint": "Ask about books in the library, your favorites and reading progress, or help organizing book metadata.",
+    "you": "You",
+    "assistant": "Assistant",
+    "inputPlaceholder": "Type a question and press Enter to send",
+    "send": "Send",
+    "retry": "Retry last message",
+    "copy": "Copy answer",
+    "copied": "Copied",
+    "thinking": "Thinking…",
+    "unconfiguredHint": "No AI model is configured yet, so conversations are unavailable.",
+    "confirmationTitle": "This operation needs your confirmation",
+    "confirmApprove": "Confirm and run",
+    "confirmCancel": "Cancel",
+    "toolRunning": "Running",
+    "toolDone": "Done",
+    "toolError": "Failed",
+    "toolCancelled": "Cancelled",
+    "toolPending": "Awaiting confirmation",
+    "errors": {
+      "network": "Network connection lost. Check your connection and retry.",
+      "loginRequired": "Your login has expired. Please sign in again.",
+      "disabled": "The in-site AI assistant is turned off.",
+      "toolFailed": "The tool failed. Please retry later.",
+      "generic": "The assistant failed to process the request. Please retry later."
+    }
   }
 }

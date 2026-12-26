@@ -474,6 +474,27 @@ class AdminSettings(BaseHandler):
         if "ALLOW_AUDIOBOOK_STUDIO" in data and type(data["ALLOW_AUDIOBOOK_STUDIO"]) is not bool:
             return {"err": "params.audio_studio", "msg": _("有声书工作室权限需要布尔值")}
 
+        if "ai_assistant_enabled" in data and type(data["ai_assistant_enabled"]) is not bool:
+            return {"err": "params.ai_assistant_enabled", "msg": _("站内 AI 助手开关需要布尔值")}
+        ai_assistant_limits = {
+            "ai_assistant_max_tool_calls": (1, 20),
+            "ai_assistant_max_steps": (1, 10),
+            "ai_assistant_context_turns": (1, 20),
+        }
+        for key, (minimum, maximum) in ai_assistant_limits.items():
+            if key not in data:
+                continue
+            try:
+                value = int(data[key])
+                if value < minimum or value > maximum:
+                    raise ValueError("out of range")
+                data[key] = value
+            except (TypeError, ValueError):
+                return {
+                    "err": "params.%s" % key,
+                    "msg": _("参数 %s 必须是 %d 到 %d 之间的整数") % (key, minimum, maximum),
+                }
+
         if "AUDIOBOOK_BACKUP_RETENTION" in data:
             try:
                 retention = int(data["AUDIOBOOK_BACKUP_RETENTION"])
@@ -580,6 +601,11 @@ class AdminSettings(BaseHandler):
             "DEFAULT_PAGE_SIZE",
             "ALLOW_AUDIOBOOK_STUDIO",
             "AUDIOBOOK_BACKUP_RETENTION",
+            # 站内 AI 对话助手
+            "ai_assistant_enabled",
+            "ai_assistant_max_tool_calls",
+            "ai_assistant_max_steps",
+            "ai_assistant_context_turns",
         ]
 
         args = loader.SettingsLoader()

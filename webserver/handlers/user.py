@@ -371,6 +371,8 @@ class UserInfo(BaseHandler):
             series_count = len(db.all_series())
             last_modified = db.last_modified().strftime("%Y-%m-%d")
 
+        from webserver.services.ai_assistant import ai_configured, assistant_enabled
+
         sidebar_html = CONF["SIDEBAR_EXTRA_HTML"]
         if sidebar_html == default_settings["SIDEBAR_EXTRA_HTML"]:
             # Prefix only the built-in logo; administrator HTML stays untouched.
@@ -413,6 +415,8 @@ class UserInfo(BaseHandler):
                 "chunk_size": utils.parse_size_safe(CONF.get("UPLOAD_CHUNK_SIZE", "4MB"), "4MB"),
             },
             "demo_mode": demo_mode.is_demo_mode(CONF),
+            "ai_assistant_enabled": assistant_enabled(CONF),
+            "ai_assistant_configured": assistant_enabled(CONF) and ai_configured(CONF),
         }
 
     def get_user_info(self, detail):
