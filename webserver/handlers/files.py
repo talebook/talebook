@@ -42,9 +42,12 @@ EPUB_STATIC_CONTENT_TYPES = {
     ".woff2": "font/woff2",
 }
 # 文档型成员需要保留可渲染类型，供仍直接加载章节的旧阅读器使用；沙箱 CSP 负责禁止脚本。
+# .html/.htm 常包含非严格 HTML，使用 text/html 避免浏览器按 XML 严格解析报错；
+# .xhtml 按 XHTML/XML 规范返回严格类型。两者都受沙箱 CSP 的 script-src 'none' 与
+# sandbox（无 allow-scripts）约束，不能执行内嵌脚本。
 EPUB_DOCUMENT_CONTENT_TYPES = {
-    ".htm": "application/xhtml+xml; charset=utf-8",
-    ".html": "application/xhtml+xml; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
     ".ncx": "application/x-dtbncx+xml",
     ".opf": "application/oebps-package+xml",
     ".svg": "image/svg+xml",

@@ -21,6 +21,14 @@ MALICIOUS_XHTML = b"""<?xml version="1.0" encoding="UTF-8"?>
 </html>
 """
 
+# 常见 EPUB 章节使用非严格 HTML（未闭合 <br>/<b>、&nbsp; 实体），不能按 XML 严格解析。
+NON_STRICT_HTML = b"""<html><body>
+<p>line one<br>line two&nbsp;with&nbsp;spaces
+<b>unclosed bold
+<script>alert(document.domain)</script>
+</body></html>
+"""
+
 
 class TestEpubExtractContentType(TestWithUserLogin):
     @classmethod
@@ -35,6 +43,8 @@ class TestEpubExtractContentType(TestWithUserLogin):
             "OEBPS/toc.ncx": b'<?xml version="1.0"?><ncx version="2005-1" />',
             "OEBPS/evil.xhtml": MALICIOUS_XHTML,
             "OEBPS/evil.html": MALICIOUS_XHTML,
+            "OEBPS/legacy.html": NON_STRICT_HTML,
+            "OEBPS/legacy.htm": NON_STRICT_HTML,
             "OEBPS/evil.svg": b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
             "OEBPS/payload.js": b"alert(document.domain)",
             "OEBPS/unknown.bin": b"<script>alert(1)</script>",
@@ -56,10 +66,16 @@ class TestEpubExtractContentType(TestWithUserLogin):
         with mock.patch.object(BaseHandler, "get_book", return_value=book):
             return self.fetch(f"/get/extract/{BID_EPUB}/{member}")
 
-    def test_html_like_members_are_sandboxed_and_not_executable_html(self):
+    def assert_sandboxed_document_headers(self, response):
+        self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+        csp = response.headers.get("Content-Security-Policy", "")
+        self.assertIn("sandbox", csp)
+        self.assertIn("script-src 'none'", csp)
+        self.assertNotIn("allow-scripts", csp)
+
+    def test_xml_and_svg_members_are_sandboxed_and_never_returned_as_html(self):
         for member in (
             "OEBPS/evil.xhtml",
-            "OEBPS/evil.html",
             "OEBPS/evil.svg",
             "OEBPS/content.opf",
             "OEBPS/toc.ncx",
@@ -70,12 +86,30 @@ class TestEpubExtractContentType(TestWithUserLogin):
                 self.assertEqual(response.code, 200)
                 content_type = response.headers.get("Content-Type", "")
                 self.assertNotIn("text/html", content_type.lower())
-                self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
-                csp = response.headers.get("Content-Security-Policy", "")
-                self.assertIn("sandbox", csp)
-                self.assertIn("script-src 'none'", csp)
-                self.assertNotIn("allow-scripts", csp)
+                self.assert_sandboxed_document_headers(response)
                 self.assertEqual(response.body, self.members[member])
+
+    def test_html_members_are_sandboxed_with_scripts_disabled(self):
+        for member in ("OEBPS/evil.html", "OEBPS/legacy.html", "OEBPS/legacy.htm"):
+            with self.subTest(member=member):
+                response = self.fetch_member(member)
+                self.assertEqual(response.code, 200)
+                self.assertEqual(response.headers.get("Content-Type"), "text/html; charset=utf-8")
+                self.assert_sandboxed_document_headers(response)
+                self.assertEqual(response.body, self.members[member])
+
+    def test_legacy_non_strict_html_chapters_render_without_xml_parse_error(self):
+        for member in ("OEBPS/legacy.html", "OEBPS/legacy.htm"):
+            with self.subTest(member=member):
+                response = self.fetch_member(member)
+                self.assertEqual(response.code, 200)
+                # 非严格 HTML 必须继续以 text/html 返回；若返回 application/xhtml+xml，
+                # 未闭合 <br>/<b> 与 &nbsp; 会触发浏览器 XML 解析错误。
+                self.assertEqual(response.headers.get("Content-Type"), "text/html; charset=utf-8")
+                self.assertNotEqual(response.headers.get("Content-Type"), "application/xhtml+xml; charset=utf-8")
+                self.assertIn(b"<br>", response.body)
+                self.assertIn(b"&nbsp;", response.body)
+                self.assert_sandboxed_document_headers(response)
 
     def test_xhtml_returns_renderable_type_for_legacy_reader_iframes(self):
         response = self.fetch_member("OEBPS/evil.xhtml")
@@ -112,11 +146,8 @@ class TestEpubExtractContentType(TestWithUserLogin):
         response = self.fetch_member("OEBPS/not-found.xhtml")
         self.assertEqual(response.code, 404)
 
-    def test_library_epub_chapter_still_served_without_text_html(self):
+    def test_library_epub_chapter_still_served_as_sandboxed_html(self):
         response = self.fetch(f"/get/extract/{BID_EPUB}/index_split_008.html")
         self.assertEqual(response.code, 200)
-        self.assertEqual(response.headers.get("Content-Type"), "application/xhtml+xml; charset=utf-8")
-        self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
-        csp = response.headers.get("Content-Security-Policy", "")
-        self.assertIn("sandbox", csp)
-        self.assertIn("script-src 'none'", csp)
+        self.assertEqual(response.headers.get("Content-Type"), "text/html; charset=utf-8")
+        self.assert_sandboxed_document_headers(response)

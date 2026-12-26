@@ -290,7 +290,7 @@
           <!-- REQUIRED：先给核心方案，再按内容选用流程、决策表、代码或 SVG。 -->
           <section id="design" class="card">
             <h2>5. 方案</h2>
-            <div class="callout good"><strong>方案结论：</strong>在 <code>EpubReader.get</code> 读取成员后，按扩展名白名单计算 <code>Content-Type</code>，所有响应写入 <code>X-Content-Type-Options: nosniff</code>；对 HTML/XHTML/SVG/XML/OPF/NCX 等文档型成员附加沙箱 CSP，其余未知成员与 <code>.js</code> 统一返回 <code>application/octet-stream</code>。不设置 <code>Content-Disposition: attachment</code>，保留阅读器所需的可渲染类型。</div>
+            <div class="callout good"><strong>方案结论：</strong>在 <code>EpubReader.get</code> 读取成员后，按扩展名白名单计算 <code>Content-Type</code>，所有响应写入 <code>X-Content-Type-Options: nosniff</code>；对 HTML/XHTML/SVG/XML/OPF/NCX 等文档型成员附加沙箱 CSP，其余未知成员与 <code>.js</code> 统一返回 <code>application/octet-stream</code>。<code>.html/.htm</code> 使用带沙箱 CSP 的 <code>text/html</code> 以兼容非严格 HTML 章节，<code>.xhtml</code> 保留 <code>application/xhtml+xml</code>。不设置 <code>Content-Disposition: attachment</code>，保留阅读器所需的可渲染类型。</div>
 
             <div class="flow" aria-label="核心处理流程">
               <article class="step"><span class="label">Input</span><b>请求成员路径</b><p>权限、验证码校验与原路由不变，从 EPUB 读取成员字节</p></article>
@@ -305,7 +305,7 @@
                 <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
                 <tbody>
                   <tr><td>成员类型来源</td><td>按扩展名白名单映射，未知类型默认 <code>application/octet-stream</code></td><td>成员名与内容均由上传者控制，白名单可避免 <code>mimetypes.guess_type</code> 把 <code>.html</code> 映射为可执行 <code>text/html</code></td><td>依赖 <code>mimetypes</code> 或按内容嗅探</td></tr>
-                  <tr><td>XHTML / HTML 章节响应类型</td><td><code>application/xhtml+xml; charset=utf-8</code> + 沙箱 CSP</td><td>旧阅读器 iframe 仍可直接渲染章节，CSP 禁止脚本与弹窗；不必退化成纯文本</td><td><code>text/plain</code>（iframe 显示源码，破坏阅读）；<code>Content-Disposition: attachment</code>（无法内嵌渲染）</td></tr>
+                  <tr><td>XHTML / HTML 章节响应类型</td><td><code>.xhtml</code>：<code>application/xhtml+xml; charset=utf-8</code>；<code>.html/.htm</code>：<code>text/html; charset=utf-8</code>；均 + 沙箱 CSP</td><td>旧阅读器 iframe 仍可直接渲染章节；<code>.html/.htm</code> 常含未闭合标签与 <code>&amp;nbsp;</code> 等非严格 HTML，使用 <code>text/html</code> 避免浏览器按 XML 严格解析报 XML 错误；沙箱 CSP 禁止脚本与弹窗</td><td>把 <code>.html/.htm</code> 也映射为 <code>application/xhtml+xml</code>（非严格章节 XML 解析报错）；<code>text/plain</code>（iframe 显示源码，破坏阅读）；<code>Content-Disposition: attachment</code>（无法内嵌渲染）</td></tr>
                   <tr><td>沙箱 CSP 策略</td><td><code>sandbox allow-same-origin</code>，无 <code>allow-scripts</code>；<code>default-src 'none'</code>，仅允许样式/图片/字体/媒体，<code>base-uri</code>/<code>form-action</code>/<code>frame-src</code>/<code>object-src</code> 全部 <code>'none'</code></td><td>阅读器宿主需要访问同源 iframe 文档并注入样式，因此保留 <code>allow-same-origin</code>；禁用脚本后即使同源也无法执行攻击代码</td><td>不加沙箱（脚本仍可执行）；仅 <code>sandbox</code> 无 <code>allow-same-origin</code>（宿主无法访问 iframe 内容）</td></tr>
                   <tr><td>脚本与未知成员</td><td><code>.js</code>、未知扩展名返回 <code>application/octet-stream</code> + <code>nosniff</code></td><td>明确不提供给浏览器作为可执行脚本或 HTML 的类型</td><td>返回 <code>application/javascript</code> 或 <code>text/plain</code></td></tr>
                   <tr><td>响应头统一性</td><td>所有成员响应均带 <code>nosniff</code>；仅文档型成员带 CSP</td><td>图片/CSS 等二进制不需要沙箱，但需要阻止 MIME 嗅探</td><td>只在文档成员加 <code>nosniff</code></td></tr>
@@ -322,7 +322,8 @@ if sandboxed:
     self.set_header("Content-Security-Policy", EPUB_DOCUMENT_CSP)
 self.write(data)
 
-# 文档型：.html/.htm/.xhtml -> application/xhtml+xml
+# 文档型：.html/.htm -> text/html; charset=utf-8（配合沙箱 CSP，兼容非严格 HTML）
+#          .xhtml -> application/xhtml+xml; charset=utf-8
 #          .svg -> image/svg+xml
 #          .opf -> application/oebps-package+xml
 #          .ncx -> application/x-dtbncx+xml
@@ -338,7 +339,7 @@ self.write(data)
               <article class="choice recommended"><h3>影响范围</h3><p>代码仅改 <code>webserver/handlers/files.py</code>（新增类型映射与 <code>EpubReader.get</code> 响应头）；新增 <code>tests/test_epub_extract.py</code>；同步更新 <code>spec/阅读器.md</code> 的 EPUB 资源响应策略。属于产品行为变化（接口响应头与 MIME 类型），不影响路由、权限、数据结构、配置或前端。</p></article>
               <article class="choice"><h3>保持不变</h3><p>不改 <code>/get/extract</code> 路径、阅读权限、私密书籍校验、验证码挑战、404 行为与响应体字节；不改封面、下载、图片代理等其他处理器；不改阅读器前端加载逻辑。</p></article>
             </div>
-            <div class="callout danger"><strong>主要风险：</strong>旧阅读器若直接把 iframe 指向 <code>/get/extract/.../chapter.html</code>，返回类型从 <code>text/html</code> 变为 <code>application/xhtml+xml</code> 后，不符合 XHTML 规范的畸形章节可能显示 XML 解析错误；缓解方式是 EPUB 规范要求章节为 XHTML、主流阅读器使用 XHR 读取，并由回归测试验证现有测试书章节仍返回 200 与可渲染类型。另若某 EPUB 依赖内嵌脚本交互，沙箱 CSP 会按预期阻止其运行；这与本次安全目标一致。未做真实浏览器手动渲染，存在未覆盖的历史阅读器差异风险。</div>
+            <div class="callout danger"><strong>主要风险与缓解：</strong>旧阅读器若直接把 iframe 指向 <code>/get/extract/.../chapter.html</code>，不符合 XHTML 规范的章节若返回 <code>application/xhtml+xml</code> 可能显示 XML 解析错误；现已按章节扩展名区分：<code>.html/.htm</code> 保留带沙箱 CSP 的 <code>text/html</code>，仅 <code>.xhtml</code> 使用严格 <code>application/xhtml+xml</code>，并新增未闭合 <code>&lt;br&gt;</code>/<code>&amp;nbsp;</code> 回归测试覆盖。另若某 EPUB 依赖内嵌脚本交互，沙箱 CSP 会按预期阻止其运行；这与本次安全目标一致。未做真实浏览器手动渲染，存在未覆盖的历史阅读器差异风险。</div>
             <div class="callout"><strong>回滚：</strong>单次提交可整体回退 <code>webserver/handlers/files.py</code>、测试、方案与 <code>spec/阅读器.md</code>，无数据迁移或配置清理。</div>
           </section>
 
@@ -349,8 +350,8 @@ self.write(data)
               <table>
                 <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
                 <tbody>
-                  <tr><td>新增回归测试</td><td><code>calibre-debug.exe -e run_pytest.py -- tests/test_epub_extract.py -q</code></td><td>恶意 <code>.xhtml</code>/<code>.html</code>/<code>.svg</code>/XML 成员非 <code>text/html</code>、带 <code>nosniff</code> 与沙箱 CSP；<code>.js</code>/未知成员为 <code>application/octet-stream</code>；图片/CSS/OPF 等仍 200 且字节一致；缺失成员 404</td><td class="verified">通过（6 passed）</td></tr>
-                  <tr><td>相关既有测试</td><td><code>calibre-debug.exe -e run_pytest.py -- tests/test_main.py tests/test_book_captcha.py tests/test_readest_embed.py -q</code></td><td>权限、验证码、阅读器集成不回归</td><td class="verified">通过（149 passed, 1 skipped）</td></tr>
+                  <tr><td>新增回归测试</td><td><code>calibre-debug.exe -e run_pytest.py -- tests/test_epub_extract.py -q</code></td><td>恶意 <code>.xhtml</code>/<code>.svg</code>/XML 成员非 <code>text/html</code> 且带沙箱 CSP；<code>.html/.htm</code> 为带沙箱 CSP 的 <code>text/html</code>（脚本不可执行），非严格 HTML 不按 XML 解析；所有成员带 <code>nosniff</code>；<code>.js</code>/未知成员为 <code>application/octet-stream</code>；图片/CSS/OPF 等仍 200 且字节一致；缺失成员 404</td><td class="verified">通过（8 passed）</td></tr>
+                  <tr><td>相关既有测试</td><td><code>calibre-debug.exe -e run_pytest.py -- tests/test_main.py tests/test_book_captcha.py tests/test_readest_embed.py -q</code></td><td>权限、验证码、阅读器集成不回归</td><td class="verified">通过（150 passed, 1 skipped）</td></tr>
                   <tr><td>代码检查</td><td><code>python -m ruff check ./webserver --no-cache</code>；<code>python -m ruff format --diff ./webserver --output-format concise --no-cache</code>；对新增测试文件执行同样检查</td><td>ruff 检查与格式均通过</td><td class="verified">通过</td></tr>
                   <tr><td>实际渲染 / 运行</td><td>未执行真实浏览器/阅读器手动渲染</td><td>历史阅读器 iframe 与 XHR 路径正常</td><td class="pending">未执行（环境限制；基于 Readium/candle-reader 源码静态分析与响应头测试）</td></tr>
                   <tr><td>质量门禁</td><td><code>python scripts/check_design_docs.py</code>；<code>python scripts/check_spec.py</code></td><td>方案与规格文档校验通过</td><td class="verified">通过</td></tr>
@@ -365,7 +366,8 @@ self.write(data)
             <h2>8. 决策记录</h2>
             <ol>
               <li><strong>2026-12-20：</strong>确认漏洞根因为 Tornado 对未指定 <code>Content-Type</code> 的 <code>bytes</code> 响应默认使用 <code>text/html</code>；选择按扩展名白名单设置安全类型，并对文档型成员附加 <code>sandbox allow-same-origin</code> CSP，保留旧阅读器 iframe 渲染能力。</li>
-              <li><strong>2026-12-20：</strong>不设置 <code>Content-Disposition: attachment</code>，避免破坏在线阅读器内嵌加载；通过 CSP 与安全的 <code>application/xhtml+xml</code> 类型阻止脚本执行。</li>
+              <li><strong>2026-12-20：</strong>不设置 <code>Content-Disposition: attachment</code>，避免破坏在线阅读器内嵌加载；通过沙箱 CSP（无 <code>allow-scripts</code>、<code>script-src 'none'</code>）阻止脚本执行。</li>
+              <li><strong>2026-12-26：</strong>按 PR 审查反馈，<code>.html/.htm</code> 不再映射为严格 <code>application/xhtml+xml</code>，改为带沙箱 CSP 的 <code>text/html</code> 以兼容常见非严格 EPUB 章节；<code>.xhtml</code> 保留 <code>application/xhtml+xml</code>，并补充未闭合标签与 <code>&amp;nbsp;</code> 回归测试。</li>
               <li><strong>2026-12-20：</strong>回归测试使用临时恶意 EPUB 并 mock <code>get_book</code>，同时检查真实测试书的 <code>.html</code> 章节，确保正常阅读资源与恶意成员都被覆盖。</li>
             </ol>
           </section>
