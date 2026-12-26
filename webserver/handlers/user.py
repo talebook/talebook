@@ -51,6 +51,8 @@ class Done(BaseHandler):
         user = self.update_userinfo()
         if not demo_mode.can_login(CONF, user):
             raise web.HTTPError(403, reason=_("演示模式仅允许指定账号登录"))
+        if not user:
+            raise web.HTTPError(403, reason=_("请先登录"))
         if not user.can_login():
             raise web.HTTPError(403, reason=_("无权登录"))
         self.login_user(user)
@@ -338,7 +340,7 @@ class UserMessages(BaseHandler):
         data = tornado.escape.json_decode(self.request.body)
         if "id" not in data:
             return {"err": "params.invalid", "msg": _("ID错误")}
-        msg = self.session.query(Message).filter(Message.id == data["id"]).first()
+        msg = self.session.query(Message).filter(Message.id == data["id"], Message.reader_id == self.user_id()).first()
         if not msg:
             return {"err": "params.not_found", "msg": _("查无此ID")}
 
