@@ -11,7 +11,10 @@ from webserver.handlers.base import ListHandler, auth, js
 from webserver.i18n import _
 from webserver.models import BookSourceModel, OnlineBookMeta, PluginConnection
 from webserver.plugins.runtime import SourceBookDetail, SourceChapter
+from webserver.plugins.runtime.safe_http import EndpointPolicyError
+from webserver.plugins.source.legado import PLUGIN_ID as LEGADO_PLUGIN_ID
 from webserver.services.booksource import JsRuleUnsupported
+from webserver.services.booksource.url_policy import validate_source_url
 from webserver.services.booksource_search import SearchTaskService
 from webserver.services.plugin_runtime import PluginRuntime, PluginRuntimeError
 from webserver.services.source_catalog import SourceCatalogService
@@ -28,6 +31,30 @@ def engine_config():
         "BOOKSOURCE_AD_PATTERNS": CONF.get("BOOKSOURCE_AD_PATTERNS", []),
         "BOOKSOURCE_CLEAN_ENABLED": CONF.get("BOOKSOURCE_CLEAN_ENABLED", True),
     }
+
+
+def _invalid_source_url():
+    return {"err": "params.invalid", "msg": _("书源地址无效或不属于所选书源")}
+
+
+def _source_failure(exc):
+    """把书源抓取异常转成对外响应；地址策略命中时统一 params.invalid 且不回显地址。"""
+    if getattr(exc, "code", "") in (EndpointPolicyError.code, "params.invalid"):
+        return _invalid_source_url()
+    return {"err": getattr(exc, "code", "source.fetch_failed"), "msg": str(exc)}
+
+
+def _validate_legado_input(source, url):
+    """Legado 客户端提交的 URL 必须与所选书源配置同源，返回错误响应或 None。"""
+    if source.plugin_key != LEGADO_PLUGIN_ID:
+        return None
+    raw = ((source.context_overrides or {}).get("config") or {}).get("source_raw") or {}
+    base_url = raw.get("bookSourceUrl", "") if isinstance(raw, dict) else ""
+    try:
+        validate_source_url(url, base_url)
+    except EndpointPolicyError:
+        return _invalid_source_url()
+    return None
 
 
 class NetworkBaseHandler(ListHandler):
@@ -148,11 +175,16 @@ class NetworkExplore(NetworkBaseHandler):
         category_id = (self.get_argument("url", "") or "").strip()
         if not category_id:
             return {"err": "params.error", "msg": _("缺少发现页 URL")}
+        invalid = _validate_legado_input(source, category_id)
+        if invalid:
+            return invalid
         page = _int(self.get_argument("page", "1"), 1)
         try:
             result = self.get_catalog().read(source, "browse", category_id, {"page": page})
         except JsRuleUnsupported:
             return {"err": "source.js_unsupported", "msg": _("该书源依赖 JS，暂不支持")}
+        except Exception as exc:
+            return _source_failure(exc)
         return {
             "err": "ok",
             "books": [self.public_book(book.to_dict(), source.key) for book in result.items],
@@ -184,10 +216,13 @@ class NetworkBook(NetworkBaseHandler):
         book_url = (self.get_argument("book_url", "") or "").strip()
         if not book_url:
             return {"err": "params.error", "msg": _("缺少书籍 URL")}
+        invalid = _validate_legado_input(source, book_url)
+        if invalid:
+            return invalid
         try:
             detail = self.get_catalog().read(source, "get_book", book_url)
         except Exception as exc:
-            return {"err": getattr(exc, "code", "source.fetch_failed"), "msg": str(exc)}
+            return _source_failure(exc)
         return {
             "err": "ok",
             "book": self.public_book(detail.to_dict(), source.key),
@@ -204,19 +239,22 @@ class NetworkToc(NetworkBaseHandler):
         if not source:
             return {"err": "params.not_found", "msg": _("书源不存在或未启用")}
         book_url = (self.get_argument("book_url", "") or "").strip()
+        toc_url = "" if book_url else (self.get_argument("toc_url", "") or "").strip()
+        if not book_url and not toc_url:
+            return {"err": "params.error", "msg": _("缺少目录 URL")}
+        invalid = _validate_legado_input(source, book_url or toc_url)
+        if invalid:
+            return invalid
         try:
             catalog = self.get_catalog()
             if book_url:
                 detail = catalog.read(source, "get_book", book_url)
             else:
-                toc_url = (self.get_argument("toc_url", "") or "").strip()
-                if not toc_url:
-                    return {"err": "params.error", "msg": _("缺少目录 URL")}
                 detail = SourceBookDetail(external_id="", title="", toc_ref=toc_url)
             chapters = catalog.read(source, "get_toc", detail)
             status = detail.extra.get("serialize_status", "unknown")
         except Exception as exc:
-            return {"err": getattr(exc, "code", "source.fetch_failed"), "msg": str(exc)}
+            return _source_failure(exc)
         return {
             "err": "ok",
             "chapters": [c.to_dict() for c in chapters],
@@ -236,13 +274,16 @@ class NetworkContent(NetworkBaseHandler):
         chapter_url = (self.get_argument("chapter_url", "") or "").strip()
         if not chapter_url:
             return {"err": "params.error", "msg": _("缺少章节 URL")}
+        invalid = _validate_legado_input(source, chapter_url)
+        if invalid:
+            return invalid
         title = self.get_argument("title", "")
         clean = self.get_argument("clean", "1") in ("1", "true")
         try:
             chapter = SourceChapter(external_id=chapter_url, title=title)
             content = self.get_catalog().read(source, "get_chapter", chapter, extra_config={"clean": clean})
         except Exception as exc:
-            return {"err": getattr(exc, "code", "source.fetch_failed"), "msg": str(exc)}
+            return _source_failure(exc)
         return {"err": "ok", "title": content.title or title, "content": content.content}
 
 
@@ -261,6 +302,9 @@ class NetworkSave(NetworkBaseHandler):
         book_url = (req.get("book_url") or "").strip()
         if not book_url:
             return {"err": "params.error", "msg": _("缺少书籍 URL")}
+        invalid = _validate_legado_input(source, book_url)
+        if invalid:
+            return invalid
         fmt = req.get("fmt", "txt")
         if fmt not in ("txt", "epub"):
             return {"err": "params.error", "msg": _("仅支持 txt / epub")}

@@ -10,12 +10,15 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
+from webserver.plugins.runtime.safe_http import SafeHttpClient
+
 from . import cleaner
 from .analyze_rule import AnalyzeRule
 from .analyze_url import AnalyzeUrl
 from .book_source import BookSource
 from .exceptions import JsRuleUnsupported
 from .http_client import build_session
+from .url_policy import validate_source_url
 
 
 FINISHED_KEYWORDS = ("完本", "完结", "全本", "已完结", "番外", "尾声", "终章", "大结局")
@@ -113,7 +116,7 @@ class BookSourceEngine:
             self.source = source
         else:
             self.source = BookSource(source)
-        self.session = session or build_session(self.source)
+        self.session = session if session is not None else self._protected_session()
         self.config = config or {}
         self.timeout = self.config.get("BOOKSOURCE_HTTP_TIMEOUT", 20)
         self.max_toc_pages = self.config.get("BOOKSOURCE_MAX_TOC_PAGES", DEFAULT_MAX_TOC_PAGES)
@@ -121,9 +124,17 @@ class BookSourceEngine:
         self.ad_patterns = self.config.get("BOOKSOURCE_AD_PATTERNS", [])
         self.clean_enabled = self.config.get("BOOKSOURCE_CLEAN_ENABLED", True)
 
+    def _protected_session(self):
+        """默认抓取会话同样走 SSRF 防护客户端：DNS、内网地址与每次重定向都校验。"""
+        return SafeHttpClient(session=build_session(self.source), plugin_key="")
+
     @property
     def base_url(self):
         return self.source.book_source_url
+
+    def _client_url(self, url):
+        """校验客户端提交的 URL 与书源同源，避免认证后把服务端当内网代理。"""
+        return validate_source_url(url, self.base_url)
 
     def _resolve(self, url, base=None):
         if not url:
@@ -181,13 +192,14 @@ class BookSourceEngine:
     def explore(self, url, page=1):
         variables = {"page": page}
         au = AnalyzeUrl(
-            url,
+            self._client_url(url),
             base_url=self.base_url,
             variables=variables,
             source=self.source,
             session=self.session,
             timeout=self.timeout,
         )
+        validate_source_url(au.url, self.base_url)
         resp = au.fetch()
         rule = self.source.rule_search
         rule_explore = self.source.raw.get("ruleExplore")
@@ -224,8 +236,9 @@ class BookSourceEngine:
 
     # ------------------------------------------------------------------
     def book_info(self, book_url):
-        url = self._resolve(book_url)
+        url = self._client_url(book_url)
         au = AnalyzeUrl(url, base_url=self.base_url, source=self.source, session=self.session, timeout=self.timeout)
+        validate_source_url(au.url, self.base_url)
         resp = au.fetch()
         rule = self.source.rule_book_info
         name_rule = rule.get("name")
@@ -257,7 +270,7 @@ class BookSourceEngine:
         seen = set()
         # nextTocUrl 两种语义：单 URL 是"下一页"逐页跟进；多 URL 是一次给出的全部分页列表。
         # 统一用队列处理：每页解析出的 URL 全部入队，seen 防环。
-        queue = deque([self._resolve(toc_url)])
+        queue = deque([self._client_url(toc_url)])
         pages = 0
         while queue and pages < self.max_toc_pages:
             url = queue.popleft()
@@ -302,7 +315,7 @@ class BookSourceEngine:
         parts = []
         seen = set()
         # 与目录翻页一致：nextContentUrl 单 URL 逐页跟进，多 URL 视为全部分页列表
-        queue = deque([self._resolve(chapter_url)])
+        queue = deque([self._client_url(chapter_url)])
         pages = 0
         while queue and pages < self.max_content_pages:
             url = queue.popleft()

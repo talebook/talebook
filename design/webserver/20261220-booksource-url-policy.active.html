@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="TB-671 在线书源用户可控 URL 同源校验与抓取客户端 SSRF 防护方案：目标边界、实现、风险与测试结果。" />
+    <link rel="icon" href="data:," />
+    <title>在线书源用户可控 URL 同源校验阻断认证后 SSRF · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#evidence"><span class="rail-index">03</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">04</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">05</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">06</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">07</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <header class="hero">
+        <h1>在线书源用户可控 URL 同源校验阻断认证后 SSRF</h1>
+        <p class="sub">在线书库的详情、目录、正文、浏览与保存接口只接受所选书源地址下的 URL，底层抓取统一拒绝回环、内网、链路本地与保留地址，并逐跳校验重定向。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：在线书源接口、书源抓取客户端、<code>spec/网络书库.md</code>、<code>spec/插件/Venera.md</code></span>
+          <span class="chip">需求来源：TB-671（TB-636 第四轮 QA，High）</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“在线书源接口把用户可控的 URL 直接当作抓取目标，未做目标主机或内网地址校验……任何登录用户即可让服务端请求 <code>http://127.0.0.1:...</code>、<code>http://169.254.169.254/...</code>、<code>10.x</code> / <code>192.168.x</code> 等内网地址，并通过返回文本、详情字段或错误差异探测内网服务与云元数据（认证后 SSRF）。”</div>
+            <p>触发背景：QA 在 TB-636 第四轮排查中发现，<code>NetworkContent</code>、<code>NetworkBook</code>、<code>NetworkToc</code>、<code>NetworkSave</code> 与 <code>OnlineComicPages</code> 仅校验登录、阅读/保存权限和书源是否存在，随后把请求参数里的 <code>chapter_url</code> / <code>book_url</code> / <code>toc_url</code> 直接交给书源引擎抓取；引擎使用默认跟随重定向的 <code>requests</code> 会话，不限制协议与目标地址。该问题已由代码路径确认，属于已证实的认证后 SSRF 风险。</p>
+          </section>
+
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul><li>读者提交的详情、目录、正文、分类浏览与保存 URL 必须与所选 Legado 书源配置的 protocol + host + port 同源，否则按 <code>params.invalid</code> 拒绝且不回显地址。</li><li>书源底层所有出站 HTTP 请求经过统一防护客户端：仅允许 HTTP/HTTPS，DNS 解析后拒绝回环、内网、链路本地与保留地址，每次重定向重新校验。</li><li>Venera 漫画章节标识只接受不透明 base64 串，不接受绝对 URL 或路径。</li><li>同源搜索、详情、目录、正文与保存流程保持可用。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不改造为服务端缓存 URL + opaque id 的完整模型；当前以同源校验满足验收。</li><li>不改变书源规则解析、正文清理、搜索排序与保存入库数据结构。</li><li>不处理管理员已在书源管理中信任的私有源配置本身；管理员保存私有 <code>bookSourceUrl</code> 仍会被底层策略拒绝，这是预期行为。</li><li><code>NetworkSaveStatus</code> 仅按标签查询内存任务，不发起出站请求，本次不改。</li></ul></article>
+            </div>
+          </section>
+
+          <section id="evidence" class="card">
+            <h2>3. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>接口直接抓取客户端 URL</td><td><code>webserver/handlers/network_library.py</code> 的 <code>NetworkBook.get</code> / <code>NetworkToc.get</code> / <code>NetworkContent.get</code> / <code>NetworkSave.post</code>、<code>network_comic.py</code> 的 <code>OnlineComicPages.get</code></td><td>请求参数未与书源地址绑定，任意目标可被服务端请求。</td></tr>
+                  <tr><td>底层会话跟随重定向且不限制地址</td><td><code>webserver/services/booksource/engine.py</code> 与 <code>analyze_url.py</code> 使用 <code>build_session</code> 生成的 <code>requests.Session</code></td><td>缺少协议、DNS 与重定向策略，内网地址可直达。</td></tr>
+                  <tr><td>插件运行时已有防护客户端</td><td><code>webserver/plugins/runtime/safe_http.py</code> 的 <code>SafeHttpClient</code> / <code>validate_remote_endpoint</code></td><td>可复用现有逐跳校验能力，避免另写一套策略。</td></tr>
+                  <tr><td>同源真实书源仍可读取</td><td><code>tests/test_booksource_engine.py</code>、<code>tests/test_booksource_admin.py</code> 等既有回归</td><td>同源 URL 与相对路径不受影响，确认没有误伤主流程。</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>已证实的事实是客户端 URL 原样进入抓取；推断部分为“部分真实书源可能把章节放在与 <code>bookSourceUrl</code> 不同的主机”，该情况在本次同源策略下会被拒绝，列入风险与后续事项。</div>
+          </section>
+
+          <section id="design" class="card">
+            <h2>4. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>在 <code>webserver/services/booksource/url_policy.py</code> 集中实现客户端 URL 同源策略，由处理器与引擎共同调用；默认抓取会话统一换成 <code>SafeHttpClient</code>，把地址校验、重定向逐跳校验与响应大小限制收敛到一处。失败统一映射为 <code>params.invalid</code>，不回显内部地址。</div>
+
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>处理器接收 URL 参数</b><p>登录、阅读/保存权限与书源存在性校验保持不变。</p></article>
+              <article class="step"><span class="label">Guard</span><b>同源与字符校验</b><p>拒绝非 HTTP(S)、带凭据、控制字符、JS 动态 URL 与不同源的地址；相对路径按书源 base 补齐。</p></article>
+              <article class="step"><span class="label">Core</span><b>受策略约束的抓取</b><p><code>SafeHttpClient</code> 在每次请求和每次重定向前校验 DNS 结果，拒绝内网与保留地址。</p></article>
+              <article class="step"><span class="label">Output</span><b>统一错误语义</b><p>策略命中返回 <code>params.invalid</code> 文案；同源请求维持原有 <code>err=ok</code> 数据。</p></article>
+            </div>
+
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>客户端 URL 信任边界</td><td>Legado 书源要求与 <code>bookSourceUrl</code> 同源</td><td>最小改动即可阻断任意目标，符合 issue 的第一条修复建议。</td><td>继续信任客户端 URL；或立刻引入 opaque id 缓存（改动面更大）。</td></tr>
+                  <tr><td>抓取客户端</td><td>引擎默认会话包装 <code>SafeHttpClient</code></td><td>复用插件运行时已验证的 DNS、重定向与大小策略，避免两套实现漂移。</td><td>在 <code>requests</code> 适配器或每个调用点分别校验。</td></tr>
+                  <tr><td>Venera 章节标识</td><td>只接受 urlsafe base64，拒绝含 <code>/</code>、<code>:</code> 或超长输入</td><td>该标识本就是不透明串，拒绝 URL 形态不会影响正常阅读。</td><td>把章节标识当 URL 落库或转发。</td></tr>
+                  <tr><td>错误暴露</td><td>策略错误统一 <code>params.invalid</code> 且固定文案</td><td>避免通过错误差异探测内网服务。</td><td>回传原始异常与地址。</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <pre aria-label="同源校验调用示例"><code>from webserver.services.booksource.url_policy import validate_source_url
+
+# 处理器侧：客户端提交的详情/目录/正文/浏览 URL
+validate_source_url(book_url, source.book_source_url)  # 不同源 -> EndpointPolicyError
+
+# 引擎侧：默认抓取会话
+self.session = SafeHttpClient(session=build_session(self.source), plugin_key="")</code></pre>
+          </section>
+
+          <section id="impact" class="card">
+            <h2>5. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p>代码：<code>webserver/services/booksource/url_policy.py</code>（新增）、<code>engine.py</code>、<code>analyze_url.py</code>、<code>webserver/handlers/network_library.py</code>、<code>network_comic.py</code>。接口：在线书源五类 URL 入口新增 <code>params.invalid</code>。文档：<code>spec/网络书库.md</code>（新增 5.7 抓取边界、7.4 代码落点）、<code>spec/插件/Venera.md</code>、<code>conf/swagger/definition.yaml</code>。无数据库、配置或部署变更。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>书源规则解析、搜索结果结构、目录与正文返回字段、保存任务与入库流程、插件运行时既有防护策略均不变；同源 URL 与相对路径行为保持原样。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>部分真实书源把章节或目录放在与 <code>bookSourceUrl</code> 不同的主机，升级后这些章节会返回 <code>params.invalid</code> → 由同源策略触发 → 本次测试未覆盖真实跨主机书源，需在发布后观察用户反馈 → 缓解方案是后续实现服务端缓存 URL + opaque id，先记录为已知限制。</div>
+            <div class="callout"><strong>回滚：</strong>按 PR 整体回滚即可；无数据迁移、无配置开关、无缓存清理需求。回滚后 SSRF 风险重新暴露，需同时回退 <code>spec/</code> 与 swagger 描述。</div>
+          </section>
+
+          <section id="tests" class="card">
+            <h2>6. 测试计划与结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>单元 / 处理器</td><td><code>pytest tests/test_network_ssrf.py</code></td><td>内网地址、云元数据、跨源 URL、内网重定向均被拒绝且不发出网络请求；同源流程正常。</td><td class="verified">31 passed</td></tr>
+                  <tr><td>相关回归</td><td><code>pytest tests/test_booksource_engine.py tests/test_booksource_admin.py tests/test_book_source_plugins.py tests/test_network_comic.py tests/test_network_library.py tests/test_network_save.py tests/test_swagger.py tests/test_venera_source.py tests/test_booksource_metadata.py</code></td><td>书源搜索、详情、目录、正文、保存与 Venera 流程无回归。</td><td class="verified">160 passed, 30 skipped</td></tr>
+                  <tr><td>质量门禁</td><td><code>ruff check ./webserver --no-cache</code>、<code>ruff format --diff ./webserver</code></td><td>无告警，格式一致。</td><td class="verified">All checks passed；208 files already formatted</td></tr>
+                  <tr><td>质量门禁</td><td><code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code></td><td>规格与方案文档结构、链接和路径校验通过。</td><td class="verified">25 spec 篇目通过；方案检查通过</td></tr>
+                  <tr><td>实际运行</td><td>未启动完整服务与浏览器</td><td>安全修复不改变界面与交互。</td><td>未执行：本机 Calibre 服务环境成本高，且本次为纯后端行为变更；风险由接口测试与既有回归覆盖。</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout warn"><strong>环境说明：</strong>本机 pytest 通过 Calibre Windows 解释器与本地依赖目录执行；Docker 与 <code>make test</code> 在当前环境不可用，因此未运行完整容器测试套件。</div>
+          </section>
+
+          <section id="decisions" class="card">
+            <h2>7. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-20：</strong>采用同源校验而不是 opaque id，以满足验收且控制改动面；跨主机书源限制记录为主要风险。</li>
+              <li><strong>2026-12-20：</strong>底层抓取统一复用 <code>SafeHttpClient</code>，不新增第二套地址策略。</li>
+              <li><strong>2026-12-20：</strong>Venera 章节标识按不透明串校验，保持现有 urlsafe base64 格式。</li>
+            </ol>
+          </section>
+        </main>
+      </div>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-20</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>

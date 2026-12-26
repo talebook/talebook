@@ -13,7 +13,8 @@ from webserver.handlers.comic import KOMGA_READER_VERSION
 from webserver.handlers.network_library import NetworkBaseHandler
 from webserver.i18n import _, get_language
 from webserver.plugins.runtime.domains import SourceChapter
-from webserver.plugins.source.venera import PLUGIN_ID, image_endpoint, public_http
+from webserver.plugins.runtime.safe_http import EndpointPolicyError
+from webserver.plugins.source.venera import PLUGIN_ID, VeneraInvalidChapter, image_endpoint, public_http
 from webserver.services.plugin_runtime import PluginRuntimeError
 
 
@@ -47,9 +48,12 @@ class OnlineComicPages(NetworkBaseHandler):
         source = self.get_source(self.get_argument("source_id", ""))
         if not source or source.plugin_key != PLUGIN_ID:
             return {"err": "venera.unsupported", "msg": "漫画源不存在、未启用或不兼容"}
-        chapter = self.get_argument("chapter_url", "")
+        chapter = (self.get_argument("chapter_url", "") or "").strip()
         if not chapter:
             return {"err": "params.error", "msg": "缺少漫画章节标识"}
+        # 章节标识必须是不透明 base64 串，不接受绝对 URL 或路径。
+        if len(chapter) > 4096 or "/" in chapter or ":" in chapter:
+            return {"err": "params.invalid", "msg": "漫画章节标识无效"}
         try:
             content = self.get_catalog().read(source, "get_chapter", SourceChapter(chapter, ""))
             images = content.extra["images"]
@@ -60,7 +64,10 @@ class OnlineComicPages(NetworkBaseHandler):
                 ],
             }
         except Exception as exc:
-            return {"err": getattr(exc, "code", "source.fetch_failed"), "msg": str(exc)}
+            code = getattr(exc, "code", "source.fetch_failed")
+            if code in (VeneraInvalidChapter.code, EndpointPolicyError.code):
+                return {"err": "params.invalid", "msg": "漫画章节标识无效或无法读取"}
+            return {"err": code, "msg": str(exc)}
 
 
 def fetch_image(image):

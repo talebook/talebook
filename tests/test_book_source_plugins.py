@@ -1,13 +1,22 @@
+import datetime
 import hashlib
 import json
 import os
+import socket
+import ssl
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -29,7 +38,6 @@ from webserver.plugins.source.legado import PROVIDER as LEGADO_PROVIDER
 from webserver.plugins.source.standard_ebooks import StandardEbooksProvider
 from webserver.plugins.source.watch_folder import WatchFolderProvider
 from webserver.plugins.source.webdav import WebDAVProvider
-from webserver.services.booksource import SourceHttpError
 from webserver.services.booksource_search import TASK_TTL, SearchTaskService
 from webserver.services.plugin_runtime import PluginRegistry, PluginRuntime, install_builtin, save_connection
 
@@ -508,7 +516,7 @@ def test_legado_provider_does_not_allow_config_to_bypass_private_target_policy()
         "ruleSearch": {},
     }
 
-    with pytest.raises(SourceHttpError) as exc:
+    with pytest.raises(EndpointPolicyError) as exc:
         LEGADO_PROVIDER.search(
             "probe",
             {},
@@ -530,6 +538,110 @@ def test_private_self_hosted_endpoint_requires_exact_platform_allowlist():
     with pytest.raises(EndpointPolicyError):
         validate_remote_endpoint("https://kavita.lan/opds", resolver=private)
     assert validate_remote_endpoint("https://kavita.lan/opds", allowed_hosts=["kavita.lan"], resolver=private)
+
+
+def test_safe_http_client_connects_to_pinned_address_with_original_host_header():
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = self.headers.get("Host", "").encode("ascii")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    resolved = []
+
+    def resolver(host, port, **kwargs):
+        resolved.append((host, port))
+        assert len(resolved) == 1, "transport must not resolve the hostname again"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+    try:
+        client = SafeHttpClient(allowed_hosts=("pinned.invalid",), resolver=resolver)
+        host = "pinned.invalid:%d" % server.server_port
+        response = client.get("http://%s/echo" % host, timeout=5)
+        assert response.status_code == 200
+        assert response.content == host.encode("ascii")
+        assert resolved == [("pinned.invalid", server.server_port)]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_pinned_https_preserves_host_header_and_tls_identity():
+    with tempfile.TemporaryDirectory() as tmp:
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "pinned.invalid")])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("pinned.invalid")]), critical=False)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .sign(key, hashes.SHA256())
+        )
+        cert_path = os.path.join(tmp, "cert.pem")
+        key_path = os.path.join(tmp, "key.pem")
+        with open(cert_path, "wb") as stream:
+            stream.write(cert.public_bytes(serialization.Encoding.PEM))
+        with open(key_path, "wb") as stream:
+            stream.write(
+                key.private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.TraditionalOpenSSL,
+                    serialization.NoEncryption(),
+                )
+            )
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = self.headers.get("Host", "").encode("ascii")
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        sni_names = []
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert_path, key_path)
+        context.set_servername_callback(lambda _sock, server_name, _context: sni_names.append(server_name))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        resolved = []
+
+        def resolver(hostname, port, **kwargs):
+            resolved.append((hostname, port))
+            assert len(resolved) == 1, "transport must not resolve the hostname again"
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+        try:
+            client = SafeHttpClient(allowed_hosts=("pinned.invalid",), resolver=resolver)
+            client.session.verify = cert_path
+            host = "pinned.invalid:%d" % server.server_port
+            response = client.get("https://%s/tls" % host, timeout=5)
+            assert response.status_code == 200
+            assert response.content == host.encode("ascii")
+            assert resolved == [("pinned.invalid", server.server_port)]
+            assert sni_names == ["pinned.invalid"]
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 def test_configurable_source_endpoints_ignore_connection_private_allowlists():
