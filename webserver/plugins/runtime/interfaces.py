@@ -149,6 +149,13 @@ class ExtraFeatureProvider(Protocol):
 
 
 @runtime_checkable
+class ToolboxProvider(Protocol):
+    """站点级工具箱能力：拥有专属管理页与后台任务，不参与单书工具动作。"""
+
+    def toolbox_status(self, context: dict[str, Any]) -> dict[str, Any]: ...
+
+
+@runtime_checkable
 class PushProvider(Protocol):
     default_port: int
 
@@ -170,6 +177,7 @@ CAPABILITY_INTERFACES = {
     "sources.browse": SourceProvider,
     "sources.acquire": SourceProvider,
     "integrations.tool": TransformProvider,
+    "integrations.toolbox": ToolboxProvider,
     "integrations.push": PushProvider,
     "integrations.search": ExtraFeatureProvider,
     "integrations.books": ExtraFeatureProvider,

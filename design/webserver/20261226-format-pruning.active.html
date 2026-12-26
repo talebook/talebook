@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>格式精简工具</title>
+  <style>
+    body { margin: 2rem auto; max-width: 52rem; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; color: #1f2937; }
+    h1, h2 { line-height: 1.25; }
+    table { width: 100%; border-collapse: collapse; margin: 0.8rem 0; font-size: 0.95rem; }
+    th, td { padding: 0.45rem 0.55rem; border: 1px solid #d7dfeb; text-align: left; vertical-align: top; }
+    th { background: #f3f6fa; }
+    code { padding: 0.08em 0.3em; border-radius: 4px; background: #f0f3f8; }
+    .note { padding: 0.8rem 1rem; border: 1px solid #e5c07b; border-radius: 10px; background: #fff8e8; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>格式精简工具</h1>
+    <p>创建日期 2026-12-26 · 所属模块 webserver · 状态 ACTIVE · 需求 TB-713</p>
+
+    <h2>原始诉求</h2>
+    <p>TB-713 要求为 Talebook 增加按格式类型批量清理冗余格式的工具，并复用现有工具插件、后台任务、进度、通知与权限机制。管理员勾选要删除的格式组批量执行，禁止一次选中全部格式，只删除仍保留至少一种其他格式的书籍的目标格式，任务具备统计、失败隔离与站内通知。</p>
+
+    <h2>目标</h2>
+    <ul>
+      <li>管理员在专属工具页选择 PDF、EPUB、AZW3 / MOBI、TXT、DOCX 等格式组，可先检查再清理。</li>
+      <li>接口与页面都不允许全选格式组；单本书若仅有目标格式则保留不删。</li>
+      <li>清理在后台线程执行，展示进度与统计，可取消，结束后发送站内通知；单本失败不影响其余书籍。</li>
+      <li>只删除格式文件，不改动元数据与剩余格式；接口仅管理员可用，清理前需要确认。</li>
+    </ul>
+
+    <h2>方案</h2>
+    <ul>
+      <li><strong>工具插件与能力：</strong>新增内置插件 <code>talebook.tool.format-pruning</code>，声明新能力 <code>integrations.toolbox</code>（<code>ToolboxProvider</code> 接口）。它拥有专属管理页 <code>/plugins/format-pruning</code>，不参与单书工具动作，因此不影响书库书籍页的工具动作列表。</li>
+      <li><strong>格式组：</strong>插件模块维护格式组定义与归一化校验；空选择、未知组与全选都在请求线程内拒绝并返回明确错误码。</li>
+      <li><strong>后台服务：</strong>新增 <code>FormatPruningService</code>（继承 <code>AsyncService</code>，使用 <code>@AsyncService.register_service</code> 排入后台线程队列）。启动方法在锁内完成校验与占位后入队，避免并发重复启动；任务逐本调用 <code>remove_formats_preserving_external_files</code> 删除格式，并更新 <code>BackgroundService</code> 进度与 <code>progress_data</code>；每本书独立 try 捕获失败；完成后通过 <code>add_msg</code> 发送站内通知；循环中检查任务是否被取消。</li>
+      <li><strong>管理接口：</strong>新增 <code>/api/admin/book/format-pruning</code>（GET 状态、POST 启动）与 <code>/api/admin/book/format-pruning/cancel</code>（POST 取消），均使用 <code>@js</code>、<code>@is_admin</code>。</li>
+      <li><strong>前端：</strong>新增工具页 <code>app/pages/plugins/format-pruning.vue</code>，展示格式组勾选、全选/空选提示、检查与清理按钮、确认弹窗、取消按钮、进度条与统计/失败明细，运行期间轮询状态。文案写入 zh-CN、en-US、ru-RU 三种语言。</li>
+      <li><strong>文档与契约：</strong>更新 Swagger、插件契约测试的模块表、领域规格 <code>spec/插件/格式精简.md</code> 与插件平台说明、规格索引。</li>
+    </ul>
+
+    <h2>影响范围</h2>
+    <table>
+      <thead><tr><th>范围</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td>插件平台</td><td>新增能力 <code>integrations.toolbox</code>、<code>ToolboxProvider</code> 接口与格式精简插件注册；插件中心可启用/停用/测试。</td></tr>
+        <tr><td>后台任务</td><td>新增任务类型 <code>format_prune</code>，复用 <code>BackgroundService</code> 任务记录、进度与取消。</td></tr>
+        <tr><td>管理接口</td><td>新增两个管理员 JSON 接口并同步 Swagger。</td></tr>
+        <tr><td>书库数据</td><td>仅删除目标格式文件；不修改元数据、不删除书籍、不改动剩余格式。</td></tr>
+        <tr><td>规格文档</td><td><code>spec/插件/格式精简.md</code>、<code>spec/插件/插件平台.md</code>、<code>spec/索引.md</code>。</td></tr>
+      </tbody>
+    </table>
+
+    <h2>边界与风险</h2>
+    <ul>
+      <li>格式组来自插件内置定义；书库出现未列出的格式时不会被清理。</li>
+      <li>删除不可撤销，因此页面在清理前要求确认，并提供不删除的检查模式。</li>
+      <li>运行中重复启动会被 <code>task.running</code> 拒绝；取消在每本书之间的检查点生效，不会中断当前书籍已经完成的删除。</li>
+      <li>任务统计保存在服务单例内，进程重启后运行期统计清空，但后台任务记录与站内通知按现有机制保留。</li>
+    </ul>
+
+    <h2>测试结果</h2>
+    <ul>
+      <li><span class="verified">通过</span> <code>python -m pytest tests/test_plugin_contract.py -q</code>：23 passed，确认新增插件 manifest、能力接口与注册表契约有效。</li>
+      <li><span class="verified">通过</span> <code>python -m pytest tests/test_format_pruning_unit.py -q</code>：8 passed，覆盖禁止全选、仅清理冗余格式、跳过、检查模式、失败隔离、进度/通知、并发拒绝与取消。</li>
+      <li><span class="verified">通过</span> <code>python -m pytest -q tests/test_swagger.py</code>：Swagger 路径参数与关键分组校验通过。</li>
+      <li><span class="verified">通过</span> <code>python scripts/check_spec.py</code> 与 <code>python scripts/check_design_docs.py</code>：领域规格与方案文档校验通过。</li>
+      <li><span class="verified">通过</span> 三种语言 locale JSON 解析与新增文案字面量 <code>@</code> / <code>&lt;</code> 检查。</li>
+      <li><span class="pending">未执行（本机缺少 calibre 与 Docker 守护进程）</span> <code>python -m pytest tests/test_format_pruning.py -q</code>：该文件依赖 <code>tests/test_main.py</code> 的 Calibre 测试库环境，已在 CI/Docker 环境按现有 <code>TestWithUserLogin</code> 模式编写，覆盖管理员权限、全选拒绝、真实格式删除、失败隔离、取消与站内通知。替代验证为上面的服务单测。</li>
+      <li><span class="pending">未执行（本机缺少可用浏览器）</span> 工具页实际浏览器渲染与截图；已通过代码审查确认页面使用现有 Vuetify 组件与 <code>$backend</code> 调用规范。剩余风险为前端仅完成静态检查与 lint，未做浏览器交互验证。</li>
+    </ul>
+  </main>
+</body>
+</html>
