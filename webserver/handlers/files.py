@@ -19,6 +19,64 @@ from webserver.services.convert import ConvertService
 CONF = loader.get_settings()
 
 
+# EPUB 成员按扩展名白名单决定响应类型：只有明确的静态资源才带可渲染的类型；
+# 其余成员（含 .js 与未知扩展名）一律按二进制流下发，避免成员名被浏览器当作 HTML 执行。
+EPUB_STATIC_CONTENT_TYPES = {
+    ".css": "text/css; charset=utf-8",
+    ".gif": "image/gif",
+    ".ico": "image/x-icon",
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
+    ".m4a": "audio/mp4",
+    ".mp3": "audio/mpeg",
+    ".mp4": "video/mp4",
+    ".ogg": "audio/ogg",
+    ".otf": "font/otf",
+    ".png": "image/png",
+    ".txt": "text/plain; charset=utf-8",
+    ".ttf": "font/ttf",
+    ".wav": "audio/wav",
+    ".webm": "video/webm",
+    ".webp": "image/webp",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+}
+# 文档型成员需要保留可渲染类型，供仍直接加载章节的旧阅读器使用；沙箱 CSP 负责禁止脚本。
+# .html/.htm 常包含非严格 HTML，使用 text/html 避免浏览器按 XML 严格解析报错；
+# .xhtml 按 XHTML/XML 规范返回严格类型。两者都受沙箱 CSP 的 script-src 'none' 与
+# sandbox（无 allow-scripts）约束，不能执行内嵌脚本。
+# XML 系列文档不附带 charset：XML 解析器按 BOM 与文档内 encoding 声明（如 UTF-16）
+# 决定编码，固定 charset=utf-8 会覆盖合法声明并导致章节解析失败。
+EPUB_DOCUMENT_CONTENT_TYPES = {
+    ".htm": "text/html; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".ncx": "application/x-dtbncx+xml",
+    ".opf": "application/oebps-package+xml",
+    ".svg": "image/svg+xml",
+    ".xhtml": "application/xhtml+xml",
+    ".xml": "application/xml",
+}
+EPUB_DEFAULT_CONTENT_TYPE = "application/octet-stream"
+# 阅读器需要读取章节正文，因此不能改成附件或纯文本。沙箱关闭脚本、表单、弹窗与顶层跳转，
+# 同时保留 allow-same-origin 让宿主阅读器继续访问 iframe 内容并注入样式。
+EPUB_DOCUMENT_CSP = (
+    "sandbox allow-same-origin; default-src 'none'; script-src 'none'; "
+    "style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; "
+    "font-src 'self' data: blob:; media-src 'self' data: blob:; object-src 'none'; "
+    "frame-src 'none'; base-uri 'none'; form-action 'none'"
+)
+
+
+def _epub_member_content_type(path):
+    """返回 EPUB 成员的 (Content-Type, 是否需要沙箱 CSP)。"""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in EPUB_DOCUMENT_CONTENT_TYPES:
+        return EPUB_DOCUMENT_CONTENT_TYPES[ext], True
+    if ext in EPUB_STATIC_CONTENT_TYPES:
+        return EPUB_STATIC_CONTENT_TYPES[ext], False
+    return EPUB_DEFAULT_CONTENT_TYPE, False
+
+
 class ImageHandler(BaseHandler):
     def send_error_of_not_invited(self):
         self.set_header("WWW-Authenticate", "Basic")
@@ -180,7 +238,16 @@ class EpubReader(BaseHandler):
             if path not in zf.namelist():
                 raise web.HTTPError(404)
             with zf.open(path) as f:
-                self.write(f.read())
+                data = f.read()
+
+        content_type, sandboxed = _epub_member_content_type(path)
+        self.set_header("Content-Type", content_type)
+        self.set_header("Content-Length", str(len(data)))
+        # 阻止浏览器按内容嗅探把二进制或纯文本成员重新解释为 HTML。
+        self.set_header("X-Content-Type-Options", "nosniff")
+        if sandboxed:
+            self.set_header("Content-Security-Policy", EPUB_DOCUMENT_CSP)
+        self.write(data)
 
 
 def routes():
