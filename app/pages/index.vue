@@ -52,6 +52,71 @@
                 <BookCards :books="get_recent_books" />
             </v-col>
         </v-row>
+        <v-row v-if="recentReviews.length">
+            <v-col cols="12">
+                <v-divider class="new-legend" />
+                <p class="ma-0 title">
+                    {{ t('index.recentReviews') }}
+                </p>
+            </v-col>
+            <v-col
+                v-for="review in recentReviews"
+                :key="'review-'+review.id"
+                cols="12"
+                md="6"
+            >
+                <v-card
+                    :to="'/book/' + review.book.id"
+                    class="recent-review-card h-100"
+                    variant="outlined"
+                    data-testid="recent-review-card"
+                >
+                    <v-card-item>
+                        <template #prepend>
+                            <v-avatar size="44" rounded="4">
+                                <v-img
+                                    v-if="review.book.img"
+                                    :src="review.book.img"
+                                    :alt="review.book.title"
+                                />
+                                <v-icon v-else>mdi-book-open-page-variant</v-icon>
+                            </v-avatar>
+                        </template>
+                        <v-card-title class="recent-review-card__book">
+                            {{ review.book.title }}
+                        </v-card-title>
+                        <v-card-subtitle>
+                            {{ review.book.author }}
+                        </v-card-subtitle>
+                    </v-card-item>
+                    <v-card-text>
+                        <div class="recent-review-card__meta">
+                            <div
+                                class="recent-review-card__stars"
+                                role="img"
+                                :aria-label="t('reviews.starsLabel', { rating: review.rating, stars: (review.rating / 2).toFixed(1) })"
+                            >
+                                <v-icon
+                                    v-for="(icon, idx) in starIcons(review.rating)"
+                                    :key="idx"
+                                    :icon="icon"
+                                    color="amber-darken-2"
+                                    size="16"
+                                />
+                            </div>
+                            <span class="recent-review-card__score">{{ review.rating }}/10</span>
+                            <span class="recent-review-card__reader">{{ review.nickname || t('reviews.anonymous') }}</span>
+                        </div>
+                        <p
+                            v-if="review.comment"
+                            class="recent-review-card__comment"
+                        >
+                            {{ review.comment }}
+                        </p>
+                    </v-card-text>
+                </v-card>
+            </v-col>
+        </v-row>
         <v-row>
             <v-col cols="12">
                 <v-divider class="new-legend" />
@@ -151,6 +216,21 @@ const get_recent_books = computed(() => {
     }));
 });
 
+const recentReviews = computed(() => {
+    const items = indexData.value?.recent_reviews || [];
+    return items.filter(item => item && item.book && item.book.id);
+});
+
+const starIcons = (rating) => {
+    const units = Number(rating);
+    const safeUnits = Number.isFinite(units) ? Math.max(0, Math.min(10, units)) / 2 : 0;
+    return [0, 1, 2, 3, 4].map((index) => {
+        if (safeUnits >= index + 1) return 'mdi-star';
+        if (safeUnits >= index + 0.5) return 'mdi-star-half-full';
+        return 'mdi-star-outline';
+    });
+};
+
 // 如果你需要单独的 random_books 和 new_books 变量，可以使用计算属性
 const random_books = computed(() => indexData.value?.random_books || []);
 const new_books = computed(() => indexData.value?.new_books || []);
@@ -179,4 +259,37 @@ const new_books = computed(() => indexData.value?.new_books || []);
         grid-template-columns: repeat(auto-fill, minmax(min(176px, 100%), 1fr));
     }
 }
-</style>
+
+.recent-review-card__book {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.recent-review-card__meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.82rem;
+}
+
+.recent-review-card__stars {
+    display: inline-flex;
+    gap: 1px;
+}
+
+.recent-review-card__score,
+.recent-review-card__reader {
+    color: rgba(var(--v-theme-on-surface), 0.7);
+}
+
+.recent-review-card__comment {
+    display: -webkit-box;
+    margin: 8px 0 0;
+    overflow: hidden;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow-wrap: anywhere;
+}</style>

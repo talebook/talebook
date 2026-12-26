@@ -66,6 +66,7 @@ export function usePrimaryNavigation(store: ReturnType<typeof useMainStore>, t: 
                 groups: [
                     { key: 'settings', icon: 'mdi-cog', href: '/admin/settings/general', activePrefix: '/admin/settings', text: t('navigation.settings') },
                     { key: 'users', icon: 'mdi-human-greeting', href: '/admin/users', text: t('navigation.users') },
+                    { key: 'reviews', icon: 'mdi-comment-check-outline', href: '/admin/reviews', text: t('navigation.reviewModeration') },
                     { key: 'books', icon: 'mdi-library-shelves', href: '/admin/books', text: t('navigation.books') },
                     { key: 'trash', icon: 'mdi-backup-restore', href: '/admin/trash', text: t('navigation.trash') },
                     { key: 'imports', icon: 'mdi-import', href: '/admin/imports', text: t('navigation.import') },

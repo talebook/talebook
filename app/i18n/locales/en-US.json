@@ -389,7 +389,8 @@
     "myReading": "My Reading",
     "libraryBrowse": "Browse Library",
     "audiobooks": "Audiobooks",
-    "readBooks": "Read Books"
+    "readBooks": "Read Books",
+    "reviewModeration": "Review moderation"
   },
   "navigationSections": {
     "libraryLocalDescription": "Browse, filter, and manage books saved in your local Talebook library.",
@@ -719,7 +720,8 @@
     "noUnreadRecommendations": "No unread recommendations available",
     "noUnreadRecommendationsHint": "Browse the library or update your reading status on a book's details page",
     "newReleases": "New Releases",
-    "browseByCategory": "Browse by Category"
+    "browseByCategory": "Browse by Category",
+    "recentReviews": "Recent reader reviews"
   },
   "counts": {
     "books": "{count} books",
@@ -1142,7 +1144,8 @@
         "dbPort": "Port",
         "dbName": "Database Name",
         "dbUser": "Database Username",
-        "dbPass": "Database Password"
+        "dbPass": "Database Password",
+        "reviewRequiresApproval": "Require approval for new reviews"
       },
       "option": {
         "ssl": "SSL",
@@ -1249,7 +1252,8 @@
         "permissionDelete": "Delete",
         "permissionPush": "Push",
         "permissionRead": "Read",
-        "demoAccountLocked": "Actions are locked for this account in demo mode"
+        "demoAccountLocked": "Actions are locked for this account in demo mode",
+        "allowReview": "Allow writing reviews"
       },
       "placeholder": {
         "username": "Please enter username, starting with lowercase letters",
@@ -1268,7 +1272,9 @@
         "setAdmin": "Set as admin",
         "deleteUser": "Delete user immediately",
         "disabled": "Disabled",
-        "enable": "Enable"
+        "enable": "Enable",
+        "disableReview": "Disallow reviews",
+        "enableReview": "Allow reviews"
       },
       "message": {
         "guestPermissionSaved": "Guest permissions saved successfully!",
@@ -1315,6 +1321,50 @@
         "noLogs": "No log content available",
         "loadError": "Failed to load logs",
         "allFiltered": "No log lines match the current filter"
+      }
+    },
+    "reviews": {
+      "title": "Review moderation",
+      "subtitle": "Approve, hide, restore, or permanently delete reader reviews.",
+      "refresh": "Refresh",
+      "loading": "Loading reviews",
+      "loadError": "Failed to load reviews",
+      "empty": "No reviews match this filter",
+      "filterLabel": "Filter by moderation status",
+      "filter": {
+        "all": "All",
+        "pending": "Pending",
+        "approved": "Approved",
+        "hidden": "Hidden"
+      },
+      "status": {
+        "pending": "Pending review",
+        "approved": "Approved",
+        "hidden": "Hidden"
+      },
+      "total": "Total: {count}",
+      "bookId": "Book ID {id}",
+      "ratingValue": "{rating} / 10",
+      "noComment": "No written review",
+      "createdAt": "Submitted",
+      "updatedAt": "Updated",
+      "prevStatus": "Previous status: {status}",
+      "paginationLabel": "Review list pages",
+      "action": {
+        "approve": "Approve",
+        "hide": "Hide",
+        "restore": "Restore",
+        "delete": "Delete permanently",
+        "deleteTitle": "Permanently delete review",
+        "deleteConfirm": "This permanently deletes the reader's review and its vote records and cannot be undone.",
+        "confirmDelete": "Delete permanently"
+      },
+      "messages": {
+        "approved": "Review approved",
+        "hidden": "Review hidden",
+        "restored": "Review restored",
+        "deleted": "Review permanently deleted",
+        "actionFailed": "Action failed. Please try again."
       }
     }
   },
@@ -2420,5 +2470,53 @@
     "installedSize": "Application size: about {size} MB",
     "history": "Manage version history",
     "closeHistory": "Close"
+  },
+  "reviews": {
+    "title": "Reader reviews",
+    "refresh": "Refresh reviews",
+    "loading": "Loading reviews",
+    "loadError": "Failed to load reviews. Please try again later.",
+    "empty": "No reader reviews yet",
+    "listLabel": "Reader review list",
+    "anonymous": "Anonymous reader",
+    "own": "My review",
+    "noRating": "No rating yet",
+    "starsLabel": "Rated {rating} out of 10, {stars} stars",
+    "ratingValue": "{rating} / 10",
+    "edit": "Edit",
+    "delete": "Delete",
+    "deleteTitle": "Delete my review",
+    "deleteConfirm": "Your rating and review will no longer be shown publicly. You can submit a new review later.",
+    "loginPrompt": "Sign in to rate this book and write a review.",
+    "status": {
+      "pending": "Pending review",
+      "approved": "Approved",
+      "hidden": "Hidden"
+    },
+    "stats": {
+      "ratingCount": "Ratings: {count}",
+      "readingCount": "Reading",
+      "finishedCount": "Finished",
+      "favoriteCount": "Favorites",
+      "recommendCount": "Recommendations"
+    },
+    "form": {
+      "title": "Write a review",
+      "editTitle": "Edit my review",
+      "editingHint": "Editing your existing review",
+      "ratingLabel": "Rating (0 is lowest, 10 is highest)",
+      "commentLabel": "Review (optional)",
+      "commentPlaceholder": "Share your thoughts about this book...",
+      "commentHint": "{count} / {max} characters",
+      "submit": "Submit review",
+      "update": "Update review",
+      "cancel": "Cancel editing",
+      "invalidRating": "Choose a whole-number rating from 0 to 10.",
+      "commentTooLong": "Review must be {max} characters or fewer.",
+      "failed": "Failed to submit review. Please try again later.",
+      "success": "Review submitted.",
+      "deleteFailed": "Failed to delete review. Please try again later.",
+      "deleted": "Review deleted."
+    }
   }
 }

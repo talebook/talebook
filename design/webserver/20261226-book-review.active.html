@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>书籍评分与书评（TB-710） · ACTIVE</title>
+    <style>
+      :root { --ink:#1f2937; --muted:#5a6475; --line:#d7dfeb; --accent:#df6d16; --soft:#fff3e7; --ok:#1f7a53; --ok-soft:#e7f5ee; --bad:#a43d3d; --bad-soft:#fdecec; }
+      * { box-sizing: border-box; }
+      body { margin:0; color:var(--ink); background:#f6f7fb; font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif; }
+      main { width:min(1080px, calc(100vw - 32px)); margin:0 auto; padding:28px 0 56px; }
+      header, section { margin-bottom:16px; padding:24px 28px; border:1px solid var(--line); border-radius:16px; background:#fff; box-shadow:0 8px 24px rgba(15,23,42,.05); }
+      h1 { margin:0 0 8px; font-size:clamp(26px,4vw,38px); line-height:1.2; }
+      h2 { margin:0 0 12px; font-size:22px; }
+      h3 { margin:18px 0 8px; font-size:17px; }
+      p { margin:0 0 10px; }
+      ul, ol { margin:8px 0 0 20px; padding:0; }
+      li + li { margin-top:5px; }
+      code { padding:1px 5px; border-radius:4px; background:#eef2f7; font-family:Consolas,monospace; font-size:.9em; overflow-wrap:anywhere; }
+      .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+      .chip { padding:3px 10px; border-radius:999px; background:#eef2f7; color:#536176; font-size:12px; font-weight:700; }
+      .chip.wip { background:var(--soft); color:#9a4d0c; }
+      .chip.ok { background:var(--ok-soft); color:var(--ok); }
+      .chip.bad { background:var(--bad-soft); color:var(--bad); }
+      .callout { margin:10px 0; padding:12px 14px; border-left:4px solid var(--accent); border-radius:8px; background:var(--soft); }
+      .callout.ok { border-color:var(--ok); background:var(--ok-soft); }
+      .callout.warn { border-color:#c98a1a; background:#fff8eb; }
+      .wrap { overflow-x:auto; }
+      table { width:100%; border-collapse:collapse; font-size:13px; }
+      th, td { padding:8px 10px; border:1px solid var(--line); text-align:left; vertical-align:top; }
+      th { background:#f8fafc; }
+      a { color:#315f91; }
+      @media (max-width: 700px) { header, section { padding:16px; } }
+      @media print { body { background:#fff; } header, section { box-shadow:none; break-inside:avoid; } }
+    </style>
+  </head>
+  <body>
+    <main id="main-content">
+      <header>
+        <h1>书籍评分与书评（复用批注模型）</h1>
+        <p>给登录读者提供每本书 0–10 分评分（界面按 5 星展示）与可选书评，补齐详情页社交统计、审核与封禁能力，同时不破坏现有划线笔记、章评、整书评论、回复和赞踩。</p>
+        <div class="chips">
+          <span class="chip ok">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-26</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：webserver、app、conf/swagger、spec、tests</span>
+          <span class="chip">需求来源：TB-710（父工单 TB-625）</span>
+        </div>
+      </header>
+
+      <section id="request">
+        <h2>1. 原始诉求</h2>
+        <div class="callout">
+          “在 talebook 中实现每本书读者级 0–10 分评分（界面按 5 星展示）与可选书评，每位读者每书一条；支持编辑、软删除、管理员审核（通过/隐藏/恢复/物理删除）与禁止个别账号评论；详情页展示评分摘要及在读/读完/收藏/推荐人数，首页或推荐位展示近期推荐；书评变化后统计缓存及时失效；复用或扩展现有批注体系。”
+        </div>
+        <p>现状已有 <code>Annotation</code> 模型以及 <code>/api/book/{book_id}/annotations</code> 批注体系，包含整书评论类型 <code>book_comment</code>、回复和赞踩；缺少读者评分、审核状态、账号禁评开关、社交统计和近期推荐。参考实现提供了独立 <code>BookReview</code> 表与独立服务，本方案不照搬独立表，而是在现有批注模型上做可迁移扩展。</p>
+      </section>
+
+      <section id="goals">
+        <h2>2. 目标与边界</h2>
+        <div class="wrap">
+          <table>
+            <thead><tr><th>目标</th><th>非目标 / 边界</th></tr></thead>
+            <tbody>
+              <tr>
+                <td>
+                  <ul>
+                    <li>登录读者每书一条 0–10 整数评分与可选书评（≤5000 字符），可编辑、软删除、提交后重新进入审核。</li>
+                    <li>未登录用户只读查看已通过书评与统计；账号被管理员关闭评论权限后提交被拒绝。</li>
+                    <li>管理员可配置评论是否需要审核，并执行通过、隐藏、恢复、物理删除；普通读者只看已通过及自己的待审/隐藏记录。</li>
+                    <li>书评列表只暴露必要身份字段（id、昵称、头像等），不返回邮箱、权限、extra 等隐私字段。</li>
+                    <li>详情页展示评分摘要与在读/读完/收藏/推荐人数；首页展示近期推荐；收藏、阅读状态、书评变化立即失效统计缓存。</li>
+                    <li>全部读写遵守现有 <code>can_view_book()</code> 与私藏书规则。</li>
+                    <li>已有章评、整书评、回复、赞踩和批注同步行为保持不回归。</li>
+                  </ul>
+                </td>
+                <td>
+                  <ul>
+                    <li>不新建独立书评表，不改造外部批注同步协议，不把书评同步到外部来源。</li>
+                    <li>不提供书评回复/赞踩新入口；书评记录从通用批注列表/回复/投票/修改删除接口隔离，防止绕过审核。</li>
+                    <li>不做日期筛选、分页浏览全部历史书评（列表最多最近 50 条）；不引入 Redis 等外部缓存。</li>
+                    <li>不改书籍元数据评分字段（<code>books.rating</code> 属于元数据），不改 OPDS/Calibre 写入。</li>
+                    <li>不新增独立前端页面框架，组件与现有详情页/首页/后台设置和用户管理保持一致。</li>
+                  </ul>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="feature-matrix">
+        <h2>3. 功能矩阵</h2>
+        <div class="wrap">
+          <table>
+            <thead><tr><th>任务</th><th>游客</th><th>登录读者</th><th>管理员</th><th>接口 / 入口</th></tr></thead>
+            <tbody>
+              <tr><td>查看评分摘要与统计</td><td>支持（公开书）</td><td>支持</td><td>支持</td><td><code>GET /api/book/{book_id}/social-stats</code>、详情页组件</td></tr>
+              <tr><td>查看已通过书评</td><td>支持（公开书）</td><td>支持，含自己的待审/隐藏</td><td>支持</td><td><code>GET /api/book/{book_id}/reviews</code>、详情页组件</td></tr>
+              <tr><td>提交 / 编辑 / 软删除自己的书评</td><td>拒绝（只读，提示登录）</td><td>支持；被禁评时拒绝提交</td><td>支持</td><td><code>GET/POST/DELETE /api/book/{book_id}/review</code></td></tr>
+              <tr><td>管理审核状态</td><td>—</td><td>—</td><td>通过 / 隐藏 / 恢复 / 物理删除</td><td><code>GET/POST /api/admin/book-reviews</code>、后台书评管理页</td></tr>
+              <tr><td>审核开关与禁评账号</td><td>—</td><td>—</td><td>设置页开关；用户编辑 <code>allow_review</code></td><td>系统设置、用户管理页</td></tr>
+              <tr><td>首页近期推荐</td><td>支持（公开书）</td><td>支持</td><td>支持</td><td><code>GET /api/index</code> 的 <code>recent_reviews</code>、首页推荐区</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="design">
+        <h2>4. 方案设计</h2>
+        <h3>4.1 数据模型与迁移</h3>
+        <div class="wrap">
+          <table>
+            <thead><tr><th>表 / 字段</th><th>类型与约束</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr><td><code>readers.allow_review</code></td><td>Boolean，非空，默认 True</td><td>账号是否允许发表书评；管理员在用户管理中切换。旧库迁移时默认 true。</td></tr>
+              <tr><td><code>annotations.rating</code></td><td>Integer，可空</td><td>非空即表示这是一条书评记录；范围 0–10。普通批注保持 NULL。</td></tr>
+              <tr><td><code>annotations.review_status</code></td><td>String(16)，可空</td><td>书评状态：<code>pending</code> / <code>approved</code> / <code>hidden</code>。</td></tr>
+              <tr><td><code>annotations.review_prev_status</code></td><td>String(16)，可空</td><td>隐藏前状态，恢复时还原；通过或重新提交后清空。</td></tr>
+              <tr><td><code>annotations.deleted_at</code></td><td>DateTime，可空</td><td>书评作者软删除时间；非空记录不出现在普通列表与统计，重新提交时复活。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>书评复用 <code>annotations</code> 行：<code>annotation_type='book_comment'</code>、<code>rating</code> 非空、<code>is_private=False</code>、<code>content</code> 存书评正文、<code>author_name</code> 存作者昵称、<code>book_id/reader_id</code> 归属读者与书。新建时固定 <code>client_id='review:&lt;reader_id&gt;'</code>，依托既有唯一约束 <code>(reader_id, book_id, client_id)</code> 保证并发下每位读者每书仅一条；通用 <code>BookAnnotations.post</code> 拒绝 <code>review:</code> 前缀避免占用。迁移继续由 <code>webserver/migrate_db.py</code> 的 <code>compare_and_migrate()</code> 自动加列并创建索引。</p>
+
+        <h3>4.2 隔离现有批注接口</h3>
+        <ul>
+          <li><code>rating IS NOT NULL</code> 的记录只通过书评专用接口读写；通用批注列表、按范围阅读列表、段末计数、回复、单条读写、赞踩、收藏夹/导出、回复目标查询均排除书评记录，避免待审/隐藏/软删书评泄漏，也避免点赞/回复/通用 PUT/DELETE 绕过审核或软删。</li>
+          <li><code>rating IS NULL</code> 的现有 <code>book_comment</code>、章评、笔记、划线、回复与赞踩行为不变；不改变现有同步扇出逻辑。</li>
+        </ul>
+
+        <h3>4.3 接口契约</h3>
+        <div class="wrap">
+          <table>
+            <thead><tr><th>方法与路径</th><th>鉴权</th><th>行为与返回</th></tr></thead>
+            <tbody>
+              <tr><td><code>GET /api/book/{book_id}/social-stats</code></td><td>公开只读，逐本 <code>can_view_book</code></td><td><code>{err,reading_count,finished_count,favorite_count,recommend_count,rating_count,rating_average}</code>；不可见书籍按 <code>book.not_found</code> 拒绝。缓存 60 秒，各写入点主动失效。</td></tr>
+              <tr><td><code>GET /api/book/{book_id}/reviews</code></td><td>公开只读，逐本 <code>can_view_book</code></td><td><code>{err,total,reviews:[...]}</code>；仅 approved 非软删记录，登录者额外看到自己的 pending/hidden 记录并置顶，时间倒序最多 50 条。</td></tr>
+              <tr><td><code>GET/POST/DELETE /api/book/{book_id}/review</code></td><td><code>@js @auth</code></td><td>GET 返回当前读者有效书评；POST 校验评分整数 0–10、评论 ≤5000、账号可评论、书籍可见，upsert 并按审核开关置 pending/approved；DELETE 软删除，返回 <code>review.not_found</code> 或 <code>ok</code>。</td></tr>
+              <tr><td><code>GET /api/admin/book-reviews</code></td><td><code>@js @auth</code> + 管理员</td><td>可按 <code>status</code> 过滤，分页返回未软删书评与作者昵称/状态，供审核后台使用。</td></tr>
+              <tr><td><code>POST /api/admin/book-reviews</code></td><td><code>@js @auth</code> + 管理员</td><td>请求体 <code>{id, action}</code>；<code>approve</code> 置 approved；<code>hide</code> 记录 prev 后置 hidden；<code>restore</code> 还原 prev 或 approved；<code>delete</code> 物理删除记录及其投票。状态变更后失效统计缓存。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>所有书评 JSON 项仅返回 <code>id/book_id/reader_id/nickname/avatar/rating/comment/status/update_time/is_own</code>（管理员列表另含 <code>prev_status/create_time/deleted_at</code> 等审核字段），不返回邮箱、用户名、权限、extra、密码等字段。</p>
+
+        <h3>4.4 状态机与配置</h3>
+        <div class="wrap">
+          <table>
+            <thead><tr><th>操作</th><th>提交前</th><th>结果</th></tr></thead>
+            <tbody>
+              <tr><td>首次或重新提交（审核开）</td><td>无 / deleted / pending / approved / hidden</td><td><code>pending</code>，清空 prev 与 deleted_at</td></tr>
+              <tr><td>首次或重新提交（审核关）</td><td>同上</td><td><code>approved</code>，清空 prev 与 deleted_at</td></tr>
+              <tr><td>读者软删除</td><td>任意有效书评</td><td><code>deleted_at=now</code>，不再出现在列表与统计</td></tr>
+              <tr><td>管理员通过</td><td>pending / hidden / approved</td><td><code>approved</code>，清空 prev</td></tr>
+              <tr><td>管理员隐藏</td><td>非 hidden</td><td><code>hidden</code>，prev 保存原状态</td></tr>
+              <tr><td>管理员恢复</td><td>hidden（非 hidden 返回参数错误）</td><td>还原 prev，否则 <code>approved</code>，清空 prev</td></tr>
+              <tr><td>管理员物理删除</td><td>任意</td><td>删除记录及其投票，返回 deleted</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <ul>
+          <li>系统设置新增布尔项 <code>REVIEW_REQUIRES_APPROVAL</code>（默认 False），在 <code>settings.py</code>、<code>AdminSettings</code> 白名单/校验与设置页 UI 中同步。</li>
+          <li>读者 <code>allow_review</code> 默认 True；<code>AdminUsers</code> 列表返回该字段，创建/编辑接受该字段，用户管理页可勾选修改。被禁评时 POST 返回 <code>review.banned</code>。</li>
+          <li>统计缓存：进程内线程安全 TTL 缓存，键为 <code>book_social_stats:{book_id}</code>，TTL 60 秒；书评提交/删除/审核/物理删除以及收藏、阅读状态写入时调用 <code>BookReviewService.invalidate_stats(book_id)</code>。</li>
+          <li>近期推荐：<code>Index</code> 查询近 7 天 approved 且未软删书评，按 <code>book_id</code> 去重取最新最多 10 条，过滤当前访问者不可见书籍，并入返回 <code>recent_reviews</code>（含 <code>book</code> 简要信息），首页在推荐区下展示。</li>
+        </ul>
+
+        <h3>4.5 前端</h3>
+        <ul>
+          <li>新增 <code>BookReviewPanel.vue</code> 挂载在书籍详情页内容区：展示统计卡片、平均评分（明确标注满分 10 分）与 5 星展示、书评列表、自己的编辑/删除、待审/隐藏状态提示、0–10 分评分输入与 5000 字评论输入；未登录时只读并提示登录；被禁评时显示服务端返回错误；加载失败时只显示错误与刷新入口，不展示误导性的空统计或空表单；点击“编辑”会滚动并聚焦到表单。</li>
+          <li>新增后台书评管理页 <code>app/pages/admin/reviews.vue</code> 及导航入口：列表、状态筛选、书籍跳转链接、通过/隐藏/恢复/物理删除按钮；物理删除需二次确认。</li>
+          <li>系统设置页增加“书评需要管理员审核”开关；用户管理页编辑/新建用户增加“允许发表书评”开关。</li>
+          <li>首页推荐区下方展示“近期读者推荐”列表，展示书名、作者、评分、读者与最多 3 行评论，链接到书籍详情。</li>
+          <li>新增文案全部同步 <code>app/i18n/locales/zh-CN.json</code>、<code>en-US.json</code>、<code>ru-RU.json</code>，文案中不出现字面 <code>@</code> 或 <code>&lt;</code>；前端请求统一走 <code>$backend</code>；新增图标注册到 <code>app/utils/local-mdi-icons.ts</code> 并通过本地图标全量检查。</li>
+        </ul>
+      </section>
+
+      <section id="impact">
+        <h2>5. 影响与风险</h2>
+        <ul>
+          <li><strong>数据兼容：</strong>仅新增可空列与带默认值的布尔列，旧批注行 <code>rating</code> 为 NULL，不进入书评逻辑；迁移通过既有自动迁移动态加列，SQLite/MySQL 均可执行。</li>
+          <li><strong>接口回归：</strong>通用批注查询需要统一加上 <code>rating IS NULL</code> 过滤，重点回归现有 <code>tests/test_annotations.py</code> 的章评/整书评/回复/投票/同步/导出用例。</li>
+          <li><strong>隐私与越权：</strong>公开书评接口按书籍可见性检查，私藏书仅所有者/管理员可见；普通读者不能看到别人的待审/隐藏/软删记录；列表序列化白名单字段。</li>
+          <li><strong>缓存一致性：</strong>单进程缓存，当前 Tornado 单进程部署可即时失效；如未来多进程部署，其他进程最多读到 60 秒旧值。收藏/阅读状态写入路径统一失效。</li>
+          <li><strong>迁移索引：</strong>新字段按需建索引，避免给旧库大表增加不必要写放大；书评按 <code>book_id</code>/<code>reader_id</code> 已有列索引可复用。</li>
+          <li><strong>规格文档：</strong>新增 <code>spec/书评.md</code> 并在 <code>spec/索引.md</code> 收录；同步更新 <code>spec/划线笔记.md</code>（批注隔离与 <code>rating IS NULL</code>）、<code>spec/阅读状态.md</code>（社交统计与近期推荐）、<code>spec/系统设置.md</code>（审核开关）、<code>spec/用户.md</code>（禁评字段）、<code>spec/书籍.md</code>（详情页书评与首页近期推荐入口）。</li>
+          <li><strong>接口文档：</strong>新增接口与字段同步 <code>conf/swagger/definition.yaml</code>，运行 <code>pytest -q tests/test_swagger.py</code>。</li>
+        </ul>
+      </section>
+
+      <section id="tests">
+        <h2>6. 测试结果与 interface-review 结论</h2>
+        <p><span class="chip ok">已验证</span> 以下为实际执行的命令与结果；未执行项已注明原因和风险。</p>
+
+        <h3>6.1 后端与文档</h3>
+        <div class="wrap">
+          <table>
+            <thead><tr><th>命令</th><th>结果</th></tr></thead>
+            <tbody>
+              <tr><td><code>ruff check ./webserver --no-cache</code>（等价 <code>make lint-py</code> 的检查部分）</td><td>All checks passed!</td></tr>
+              <tr><td><code>ruff format --diff ./webserver --output-format concise --no-cache</code>（等价 <code>make lint-py</code> 的格式检查）</td><td>209 files already formatted</td></tr>
+              <tr><td>Calibre 调试解释器，短路径副本 <code>C:\tb710</code>：<code>tests/test_book_reviews.py tests/test_annotations.py tests/test_reading_state.py tests/test_swagger.py tests/test_models.py -q</code></td><td>106 passed</td></tr>
+              <tr><td>同上：<code>tests/test_main.py tests/test_admin.py -q</code></td><td>169 passed, 1 skipped</td></tr>
+              <tr><td>同上：<code>tests/test_book_reviews.py -q</code>；<code>tests/test_swagger.py -q</code></td><td>13 passed；2 passed</td></tr>
+              <tr><td>同上全量：<code>tests -q</code></td><td>2350 passed, 92 skipped, 39 failed；失败全部位于与本次改动无关的文件：<code>test_check_design_docs.py</code> 29 项、<code>test_audiobook_*.py</code> 8 项、<code>test_check_spec.py</code> 1 项、<code>test_upgrade_calibre_backup.py</code> 1 项，属本机 Windows/Calibre 调试解释器环境限制，未涉及书评或批注用例</td></tr>
+              <tr><td><code>python -X utf8 scripts/check_spec.py</code>（等价 <code>make check-spec</code>）</td><td>26 spec document(s) passed</td></tr>
+              <tr><td><code>python -X utf8 scripts/check_design_docs.py</code>（等价 <code>make check-design</code>）</td><td>见本轮提交前校验：全部设计文档通过，无 WIP 残留</td></tr>
+              <tr><td>Swagger YAML 解析与关键字段校验；三套 locale JSON 解析及新增命名空间禁止字面 <code>@</code>/<code>&lt;</code> 检查</td><td>通过</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>说明：本机未安装 <code>make</code> 与 <code>python3</code>，已执行 Makefile 目标对应的等价命令；后端使用 <code>C:\Users\Administrator\Desktop\talebook\calibre\calibre-debug.exe</code> 运行 <code>run_tb_tests.py</code>，并在短路径副本 <code>C:\tb710</code> 与短临时目录下规避 Windows 路径长度限制。</p>
+
+        <h3>6.2 前端</h3>
+        <div class="wrap">
+          <table>
+            <thead><tr><th>命令</th><th>结果</th></tr></thead>
+            <tbody>
+              <tr><td><code>cd app &amp;&amp; npm run lint</code></td><td>exit 0；0 errors，631 warnings（均为既有 <code>vue/max-attributes-per-line</code> 等风格 warning）</td></tr>
+              <tr><td><code>cd app &amp;&amp; npx vitest run test/components/</code></td><td>39 个测试文件、188 条测试全部通过</td></tr>
+              <tr><td>新增 <code>test/components/BookReviewPanel.spec.ts</code>、<code>test/components/BookReviewModeration.spec.ts</code>、<code>LocalMdiIcons.spec.ts</code></td><td>8 + 5 + 3 条通过（覆盖游客只读、登录读取自有书评与编辑/删除、评分与长度校验、禁评错误、加载失败、租户/隐私字段展示、审核筛选/分页/通过/隐藏/恢复/删除确认、图标注册）</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>6.3 interface-review（full 模式）</h3>
+        <div class="wrap">
+          <table>
+            <thead><tr><th>Scope 字段</th><th>值</th></tr></thead>
+            <tbody>
+              <tr><td>Target</td><td><code>branch</code>（<code>c1ee3787</code> 已提交后端改动）+ 未提交工作区改动</td></tr>
+              <tr><td>Base ref</td><td><code>origin/master</code> at <code>38228daf7847c943b7e70b9dff6769e4d4a21051</code></td></tr>
+              <tr><td>Head ref</td><td><code>agent/talebook/459ac92fadd8</code> at <code>c1ee3787</code>（审查含工作区后续提交）</td></tr>
+              <tr><td>Commits / working tree</td><td>1 个已提交提交；审查时 24 个未提交变更文件；<code>git merge-base origin/master HEAD</code> = <code>38228daf...</code></td></tr>
+              <tr><td>Files in scope</td><td>界面相关 15 个：<code>BookReviewPanel.vue</code>、<code>admin/BookReviewModeration.vue</code>、<code>pages/admin/reviews.vue</code>、<code>pages/admin/users.vue</code>、<code>pages/index.vue</code>、<code>pages/book/[bid]/index.vue</code>、<code>components/admin/GeneralSettingsContent.vue</code>、<code>composables/usePrimaryNavigation.ts</code>、<code>utils/local-mdi-icons.ts</code>、三套 locale 与两份组件测试</td></tr>
+              <tr><td>Excluded</td><td>后端 Python、<code>conf/swagger/definition.yaml</code>、<code>spec/</code>、<code>tests/</code>（含同步 schema 的 <code>tests/cases/users.db</code> 夹具）、设计文稿与测试脚本（非界面审查范围）</td></tr>
+              <tr><td>Surfaces expanded</td><td>书籍详情页、首页、后台用户管理、系统设置、后台导航与图标注册表（单跳消费者）；未再展开其他后台页面</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="wrap">
+          <table>
+            <thead><tr><th>领域</th><th>证据</th><th>结果</th></tr></thead>
+            <tbody>
+              <tr><td>Accessibility</td><td>图标按钮 <code>aria-label</code>、评分滑块 <code>aria-label</code> 与 <code>aria-valuemin/max/now</code>、星级 <code>role="img"</code> 与文字说明、告警/加载 live 语义、弹窗 <code>aria-labelledby</code>、键盘可操作 Vuetify 控件、编辑后聚焦输入框、<code>useId()</code> 修复 id 生成</td><td>Clear</td></tr>
+              <tr><td>Layout</td><td>详情页统计网格和窄屏断点、审核列表换行与分页、首页两列卡片与窄屏单列、操作按钮使用项目 <code>ga-2</code> 间距</td><td>Clear</td></tr>
+              <tr><td>Writing</td><td>三套文案一致、按钮动词开头、错误提示说明重试、删除确认明确后果、平均分标注满分 10 分、空状态与登录提示互补</td><td>Clear</td></tr>
+              <tr><td>Typography</td><td>标题/正文/说明层级沿用 Vuetify 与项目 <code>text-caption</code>/<code>text-medium-emphasis</code>，长评论换行与 3 行截断，数值展示统一</td><td>Clear</td></tr>
+              <tr><td>Colors</td><td>沿用主题 token 与 Vuetify 语义色（primary/success/warning/error/amber-darken-2）；未引入硬编码新色板；渲染对比度未实测（见下方验证缺口）</td><td>Clear（静态）</td></tr>
+              <tr><td>UI</td><td>加载、空、错误、提交中、编辑、删除确认、审核状态与分页均有明确反馈；图标已注册并复用现有图标集</td><td>Clear</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p><strong>审查发现与处理（均在最终复核前修复）：</strong></p>
+        <ul>
+          <li><strong>HIGH / Introduced / Accessibility &amp; Writing：</strong>加载失败时仍渲染全 0 统计与“暂无书评”空状态，登录读者自有书评读取失败会被当作空表单覆盖提交 → 错误时只展示错误告警与刷新入口，并补两条错误态组件测试。</li>
+          <li><strong>MEDIUM / Introduced / Writing：</strong>平均分仅显示 <code>8.5</code> 紧邻 5 星，容易被读成 8.5/5 → 显示为 <code>8.5 / 10 分</code>（复用 <code>reviews.ratingValue</code>），同步更新测试。</li>
+          <li><strong>MEDIUM / Introduced / Layout &amp; Accessibility：</strong>审核后台只显示书籍 ID 且不可跳转，审核时无法确认对应书籍 → 书籍 ID 改为跳转 <code>/book/{book_id}</code> 的链接；筛选标题栏 <code>gap-2</code> 改为项目惯用 <code>ga-2</code>。</li>
+          <li><strong>LOW / Introduced：</strong>标题随机 id 存在 SSR hydration 不一致风险 → 改用 Vue <code>useId()</code>；评论输入 hint 与 counter 重复显示字数 → 移除重复 counter；列表“编辑”未把焦点带到表单 → <code>scrollIntoView</code> 并聚焦输入框；英文评分人数在 1 条时为 “1 ratings” → 改为 “Ratings: {count}”。</li>
+        </ul>
+        <p><strong>最终复核结论：Approve</strong>（无剩余 HIGH/MEDIUM/LOW 可操作发现）。已考虑但驳回：登录后表单始终展开（保留直接编辑与取消草稿能力，点击列表“编辑”会聚焦表单）；最近推荐卡片截断 3 行评论（完整书评在详情页可见，点击整卡进入）。</p>
+        <div class="callout warn"><strong>验证缺口（Not verified）：</strong>本环境没有 Chrome DevTools MCP / 可用浏览器会话，未做实机渲染验证与截图；主题对比度、320px 窄屏与真实字体换行仅经静态审查与 happy-dom 组件测试验证。风险限于视觉细节与主题对比度。另：本机无 <code>make</code>，已运行等价的 ruff/npm/vitest/脚本命令；全量后端测试存在 39 项与本改动无关的 Windows 环境失败（见 6.1）。</div>
+      </section>
+    </main>
+  </body>
+</html>

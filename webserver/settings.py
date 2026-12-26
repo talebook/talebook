@@ -187,6 +187,7 @@ settings = {
     'ALLOW_REGISTER' : False,
     'DEFAULT_USER_PERMISSION' : '',
     # 公开演示站可开启单账号只读模式；账号需由部署者预先创建。
+    'REVIEW_REQUIRES_APPROVAL' : False,
     'DEMO_MODE' : False,
     'DEMO_USERNAME' : 'demo',
     'ALLOW_FEEDBACK' : True,

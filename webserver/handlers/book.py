@@ -50,6 +50,7 @@ from webserver.services.aliases import AliasService, clean_aliases, find_simplif
 from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
+from webserver.services.book_reviews import BookReviewService, serialize_review
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
@@ -186,13 +187,35 @@ class Index(BaseHandler):
             new_books = self.get_books(ids=new_ids, check_permission=False) if new_ids else []
             new_books.sort(key=lambda book: order[book["id"]])
 
+        recent_rows = BookReviewService.recent_recommendations(self.session, ids, limit=10)
+        recent_reviews = []
+        if recent_rows:
+            readers = BookReviewService.readers_by_id(self.session, recent_rows)
+            review_book_ids = [row.book_id for row in recent_rows]
+            recent_books = {book["id"]: book for book in self.get_books(ids=review_book_ids, check_permission=False)}
+            for row in recent_rows:
+                book = recent_books.get(row.book_id)
+                if not book:
+                    continue
+                formatted = self.fmt(book)
+                review = serialize_review(self.site_url, row, readers.get(row.reader_id))
+                review["book"] = {
+                    "id": formatted["id"],
+                    "title": formatted["title"],
+                    "author": formatted["author"],
+                    "img": formatted["img"],
+                }
+                recent_reviews.append(review)
+
         return {
             "visible_books_count": len(ids),
             "recommendations_enabled": cnt_random > 0,
             "random_books_count": len(random_books),
             "new_books_count": len(new_books),
+            "recent_reviews_count": len(recent_reviews),
             "random_books": self.attach_reading_states([self.fmt(b) for b in random_books]),
             "new_books": self.attach_reading_states([self.fmt(b) for b in new_books]),
+            "recent_reviews": recent_reviews,
         }
 
 
@@ -2857,6 +2880,7 @@ class BookFavorite(BaseHandler):
             self.session.add(reading_state)
         reading_state.set_favorite(favorite_status)
         self.session.commit()
+        BookReviewService.invalidate_stats(book_id)
         action = "收藏" if favorite_status else "取消收藏"
         return {"err": "ok", "msg": _("%s成功") % action}
 
@@ -3005,6 +3029,7 @@ class BookReadingState(BaseHandler):
         if data.get("download") is not None:
             reading_state.set_download(data["download"])
         self.session.commit()
+        BookReviewService.invalidate_stats(book_id)
         state_names = {0: "未读", 1: "在读", 2: "已读完"}
         return {"err": "ok", "msg": _("阅读状态已设置为：%s") % state_names[read_state]}
 

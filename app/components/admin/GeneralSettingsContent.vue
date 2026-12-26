@@ -653,6 +653,14 @@ const cards = computed(() => [
     {
         key: 'userSettings',
         title: t('admin.settings.section.userSettings'),
+        fields: [
+            {
+                key: 'REVIEW_REQUIRES_APPROVAL',
+                icon: 'mdi-star-circle-outline',
+                label: t('admin.settings.label.reviewRequiresApproval'),
+                type: 'checkbox',
+            },
+        ],
         groups: [
             { key: 'ALLOW_AUDIOBOOK_STUDIO', label: t('admin.settings.label.allowAudioStudio') },
             {
