@@ -65,6 +65,10 @@ from webserver.services.booksource.metadata import (
     metadata_to_evidence,
 )
 from webserver.services.convert import CONVERSION_TARGETS, ConvertService
+from webserver.services.download_quota import (
+    DownloadQuotaService,
+    GuestDownloadQuotaService,
+)
 from webserver.services.external_index import (
     delete_external_index_book_record,
     is_external_index_book,
@@ -1265,6 +1269,45 @@ def book_download_denial(handler, book_id=None, allow_share_read=False):
     return None
 
 
+class BookDownloadQuota(BaseHandler):
+    @js
+    def get(self):
+        try:
+            book_id = int(self.get_argument("book_id", ""))
+        except (TypeError, ValueError):
+            book_id = None
+        book_format = self.get_argument("format", "").strip().lower() or None
+        user = self.current_user
+        guest = not user or demo_mode.is_demo_restricted(CONF, user)
+        if guest:
+            if not CONF.get("ENABLE_GUEST_DOWNLOAD_QUOTA", False):
+                return {"err": "ok", "allowed": True, "used": 0, "quota": 0, "scope": "guest", "enabled": False}
+            result = GuestDownloadQuotaService.get_usage(self.session, self.request.remote_ip, book_id)
+            if result.allowed:
+                return {"err": "ok", "allowed": True, "used": result.used, "quota": result.quota, "scope": "guest"}
+            return {
+                "err": "quota.exceeded",
+                "allowed": False,
+                "used": result.used,
+                "quota": result.quota,
+                "scope": "guest",
+                "msg": _("访客今日下载次数已达上限(%d/%d)，请明天再试") % (result.used, result.quota),
+            }
+        if user.is_admin() or not CONF.get("ENABLE_DOWNLOAD_QUOTA", False):
+            return {"err": "ok", "allowed": True, "used": 0, "quota": 0, "scope": "reader", "exempt": bool(user.is_admin())}
+        result = DownloadQuotaService.get_usage(self.session, user, book_id, book_format)
+        if result.allowed:
+            return {"err": "ok", "allowed": True, "used": result.used, "quota": result.quota, "scope": "reader"}
+        return {
+            "err": "quota.exceeded",
+            "allowed": False,
+            "used": result.used,
+            "quota": result.quota,
+            "scope": "reader",
+            "msg": _("今日下载次数已达上限(%d/%d)，请明天再试") % (result.used, result.quota),
+        }
+
+
 class BookDownload(BaseHandler, web.StaticFileHandler):
     def set_extra_headers(self, path):
         scene = "read" if self.is_inline and not self.is_opds else "download"
@@ -1280,6 +1323,9 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         web.StaticFileHandler.initialize(self, path="/")
         self.is_opds = self.get_argument("from", "") == "opds"
         self.is_inline = self.get_argument("inline", "") == "1"
+        self._quota_book_id = None
+        self._quota_format = None
+        self._active_quota_ticket = None
         BaseHandler.initialize(self)
 
     def _request_book_id(self):
@@ -1293,6 +1339,116 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         if not dot or not (bid.isascii() and bid.isdigit()) or not fmt:
             return ""
         return fmt.lower()
+
+    def head(self, path):
+        return self.get(path, include_body=False)
+
+    def _send_quota_exceeded(self, result):
+        if result.scope == "guest":
+            message = _("访客今日下载次数已达上限(%d/%d)，请明天再试") % (result.used, result.quota)
+        else:
+            message = _("今日下载次数已达上限(%d/%d)，请明天再试") % (result.used, result.quota)
+        self.clear_header("Content-Disposition")
+        self.clear_header("Content-Length")
+        self.clear_header("Content-Range")
+        self.clear_header("Content-Type")
+        self.set_status(429)
+        self.set_header("Content-Type", "application/json; charset=UTF-8")
+        self.set_header("Cache-Control", "no-store")
+        self.set_header("X-Download-Quota-Used", str(result.used))
+        self.set_header("X-Download-Quota-Limit", str(result.quota))
+        self.finish(
+            json.dumps(
+                {
+                    "err": "quota.exceeded",
+                    "allowed": False,
+                    "used": result.used,
+                    "quota": result.quota,
+                    "scope": result.scope,
+                    "msg": message,
+                },
+                ensure_ascii=False,
+            )
+        )
+        raise web.Finish()
+
+    def _charge_download_quota(self):
+        # HEAD and inline online reading (for example PDF previews) do not
+        # deliver a downloadable attachment, so only real downloads consume quota.
+        if self.request.method == "HEAD" or (self.is_inline and not self.is_opds):
+            return None
+        if self._quota_book_id is None or not self._quota_format:
+            return None
+        user = self.current_user
+        if not user or demo_mode.is_demo_restricted(CONF, user):
+            if not CONF.get("ENABLE_GUEST_DOWNLOAD_QUOTA", False):
+                return None
+            result = GuestDownloadQuotaService.charge(self.session, self.request.remote_ip, self._quota_book_id)
+            if not result.allowed:
+                self._send_quota_exceeded(result)
+            return {"kind": "guest", "result": result, "released": False}
+        if user.is_admin() or not CONF.get("ENABLE_DOWNLOAD_QUOTA", False):
+            return None
+        reader_id = user.id
+        result = DownloadQuotaService.charge(self.session, user, self._quota_book_id, self._quota_format)
+        if not result.allowed:
+            self._send_quota_exceeded(result)
+        return {"kind": "reader", "reader_id": reader_id, "result": result, "released": False}
+
+    def _release_download_quota(self, ticket):
+        if not ticket or ticket.get("released"):
+            return
+        ticket["released"] = True
+        result = ticket["result"]
+        if not result.consumed:
+            return
+        try:
+            if ticket["kind"] == "guest":
+                GuestDownloadQuotaService.release(self.session, self.request.remote_ip, self._quota_book_id, result.day)
+            else:
+                DownloadQuotaService.release(
+                    self.session, ticket["reader_id"], self._quota_book_id, self._quota_format, result.day
+                )
+        except Exception:
+            logging.warning("[download_quota] failed to refund failed download", exc_info=True)
+
+    async def get(self, path, include_body=True):
+        try:
+            await web.StaticFileHandler.get(self, path, include_body)
+        finally:
+            ticket = self._active_quota_ticket
+            if ticket is not None and not ticket.get("stream_completed"):
+                self._release_download_quota(ticket)
+
+    @classmethod
+    def get_content_version(cls, abspath: str) -> str:
+        # StaticFileHandler computes ETag through the classmethod get_content;
+        # this subclass overrides get_content as an instance hook, so hash the
+        # base implementation directly instead of calling it with ``cls``.
+        data = web.StaticFileHandler.get_content(abspath)
+        hasher = hashlib.sha512()
+        if isinstance(data, bytes):
+            hasher.update(data)
+        else:
+            for chunk in data:
+                hasher.update(chunk)
+        return hasher.hexdigest()
+
+    def get_content(self, abspath, start=None, end=None):
+        ticket = self._charge_download_quota()
+        self._active_quota_ticket = ticket
+        return self._stream_with_quota(abspath, start, end, ticket)
+
+    def _stream_with_quota(self, abspath, start, end, ticket):
+        completed = False
+        try:
+            yield from web.StaticFileHandler.get_content(abspath, start, end)
+            completed = True
+            if ticket is not None:
+                ticket["stream_completed"] = True
+        finally:
+            if ticket is not None and not completed:
+                self._release_download_quota(ticket)
 
     def prepare(self):
         BaseHandler.prepare(self)
@@ -1326,6 +1482,8 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         if not require_book_captcha(self, bid, scene, redirect=not self.is_inline and not self.is_opds):
             raise web.Finish()
         book_id = book["id"]
+        self._quota_book_id = book_id
+        self._quota_format = fmt
         self.user_history("download_history", book)
         self.count_increase(book_id, count_download=1)
         if "fmt_%s" % fmt not in book:
@@ -3358,6 +3516,7 @@ def routes():
         (r"/api/library", LibraryBook),
         (r"/api/hot", HotBook),
         (r"/api/scopedbooks", BookScoped),
+        (r"/api/book/download_quota", BookDownloadQuota),
         (r"/api/book/nav", BookNav),
         (r"/api/book/upload", BookUpload),
         (r"/api/book/upload/chunk", BookUploadChunk),
