@@ -898,6 +898,85 @@ class TestAdminDefaultUserPermission(TestWithAdminUser):
             main.CONF["DEFAULT_USER_PERMISSION"] = original
 
 
+class TestAdminUserCreateValidation(TestWithAdminUser):
+    """管理员开户接口的用户名/密码/邮箱格式与字段类型校验测试"""
+
+    def _delete_user(self, username):
+        from webserver import models
+
+        session = get_db()
+        session.query(models.Reader).filter(models.Reader.username == username).delete(synchronize_session=False)
+        session.commit()
+
+    def _post_create(self, **overrides):
+        payload = {
+            "username": "admincreatevalid",
+            "password": "Passw0rd!",
+            "name": "Admin Created",
+            "email": "admincreatevalid@example.com",
+        }
+        payload.update(overrides)
+        return self.json("/api/admin/users", method="POST", body=json.dumps(payload))
+
+    def _assert_user_not_created(self, username):
+        from webserver import models
+
+        session = get_db()
+        user = session.query(models.Reader).filter(models.Reader.username == username).first()
+        self.assertIsNone(user)
+
+    def test_rejects_invalid_fields_without_creating_user(self):
+        invalid_cases = [
+            ("invalid_email", {"username": "adminbademail", "email": "not-an-email"}, "params.email.invalid"),
+            ("short_username", {"username": "a"}, "params.username.invalid"),
+            ("long_username", {"username": "a" * 21}, "params.username.invalid"),
+            ("bad_username_chars", {"username": "bad-name"}, "params.username.invalid"),
+            ("uppercase_username", {"username": "UpperName"}, "params.username.invalid"),
+            ("short_password", {"password": "1234567"}, "params.password.invalid"),
+            ("long_password", {"password": "a" * 21}, "params.password.invalid"),
+            ("numeric_password", {"password": 12345678}, "params.password.invalid"),
+            ("object_password", {"password": {"value": "Passw0rd!"}}, "params.password.invalid"),
+            ("numeric_username", {"username": 12345678}, "params.username.invalid"),
+            ("numeric_name", {"name": 12345}, "params.invalid"),
+        ]
+        for label, overrides, expected_err in invalid_cases:
+            with self.subTest(label=label):
+                username = overrides.get("username", "admincreatevalid")
+                self._delete_user(username)
+                d = self._post_create(**overrides)
+                self.assertEqual(d["err"], expected_err)
+                self.assertNotIn("Exception:", d.get("msg", ""))
+                if isinstance(username, str):
+                    self._assert_user_not_created(username)
+
+    def test_rejects_non_object_json_body(self):
+        for body in ("[]", "null", '"text"', "123"):
+            with self.subTest(body=body):
+                d = self.json("/api/admin/users", method="POST", body=body)
+                self.assertEqual(d["err"], "params.invalid")
+                self.assertNotIn("Exception:", d.get("msg", ""))
+
+    def test_valid_create_ignores_allow_register_and_is_active(self):
+        from webserver import main, models
+
+        username = "admincreatevalid"
+        original = main.CONF.get("ALLOW_REGISTER")
+        try:
+            self._delete_user(username)
+            main.CONF["ALLOW_REGISTER"] = False
+            d = self._post_create()
+            self.assertEqual(d["err"], "ok")
+
+            session = get_db()
+            user = session.query(models.Reader).filter(models.Reader.username == username).first()
+            self.assertIsNotNone(user)
+            self.assertTrue(user.active)
+            self.assertFalse(user.admin)
+        finally:
+            main.CONF["ALLOW_REGISTER"] = original
+            self._delete_user(username)
+
+
 class TestAdminOPDSBrowse(TestWithAdminUser):
     """AdminOPDSBrowse 接口测试"""
 
