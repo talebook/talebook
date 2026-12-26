@@ -1344,17 +1344,21 @@ class TestUserPluginConnectionAuthorization(OrdinaryUserMixin, TestWithUserLogin
         )
         self.assertEqual({item.permission for item in approved}, {"plugin_records.write"})
 
-        created = self.json(
-            "/api/plugins/connections",
-            method="POST",
-            body=json.dumps(
-                {
-                    "plugin_key": self.plugin_key,
-                    "credentials": {"content": "[]"},
-                    "config": {"format": "json", "source": "generic"},
-                }
-            ),
-        )
+        with mock.patch(
+            "webserver.handlers.plugins.loader.get_settings",
+            return_value={"PLUGIN_SECRET_KEY": "weread-api-test-key"},
+        ):
+            created = self.json(
+                "/api/plugins/connections",
+                method="POST",
+                body=json.dumps(
+                    {
+                        "plugin_key": self.plugin_key,
+                        "credentials": {"content": "[]"},
+                        "config": {"format": "json", "source": "generic"},
+                    }
+                ),
+            )
         self.assertEqual(created["err"], "ok")
         self.assertEqual(created["connection"]["owner_type"], "user")
         self.assertEqual(created["connection"]["owner_id"], 1)
