@@ -8,6 +8,7 @@ from tests.test_main import BID_EPUB, TestWithUserLogin, temporary_book_scope
 from tests.test_main import setUpModule as init
 from webserver.handlers.base import BaseHandler
 from webserver.handlers.files import CONF, _redact_settings_values
+from webserver.models import Reader
 from webserver.services.convert import ConvertService
 
 
@@ -71,6 +72,35 @@ class TestProgressLogAccess(TestWithUserLogin):
 
     def test_missing_log_returns_404(self):
         self.assertEqual(self.fetch_as(self.ADMIN_ID).code, 404)
+
+    def test_guest_denied_when_guest_read_disabled(self):
+        self.write_log("ebook-convert start\n[FINISH]\n")
+        with temporary_book_scope(BID_EPUB, "public", collector_id=self.ADMIN_ID):
+            with mock.patch.dict(CONF, {"ALLOW_GUEST_READ": False}):
+                response = self.fetch_as(None)
+        self.assertEqual(response.code, 401)
+
+    def test_guest_allowed_when_guest_read_enabled(self):
+        self.write_log("ebook-convert start\n[FINISH]\n")
+        with temporary_book_scope(BID_EPUB, "public", collector_id=self.ADMIN_ID):
+            with mock.patch.dict(CONF, {"ALLOW_GUEST_READ": True}):
+                response = self.fetch_as(None)
+        self.assertEqual(response.code, 200)
+        self.assertEqual(response.body.decode("utf-8"), "ebook-convert start\n[FINISH]\n")
+
+    def test_signed_in_user_without_read_permission_gets_403(self):
+        self.write_log("ebook-convert start\n[FINISH]\n")
+        with temporary_book_scope(BID_EPUB, "public", collector_id=self.ADMIN_ID):
+            with mock.patch.object(Reader, "can_read", return_value=False):
+                response = self.fetch_as(self.OWNER_ID)
+        self.assertEqual(response.code, 403)
+
+    def test_inactive_signed_in_user_gets_403(self):
+        self.write_log("ebook-convert start\n[FINISH]\n")
+        with temporary_book_scope(BID_EPUB, "public", collector_id=self.ADMIN_ID):
+            with mock.patch.object(Reader, "is_active", return_value=False):
+                response = self.fetch_as(self.OWNER_ID)
+        self.assertEqual(response.code, 403)
 
     def test_settings_values_are_redacted(self):
         # 端点返回的日志里，CONF 中出现的配置值必须被替换为 XXX。

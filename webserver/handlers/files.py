@@ -11,6 +11,7 @@ from tornado import web
 
 from webserver import constants, demo_mode, loader
 from webserver.handlers.base import BaseHandler
+from webserver.handlers.book import require_online_read_permission
 from webserver.handlers.captcha import require_book_captcha
 from webserver.i18n import _
 from webserver.services.convert import ConvertService
@@ -152,7 +153,11 @@ def _redact_settings_values(txt):
 class ProgressHandler(BaseHandler):
     def get(self, id):
         book_id = int(id)
-        # 转换日志跟随书籍可见性：私有书籍仅其所有者与管理员可见，不存在与不可见都
+        # 与在线阅读共用同一权限口径：匿名访客受 ALLOW_GUEST_READ 限制（本接口是纯文本
+        # 资源，拒绝时直接返回 401 而不是跳转登录页），登录用户须有阅读权限且已激活。
+        if not require_online_read_permission(self, unauthenticated_status=401):
+            return
+        # 转换日志还要求书籍可见：私有书籍仅其所有者与管理员可见，不存在与不可见都
         # 统一返回 404，避免探测。阅读页（book/readium.html）靠这个接口展示转换进度。
         self.get_book_or_404(book_id)
 
