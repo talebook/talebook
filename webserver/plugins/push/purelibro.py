@@ -1,5 +1,3 @@
-import requests
-
 from .base import BaseUploader, DevicePushProvider, _manifest
 
 
@@ -11,13 +9,11 @@ class PureLibroUploader(BaseUploader):
         try:
             with open(self.file_path, "rb") as file:
                 files = {"files[]": (self.filename, file, self.content_type)}
-                response = requests.post(
+                response = self.post(
                     self.get_upload_url(server_url),
                     files=files,
                     data={"path": "/"},
-                    timeout=self.timeout,
                 )
-                response.raise_for_status()
                 try:
                     return {"success": True, "data": response.json()}
                 except Exception:
