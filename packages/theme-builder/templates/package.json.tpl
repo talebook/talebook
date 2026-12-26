@@ -10,9 +10,9 @@
     "validate": "theme-builder validate"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^5.0.0",
-    "vite": "^5.0.0",
-    "vue": "^3.5.0",
+    "@vitejs/plugin-vue": "^5.2.4",
+    "vite": "^6.4.6",
+    "vue": "^3.5.42",
     "vuetify": "^3.0.0"
   }
 }
