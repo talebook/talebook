@@ -3,10 +3,15 @@
 import datetime
 import ipaddress
 import socket
+import sys
 import urllib.parse
 from pathlib import Path
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3 import HTTPConnectionPool, HTTPSConnectionPool, PoolManager
+from urllib3 import connection as urllib3_connection
+from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
 
 from webserver.plugins.runtime.domains import CheckReport
 from webserver.plugins.runtime.protocol import PROTOCOL_VERSION, UpstreamError
@@ -82,30 +87,120 @@ def normalize_device_url(url):
     return value
 
 
-def validate_device_url(url, resolver=socket.getaddrinfo):
-    """校验设备地址并返回归一化后的 URL。
+def resolve_device_url(url, resolver=None):
+    """校验设备地址并返回 ``(归一化 URL, 已校验 IP 列表)``。
 
-    主机名会先解析：所有解析结果都必须落在允许的网段内，否则 ``localhost``、
-    内网 DNS 名之类的目标可以绕过 IP 字面量检查。解析失败同样拒绝——设备本来
-    就不可达，提前失败比让服务器盲发一次请求更安全。
+    主机名只在这里解析一次；返回的地址列表会固定给上传连接使用，后续建立连接
+    时不再重新解析主机名，避免 DNS 重绑定（TOCTOU）把请求带到回环或云元数据
+    地址。解析失败同样拒绝——设备本来就不可达，提前失败比让服务器盲发一次
+    请求更安全。
     """
     value = normalize_device_url(url)
     parsed = urllib.parse.urlsplit(value)
     hostname = (parsed.hostname or "").rstrip(".").lower()
-    if _literal_address(hostname) is not None:
+    literal = _literal_address(hostname)
+    if literal is not None:
         # normalize_device_url 已经判过字面量地址，无需再解析。
-        return value
+        return value, (str(literal),)
     port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    resolver = resolver or socket.getaddrinfo
 
     try:
-        resolved = {item[4][0].split("%", 1)[0] for item in resolver(hostname, port, type=socket.SOCK_STREAM)}
+        resolved = [item[4][0].split("%", 1)[0] for item in resolver(hostname, port, type=socket.SOCK_STREAM)]
     except OSError as exc:
         raise DeviceAddressBlocked("Device address could not be resolved") from exc
     if not resolved:
         raise DeviceAddressBlocked("Device address could not be resolved")
+    addresses = []
     for item in resolved:
         _ensure_allowed_address(item)
-    return value
+        if item not in addresses:
+            addresses.append(item)
+    return value, tuple(addresses)
+
+
+def validate_device_url(url, resolver=None):
+    """校验设备地址并返回归一化后的 URL（解析结果见 :func:`resolve_device_url`）。"""
+    return resolve_device_url(url, resolver=resolver)[0]
+
+
+def _open_pinned_socket(family, address, port, timeout, source_address, socket_options):
+    """直接连接已校验的 IP 字面量，不经过 getaddrinfo。"""
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        for option in socket_options or ():
+            sock.setsockopt(*option)
+        sock.settimeout(timeout)
+        if source_address:
+            sock.bind(source_address)
+        sock.connect((address, port))
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
+def _connect_pinned(conn, addresses):
+    """按校验时固定的地址列表建立连接，依次尝试直到成功。"""
+    last_error = None
+    for address in addresses:
+        ip = ipaddress.ip_address(address)
+        family = socket.AF_INET6 if ip.version == 6 else socket.AF_INET
+        try:
+            sock = _open_pinned_socket(family, address, conn.port, conn.timeout, conn.source_address, conn.socket_options)
+        except socket.timeout:
+            last_error = ConnectTimeoutError(conn, f"Connection to {conn.host} timed out. (connect timeout={conn.timeout})")
+        except OSError as exc:
+            last_error = NewConnectionError(conn, f"Failed to establish a new connection: {exc}")
+        else:
+            sys.audit("http.client.connect", conn, conn.host, conn.port)
+            return sock
+    raise last_error or NewConnectionError(conn, "No validated address to connect to")
+
+
+def _pinned_connection_classes(addresses):
+    """构造只连接已验证地址的 urllib3 连接类；Host 头与 TLS SNI 仍用原主机名。"""
+
+    class PinnedHTTPConnection(urllib3_connection.HTTPConnection):
+        def _new_conn(self):
+            return _connect_pinned(self, addresses)
+
+    class PinnedHTTPSConnection(urllib3_connection.HTTPSConnection):
+        def _new_conn(self):
+            return _connect_pinned(self, addresses)
+
+    return PinnedHTTPConnection, PinnedHTTPSConnection
+
+
+class _PinnedPoolManager(PoolManager):
+    def __init__(self, addresses, **kwargs):
+        super().__init__(**kwargs)
+        http_connection, https_connection = _pinned_connection_classes(tuple(addresses))
+
+        class PinnedHTTPConnectionPool(HTTPConnectionPool):
+            ConnectionCls = http_connection
+
+        class PinnedHTTPSConnectionPool(HTTPSConnectionPool):
+            ConnectionCls = https_connection
+
+        self.pool_classes_by_scheme = {"http": PinnedHTTPConnectionPool, "https": PinnedHTTPSConnectionPool}
+
+
+class _PinnedHTTPAdapter(HTTPAdapter):
+    """把连接固定到校验时解析出的地址，禁止 requests 再次解析主机名。"""
+
+    def __init__(self, addresses, **kwargs):
+        self._pinned_addresses = tuple(addresses)
+        super().__init__(**kwargs)
+
+    def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+        self.poolmanager = _PinnedPoolManager(
+            self._pinned_addresses,
+            num_pools=connections,
+            maxsize=maxsize,
+            block=block,
+            **pool_kwargs,
+        )
 
 
 class BaseUploader:
@@ -130,20 +225,38 @@ class BaseUploader:
             return "application/pdf"
         return "application/octet-stream"
 
-    def post(self, url, **kwargs):
+    def post(self, url, resolver=None, **kwargs):
         """设备上传的唯一 POST 出口。
 
-        禁止跟随重定向：设备地址本身已经过校验，但上游返回 3xx 可以把请求带到
-        任意目标（包括内网/回环）。所有子类都必须通过这里发请求。
+        - 目标地址在这里解析并校验，连接固定到本次校验通过的 IP 列表，
+          不让 requests/urllib3 再次解析主机名（防 DNS 重绑定）；
+        - 不读取环境代理（trust_env=False），不重试、不跟随重定向：3xx 视为失败。
         """
+        url, addresses = resolve_device_url(url, resolver=resolver)
         kwargs.setdefault("timeout", self.timeout)
-        response = requests.post(url, allow_redirects=False, **kwargs)
+        session = requests.Session()
+        session.trust_env = False
+        adapter = _PinnedHTTPAdapter(addresses, max_retries=0)
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        try:
+            response = session.post(url, allow_redirects=False, **kwargs)
+        finally:
+            session.close()
         if 300 <= response.status_code < 400:
             raise UpstreamError("Device returned an unexpected redirect", error_type="redirect")
         response.raise_for_status()
         return response
 
     def handle_exception(self, exc, server_url=None):
+        if isinstance(exc, DeviceAddressBlocked):
+            return {
+                "success": False,
+                "error_type": "blocked",
+                "status_code": None,
+                "message": str(exc),
+                "response_text": "",
+            }
         if hasattr(exc, "response") and exc.response is not None:
             return {
                 "success": False,
@@ -270,9 +383,13 @@ class DevicePushProvider:
         )
         result = uploader.upload(url)
         if not result.get("success"):
+            error_type = str(result.get("error_type") or "other")
+            message = str(result.get("message") or "Device rejected the upload")
+            if error_type == "blocked":
+                raise DeviceAddressBlocked(message)
             raise UpstreamError(
-                str(result.get("message") or "Device rejected the upload"),
-                error_type=str(result.get("error_type") or "other"),
+                message,
+                error_type=error_type,
                 status_code=result.get("status_code"),
             )
         return result
