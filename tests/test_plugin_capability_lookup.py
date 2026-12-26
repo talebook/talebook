@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from webserver.models import Base, PluginRun
+from webserver.models import Base, PluginConnection, PluginInstallation, PluginPermission, PluginRun
 from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.plugins.runtime.domains import CheckReport, Page, Review
 from webserver.plugins.runtime.protocol import PROTOCOL_VERSION, UpstreamAuthError, UpstreamRateLimitError
@@ -263,6 +263,23 @@ def test_read_many_retry_backoff_does_not_false_timeout_another_completed_connec
     assert not isinstance(results[fast_connection.id], Exception)
     assert results[fast_connection.id][0]["from"] == healthy.manifest["id"]
     assert not isinstance(results[slow_connection.id], Exception)
+
+
+def test_user_connection_route_does_not_enable_disabled_plugin(db_session):
+    registry = PluginRegistry()
+    plugin = _plugin("talebook.test.meta-disabled", "metadata.lookup")
+    plugin.manifest["connection_owners"] = ["user"]
+    registry.register(plugin)
+    runtime = PluginRuntime(db_session, SETTINGS, registry=registry)
+
+    with pytest.raises(PluginRuntimeError) as exc:
+        runtime.user_connection_for("metadata.lookup", 7)
+
+    assert exc.value.code == "plugin.installation_disabled"
+    installation = db_session.query(PluginInstallation).filter(PluginInstallation.plugin_key == plugin.manifest["id"]).one()
+    assert not installation.enabled
+    assert db_session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id).count() == 0
+    assert db_session.query(PluginConnection).filter(PluginConnection.installation_id == installation.id).count() == 0
 
 
 def test_push_route_creates_personal_connection_and_uses_sync_runtime(db_session, tmp_path):

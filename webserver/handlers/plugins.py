@@ -30,6 +30,7 @@ from webserver.services.plugin_runtime import (
     PluginRuntime,
     PluginRuntimeError,
     ensure_builtin_installations,
+    grant_declared_permissions_if_missing,
     install_builtin,
     rotate_connection_secret,
     save_connection,
@@ -225,15 +226,19 @@ def _prepare_action_run(handler, connection, action):
         raise
 
 
-def _active_user_installation(session, plugin_key, user_id):
+def _active_user_installation(session, plugin_key, user_id, settings=None):
     provider = REGISTRY.get(plugin_key)
     manifest = PluginManifest.validate(provider.manifest)
     if "user" not in manifest.raw["connection_owners"]:
         raise PluginRuntimeError("plugin.owner_forbidden", "This plugin does not support user connections")
+    ensure_builtin_installations(
+        session,
+        user_id,
+        settings if settings is not None else loader.get_settings(),
+        approve_disabled=False,
+    )
     installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == plugin_key).first()
-    if installation is None:
-        installation = install_builtin(session, plugin_key, user_id)
-    if not installation.enabled or installation.status != "active":
+    if installation is None or not installation.enabled or installation.status != "active":
         raise PluginRuntimeError("plugin.installation_disabled", "Plugin installation is disabled")
     return manifest, installation
 
@@ -330,6 +335,8 @@ class AdminPluginInstallationState(BaseHandler):
             if installation is None:
                 raise PluginRuntimeError("plugin.installation_missing", "Plugin installation was not found")
             installation.enabled = req["enabled"]
+            if req["enabled"]:
+                grant_declared_permissions_if_missing(self.session, installation, self.user_id())
             self.session.commit()
             definition = self.session.get(PluginDefinition, installation.definition_id)
             return {"err": "ok", "installation": installation.to_public_dict(definition)}

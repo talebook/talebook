@@ -9,6 +9,7 @@ from webserver.models import (
     PluginDefinition,
     PluginEntityMatch,
     PluginInstallation,
+    PluginPermission,
     PluginRun,
     PluginRunItem,
     PluginSecret,
@@ -1233,3 +1234,127 @@ class TestConnectionRoleAtRealEntrypoints(TestWithAdminUser):
         self.assertEqual(primary["err"], "ok")
         self.assertEqual(backup["err"], "ok")
         self.assertNotEqual(primary["connection"]["id"], backup["connection"]["id"])
+
+
+class TestUserPluginConnectionAuthorization(OrdinaryUserMixin, TestWithUserLogin):
+    plugin_key = "talebook.review.file-import"
+
+    def _delete_plugin_state(self):
+        session = get_db()
+        installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == self.plugin_key).first()
+        if installation is not None:
+            connection_ids = [
+                item.id
+                for item in session.query(PluginConnection).filter(PluginConnection.installation_id == installation.id).all()
+            ]
+            if connection_ids:
+                session.query(PluginRun).filter(PluginRun.connection_id.in_(connection_ids)).delete(synchronize_session=False)
+                secret_ids = [
+                    item.secret_id
+                    for item in session.query(PluginConnection).filter(PluginConnection.id.in_(connection_ids)).all()
+                    if item.secret_id
+                ]
+                session.query(PluginConnection).filter(PluginConnection.id.in_(connection_ids)).delete(
+                    synchronize_session=False
+                )
+                if secret_ids:
+                    session.query(PluginSecret).filter(PluginSecret.id.in_(secret_ids)).delete(synchronize_session=False)
+            session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id).delete(
+                synchronize_session=False
+            )
+            session.delete(installation)
+            session.commit()
+
+    def _restore_plugin_state(self):
+        from webserver.services.plugin_runtime import ensure_builtin_installations
+
+        self._delete_plugin_state()
+        session = get_db()
+        ensure_builtin_installations(session, 1, loader.get_settings())
+        installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == self.plugin_key).one()
+        installation.enabled = False
+        installation.status = "active"
+        session.commit()
+
+    def setUp(self):
+        super().setUp()
+        self._delete_plugin_state()
+        self.addCleanup(self._restore_plugin_state)
+
+    def test_ordinary_user_cannot_materialize_or_enable_default_disabled_plugin(self):
+        denied = self.json(
+            "/api/plugins/connections",
+            method="POST",
+            body=json.dumps({"plugin_key": self.plugin_key}),
+        )
+
+        self.assertEqual(denied["err"], "plugin.installation_disabled")
+        session = get_db()
+        installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == self.plugin_key).one()
+        self.assertFalse(installation.enabled)
+        self.assertEqual(
+            session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id).count(), 0
+        )
+        self.assertEqual(
+            session.query(PluginConnection)
+            .filter(
+                PluginConnection.installation_id == installation.id,
+                PluginConnection.owner_type == "user",
+                PluginConnection.owner_id == 1,
+            )
+            .count(),
+            0,
+        )
+
+    def test_admin_enable_approves_permissions_then_ordinary_user_can_connect(self):
+        denied = self.json(
+            "/api/plugins/connections",
+            method="POST",
+            body=json.dumps({"plugin_key": self.plugin_key}),
+        )
+        self.assertEqual(denied["err"], "plugin.installation_disabled")
+
+        session = get_db()
+        user = session.get(Reader, 1)
+        user.admin = True
+        session.commit()
+        try:
+            catalog = self.json("/api/admin/plugins")
+            installation = next(item for item in catalog["installations"] if item["plugin_key"] == self.plugin_key)
+            enabled = self.json(
+                "/api/admin/plugins/installations/%d/state" % installation["id"],
+                method="POST",
+                body=json.dumps({"enabled": True}),
+            )
+        finally:
+            session = get_db()
+            user = session.get(Reader, 1)
+            user.admin = False
+            session.commit()
+
+        self.assertEqual(enabled["err"], "ok")
+        approved = (
+            get_db()
+            .query(PluginPermission)
+            .filter(
+                PluginPermission.installation_id == installation["id"],
+                PluginPermission.revoked_at.is_(None),
+            )
+            .all()
+        )
+        self.assertEqual({item.permission for item in approved}, {"plugin_records.write"})
+
+        created = self.json(
+            "/api/plugins/connections",
+            method="POST",
+            body=json.dumps(
+                {
+                    "plugin_key": self.plugin_key,
+                    "credentials": {"content": "[]"},
+                    "config": {"format": "json", "source": "generic"},
+                }
+            ),
+        )
+        self.assertEqual(created["err"], "ok")
+        self.assertEqual(created["connection"]["owner_type"], "user")
+        self.assertEqual(created["connection"]["owner_id"], 1)
