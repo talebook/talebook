@@ -79,7 +79,12 @@ def _as_bool(value):
 class AnnotationHandlerMixin:
     def _annotation_dict(self, annotation):
         data = annotation.to_api_dict()
-        data["can_edit"] = annotation.reader_id == self.user_id()
+        is_owner = annotation.reader_id == self.user_id()
+        data["can_edit"] = is_owner
+        if not is_owner:
+            # 外部副本与客户端幂等标识只属于作者本人，其他读者只看到本站权威正文。
+            data.pop("sources", None)
+            data.pop("client_id", None)
         return data
 
     def _json_body(self):
@@ -109,7 +114,8 @@ class AnnotationHandlerMixin:
                     return None
         source_filters = {field: value for field, value in self._source_filters().items() if value is not None}
         if source_filters:
-            query = query.join(AnnotationSource)
+            # 外部映射只属于记录作者，按来源筛选只命中自己的记录，避免探测他人公开记录的外部来源。
+            query = query.join(AnnotationSource).filter(Annotation.reader_id == self.user_id())
             for field, value in source_filters.items():
                 query = query.filter(getattr(AnnotationSource, field) == value)
             query = query.distinct()
@@ -278,15 +284,7 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
             query = query.filter(Annotation.chapter == str(chapter)[:500])
         query = self._apply_filters(query, include_book=False)
         annotations = query.order_by(Annotation.chapter, Annotation.cfi, Annotation.id).all()
-        me = self.user_id()
-        items = []
-        for item in annotations:
-            data = self._annotation_dict(item)
-            # 同步状态属于作者自己的连接，不展示给其他读者。
-            if item.reader_id != me:
-                data.pop("sources", None)
-            items.append(data)
-        return {"err": "ok", "annotations": items}
+        return {"err": "ok", "annotations": [self._annotation_dict(item) for item in annotations]}
 
     def _reader_list(self, book_id, view):
         """阅读器的分页列表：只含顶层记录；自己的在前、再按时间倒序，全量排序后再分页。"""

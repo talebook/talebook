@@ -398,7 +398,7 @@ paths:
         minimum: 0
     get:
       summary: 列出单本书的可见笔记或评论
-      description: 需要登录。 提供 view 时返回阅读器分页结果。段落视图还会按定位参数查找。
+      description: 需要登录。 提供 view 时返回阅读器分页结果。段落视图还会按定位参数查找。其他读者的记录不返回 sources 与 client_id；source_* 筛选只匹配自己的记录。
       security:
       - userCookie: []
         sessionTime: []

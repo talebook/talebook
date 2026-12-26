@@ -516,37 +516,133 @@ class TestAnnotations(TestWithUserLogin):
             source_annotation_id="shared-1",
             source_connection_id="conn-shared",
             source_run_id="run-shared",
+            client_id="weread:conn-shared:shared-1",
             content="公开来源笔记",
             is_private=False,
         )
         self.assertEqual(created["err"], "ok")
         annotation_id = created["annotation"]["id"]
         self.assertEqual(created["annotation"]["sources"][0]["source_connection_id"], "conn-shared")
+        self.assertEqual(created["annotation"]["client_id"], "weread:conn-shared:shared-1")
 
         # 作者本人在默认列表、各 scope 与导出中仍能看到完整的外部同步详情。
         for query in ("", "?scope=public", "?scope=visible", "?scope=mine"):
             d = self.json("/api/book/%d/annotations%s" % (BID_EPUB, query))
             item = next(item for item in d["annotations"] if item["id"] == annotation_id)
+            self.assertEqual(item["client_id"], "weread:conn-shared:shared-1")
             self.assertEqual(item["sources"][0]["source_annotation_id"], "shared-1")
             self.assertEqual(item["sources"][0]["source_run_id"], "run-shared")
         exported = self.json("/api/annotations/export?book_id=%d" % BID_EPUB)
         exported_item = next(item for item in exported["export"]["annotations"] if item["id"] == annotation_id)
         self.assertEqual(exported_item["sources"][0]["source_connection_id"], "conn-shared")
 
-        # 其他读者能读到公开正文，但所有列表都不应出现作者的外部连接与同步详情。
+        # 其他读者能读到公开正文，但所有列表都不应出现作者的外部连接、同步详情与客户端标识。
         self.user.return_value = 2
         for query in ("", "?scope=public", "?scope=visible"):
             d = self.json("/api/book/%d/annotations%s" % (BID_EPUB, query))
             item = next(item for item in d["annotations"] if item["id"] == annotation_id)
             self.assertEqual((item["content"], item["can_edit"]), ("公开来源笔记", False))
             self.assertNotIn("sources", item)
+            self.assertNotIn("client_id", item)
             body = json.dumps(d, ensure_ascii=False)
             self.assertNotIn("conn-shared", body)
             self.assertNotIn("shared-1", body)
             self.assertNotIn("run-shared", body)
         self.assertEqual(self.json("/api/book/%d/annotations?scope=mine" % BID_EPUB)["annotations"], [])
         reader = self.json("/api/book/%d/annotations?view=chapter&chapter=%s" % (BID_EPUB, "第一章"))
-        self.assertNotIn("sources", next(item for item in reader["items"] if item["id"] == annotation_id))
+        reader_item = next(item for item in reader["items"] if item["id"] == annotation_id)
+        self.assertNotIn("sources", reader_item)
+        self.assertNotIn("client_id", reader_item)
+
+    def test_source_filters_only_match_own_records_and_foreign_client_id_is_hidden(self):
+        created = self._post_source(
+            annotation_type="chapter_comment",
+            source_annotation_id="secret-ext",
+            source_connection_id="conn-secret",
+            source_run_id="run-secret",
+            client_id="weread:conn-secret:secret-ext",
+            chapter="第一章",
+            content="甲的外部公开章评",
+            is_private=False,
+        )
+        self.assertEqual(created["err"], "ok")
+        annotation_id = created["annotation"]["id"]
+
+        # 甲自己按来源筛选仍能命中自己的记录。
+        own_filtered = self.json(
+            "/api/book/%d/annotations?source_name=weread&source_connection_id=conn-secret"
+            "&source_annotation_id=secret-ext&source_run_id=run-secret" % BID_EPUB
+        )
+        self.assertEqual([item["id"] for item in own_filtered["annotations"]], [annotation_id])
+
+        # 乙不能用 source_* 过滤探测甲公开记录的外部来源；命中与不命中结果一致。
+        self.user.return_value = 2
+        for query in (
+            "source_name=weread",
+            "source_name=weread&source_annotation_id=secret-ext",
+            "source_name=weread&source_connection_id=conn-secret",
+            "source_name=weread&source_run_id=run-secret",
+            "source_name=weread&source_sync_status=synced",
+            "source_annotation_id=secret-ext",
+            "source_name=unrelated",
+        ):
+            d = self.json("/api/book/%d/annotations?%s" % (BID_EPUB, query))
+            self.assertEqual(d["err"], "ok")
+            self.assertEqual(d["annotations"], [])
+
+        # 乙自己的来源记录仍可按来源筛选，且不会带出甲的记录。
+        own_by_b = self._post_source(
+            annotation_type="chapter_comment",
+            source_annotation_id="b-ext",
+            source_connection_id="conn-b",
+            source_run_id="run-b",
+            client_id="weread:conn-b:b-ext",
+            chapter="第一章",
+            content="乙的外部公开章评",
+            is_private=False,
+        )
+        filtered_by_b = self.json("/api/book/%d/annotations?source_name=weread" % BID_EPUB)
+        self.assertEqual([item["id"] for item in filtered_by_b["annotations"]], [own_by_b["annotation"]["id"]])
+
+        # 乙读取甲的公开记录（列表、单条、读者分页）都看不到来源与客户端标识。
+        foreign_item = self.json("/api/book/%d/annotations/%d" % (BID_EPUB, annotation_id))["annotation"]
+        self.assertNotIn("sources", foreign_item)
+        self.assertNotIn("client_id", foreign_item)
+        body = json.dumps(foreign_item, ensure_ascii=False)
+        for secret in ("weread:conn-secret", "secret-ext", "conn-secret", "run-secret"):
+            self.assertNotIn(secret, body)
+        reader = self.json("/api/book/%d/annotations?view=chapter&chapter=%s" % (BID_EPUB, "第一章"))
+        reader_item = next(item for item in reader["items"] if item["id"] == annotation_id)
+        self.assertNotIn("sources", reader_item)
+        self.assertNotIn("client_id", reader_item)
+
+        # 甲的公开回复同样不向乙暴露 client_id。
+        root = get_db().get(models.Annotation, annotation_id)
+        reply = models.Annotation(
+            reader_id=1,
+            book_id=BID_EPUB,
+            client_id="weread:conn-secret:secret-reply",
+            annotation_type="note",
+            is_private=False,
+            root_id=root.id,
+            chapter=root.chapter,
+            content="甲的回复",
+        )
+        session = get_db()
+        session.add(reply)
+        session.commit()
+        replies = self.json("/api/book/%d/annotations/%d/replies" % (BID_EPUB, annotation_id))
+        reply_item = next(item for item in replies["items"] if item["id"] == reply.id)
+        self.assertNotIn("sources", reply_item)
+        self.assertNotIn("client_id", reply_item)
+
+        # 作者本人仍能看到自己的 client_id 与来源详情，且按来源筛选不会带出乙的公开记录。
+        self.user.return_value = 1
+        own_item = self.json("/api/book/%d/annotations/%d" % (BID_EPUB, annotation_id))["annotation"]
+        self.assertEqual(own_item["client_id"], "weread:conn-secret:secret-ext")
+        own_filtered = self.json("/api/book/%d/annotations?source_name=weread" % BID_EPUB)
+        self.assertEqual([item["id"] for item in own_filtered["annotations"]], [annotation_id])
+        self.assertEqual(own_filtered["annotations"][0]["sources"][0]["source_annotation_id"], "secret-ext")
 
     def test_book_annotations_can_be_limited_to_the_current_chapter(self):
         first = self._post_local(client_id="chapter-one", chapter="第一章", content="第一章笔记")
