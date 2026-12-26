@@ -187,12 +187,6 @@ class TestWebDav(TestApp):
             item.collector_id = original_collector_id
             session.commit()
 
-
-if __name__ == "__main__":
-    import unittest
-
-    unittest.main()
-
     def test_maintenance_mode_rejects_webdav_requests(self):
         """MAINTENANCE marker blocks WebDAV before any library/WSGI work."""
         from webserver import loader
@@ -274,3 +268,25 @@ if __name__ == "__main__":
             )
         self.assertEqual(rsp.code, 500)
         self.assertEqual(BaseHandler.upgrade_requests, baseline)
+
+    def test_malformed_basic_header_gets_challenge_not_500(self):
+        """Malformed Basic Authorization gets a 401 challenge instead of a 500."""
+        from webserver import loader
+
+        loader.get_settings()["ENABLE_WEBDAV_SERVICE"] = True
+        for header in ("Basic !!!", "Basic ", "Basic dXNlcg", "Basic /w==", "Basic \xff"):
+            with self.subTest(header=header):
+                rsp = self.fetch(
+                    "/books/",
+                    method="PROPFIND",
+                    headers={"Authorization": header},
+                    allow_nonstandard_methods=True,
+                )
+                self.assertEqual(rsp.code, 401)
+                self.assertIn("WWW-Authenticate", rsp.headers)
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

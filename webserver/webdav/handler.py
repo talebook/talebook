@@ -1,4 +1,6 @@
 # -*- coding: UTF-8 -*-
+import base64
+import binascii
 import logging
 import threading
 
@@ -11,6 +13,19 @@ from webserver.handlers.base import BaseHandler
 
 
 CONF = loader.get_settings()
+
+
+class _WebDAVContainer(WSGIContainer):
+    """WSGIContainer that releases per-request resources after the WSGI response."""
+
+    async def handle_request(self, request):
+        try:
+            await super().handle_request(request)
+        finally:
+            release = getattr(request, "_talebook_webdav_release", None)
+            if release:
+                release()
+
 
 WEBDAV_METHODS = (
     "COPY",
@@ -60,9 +75,31 @@ class WebDAVHandler(BaseHandler):
                 from webserver.webdav.server import create_webdav_app
 
                 wsgi_app = create_webdav_app(self.cache, self.settings["SessionMaker"])
-                WebDAVHandler._wsgi_container = WSGIContainer(wsgi_app)
+                WebDAVHandler._wsgi_container = _WebDAVContainer(wsgi_app)
                 logging.info("[WebDAV] WSGI app initialized")
         return WebDAVHandler._wsgi_container
+
+    def process_auth_header(self):
+        # WebDAV delegates credential verification to WsgiDAV. Running the
+        # site-wide Basic login here would duplicate authentication and attach
+        # session/invite cookies to WebDAV responses.
+        return False
+
+    def _malformed_basic_auth(self):
+        auth_header = self.request.headers.get("Authorization", "")
+        if not (auth_header.startswith("Basic ") or auth_header.strip() == "Basic"):
+            return False
+        try:
+            decoded = base64.decodebytes(auth_header[6:].strip().encode("ascii")).decode("utf-8")
+        except (binascii.Error, UnicodeError):
+            return True
+        return ":" not in decoded
+
+    def _release_webdav_request(self):
+        if getattr(self, "_webdav_released", False):
+            return
+        self._webdav_released = True
+        self.on_finish()
 
     def send_error_of_demo_read_only(self):
         # Keep the WebDAV-facing 403 response while sharing the unified demo policy.
@@ -80,6 +117,15 @@ class WebDAVHandler(BaseHandler):
         # Run the shared gates (maintenance mode, upgrade request counting,
         # version header, auth, installed/invite checks and demo policy).
         super().prepare()
+
+        if self._malformed_basic_auth():
+            # WsgiDAV raises on malformed Basic credentials; answer with the
+            # standard WebDAV challenge instead of a 500.
+            self.set_header("WWW-Authenticate", 'Basic realm="Talebook"')
+            self.set_status(401)
+            self.finish()
+            self._finished = True
+            return
 
         if demo_mode.is_demo_mode(CONF) and self.request.method not in demo_mode.READ_ONLY_METHODS:
             self.set_status(403)
@@ -109,6 +155,7 @@ class WebDAVHandler(BaseHandler):
             self.finish("WebDAV service is not enabled")
             return
         try:
+            self.request._talebook_webdav_release = self._release_webdav_request
             container(self.request)
         except Exception as e:
             logging.error(f"WebDAV handler error: {e}")
