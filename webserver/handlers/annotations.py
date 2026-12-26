@@ -140,9 +140,14 @@ class AnnotationHandlerMixin:
         return self.session.get(Annotation, annotation.root_id)
 
     def _is_visible(self, annotation):
-        """回复没有独立的公开范围：私有主评论及其全部回复只有主评论作者可见。"""
+        """回复没有独立的公开范围：私有主评论、书评及其回复只走各自专用接口。"""
         root = self._root_of(annotation)
-        return root is not None and (root.reader_id == self.user_id() or not root.is_private)
+        return (
+            root is not None
+            and annotation.rating is None
+            and root.rating is None
+            and (root.reader_id == self.user_id() or not root.is_private)
+        )
 
     def _visible_item(self, book_id, annotation_id):
         annotation = self.session.get(Annotation, int(annotation_id))
@@ -158,7 +163,7 @@ class AnnotationHandlerMixin:
 
     def _is_publicly_visible(self, annotation):
         root = self._root_of(annotation)
-        return root is not None and not root.is_private
+        return root is not None and annotation.rating is None and root.rating is None and not root.is_private
 
     def _detach_remote_copies(self, annotations, drop=True):
         """记下这些记录在外部来源的副本身份；drop 时同时解除映射，之后重新公开会作为新记录同步。"""
@@ -267,6 +272,7 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
         query = self.session.query(Annotation).filter(
             Annotation.book_id == book_id,
             Annotation.root_id.is_(None),
+            Annotation.rating.is_(None),
             or_(Annotation.reader_id == self.user_id(), Annotation.is_private.is_(False)),
         )
         if scope == "public":
@@ -288,7 +294,9 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
         if offset is None:
             return {"err": "params.invalid", "msg": _("分页参数错误")}
         me = self.user_id()
-        query = self.session.query(Annotation).filter(Annotation.book_id == book_id, Annotation.root_id.is_(None))
+        query = self.session.query(Annotation).filter(
+            Annotation.book_id == book_id, Annotation.root_id.is_(None), Annotation.rating.is_(None)
+        )
         if view == "mine":
             query = query.filter(Annotation.reader_id == me, Annotation.annotation_type.in_(MINE_TYPES))
         else:
@@ -322,13 +330,14 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
             or root.book_id != book_id
             or root.root_id is not None
             or root.is_private
+            or root.rating is not None
             or root.annotation_type not in PUBLIC_COMMENT_TYPES
         ):
             return None, None, {"err": "annotation.not_found", "msg": _("要回复的评论不存在或不接受回复")}
         thread_id = None
         if reply_to_id and reply_to_id != root.id:
             target = self.session.get(Annotation, reply_to_id)
-            if target is None or target.root_id != root.id:
+            if target is None or target.root_id != root.id or target.rating is not None:
                 return None, None, {"err": "annotation.not_found", "msg": _("要回复的评论不存在")}
             thread_id = target.thread_id or target.id
         return root, (reply_to_id if reply_to_id != root.id else None, thread_id), None
@@ -359,6 +368,7 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
             annotation_type not in ANNOTATION_TYPES
             or not (client_id or source_annotation_id)
             or source_name == "talebook"
+            or (client_id and client_id.startswith("review:"))
             or has_source_fields != bool(source_name)
             or source_name
             and not source_annotation_id
@@ -658,6 +668,7 @@ class BookAnnotationSummary(AnnotationHandlerMixin, BaseHandler):
                 Annotation.book_id == book_id,
                 Annotation.chapter == chapter,
                 Annotation.root_id.is_(None),
+                Annotation.rating.is_(None),
                 Annotation.is_private.is_(False),
                 Annotation.annotation_type == "note",
                 Annotation.cfi.isnot(None),
@@ -737,7 +748,7 @@ class BookAnnotationVote(AnnotationHandlerMixin, BaseHandler):
 
 class AnnotationCollection(AnnotationHandlerMixin, BaseHandler):
     def _query(self):
-        query = self.session.query(Annotation).filter(Annotation.reader_id == self.user_id())
+        query = self.session.query(Annotation).filter(Annotation.reader_id == self.user_id(), Annotation.rating.is_(None))
         return self._apply_filters(query)
 
     @js
