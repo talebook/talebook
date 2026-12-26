@@ -16,6 +16,7 @@ def routes():
         captcha,
         comic,
         files,
+        format_pruning,
         kosync,
         meta,
         network_comic,
@@ -37,6 +38,7 @@ def routes():
     routes += scan.routes()
     routes += opds.routes()
     routes += book.routes()
+    routes += format_pruning.routes()
     routes += reading_progress.routes()
     routes += annotations.routes()
     routes += kosync.routes()

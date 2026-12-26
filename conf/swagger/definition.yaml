@@ -5591,6 +5591,214 @@ paths:
                     type: integer
       tags:
       - admin - library | 书库管理
+  /api/admin/book/format-pruning:
+    get:
+      summary: 查看格式精简工具配置与任务状态
+      description: 需要站点管理员权限。返回可选格式组、当前或最近一次任务的统计与后台任务进度。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                          example: pdf
+                        label:
+                          type: string
+                          example: PDF
+                        formats:
+                          type: array
+                          items:
+                            type: string
+                  status:
+                    type: object
+                    properties:
+                      is_running:
+                        type: boolean
+                      task_id:
+                        type: integer
+                        nullable: true
+                      dry_run:
+                        type: boolean
+                      total:
+                        type: integer
+                      checked:
+                        type: integer
+                      cleaned:
+                        type: integer
+                      deleted_formats:
+                        type: integer
+                      protected:
+                        type: integer
+                      skipped:
+                        type: integer
+                      failed:
+                        type: integer
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            book_id:
+                              type: integer
+                            error:
+                              type: string
+                      last_message:
+                        type: string
+                      task:
+                        type: object
+                        nullable: true
+              example:
+                err: ok
+                groups:
+                - key: pdf
+                  label: PDF
+                  formats:
+                  - PDF
+                status:
+                  is_running: false
+                  task_id: 1
+                  dry_run: false
+                  total: 13
+                  checked: 13
+                  cleaned: 2
+                  deleted_formats: 2
+                  protected: 1
+                  skipped: 9
+                  failed: 0
+                  errors: []
+                  last_message: 格式精简任务已完成
+                  task:
+                    id: 1
+                    status: completed
+                    progress: 100
+      tags:
+      - admin - library | 书库管理
+    post:
+      summary: 启动格式精简检查或清理任务
+      description: 需要站点管理员权限。按格式组批量清理书库冗余格式；禁止一次选择全部格式组；只删除仍保留至少一种其他格式的书籍的目标格式。请求在后台执行，返回时任务已排入队列。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - groups
+              properties:
+                groups:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                    - pdf
+                    - epub
+                    - kindle
+                    - txt
+                    - docx
+                  description: 要清理的格式组；不能同时包含全部五个值
+                dry_run:
+                  type: boolean
+                  default: false
+                  description: 为 true 时只统计，不删除任何文件
+                idlist:
+                  type: array
+                  items:
+                    type: integer
+                  description: 可选，限定处理的书籍 ID 列表；省略时扫描全库
+            example:
+              groups:
+              - pdf
+              - txt
+              dry_run: false
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、params.groups.empty、params.groups.all、params.groups.invalid、params.error.idlist、task.running、task.unavailable、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+                    nullable: true
+                  status:
+                    type: object
+              example:
+                err: ok
+                msg: 格式精简清理任务已启动，右上角可以查看进度
+                task_id: 1
+                status:
+                  is_running: true
+                  checked: 0
+      tags:
+      - admin - library | 书库管理
+  /api/admin/book/format-pruning/cancel:
+    post:
+      summary: 取消运行中的格式精简任务
+      description: 需要站点管理员权限。请求体可指定 task_id；省略时取消当前正在运行的格式精简任务。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                task_id:
+                  type: integer
+            example:
+              task_id: 1
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、task.not_found、task.not_running、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+              example:
+                err: ok
+                msg: 已请求取消格式精简任务
+                task_id: 1
+      tags:
+      - admin - library | 书库管理
   /api/admin/opds/browse:
     post:
       summary: 浏览远程 OPDS 目录
