@@ -5271,6 +5271,225 @@ paths:
                   last_check_time: 示例
       tags:
       - admin - upgrade | 版本与升级
+  /api/admin/book/epub-repair:
+    get:
+      summary: 查看 EPUB 结构检测/修复任务状态
+      description: 需要站点管理员权限。返回后台任务进度、统计与可选项。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  status:
+                    type: object
+                    properties:
+                      is_running:
+                        type: boolean
+                      task_id:
+                        type: integer
+                        nullable: true
+                      mode:
+                        type: string
+                        enum:
+                        - detect
+                        - repair
+                      save_mode:
+                        type: string
+                        enum:
+                        - overwrite
+                        - new
+                      force_reconvert:
+                        type: boolean
+                      total:
+                        type: integer
+                      checked:
+                        type: integer
+                      repaired:
+                        type: integer
+                      skipped:
+                        type: integer
+                      clean:
+                        type: integer
+                      detected:
+                        type: integer
+                      failed:
+                        type: integer
+                      rejected:
+                        type: integer
+                      issues:
+                        type: integer
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            book_id:
+                              type: integer
+                            error:
+                              type: string
+                            code:
+                              type: string
+                      backups:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            book_id:
+                              type: integer
+                            backup_path:
+                              type: string
+                      new_book_ids:
+                        type: array
+                        items:
+                          type: integer
+                      last_message:
+                        type: string
+                      task:
+                        type: object
+                        nullable: true
+                  options:
+                    type: object
+                    properties:
+                      modes:
+                        type: array
+                        items:
+                          type: string
+                      save_modes:
+                        type: array
+                        items:
+                          type: string
+                      force_reconvert_available:
+                        type: boolean
+              example:
+                err: ok
+                msg: ''
+                status:
+                  is_running: false
+                  task_id: null
+                  total: 0
+                  checked: 0
+                options:
+                  modes:
+                  - detect
+                  - repair
+                  save_modes:
+                  - overwrite
+                  - new
+                  force_reconvert_available: false
+      tags:
+      - admin - library | 书库管理
+    post:
+      summary: 启动批量 EPUB 结构检测或修复任务
+      description: 需要站点管理员权限。 mode 为 detect 或 repair；idlist 为空时处理全部书籍；repair 时 save_mode 选择 overwrite 或 new，可开启 force_reconvert 作为兜底。加密与固定版式 EPUB 会被拒绝。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.mode.invalid、params.save_mode.invalid、params.error.idlist、task.running、task.unavailable、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+                    nullable: true
+                  status:
+                    type: object
+              example:
+                err: ok
+                msg: EPUB 结构修复任务已启动，右上角可以查看进度
+                task_id: 1
+                status: {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum:
+                  - detect
+                  - repair
+                  default: detect
+                save_mode:
+                  type: string
+                  enum:
+                  - overwrite
+                  - new
+                  default: overwrite
+                force_reconvert:
+                  type: boolean
+                  default: false
+                idlist:
+                  type: array
+                  items:
+                    type: integer
+      tags:
+      - admin - library | 书库管理
+  /api/admin/book/epub-repair/cancel:
+    post:
+      summary: 取消 EPUB 结构修复任务
+      description: 需要站点管理员权限。取消后任务会在下一本书处理前停止，已处理完成的书籍不会回滚。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、task.not_found、task.not_running、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+              example:
+                err: ok
+                msg: 已请求取消 EPUB 结构修复任务
+                task_id: 1
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                task_id:
+                  type: integer
+                  description: 省略时取消当前 EPUB 结构修复任务
+      tags:
+      - admin - library | 书库管理
   /api/admin/book/list:
     get:
       summary: 分页列出书库中的书籍

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EPUB 结构修复工具</title>
+  <style>
+    body { margin: 2rem auto; max-width: 56rem; padding: 0 1rem; font: 1rem/1.65 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; color: #1f2937; }
+    h1, h2, h3 { line-height: 1.25; }
+    h2 { margin-top: 2rem; }
+    table { width: 100%; border-collapse: collapse; margin: 0.8rem 0; font-size: 0.95rem; }
+    th, td { padding: 0.5rem 0.6rem; border: 1px solid #d7dfeb; text-align: left; vertical-align: top; }
+    th { background: #f3f6fa; }
+    code { padding: 0.08em 0.3em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+    pre { padding: 0.9rem 1rem; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 10px; }
+    pre code { padding: 0; background: transparent; color: inherit; }
+    .note { padding: 0.8rem 1rem; border: 1px solid #e5c07b; border-radius: 10px; background: #fff8e8; }
+    .ok { color: #1f7a53; font-weight: 700; }
+    .pending { color: #9a5c09; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>EPUB 结构修复工具</h1>
+    <p>创建日期 2026-12-26 · 所属模块 webserver · 状态 ACTIVE · 需求 TB-713</p>
+
+    <h2>原始诉求</h2>
+    <p>TB-713 要求为 Talebook 增加 EPUB 结构检测与修复能力：管理员可以先检测再修复单本或批量 EPUB；修复不能改变正文语义与元数据，需要处理失效目录链接、缺失 manifest 条目、未引用资源与垃圾文件、文本编码，并支持强制重转兜底。覆盖原书前必须自动备份，失败可回滚，也支持另存为新书；加密与固定版式 EPUB 必须明确拒绝。工具仅管理员可用，后台任务可取消、有进度统计与错误明细，不得阻塞请求线程。</p>
+
+    <h2>目标</h2>
+    <ul>
+      <li>管理员通过专属工具页或管理接口检测单本 EPUB，查看问题明细、计数、元数据与是否可自动修复。</li>
+      <li>管理员修行单本或批量 EPUB，只做结构/目录/资源/编码的最小修复，保留正文与元数据。</li>
+      <li>批量任务在后台运行，支持全部书籍或指定 ID，具备进度、统计、取消、单本失败隔离与站内通知。</li>
+      <li>修复结果可另存为新书（默认标题后缀「（结构修复版）」），也可覆盖原书并保留备份；写回失败自动回滚。</li>
+      <li>加密 EPUB、固定版式 EPUB 与损坏 ZIP 返回清晰错误；严重损坏时可选调用 ebook-convert 强制重转兜底。</li>
+      <li>检测与修复接口、页面全部仅管理员可用，并同步 Swagger、领域规格与三种语言文案。</li>
+    </ul>
+
+    <h2>方案</h2>
+    <ul>
+      <li><strong>核心库：</strong>新增 <code>webserver/plugins/tool/epub_repair/repair_lib.py</code>，提供 <code>inspect_epub()</code>、<code>repair_epub()</code>、<code>build_demo_corrupted_epub()</code>。检测校验 ZIP/container/OPF、加密与固定版式标记、manifest/spine/guide、目录链接（NCX/nav/guide）、未引用资源、垃圾文件与文本编码；修复仅重写必要条目并统一编码为 UTF-8，修复后再次检测确认无严重问题。</li>
+      <li><strong>单书插件：</strong>新增内置工具插件 <code>talebook.tool.epub-repair</code>（<code>TextTransformPlugin</code>），声明 <code>admin_only = True</code>、支持 EPUB、输出方式 new/overwrite、新书后缀与专属路由 <code>/plugins/epub-repair</code>。复用统一 <code>/api/plugins/&lt;key&gt;/exec/tool.describe|preview|run</code> 编排；<code>tool.preview</code> 为检测报告，<code>tool.run</code> 为修复。</li>
+      <li><strong>管理员校验：</strong>在 <code>webserver/handlers/plugin_booktools.py</code> 增加 <code>_check_tool_admin()</code>，对标记 <code>admin_only</code> 的 provider 在 describe/preview/run 统一返回 <code>permission.not_admin</code>。</li>
+      <li><strong>批量服务：</strong>新增 <code>EpubRepairService</code>（<code>AsyncService</code>，<code>@AsyncService.register_service</code>），通过 <code>BackgroundTask.SERVICE_TYPE_EPUB_REPAIR</code> 复用后台任务进度与取消；流程逐书处理，检测模式只读统计，修复模式按 <code>overwrite</code>/<code>new</code> 写回；覆盖前用 <code>overwrite_format</code> 备份到 <code>convert_path/epub-repair-backups/</code>，失败调用 <code>_restore_backup()</code> 回滚并记录错误；最多保留 50 条错误明细；任务结束发送站内通知。</li>
+      <li><strong>批量接口：</strong>新增 <code>GET/POST /api/admin/book/epub-repair</code> 与 <code>POST /api/admin/book/epub-repair/cancel</code>，均使用 <code>@js</code> + <code>@is_admin</code>，请求参数在请求线程校验，启动后立即返回。</li>
+      <li><strong>前端页面：</strong>新增 <code>app/pages/plugins/epub-repair.vue</code>，管理员可做单书选择/检测/修复（含保存方式与强制重转开关），查看报告与问题明细；批量区域支持任务类型、保存方式、范围（全部或 ID 列表）、强制重转、启动检测/修复、取消、进度与错误/备份/新书显示，运行中轮询状态。文案写入 zh-CN、en-US、ru-RU 且不含字面量 <code>@</code>/<code>&lt;</code>。</li>
+      <li><strong>文档与契约：</strong>更新 <code>conf/swagger/definition.yaml</code>、插件契约测试模块表、<code>spec/插件/EPUB结构修复.md</code> 与 <code>spec/索引.md</code>；补充独立单测与 Calibre 集成测试。</li>
+    </ul>
+
+    <h3>处理流程</h3>
+    <pre><code>管理员 -&gt; 单书 tool.preview（检测，只读） -&gt; 报告
+       -&gt; 单书 tool.run（修复，new 另存新书 / overwrite 备份后覆盖并支持回滚）
+       -&gt; 批量 GET/POST /api/admin/book/epub-repair -&gt; EpubRepairService 后台任务（进度/取消/通知）
+                                   -&gt; 加密 / 固定版式始终拒绝
+                                   -&gt; 严重损坏可选 force_reconvert 调用 ebook-convert 兜底</code></pre>
+
+    <h2>影响范围</h2>
+    <table>
+      <thead><tr><th>范围</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td>插件平台</td><td>注册新工具插件 <code>talebook.tool.epub-repair</code>，新增 provider <code>admin_only</code> 校验；不改动已有工具行为。</td></tr>
+        <tr><td>后台任务</td><td>新增任务类型 <code>epub_repair</code>，复用现有进度、取消与站内通知机制。</td></tr>
+        <tr><td>管理接口</td><td>新增三个管理员 JSON 接口并同步 Swagger。</td></tr>
+        <tr><td>书库数据</td><td>默认另存新书，不改原书；覆盖模式只替换 EPUB 格式并先备份，写回失败回滚，不改正文与元数据。</td></tr>
+        <tr><td>规格文档</td><td><code>spec/插件/EPUB结构修复.md</code>、<code>spec/索引.md</code>。</td></tr>
+      </tbody>
+    </table>
+
+    <h2>边界与风险</h2>
+    <ul>
+      <li>修复不是格式转换、排版美化或元数据编辑；只处理 EPUB 结构与编码。加密与固定版式 EPUB 一律拒绝，不尝试破解或重排。</li>
+      <li>强制重转依赖环境提供 <code>ebook-convert</code>，未安装时接口明确提示不可用，启用后调用失败返回清晰错误；重转后仍会重新检测，不合格则判定失败。</li>
+      <li>批量任务同一时间只允许一个；取消在下一本书开始前生效，已处理完成的书籍不会自动回滚。</li>
+      <li>覆盖写回前将原 EPUB 备份到转换目录；若整个备份目录不可写会导致该书写回失败并计入失败明细，其余书籍继续处理。</li>
+      <li>修复仅保证保留正文语义与元数据字段，不保证保留原始压缩包字节布局；规范化重写后的 EPUB 由 ZIP 读取器正常消费。</li>
+      <li>前端页面因本地无 Node 依赖与可用浏览器，未执行浏览器交互验证与截图，风险为页面渲染/交互细节需在具备前端环境时复核。</li>
+    </ul>
+
+    <h2>测试结果</h2>
+    <ul>
+      <li><span class="ok">通过</span> <code>python -X utf8 -m pytest -q tests/test_epub_repair_unit.py tests/test_plugin_contract.py tests/test_swagger.py</code>：47 passed，覆盖检测/修复核心、加密与固定版式拒绝、损坏 ZIP 与强制重转兜底、幂等修复、备份/回滚、另存新书、失败隔离、取消、通知、插件契约与 Swagger。</li>
+      <li><span class="ok">通过</span> <code>python -X utf8 scripts/check_spec.py</code>：26 篇规格文档通过结构、实现对照与路由校验。</li>
+      <li><span class="ok">通过</span> <code>python -X utf8 scripts/check_design_docs.py</code>：方案文档单文件离线结构校验通过。</li>
+      <li><span class="ok">通过</span> <code>ruff check</code> 与 <code>ruff format</code>：新增/修改 Python 文件无 lint 错误且格式一致。</li>
+      <li><span class="ok">通过</span> zh-CN / en-US / ru-RU locale JSON 解析与新文案 key 覆盖检查，新增文案无字面量 <code>@</code> 或 <code>&lt;</code>。</li>
+      <li><span class="pending">未执行（本机缺少 calibre Python 模块与 Docker 守护进程）</span> <code>python -X utf8 -m pytest -q tests/test_epub_repair.py tests/test_texttools.py</code>：这些测试依赖 <code>tests/test_main.py</code> 的 Calibre 测试书库环境，已按现有 <code>TestApp</code>/<code>TestWithUserLogin</code> 模式编写，需在 CI/Docker 测试环境执行；替代验证为单元测试与静态契约检查。</li>
+      <li><span class="pending">未执行（本机缺少 app/node_modules、可用浏览器及 interface-review skill）</span> <code>npm run lint</code>、interface-review 审查与浏览器实际渲染/交互验收；已通过代码审查确认页面沿用现有 Vuetify 页面与 <code>$backend</code> 调用方式，剩余风险为前端未在本机实际渲染。</li>
+    </ul>
+  </main>
+</body>
+</html>

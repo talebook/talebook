@@ -16,6 +16,7 @@ from webserver import loader
 from webserver.handlers.base import BaseHandler, auth, is_admin, js
 from webserver.handlers.book import require_online_read_permission
 from webserver.handlers.captcha import require_book_captcha
+from webserver.i18n import _
 from webserver.plugins.runtime import ToolInput, TransformProvider
 from webserver.services.booktools import (
     get_format_path,
@@ -211,10 +212,19 @@ def _sync_book_meta(db, book_id, updates):
         logging.warning("[booktools] Failed to update metadata for book_id=%d: %s", book_id, err)
 
 
+def _check_tool_admin(handler, provider):
+    if getattr(provider, "admin_only", False) and not handler.admin_user:
+        return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
+    return None
+
+
 def tool_describe(handler, plugin_key, _req):
     """exec 动作 tool.describe：支持格式、写回方式与插件自述的选项（预设、方向等）。"""
     try:
         _runtime, _connection, provider = _tool_runtime(handler, plugin_key)
+        denied = _check_tool_admin(handler, provider)
+        if denied:
+            return denied
         return {
             "err": "ok",
             "plugin_key": plugin_key,
@@ -233,6 +243,9 @@ def tool_preview(handler, plugin_key, req):
         book_id = _tool_book_id(req)
         params = _tool_params(req)
         runtime, connection, provider = _tool_runtime(handler, plugin_key)
+        denied = _check_tool_admin(handler, provider)
+        if denied:
+            return denied
         book = _tool_resolve_book(handler, book_id)
         if getattr(provider, "preview_contains_content", True):
             if not require_online_read_permission(handler, structured=True):
@@ -262,6 +275,9 @@ def tool_run(handler, plugin_key, req):
         book_id = _tool_book_id(req)
         params = _tool_params(req)
         runtime, connection, provider = _tool_runtime(handler, plugin_key)
+        denied = _check_tool_admin(handler, provider)
+        if denied:
+            return denied
         output_mode = req.get("output_mode") or "new"
         if output_mode not in provider.output_modes:
             raise BookToolsError("参数错误：output_mode 必须为 %s" % " 或 ".join(provider.output_modes))

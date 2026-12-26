@@ -210,6 +210,7 @@ def test_tool_providers_declare_initial_enabled_state():
     assert "talebook.tool.zh-converter" in keys
     assert "talebook.tool.txt-fixer" in keys
     assert "talebook.tool.epub-beautify" in keys
+    assert "talebook.tool.epub-repair" in keys
     # all tools must be in integrations category
     for p in TOOL_PROVIDERS:
         assert callable(p.initial_enabled)
@@ -286,6 +287,7 @@ class TestBookToolActions(TestApp):
                 "talebook.tool.text-replace",
                 "talebook.tool.zh-converter",
                 "talebook.tool.epub-beautify",
+                "talebook.tool.epub-repair",
             },
         )
         self.assertEqual(

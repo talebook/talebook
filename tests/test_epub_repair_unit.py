@@ -1,0 +1,568 @@
+# -*- coding: utf-8 -*-
+"""EPUB 结构修复核心、Provider 与批量后台服务单测（standalone，不依赖 calibre）。"""
+
+import os
+import shutil
+import tempfile
+import unittest
+import zipfile
+from unittest import mock
+
+from webserver.models import Message
+from webserver.plugins.runtime import PluginManifest, ToolInput, contract_violations
+from webserver.plugins.runtime.protocol import UpstreamError
+from webserver.plugins.tool.epub_repair.provider import PROVIDER
+from webserver.plugins.tool.epub_repair.repair_lib import (
+    EpubRepairError,
+    build_demo_corrupted_epub,
+    inspect_epub,
+    repair_epub,
+)
+from webserver.services import AsyncService
+from webserver.services import epub_repair as _service_module
+from webserver.services.background_service import BackgroundService, BackgroundTask
+from webserver.services.epub_repair import EpubRepairService
+
+
+class FakeMetadata:
+    def __init__(self, formats):
+        self.formats = list(formats)
+        self.title = "Original Title"
+        self.authors = ["Original Author"]
+
+
+class FakeDb:
+    """内存版 Calibre 书库接口：真实读写临时 EPUB 文件，便于验证备份与回滚。"""
+
+    def __init__(self, books):
+        # books: {book_id: {"formats": [...], "path": ...}}
+        self.books = {int(key): dict(value) for key, value in books.items()}
+        self.add_format_calls = []
+
+    def all_book_ids(self):
+        return list(self.books)
+
+    def get_metadata(self, book_id, index_is_id=False):
+        book = self.books.get(book_id)
+        if not book:
+            return None
+        return FakeMetadata(book["formats"])
+
+    def format_abspath(self, book_id, fmt, index_is_id=False):
+        book = self.books.get(book_id)
+        if not book or fmt.upper() != "EPUB":
+            return None
+        return book["path"]
+
+    def add_format(self, book_id, fmt, handle, index_is_id=False):
+        data = handle.read()
+        self.add_format_calls.append((book_id, fmt, len(data)))
+        path = self.books[book_id]["path"]
+        tmp_path = path + ".writing"
+        with open(tmp_path, "wb") as output:
+            output.write(data)
+        os.replace(tmp_path, path)
+        return True
+
+
+class FakeSession:
+    def __init__(self):
+        self.added = []
+        self.commits = 0
+        self.closed = 0
+
+    def add(self, item):
+        self.added.append(item)
+
+    def commit(self):
+        self.commits += 1
+
+    def close(self):
+        self.closed += 1
+
+
+def _replace_entries(src, dst, replacements):
+    with zipfile.ZipFile(src, "r") as source:
+        entries = {info.filename: source.read(info.filename) for info in source.infolist() if not info.is_dir()}
+    entries.update(replacements)
+    with zipfile.ZipFile(dst, "w") as target:
+        for name, data in entries.items():
+            target.writestr(name, data)
+
+
+class TestRepairLib(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="talebook-epub-repair-unit-")
+        self.src = os.path.join(self.dir, "corrupted.epub")
+        build_demo_corrupted_epub(self.src)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_detect_reports_all_issue_types_without_modifying_source(self):
+        before = open(self.src, "rb").read()
+        report = inspect_epub(self.src)
+        after = open(self.src, "rb").read()
+        self.assertEqual(before, after)
+        self.assertTrue(report["ok"])
+        self.assertFalse(report["rejected"])
+        self.assertTrue(report["can_repair"])
+        codes = {issue["code"] for issue in report["issues"]}
+        self.assertTrue(
+            {"encoding", "missing_manifest_entry", "missing_resource", "broken_toc", "unreferenced_resource", "junk_file"}
+            <= codes
+        )
+        counts = report["counts"]
+        self.assertEqual(counts["broken_toc_links"], 3)  # NCX + nav + guide
+        self.assertGreaterEqual(counts["missing_manifest_entries"], 1)
+        self.assertEqual(counts["missing_resources"], 1)
+        self.assertGreaterEqual(counts["unreferenced_resources"], 1)
+        self.assertGreaterEqual(counts["junk_files"], 2)
+        self.assertGreaterEqual(counts["non_utf8_files"], 3)
+        self.assertEqual(report["metadata"]["title"], "测试书")
+        self.assertEqual(report["metadata"]["authors"], ["测试作者"])
+
+    def test_repair_fixes_structure_encoding_toc_manifest_and_cleans_files(self):
+        out = os.path.join(self.dir, "repaired.epub")
+        result = repair_epub(self.src, out)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["repaired"])
+        self.assertFalse(result["reconverted"])
+        self.assertTrue(os.path.isfile(out))
+        self.assertGreaterEqual(result["stats"]["converted_encoding"], 3)
+        self.assertGreaterEqual(result["stats"]["added_manifest"], 1)
+        self.assertEqual(result["stats"]["removed_manifest"], 1)
+        self.assertEqual(result["stats"]["fixed_toc"], 2)
+        self.assertEqual(result["stats"]["removed_guide"], 1)
+        self.assertGreaterEqual(result["stats"]["removed_unreferenced"], 1)
+        self.assertGreaterEqual(result["stats"]["removed_junk"], 2)
+
+        post = inspect_epub(out)
+        self.assertTrue(post["ok"])
+        self.assertEqual(post["issues"], [])
+        self.assertEqual(post["metadata"]["title"], "测试书")
+        self.assertEqual(post["metadata"]["authors"], ["测试作者"])
+
+        with zipfile.ZipFile(out) as zf:
+            names = set(zf.namelist())
+            self.assertIn("mimetype", names)
+            self.assertEqual(zf.getinfo("mimetype").compress_type, zipfile.ZIP_STORED)
+            self.assertNotIn("OEBPS/unused.css", names)
+            self.assertNotIn("OEBPS/.DS_Store", names)
+            self.assertFalse(any(name.startswith("__MACOSX/") for name in names))
+            self.assertIn("OEBPS/ch2.xhtml", names)
+            opf = zf.read("OEBPS/content.opf").decode("utf-8")
+            self.assertIn('href="ch2.xhtml"', opf)
+            self.assertNotIn('href="missing.xhtml"', opf)
+            self.assertIn("<dc:title>测试书</dc:title>", opf)
+            self.assertIn("<dc:creator>测试作者</dc:creator>", opf)
+            self.assertIn('encoding="utf-8"', opf)
+            ch1 = zf.read("OEBPS/ch1.xhtml").decode("utf-8")
+            self.assertIn("第一章 正文内容保持不变", ch1)
+            self.assertIn('encoding="utf-8"', ch1)
+            css = zf.read("OEBPS/style.css").decode("utf-8")
+            self.assertIn('charset "utf-8"', css)
+            ncx = zf.read("OEBPS/toc.ncx").decode("utf-8")
+            self.assertNotIn("missing.xhtml", ncx)
+            self.assertIn("第一章", ncx)
+            self.assertIn("第二章", ncx)
+            nav = zf.read("OEBPS/nav.xhtml").decode("utf-8")
+            self.assertNotIn('href="missing.xhtml"', nav)
+            self.assertIn("缺失", nav)
+            self.assertIn("第一章", nav)
+
+    def test_repair_is_idempotent_on_clean_epub(self):
+        out = os.path.join(self.dir, "repaired.epub")
+        repair_epub(self.src, out)
+        out2 = os.path.join(self.dir, "repaired-again.epub")
+        result = repair_epub(out, out2)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["issues_before"], [])
+        self.assertEqual(inspect_epub(out2)["issues"], [])
+
+    def test_encrypted_epub_is_rejected_even_with_force_reconvert(self):
+        encrypted = os.path.join(self.dir, "encrypted.epub")
+        build_demo_corrupted_epub(encrypted, encrypted=True)
+        report = inspect_epub(encrypted)
+        self.assertTrue(report["rejected"])
+        self.assertEqual(report["reject_code"], "encrypted")
+        self.assertIn("加密", report["message"])
+        with self.assertRaises(EpubRepairError) as ctx:
+            repair_epub(encrypted, os.path.join(self.dir, "out.epub"), force_reconvert=True)
+        self.assertEqual(ctx.exception.code, "encrypted")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "out.epub")))
+
+    def test_fixed_layout_epub_is_rejected_even_with_force_reconvert(self):
+        fixed = os.path.join(self.dir, "fixed.epub")
+        build_demo_corrupted_epub(fixed, fixed_layout=True)
+        report = inspect_epub(fixed)
+        self.assertTrue(report["rejected"])
+        self.assertEqual(report["reject_code"], "fixed_layout")
+        self.assertIn("固定版式", report["message"])
+        with self.assertRaises(EpubRepairError) as ctx:
+            repair_epub(fixed, os.path.join(self.dir, "out.epub"), force_reconvert=True)
+        self.assertEqual(ctx.exception.code, "fixed_layout")
+
+    def test_invalid_zip_is_rejected_and_can_force_reconvert(self):
+        broken = os.path.join(self.dir, "broken.epub")
+        with open(broken, "wb") as handle:
+            handle.write(b"not a zip")
+        report = inspect_epub(broken)
+        self.assertTrue(report["rejected"])
+        self.assertEqual(report["reject_code"], "invalid_zip")
+        self.assertTrue(report["needs_reconvert"])
+        with self.assertRaises(EpubRepairError) as ctx:
+            repair_epub(broken, os.path.join(self.dir, "out.epub"))
+        self.assertEqual(ctx.exception.code, "invalid_zip")
+
+        valid_fixture = self.src
+        reconverted_calls = []
+
+        def fake_reconverter(src, dst):
+            reconverted_calls.append((src, dst))
+            with open(valid_fixture, "rb") as handle:
+                data = handle.read()
+            with open(dst, "wb") as handle:
+                handle.write(data)
+
+        out = os.path.join(self.dir, "reconverted.epub")
+        # 强制重转后的输出是仍带问题的夹具，但结构可修复场景由下一步验证；这里验证转换调用与后续检测成功。
+        result = repair_epub(broken, out, force_reconvert=True, reconverter=fake_reconverter)
+        self.assertTrue(result["reconverted"])
+        self.assertEqual(len(reconverted_calls), 1)
+        self.assertTrue(os.path.isfile(out))
+
+    def test_missing_container_uses_force_reconvert_fallback(self):
+        no_container = os.path.join(self.dir, "no-container.epub")
+        build_demo_corrupted_epub(no_container, broken_container=True)
+        report = inspect_epub(no_container)
+        self.assertTrue(report["needs_reconvert"])
+        self.assertFalse(report["can_repair"])
+        with self.assertRaises(EpubRepairError) as ctx:
+            repair_epub(no_container, os.path.join(self.dir, "out.epub"))
+        self.assertEqual(ctx.exception.code, "needs_reconvert")
+
+        clean_fixture = os.path.join(self.dir, "clean.epub")
+        source = os.path.join(self.dir, "source.epub")
+        build_demo_corrupted_epub(source)
+        repair_epub(source, clean_fixture)
+
+        def fake_reconverter(_src, dst):
+            shutil.copyfile(clean_fixture, dst)
+
+        out = os.path.join(self.dir, "fallback.epub")
+        result = repair_epub(no_container, out, force_reconvert=True, reconverter=fake_reconverter)
+        self.assertTrue(result["reconverted"])
+        self.assertEqual(result["post_check"]["issues"], [])
+        self.assertEqual(inspect_epub(out)["metadata"]["title"], "测试书")
+
+    def test_missing_epub_entry_fails_gracefully(self):
+        with self.assertRaises(EpubRepairError):
+            repair_epub(os.path.join(self.dir, "nope.epub"), os.path.join(self.dir, "out.epub"))
+
+
+class TestProvider(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="talebook-epub-repair-provider-")
+        self.src = os.path.join(self.dir, "src.epub")
+        build_demo_corrupted_epub(self.src)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_manifest_and_admin_only_contract(self):
+        manifest = PluginManifest.validate(PROVIDER.manifest)
+        self.assertEqual(manifest.raw["id"], "talebook.tool.epub-repair")
+        self.assertEqual(manifest.raw["capabilities"], ["integrations.tool"])
+        self.assertEqual(contract_violations(PROVIDER, manifest), [])
+        self.assertTrue(PROVIDER.admin_only)
+        self.assertEqual(set(PROVIDER.supported_formats), {"EPUB"})
+        self.assertEqual(set(PROVIDER.output_modes), {"new", "overwrite"})
+        self.assertIn("force_reconvert_available", PROVIDER.describe())
+
+    def test_preview_returns_detection_report(self):
+        report = PROVIDER.preview(ToolInput.from_dict({"path": self.src, "format": "EPUB"}), {})
+        self.assertTrue(report["ok"])
+        self.assertGreater(len(report["issues"]), 0)
+        self.assertEqual(report["metadata"]["title"], "测试书")
+
+    def test_apply_repairs_to_output_and_keeps_metadata(self):
+        out_dir = os.path.join(self.dir, "out")
+        os.makedirs(out_dir)
+        output = PROVIDER.apply(ToolInput.from_dict({"path": self.src, "format": "EPUB"}), out_dir, {})
+        self.assertEqual(output["format"], "EPUB")
+        self.assertTrue(output["repaired"])
+        self.assertTrue(os.path.isfile(output["path"]))
+        self.assertEqual(output["report"]["metadata"]["title"], "测试书")
+        self.assertEqual(inspect_epub(output["path"])["issues"], [])
+        self.assertIn("report", output)
+
+    def test_apply_rejects_encrypted_with_clear_error(self):
+        encrypted = os.path.join(self.dir, "encrypted.epub")
+        build_demo_corrupted_epub(encrypted, encrypted=True)
+        out_dir = os.path.join(self.dir, "out-enc")
+        os.makedirs(out_dir)
+        with self.assertRaises(UpstreamError) as ctx:
+            PROVIDER.apply(ToolInput.from_dict({"path": encrypted, "format": "EPUB"}), out_dir, {})
+        self.assertIn("加密", str(ctx.exception))
+
+    def test_apply_rejects_bad_inputs(self):
+        with self.assertRaises(UpstreamError):
+            PROVIDER.apply(ToolInput.from_dict({"path": self.src, "format": "TXT"}), self.dir, {})
+        with self.assertRaises(UpstreamError):
+            PROVIDER.apply(ToolInput.from_dict({"path": os.path.join(self.dir, "none.epub"), "format": "EPUB"}), self.dir, {})
+        with self.assertRaises(UpstreamError):
+            PROVIDER.apply(ToolInput.from_dict({"path": self.src, "format": "EPUB"}), "", {})
+
+
+class TestBatchService(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="talebook-epub-repair-batch-")
+        self.service = EpubRepairService()
+        self.service.is_running = False
+        self.service.task_id = None
+        self.service.mode = "detect"
+        self.service.save_mode = "overwrite"
+        self.service.force_reconvert = False
+        self.service.total = 0
+        self.service.checked = 0
+        self.service.repaired = 0
+        self.service.skipped = 0
+        self.service.clean = 0
+        self.service.detected = 0
+        self.service.failed = 0
+        self.service.rejected = 0
+        self.service.issues = 0
+        self.service.errors = []
+        self.service.backups = []
+        self.service.new_book_ids = []
+        self.service.last_message = ""
+        self.session = FakeSession()
+        self.book1 = os.path.join(self.dir, "book1.epub")
+        build_demo_corrupted_epub(self.book1)
+        self.clean_book = os.path.join(self.dir, "clean.epub")
+        source = os.path.join(self.dir, "source.epub")
+        build_demo_corrupted_epub(source)
+        repair_epub(source, self.clean_book)
+        self.encrypted = os.path.join(self.dir, "encrypted.epub")
+        build_demo_corrupted_epub(self.encrypted, encrypted=True)
+        self.fake_db = FakeDb(
+            {
+                1: {"formats": ["EPUB", "TXT"], "path": self.book1},
+                2: {"formats": ["EPUB"], "path": self.clean_book},
+                3: {"formats": ["TXT"], "path": self.encrypted},
+                4: {"formats": ["EPUB"], "path": self.encrypted},
+            }
+        )
+        AsyncService().setup(self.fake_db, lambda: self.session)
+        self.async_patch = mock.patch.object(AsyncService, "async_mode", return_value=False)
+        self.async_patch.start()
+        self.backup_dir = os.path.join(self.dir, "backups")
+        os.makedirs(self.backup_dir, exist_ok=True)
+        self.backup_patch = mock.patch.object(EpubRepairService, "_backup_dir", return_value=self.backup_dir)
+        self.backup_patch.start()
+        self.background = BackgroundService()
+        self.created_task_ids = []
+
+    def tearDown(self):
+        self.backup_patch.stop()
+        self.async_patch.stop()
+        for task_id in self.created_task_ids:
+            self.background._tasks.pop(task_id, None)
+        self.service.task_id = None
+        self.service.close_session()
+        AsyncService().setup(None, None)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _track_task(self):
+        task_id = self.service.status().get("task_id")
+        if task_id:
+            self.created_task_ids.append(task_id)
+        return task_id
+
+    def _messages(self):
+        return [item for item in self.session.added if isinstance(item, Message)]
+
+    def test_detect_mode_reports_issues_and_rejections_without_writing(self):
+        before = open(self.book1, "rb").read()
+        self.service.start(1, "detect", [1, 2, 3, 4], "overwrite", False)
+        task_id = self._track_task()
+        status = self.service.status()
+        self.assertFalse(status["is_running"])
+        self.assertEqual(status["checked"], 4)
+        self.assertEqual(status["detected"], 1)
+        self.assertEqual(status["clean"], 1)
+        self.assertEqual(status["skipped"], 1)  # book 3 has no EPUB
+        self.assertEqual(status["rejected"], 1)  # book 4 encrypted
+        self.assertGreater(status["issues"], 0)
+        self.assertEqual(open(self.book1, "rb").read(), before)
+        self.assertEqual(len(self.fake_db.add_format_calls), 0)
+        errors = status["errors"]
+        self.assertEqual(errors[0]["book_id"], 4)
+        self.assertEqual(errors[0]["code"], "encrypted")
+        task = self.background.get_task(task_id)
+        self.assertEqual(task["status"], BackgroundTask.STATUS_COMPLETED)
+        self.assertEqual(task["progress"], 100)
+        messages = self._messages()
+        self.assertEqual(messages[0].status, "success")
+        self.assertIn("任务已启动", messages[0].data["message"])
+        self.assertEqual(messages[-1].status, "warning")
+        self.assertIn("EPUB 结构检测完成", messages[-1].data["message"])
+        self.assertIn("检查 4 本书", messages[-1].data["message"])
+
+    def test_repair_overwrite_creates_backup_and_repairs_file(self):
+        original = open(self.book1, "rb").read()
+        self.service.start(1, "repair", [1, 2], "overwrite", False)
+        task_id = self._track_task()
+        status = self.service.status()
+        self.assertEqual(status["checked"], 2)
+        self.assertEqual(status["repaired"], 1)
+        self.assertEqual(status["clean"], 1)
+        self.assertEqual(status["failed"], 0)
+        self.assertEqual(len(status["backups"]), 1)
+        backup_path = status["backups"][0]["backup_path"]
+        self.assertTrue(os.path.isfile(backup_path))
+        self.assertEqual(open(backup_path, "rb").read(), original)
+        self.assertNotEqual(open(self.book1, "rb").read(), original)
+        self.assertEqual(inspect_epub(self.book1)["issues"], [])
+        self.assertEqual(len(self.fake_db.add_format_calls), 1)
+        task = self.background.get_task(task_id)
+        self.assertEqual(task["status"], BackgroundTask.STATUS_COMPLETED)
+        self.assertEqual(task["progress_data"]["repaired"], 1)
+        self.assertEqual(task["progress_data"]["save_mode"], "overwrite")
+        messages = self._messages()
+        self.assertEqual(messages[-1].status, "success")
+        self.assertIn("EPUB 结构修复完成", messages[-1].data["message"])
+        self.assertIn("修复 1 本", messages[-1].data["message"])
+
+    def test_repair_encrypted_or_fixed_layout_is_reported_and_untouched(self):
+        fixed = os.path.join(self.dir, "fixed.epub")
+        build_demo_corrupted_epub(fixed, fixed_layout=True)
+        self.fake_db.books[5] = {"formats": ["EPUB"], "path": fixed}
+        encrypted_before = open(self.encrypted, "rb").read()
+        fixed_before = open(fixed, "rb").read()
+        self.service.start(1, "repair", [4, 5], "overwrite", False)
+        self._track_task()
+        status = self.service.status()
+        self.assertEqual(status["checked"], 2)
+        self.assertEqual(status["rejected"], 2)
+        self.assertEqual(status["repaired"], 0)
+        self.assertEqual(status["failed"], 0)
+        self.assertEqual([item["code"] for item in status["errors"]], ["encrypted", "fixed_layout"])
+        self.assertEqual(open(self.encrypted, "rb").read(), encrypted_before)
+        self.assertEqual(open(fixed, "rb").read(), fixed_before)
+        self.assertEqual(len(self.fake_db.add_format_calls), 0)
+        self.assertEqual(status["backups"], [])
+
+    def test_repair_save_as_new_book_keeps_original(self):
+        original = open(self.book1, "rb").read()
+        captured = {}
+
+        def fake_import(db, session, src_book_id, out_path, **kwargs):
+            captured["src_book_id"] = src_book_id
+            captured["out_path"] = out_path
+            captured["kwargs"] = kwargs
+            captured["bytes"] = open(out_path, "rb").read()
+            return 9001
+
+        with mock.patch.object(_service_module, "import_as_new_book", side_effect=fake_import):
+            self.service.start(7, "repair", [1], "new", False)
+        task_id = self._track_task()
+        status = self.service.status()
+        self.assertEqual(status["repaired"], 1)
+        self.assertEqual(status["new_book_ids"], [9001])
+        self.assertEqual(status["backups"], [])
+        self.assertEqual(open(self.book1, "rb").read(), original)
+        self.assertEqual(captured["src_book_id"], 1)
+        self.assertEqual(captured["kwargs"]["title_suffix"], "（结构修复版）")
+        self.assertEqual(captured["kwargs"]["collector_id"], 7)
+        self.assertEqual(len(self.fake_db.add_format_calls), 0)
+        imported = os.path.join(self.dir, "imported.epub")
+        with open(imported, "wb") as handle:
+            handle.write(captured["bytes"])
+        self.assertEqual(inspect_epub(imported)["issues"], [])
+        self.assertEqual(self.background.get_task(task_id)["status"], BackgroundTask.STATUS_COMPLETED)
+
+    def test_repair_overwrite_failure_rolls_back_and_keeps_original(self):
+        original = open(self.book1, "rb").read()
+
+        def failing_overwrite(db, book_id, fmt, out_path, backup_dir=None, backup_state=None):
+            backup_path = os.path.join(backup_dir, "backup_%d.epub" % book_id)
+            shutil.copyfile(db.format_abspath(book_id, fmt, index_is_id=True), backup_path)
+            backup_state["backup_path"] = backup_path
+            # 模拟写回过程中把原文件写坏后失败，随后应由服务从备份恢复。
+            with open(db.format_abspath(book_id, fmt, index_is_id=True), "wb") as handle:
+                handle.write(b"broken during write")
+            raise RuntimeError("disk full")
+
+        with mock.patch.object(_service_module, "overwrite_format", side_effect=failing_overwrite):
+            self.service.start(1, "repair", [1], "overwrite", False)
+        self._track_task()
+        status = self.service.status()
+        self.assertEqual(status["checked"], 1)
+        self.assertEqual(status["repaired"], 0)
+        self.assertEqual(status["failed"], 1)
+        self.assertEqual(open(self.book1, "rb").read(), original)
+        self.assertIn("已回滚原文件", status["errors"][0]["error"])
+        self.assertEqual(len(self.fake_db.add_format_calls), 1)
+        messages = self._messages()
+        self.assertEqual(messages[-1].status, "warning")
+        self.assertIn("失败 1 本", messages[-1].data["message"])
+
+    def test_repair_unrepairable_without_force_reconvert_fails_this_book_only(self):
+        no_container = os.path.join(self.dir, "no-container.epub")
+        build_demo_corrupted_epub(no_container, broken_container=True)
+        self.fake_db.books[6] = {"formats": ["EPUB"], "path": no_container}
+        self.service.start(1, "repair", [1, 6], "overwrite", False)
+        self._track_task()
+        status = self.service.status()
+        self.assertEqual(status["repaired"], 1)
+        self.assertEqual(status["failed"], 1)
+        self.assertEqual(status["errors"][0]["book_id"], 6)
+        self.assertEqual(status["errors"][0]["code"], "needs_reconvert")
+        self.assertIn("强制重转", status["errors"][0]["error"])
+
+    def test_second_start_rejected_while_running(self):
+        self.service.is_running = True
+        with self.assertRaises(EpubRepairError) as ctx:
+            self.service.start(1, "detect")
+        self.assertEqual(ctx.exception.code, "task.running")
+        self.assertEqual(len(self.fake_db.add_format_calls), 0)
+
+    def test_start_validates_mode_and_save_mode(self):
+        with self.assertRaises(EpubRepairError) as ctx:
+            self.service.start(1, "bogus")
+        self.assertEqual(ctx.exception.code, "params.mode.invalid")
+        with self.assertRaises(EpubRepairError) as ctx2:
+            self.service.start(1, "repair", save_mode="replace")
+        self.assertEqual(ctx2.exception.code, "params.save_mode.invalid")
+        with self.assertRaises(EpubRepairError) as ctx3:
+            self.service.start(1, "repair", idlist=["1"])
+        self.assertEqual(ctx3.exception.code, "params.error.idlist")
+        self.assertFalse(self.service.is_running)
+
+    def test_cancellation_stops_between_books(self):
+        calls = {"count": 0}
+
+        def cancel_on_second_check(service):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return False
+            self.background.cancel_task(service.task_id)
+            return True
+
+        with mock.patch.object(EpubRepairService, "_cancelled", cancel_on_second_check):
+            self.service.start(1, "repair", [1, 2], "overwrite", False)
+        task_id = self._track_task()
+        status = self.service.status()
+        self.assertFalse(status["is_running"])
+        self.assertEqual(status["checked"], 1)
+        self.assertEqual(status["repaired"], 1)
+        task = self.background.get_task(task_id)
+        self.assertEqual(task["status"], BackgroundTask.STATUS_CANCELLED)
+        self.assertIn("已取消", self._messages()[-1].data["message"])
+        self.assertEqual(self._messages()[-1].status, "warning")
+
+
+if __name__ == "__main__":
+    unittest.main()

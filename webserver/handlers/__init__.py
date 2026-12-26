@@ -15,6 +15,7 @@ def routes():
         booksource_admin,
         captcha,
         comic,
+        epub_repair,
         files,
         kosync,
         meta,
@@ -41,6 +42,7 @@ def routes():
     routes += annotations.routes()
     routes += kosync.routes()
     routes += comic.routes()
+    routes += epub_repair.routes()
     routes += user.routes()
     routes += wap.routes()
     routes += meta.routes()
