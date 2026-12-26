@@ -153,6 +153,7 @@ class Reader(Base, SQLAlchemyMixin):
     create_time = Column(DateTime)
     update_time = Column(DateTime)
     access_time = Column(DateTime)
+    session_version = Column(Integer, default=0, nullable=False)
     extra = Column(MutableDict.as_mutable(JSONType), default={})
 
     @staticmethod
@@ -213,6 +214,7 @@ class Reader(Base, SQLAlchemyMixin):
         # 96 bits of entropy; preserve the existing 16-character password length.
         p = secrets.token_urlsafe(12)
         self.set_secure_password(p)
+        self.invalidate_sessions()
         return p
 
     def get_secure_password(self, raw_password):
@@ -235,6 +237,9 @@ class Reader(Base, SQLAlchemyMixin):
         self.salt = "__bcrypt__"
         hashed = bcrypt.hashpw(raw_password.encode("UTF-8"), bcrypt.gensalt())
         self.password = hashed.decode("UTF-8")
+
+    def invalidate_sessions(self):
+        self.session_version = int(self.session_version or 0) + 1
 
     def migrate_password(self, raw_password):
         """
@@ -1415,7 +1420,8 @@ class PluginPermission(Base, SQLAlchemyMixin):
 
 
 def user_syncdb(engine):
-    from webserver.migrate_db import ensure_studio_draft_capacity
+    from webserver.migrate_db import ensure_reader_session_version, ensure_studio_draft_capacity
 
     Base.metadata.create_all(engine)
+    ensure_reader_session_version(engine)
     ensure_studio_draft_capacity(engine)

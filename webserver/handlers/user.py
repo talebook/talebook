@@ -79,12 +79,15 @@ class UserUpdate(BaseHandler):
         p0 = data.get("password0", "").strip()
         p1 = data.get("password1", "").strip()
         p2 = data.get("password2", "").strip()
+        password_changed = False
         if len(p0) > 0:
             if user.get_secure_password(p0) != user.password:
                 return {"err": "params.password.error", "msg": _("密码错误")}
             if p1 != p2 or len(p1) < 8 or len(p1) > 20 or not re.match(Reader.RE_PASSWORD, p1):
                 return {"err": "params.password.invalid", "msg": _("密码无效")}
             user.set_secure_password(p1)
+            user.invalidate_sessions()
+            password_changed = True
 
         ke = data.get("kindle_email", "").strip()
         if len(ke) > 0:
@@ -97,6 +100,8 @@ class UserUpdate(BaseHandler):
 
         try:
             user.save()
+            if password_changed:
+                self.set_secure_cookie("session_version", self.session_version_claim(user.id, user.session_version))
             self.add_msg("success", _("Settings saved."))
             return {"err": "ok"}
         except:
@@ -306,9 +311,7 @@ class SignOut(BaseHandler):
         return {"err": "ok", "msg": _("你已成功退出登录。")}
 
     def sign_out(self):
-        self.clear_cookie("user_id")
-        self.clear_cookie("admin_id")
-        self.clear_cookie("lt")
+        self.clear_auth_cookies()
 
 
 class UserMessages(BaseHandler):

@@ -302,8 +302,13 @@ class AdminOwnerMode(BaseHandler):
     def get(self):
         user_id = self.get_argument("user_id", None)
         if user_id and self.is_admin():
-            self.set_secure_cookie("admin_id", self.user_id())
-            self.set_secure_cookie("user_id", user_id)
+            target = self.session.get(Reader, int(user_id)) if str(user_id).isdigit() else None
+            if target:
+                admin = self.admin_user or self.current_user
+                self.set_secure_cookie("admin_id", str(admin.id))
+                self.set_secure_cookie("admin_session_version", self.session_version_claim(admin.id, admin.session_version))
+                self.set_secure_cookie("user_id", str(target.id))
+                self.set_secure_cookie("session_version", self.session_version_claim(target.id, target.session_version))
         self.redirect("/", 302)
 
 
