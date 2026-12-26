@@ -408,6 +408,7 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
                 return {"err": "annotation.id_conflict", "msg": _("笔记幂等标识已被其他记录占用")}
 
         created = annotation is None
+        was_public = not created and not annotation.is_private
         now = datetime.datetime.now()
         if created:
             is_private = _as_bool(data.get("is_private", True))
@@ -502,6 +503,12 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
             annotation.user_modified_at = now
             _mark_plugin_records_locally_modified(self.session, annotation.id, now)
         annotation.update_time = now
+        remote = []
+        if was_public and annotation.is_private:
+            # 改为私有（含类型切换为划线）：外部副本必须撤回，私有内容永不外发。
+            # 外部来源删除主评论时会级联删除其下回复；回复的映射在本地一并解除。
+            remote = self._detach_remote_copies([annotation])
+            self._detach_remote_copies(self._descendants(annotation))
 
         try:
             self.session.commit()
@@ -509,6 +516,8 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
             self.session.rollback()
             return {"err": "annotation.id_conflict", "msg": _("笔记幂等标识已被其他记录占用")}
 
+        if remote:
+            AnnotationSyncService().delete_remote(remote)
         sync_enqueued = bool(not annotation.is_private and content_changed and self._is_publicly_visible(annotation))
         if sync_enqueued:
             AnnotationSyncService().sync_annotation(
