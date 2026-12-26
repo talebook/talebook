@@ -6,9 +6,11 @@ import datetime
 import hashlib
 import json
 import uuid
+from unittest import mock
 
 from tests.test_main import BID_EPUB, TestWithUserLogin, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init
+from webserver.handlers.base import BaseHandler
 
 
 def setUpModule():
@@ -389,6 +391,13 @@ def temporary_reader_states(reader_id=1):
 
 
 class TestReadingStatsVisibility(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        # 测试库默认管理员身份会跳过私有书过滤，这里固定以普通读者身份验证统计口径。
+        admin_patch = mock.patch.object(BaseHandler, "is_admin", return_value=False)
+        admin_patch.start()
+        self.addCleanup(admin_patch.stop)
+
     def _clear_states(self, reader_id=1):
         from webserver.models import ReadingState
 
