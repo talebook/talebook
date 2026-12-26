@@ -370,6 +370,11 @@ class MyBooksDavProvider(DAVProvider):
         section = parts[0]
         logging.debug(f"Processing path: {path}, section: {section}, parts: {parts}")
 
+        if section != self.sync_folder_name:
+            user_id = self._get_user_id_from_environ(environ)
+            if not self._user_can_view_books(user_id):
+                return None
+
         # Sync directory: the only writable section, isolated per-user.
         if section == self.sync_folder_name and self.enable_sync_folder:
             user_id = self._get_user_id_from_environ(environ)
@@ -543,6 +548,18 @@ class MyBooksDavProvider(DAVProvider):
             logging.error(f"Error getting user ID: {e}")
             return None
 
+    def _user_can_view_books(self, user_id):
+        if not user_id or not self.get_session_func:
+            return True
+        from webserver.models import Reader
+
+        session = self.get_session_func()
+        try:
+            user = session.get(Reader, user_id)
+            return user is None or user.can_view()
+        finally:
+            session.close()
+
     def _get_other_private_book_ids(self, user_id):
         """Return private book ids invisible to the current WebDAV user."""
         if not self.get_session_func:
@@ -553,6 +570,8 @@ class MyBooksDavProvider(DAVProvider):
         try:
             if user_id:
                 user = session.get(Reader, user_id)
+                if user and not user.can_view():
+                    return set(self.cache.all_book_ids())
                 if user and user.is_admin():
                     return set()
                 items = session.query(Item).filter(Item.scope == "private", Item.collector_id != user_id).all()

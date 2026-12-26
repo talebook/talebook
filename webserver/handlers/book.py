@@ -1264,6 +1264,8 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
 class BookNav(ListHandler):
     @js
     def get(self):
+        if not self.can_view_books():
+            return {"err": "ok", "navs": []}
         tagmap = self.all_tags_with_count()
         navs = []
         done = set()
@@ -2787,6 +2789,17 @@ class BookScoped(BaseHandler):
         title = _("私有书籍")
         stream = self.get_argument("stream", None)
 
+        if not self.can_view_books():
+            if stream == "1":
+                self.set_cors_headers()
+                self.set_header("Cache-Control", "max-age=0")
+                self.set_header("Content-Type", "application/x-ndjson")
+                self.set_header("X-Accel-Buffering", "no")
+                self.write(json.dumps({"err": "ok", "title": title, "total": 0}, ensure_ascii=False) + "\n")
+                self.finish()
+                return None
+            return {"err": "ok", "title": title, "total": 0, "books": []}
+
         db_items = (
             self.session.query(Item)
             .filter(Item.collector_id == user_id, Item.scope == "private")
@@ -2808,9 +2821,7 @@ class BookScoped(BaseHandler):
             books_result = self.attach_reading_states([utils.BookFormatter(self, book).format() for book in books])
 
             if stream == "1":
-                origin = self.request.headers.get("origin", "*")
-                self.set_header("Access-Control-Allow-Origin", origin)
-                self.set_header("Access-Control-Allow-Credentials", "true")
+                self.set_cors_headers()
                 self.set_header("Cache-Control", "max-age=0")
                 self.set_header("Content-Type", "application/x-ndjson")
                 self.set_header("X-Accel-Buffering", "no")

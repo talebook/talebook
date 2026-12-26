@@ -1249,6 +1249,7 @@
         "permissionDelete": "Delete",
         "permissionPush": "Push",
         "permissionRead": "Read",
+        "permissionView": "Browse",
         "demoAccountLocked": "Actions are locked for this account in demo mode"
       },
       "placeholder": {

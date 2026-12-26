@@ -960,6 +960,8 @@ class AdminBookList(BaseHandler):
         logging.debug("num=%s, page=%d, sort=%s, desc=%s" % (num, page, sort, desc))
 
         all_ids = list(await self.search_library(search))
+        private_ids = self._get_private_book_ids()
+        all_ids = [book_id for book_id in all_ids if book_id not in private_ids]
         self.db.sort(field=sort, ascending=(not desc))
         total = len(all_ids)
 

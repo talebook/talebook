@@ -1128,7 +1128,8 @@ app.use('/api/admin/users', eventHandler((event) => {
             },
             can_login: true,
             can_upload: true,
-            can_read: true
+            can_read: true,
+            can_view: true
           },
           {
             id: 2,
@@ -1142,7 +1143,8 @@ app.use('/api/admin/users', eventHandler((event) => {
             extra: {},
             can_login: true,
             can_upload: false,
-            can_read: true
+            can_read: true,
+            can_view: true
           }
         ]
       }
