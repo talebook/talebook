@@ -20,6 +20,7 @@ describe('confirmDestructiveBookWrite', () => {
 describe('bookToolUrl', () => {
     it('routes every tool through the plugin exec endpoint', () => {
         expect(bookToolUrl('talebook.tool.epub-beautify', 'describe')).toBe('/plugins/talebook.tool.epub-beautify/exec/tool.describe');
+        expect(bookToolUrl('talebook.tool.epub-repair', 'run')).toBe('/plugins/talebook.tool.epub-repair/exec/tool.run');
         expect(bookToolUrl('talebook.tool.text-replace', 'preview')).toBe('/plugins/talebook.tool.text-replace/exec/tool.preview');
         expect(bookToolUrl('talebook.tool.zh-converter', 'run')).toBe('/plugins/talebook.tool.zh-converter/exec/tool.run');
     });
