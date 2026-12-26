@@ -3020,6 +3020,22 @@ class BookReadingState(BaseHandler):
 
 
 class BookReadingStats(BaseHandler):
+    def _visible_reading_states(self, states):
+        """过滤已删除以及当前用户无权查看的私有书对应的阅读状态。"""
+        private_book_ids = self._get_private_book_ids()
+        return [state for state in states if state.book_id not in private_book_ids and self.cache.has_id(state.book_id)]
+
+    def _format_reading_states(self, states):
+        books = []
+        for state in states:
+            book = self.get_book(state.book_id, raise_exception=False)
+            if not book:
+                continue
+            book_data = utils.BookFormatter(self, book).format()
+            book_data["state"] = utils.ReadingStateFormatter.format_reading_state(state)
+            books.append(book_data)
+        return books
+
     @js
     @auth
     def get(self):
@@ -3030,15 +3046,19 @@ class BookReadingStats(BaseHandler):
         current_year = now.year
         current_month = now.month
 
-        total_reading = (
-            self.session.query(ReadingState).filter(ReadingState.reader_id == user_id, ReadingState.read_state == 1).count()
+        reading_states = (
+            self.session.query(ReadingState)
+            .filter(ReadingState.reader_id == user_id, ReadingState.read_state == 1)
+            .order_by(ReadingState.read_date.desc())
+            .all()
         )
-
-        total_read_done = (
-            self.session.query(ReadingState).filter(ReadingState.reader_id == user_id, ReadingState.read_state == 2).count()
+        read_done_states = (
+            self.session.query(ReadingState)
+            .filter(ReadingState.reader_id == user_id, ReadingState.read_state == 2)
+            .order_by(ReadingState.read_date.desc())
+            .all()
         )
-
-        month_reading = (
+        month_reading_states = (
             self.session.query(ReadingState)
             .filter(
                 ReadingState.reader_id == user_id,
@@ -3046,20 +3066,8 @@ class BookReadingStats(BaseHandler):
                 extract("year", ReadingState.read_date) == current_year,
                 extract("month", ReadingState.read_date) == current_month,
             )
-            .count()
+            .all()
         )
-
-        month_read_done = (
-            self.session.query(ReadingState)
-            .filter(
-                ReadingState.reader_id == user_id,
-                ReadingState.read_state == 2,
-                extract("year", ReadingState.read_date) == current_year,
-                extract("month", ReadingState.read_date) == current_month,
-            )
-            .count()
-        )
-
         month_read_done_states = (
             self.session.query(ReadingState)
             .filter(
@@ -3069,35 +3077,20 @@ class BookReadingStats(BaseHandler):
                 extract("month", ReadingState.read_date) == current_month,
             )
             .order_by(ReadingState.read_date.desc())
-            .limit(12)
             .all()
         )
 
-        month_read_done_books = []
-        for state in month_read_done_states:
-            book = self.get_book(state.book_id, raise_exception=False)
-            if not book:
-                continue
-            book_data = utils.BookFormatter(self, book).format()
-            book_data["state"] = utils.ReadingStateFormatter.format_reading_state(state)
-            month_read_done_books.append(book_data)
+        visible_reading_states = self._visible_reading_states(reading_states)
+        visible_read_done_states = self._visible_reading_states(read_done_states)
+        visible_month_read_done_states = self._visible_reading_states(month_read_done_states)
 
-        current_reading_states = (
-            self.session.query(ReadingState)
-            .filter(ReadingState.reader_id == user_id, ReadingState.read_state == 1)
-            .order_by(ReadingState.read_date.desc())
-            .limit(12)
-            .all()
-        )
+        total_reading = len(visible_reading_states)
+        total_read_done = len(visible_read_done_states)
+        month_reading = len(self._visible_reading_states(month_reading_states))
+        month_read_done = len(visible_month_read_done_states)
 
-        current_reading_books = []
-        for state in current_reading_states:
-            book = self.get_book(state.book_id, raise_exception=False)
-            if not book:
-                continue
-            book_data = utils.BookFormatter(self, book).format()
-            book_data["state"] = utils.ReadingStateFormatter.format_reading_state(state)
-            current_reading_books.append(book_data)
+        month_read_done_books = self._format_reading_states(visible_month_read_done_states[:12])
+        current_reading_books = self._format_reading_states(visible_reading_states[:12])
 
         return {
             "err": "ok",

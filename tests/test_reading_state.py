@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
+import contextlib
+import datetime
 import hashlib
 import json
 import uuid
@@ -360,6 +362,98 @@ class TestBookListReadState(TestWithUserLogin):
         book = next(b for b in d["books"] if b["id"] == BID_EPUB)
         self.assertIn("state", book)
         self.assertEqual(book["state"]["read_state"], 0)
+
+
+@contextlib.contextmanager
+def temporary_reader_states(reader_id=1):
+    """清空并恢复指定读者的阅读状态，隔离统计接口测试。"""
+    from webserver.models import ReadingState
+
+    session = get_db()
+    existing = session.query(ReadingState).filter(ReadingState.reader_id == reader_id).all()
+    snapshots = [{column.name: getattr(state, column.name) for column in ReadingState.__table__.columns} for state in existing]
+    session.query(ReadingState).filter(ReadingState.reader_id == reader_id).delete(synchronize_session=False)
+    session.commit()
+    try:
+        yield
+    finally:
+        session = get_db()
+        session.query(ReadingState).filter(ReadingState.reader_id == reader_id).delete(synchronize_session=False)
+        session.commit()
+        for data in snapshots:
+            state = ReadingState(data["book_id"], data["reader_id"])
+            for key, value in data.items():
+                setattr(state, key, value)
+            session.add(state)
+        session.commit()
+
+
+class TestReadingStatsVisibility(TestWithUserLogin):
+    def _clear_states(self, reader_id=1):
+        from webserver.models import ReadingState
+
+        session = get_db()
+        session.query(ReadingState).filter(ReadingState.reader_id == reader_id).delete(synchronize_session=False)
+        session.commit()
+
+    def _seed_state(self, book_id, read_state, read_date=None, reader_id=1):
+        from webserver.models import ReadingState
+
+        session = get_db()
+        state = ReadingState(book_id, reader_id)
+        state.read_state = read_state
+        state.read_date = read_date or datetime.datetime.now()
+        session.add(state)
+        session.commit()
+
+    def test_stats_exclude_other_private_and_deleted_books(self):
+        now = datetime.datetime.now()
+        with temporary_reader_states(), temporary_book_scope(2, "private", collector_id=2), temporary_book_scope(
+            4, "private", collector_id=2
+        ):
+            self._seed_state(1, 1, now)
+            self._seed_state(2, 1, now)
+            self._seed_state(99999, 1, now)
+            self._seed_state(3, 2, now)
+            self._seed_state(4, 2, now)
+            self._seed_state(99998, 2, now)
+
+            d = self.json("/api/reading/stats")
+
+        self.assertEqual(d["err"], "ok")
+        stats = d["stats"]
+        self.assertEqual(stats["total_reading"], 1)
+        self.assertEqual(stats["total_read_done"], 1)
+        self.assertEqual(stats["month_reading"], 1)
+        self.assertEqual(stats["month_read_done"], 1)
+        self.assertEqual([book["id"] for book in d["current_reading_books"]], [1])
+        self.assertEqual([book["id"] for book in d["month_read_done_books"]], [3])
+
+    def test_stats_apply_limit_after_visibility_filter(self):
+        book_ids = sorted(self._app.settings["cache"].all_book_ids())
+        self.assertGreaterEqual(len(book_ids), 13)
+        book_ids = book_ids[:13]
+        now = datetime.datetime.now()
+        hidden_book_id = book_ids[0]
+        expected_ids = book_ids[1:]
+
+        with temporary_reader_states(), temporary_book_scope(hidden_book_id, "private", collector_id=2):
+            for read_state, list_key in ((1, "current_reading_books"), (2, "month_read_done_books")):
+                with self.subTest(read_state=read_state):
+                    self._clear_states()
+                    for index, book_id in enumerate(book_ids):
+                        self._seed_state(book_id, read_state, now - datetime.timedelta(minutes=index))
+
+                    d = self.json("/api/reading/stats")
+
+                    self.assertEqual(d["err"], "ok")
+                    self.assertEqual(d["stats"]["total_reading" if read_state == 1 else "total_read_done"], len(expected_ids))
+                    self.assertEqual(
+                        d["stats"]["month_reading" if read_state == 1 else "month_read_done"], len(expected_ids)
+                    )
+                    returned_ids = [book["id"] for book in d[list_key]]
+                    self.assertEqual(len(returned_ids), 12)
+                    self.assertEqual(returned_ids, expected_ids)
 
 
 class TestBookDetailWithReadingState(TestWithUserLogin):
