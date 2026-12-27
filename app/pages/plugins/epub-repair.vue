@@ -466,10 +466,8 @@ async function doRepair() {
             report.value = result;
             if (rsp.output_mode === 'new') {
                 singleSuccess.value = t('bookTools.epubRepair.successNew', { id: rsp.book_id });
-            } else if (rsp.backup_path) {
-                singleSuccess.value = t('bookTools.epubRepair.successOverwrite', { id: rsp.book_id, backup: rsp.backup_path });
             } else {
-                singleSuccess.value = t('bookTools.epubRepair.successOverwriteNoBackup', { id: rsp.book_id });
+                singleSuccess.value = t('bookTools.epubRepair.successOverwrite', { id: rsp.book_id });
             }
         } else {
             singleError.value = rsp.msg || rsp.err;

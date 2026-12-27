@@ -130,7 +130,7 @@ class TestEpubRepairToolHttp(TestApp):
     @mock.patch("webserver.handlers.plugin_booktools.overwrite_format", return_value="/tmp/backup.epub")
     @mock.patch("webserver.handlers.plugin_booktools._sync_book_meta")
     @mock.patch("webserver.plugins.tool.epub_repair.provider.repair_epub")
-    def test_run_overwrite_passes_force_reconvert_and_returns_backup(self, m_repair, m_sync, m_overwrite):
+    def test_run_overwrite_passes_force_reconvert_and_syncs_empty_meta(self, m_repair, m_sync, m_overwrite):
         def fake_repair(src, out, force_reconvert=False):
             with open(out, "wb") as handle:
                 handle.write(b"repaired epub bytes")
@@ -146,10 +146,13 @@ class TestEpubRepairToolHttp(TestApp):
         self.assertEqual(d["err"], "ok")
         self.assertEqual(d["output_mode"], "overwrite")
         self.assertEqual(d["book_id"], BID_EPUB)
-        self.assertEqual(d["backup_path"], "/tmp/backup.epub")
+        # exec/tool.run 按契约剥离内部临时路径与备份路径，不向客户端暴露。
+        self.assertNotIn("backup_path", d)
+        self.assertNotIn("path", d)
         self.assertTrue(d["reconverted"])
         self.assertTrue(m_repair.call_args.kwargs["force_reconvert"])
-        self.assertFalse(m_sync.called)
+        # 写回后的元数据同步由平台无条件调用；结构修复不修改元数据，因此传入空更新。
+        m_sync.assert_called_once_with(mock.ANY, BID_EPUB, {})
 
     @mock.patch("webserver.plugins.tool.epub_repair.provider.repair_epub")
     def test_run_rejects_encrypted_epub_with_clear_error(self, m_repair):

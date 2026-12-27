@@ -131,9 +131,16 @@ class EpubRepairService(AsyncService):
             )
             self.task_id = task.id
             self.process(user_id, self.task_id, mode, idlist if idlist else None, save_mode, bool(force_reconvert))
-        except Exception:
+        except Exception as err:
+            message = _("EPUB 结构修复任务启动失败：%s") % err
             with self._state_lock:
                 self.is_running = False
+                self.last_message = message
+                task_id = self.task_id
+            if task_id:
+                task = BackgroundService().get_task(task_id)
+                if task and task.get("status") == BackgroundTask.STATUS_RUNNING:
+                    BackgroundService().complete_task(task_id, error_message=message)
             raise
         return self.task_id
 
@@ -204,7 +211,7 @@ class EpubRepairService(AsyncService):
         except Exception as err:
             logging.exception("[epub_repair] failed to initialize task: %s", err)
             self.last_message = _("%s任务失败：%s") % (label, err)
-            if self.task_id:
+            if self.task_id and not self._cancelled():
                 BackgroundService().complete_task(self.task_id, error_message=self.last_message)
             self.add_msg(user_id, "danger", self.last_message)
             with self._state_lock:
@@ -221,7 +228,11 @@ class EpubRepairService(AsyncService):
                 self._process_book(book_id, mode, save_mode, force_reconvert, user_id)
                 self.checked = index
                 self._update_task(book_id)
+            if not cancelled and self._cancelled():
+                cancelled = True
             if cancelled:
+                if self.task_id:
+                    BackgroundService().cancel_task(self.task_id)
                 self.last_message = _("EPUB 结构修复任务已取消，已检查 %d 本书") % self.checked
                 self.add_msg(user_id, "warning", self.last_message)
             else:
@@ -232,7 +243,7 @@ class EpubRepairService(AsyncService):
         except Exception as err:
             logging.exception("[epub_repair] task failed: %s", err)
             self.last_message = _("EPUB 结构修复任务失败：%s") % err
-            if self.task_id:
+            if self.task_id and not self._cancelled():
                 BackgroundService().complete_task(self.task_id, error_message=self.last_message)
             self.add_msg(user_id, "danger", self.last_message)
         finally:

@@ -26,7 +26,7 @@ class EpubRepairTransformPlugin(TextTransformPlugin):
             _manifest(
                 "talebook.tool.epub-repair",
                 "EPUB 结构修复",
-                "检测并修复 EPUB 的失效目录链接、缺失 manifest 条目、未引用资源、垃圾文件与文本编码，支持备份、回滚或另存新书。",
+                "检测并修复 EPUB 的失效目录链接、缺失 manifest 条目、未引用资源、垃圾文件与文本编码，支持覆盖前自动备份（写回失败自动回滚）或另存新书。",
                 ["integrations"],
                 ["integrations.tool"],
                 ["books.read", "books.write"],

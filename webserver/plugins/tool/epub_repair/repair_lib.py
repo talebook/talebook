@@ -34,6 +34,7 @@ TEXT_EXTENSIONS = {
     ".css",
     ".svg",
     ".xpgt",
+    ".js",
 }
 RESOURCE_MEDIA_TYPES = {
     ".xhtml": "application/xhtml+xml",
@@ -57,6 +58,12 @@ RESOURCE_MEDIA_TYPES = {
     ".mp4": "video/mp4",
 }
 NCX_MEDIA_TYPE = "application/x-dtbncx+xml"
+CONTENT_DOCUMENT_EXTENSIONS = {".xhtml", ".html", ".htm"}
+# EPUB 规范允许的字体混淆算法（IDPF / Adobe）：不等于内容加密，可正常修复。
+FONT_OBFUSCATION_ALGORITHMS = {
+    "http://www.idpf.org/2008/embedding",
+    "http://ns.adobe.com/pdf/enc#RC",
+}
 JUNK_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
 JUNK_SUFFIXES = (".tmp", ".bak", ".orig", ".swp")
 EXTERNAL_SCHEME_RE = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
@@ -164,6 +171,13 @@ def _parse_spine(opf_text):
     return items
 
 
+def _spine_toc(opf_text):
+    match = re.search(r"<spine\b[^>]*>", opf_text, re.IGNORECASE | re.DOTALL)
+    if not match:
+        return ""
+    return _attr(match.group(0), "toc")
+
+
 def _parse_guide(opf_text):
     items = []
     body_match = re.search(r"<guide\b[^>]*>(.*?)</guide>", opf_text, re.IGNORECASE | re.DOTALL)
@@ -203,8 +217,30 @@ def _has_fixed_layout(opf_text):
 
 
 def _is_encrypted(entries):
-    lowered = {_lower_path(name) for name in entries}
-    return "meta-inf/encryption.xml" in lowered or "meta-inf/rights.xml" in lowered
+    """区分内容加密/DRM 与仅做字体混淆（IDPF/Adobe）的 encryption.xml。"""
+    encryption_real = None
+    for name in entries:
+        lowered = _lower_path(name)
+        if lowered == "meta-inf/rights.xml":
+            return True
+        if lowered == "meta-inf/encryption.xml":
+            encryption_real = name
+    if not encryption_real:
+        return False
+    try:
+        root = ET.fromstring(entries[encryption_real])
+    except (ET.ParseError, ValueError, LookupError):
+        # 无法解析时保守拒绝，避免把真正加密内容当作字体混淆处理。
+        return True
+    algorithms = []
+    for node in root.iter():
+        if node.tag.split("}")[-1] != "EncryptionMethod":
+            continue
+        algorithm = node.attrib.get("Algorithm") or node.attrib.get("algorithm") or ""
+        algorithms.append(algorithm.strip())
+    if not algorithms:
+        return True
+    return any(algorithm not in FONT_OBFUSCATION_ALGORITHMS for algorithm in algorithms)
 
 
 def _is_text_path(path):
@@ -213,6 +249,25 @@ def _is_text_path(path):
 
 def _is_registerable(path):
     return posixpath.splitext(path)[1].lower() in RESOURCE_MEDIA_TYPES
+
+
+def _is_content_document(path):
+    return posixpath.splitext(path)[1].lower() in CONTENT_DOCUMENT_EXTENSIONS
+
+
+def _has_scripts(entries, text_map):
+    """是否存在脚本文件或内嵌脚本：动态拼接的资源路径无法静态穷尽，清理需保守。"""
+    for path in entries:
+        if _is_junk(path):
+            continue
+        ext = posixpath.splitext(path)[1].lower()
+        if ext == ".js":
+            return True
+        if ext in CONTENT_DOCUMENT_EXTENSIONS or ext == ".svg":
+            text = text_map.get(path, ("", ""))[0]
+            if re.search(r"<script\b", text, re.IGNORECASE):
+                return True
+    return False
 
 
 def _is_junk(path):
@@ -283,27 +338,47 @@ def _ensure_utf8_text(path, text):
     return text
 
 
+def _add_reference(found, path, href, entries, ci_map):
+    if not href:
+        return
+    _, real = _resolve(path, href, entries, ci_map)
+    if real and real not in found:
+        found.append(real)
+
+
+def _extract_url_references(found, path, text, entries, ci_map):
+    """提取 CSS url(...) 与 @import 引用（适用于 .css 文件、<style> 块与内联 style 属性）。"""
+    for match in re.finditer(r"url\(\s*(?:\"([^\"]*)\"|'([^']*)'|([^)\s]+))\s*\)", text, re.IGNORECASE):
+        _add_reference(found, path, match.group(1) or match.group(2) or match.group(3), entries, ci_map)
+    for match in re.finditer(r"@import\s+(?:url\(\s*)?(?:\"([^\"]*)\"|'([^']*)')", text, re.IGNORECASE):
+        _add_reference(found, path, match.group(1) or match.group(2), entries, ci_map)
+
+
 def _text_references(path, text, entries, ci_map):
     """提取一个文本条目中引用的当前 zip 内实际存在条目（相对路径归一化）。"""
     found = []
     ext = posixpath.splitext(path)[1].lower()
     if ext in (".xhtml", ".html", ".htm", ".svg", ".xml", ".ncx"):
-        for match in re.finditer(r"\b(?:href|src|xlink:href)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", text, re.IGNORECASE):
+        for match in re.finditer(
+            r"\b(?:href|src|xlink:href|poster|data)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", text, re.IGNORECASE
+        ):
             href = match.group(1) if match.group(1) is not None else match.group(2)
-            _, real = _resolve(path, href, entries, ci_map)
-            if real and real not in found:
-                found.append(real)
+            _add_reference(found, path, href, entries, ci_map)
+        # srcset：逗号分隔的多个候选地址（"url 1x, url 2x"）。
+        for match in re.finditer(r"\bsrcset\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", text, re.IGNORECASE):
+            value = match.group(1) if match.group(1) is not None else match.group(2)
+            for candidate in value.split(","):
+                candidate = candidate.strip()
+                if candidate:
+                    _add_reference(found, path, candidate.split()[0], entries, ci_map)
+        # 内联 style、<style> 块中的 url()/@import（覆盖 XHTML/SVG 内嵌样式）。
+        _extract_url_references(found, path, text, entries, ci_map)
     if ext == ".css":
-        for match in re.finditer(r"url\(\s*(?:\"([^\"]*)\"|'([^']*)'|([^)\s]+))\s*\)", text, re.IGNORECASE):
-            href = match.group(1) or match.group(2) or match.group(3)
-            _, real = _resolve(path, href, entries, ci_map)
-            if real and real not in found:
-                found.append(real)
-        for match in re.finditer(r"@import\s+(?:url\(\s*)?(?:\"([^\"]*)\"|'([^']*)')", text, re.IGNORECASE):
-            href = match.group(1) or match.group(2)
-            _, real = _resolve(path, href, entries, ci_map)
-            if real and real not in found:
-                found.append(real)
+        _extract_url_references(found, path, text, entries, ci_map)
+    if ext == ".js":
+        # 脚本拼接的资源无法完整静态解析；至少保留所有以字符串字面量出现的已有条目引用。
+        for match in re.finditer(r"[\"']([^\"'\s<>]{1,512})[\"']", text):
+            _add_reference(found, path, match.group(1), entries, ci_map)
     return found
 
 
@@ -406,6 +481,7 @@ def _analyze_entries(entries):
         "nav_paths": [],
         "broken_guide_raw": [],
         "broken_toc_entries": [],
+        "dangling_spine_toc": False,
         "text_map": {},
     }
 
@@ -413,7 +489,7 @@ def _analyze_entries(entries):
         report.update(
             rejected=True,
             reject_code="encrypted",
-            message="加密 EPUB（存在 META-INF/encryption.xml 或 META-INF/rights.xml）不支持修复",
+            message="加密 EPUB（包含内容加密或 DRM 权限文件）不支持修复",
         )
         issues.append({"code": "encrypted", "path": "META-INF/encryption.xml", "message": report["message"]})
         counts["total_issues"] = len(issues)
@@ -437,7 +513,7 @@ def _analyze_entries(entries):
         counts["total_issues"] = len(issues)
         return report, plan
 
-    opf_text, opf_encoding = decode_entry(entries[opf_real])
+    opf_text, _ = decode_entry(entries[opf_real])
     report["metadata"] = _parse_metadata(opf_text)
     if _has_fixed_layout(opf_text):
         report.update(
@@ -464,6 +540,20 @@ def _analyze_entries(entries):
     spine_items = _parse_spine(opf_text)
     plan["manifest_items"] = manifest_items
     plan["spine_items"] = spine_items
+    severe_messages = []
+    if not manifest_items:
+        manifest_message = "OPF 缺少 manifest 或 manifest 为空，无法确认正文结构"
+        severe_messages.append(manifest_message)
+        issues.append({"code": "missing_manifest", "path": opf_real, "message": manifest_message})
+    if not spine_items:
+        spine_message = "OPF 缺少 spine 或 spine 为空，无法确认正文顺序"
+        severe_messages.append(spine_message)
+        issues.append({"code": "missing_spine", "path": opf_real, "message": spine_message})
+    if severe_messages:
+        report["needs_reconvert"] = True
+        if not report.get("message"):
+            report["message"] = "；".join(severe_messages)
+    spine_toc = _spine_toc(opf_text)
     manifest_real_paths = set()
     manifest_ids = set()
     dangling_ids = set()
@@ -487,6 +577,15 @@ def _analyze_entries(entries):
                     "message": "manifest 条目指向不存在的文件：%s" % item["href"],
                 }
             )
+    if spine_toc and (spine_toc not in manifest_ids or spine_toc in dangling_ids):
+        plan["dangling_spine_toc"] = True
+        issues.append(
+            {
+                "code": "broken_spine_toc",
+                "path": opf_real,
+                "message": "spine 的 toc 属性指向不存在的 manifest 条目：%s" % spine_toc,
+            }
+        )
     for itemref in spine_items:
         if itemref["idref"] not in manifest_ids:
             report["needs_reconvert"] = True
@@ -555,6 +654,7 @@ def _analyze_entries(entries):
         )
     plan["missing_manifest_paths"] = missing_manifest
 
+    has_scripts = _has_scripts(entries, text_map)
     for path in sorted(entries):
         if path in structural:
             continue
@@ -562,7 +662,9 @@ def _analyze_entries(entries):
             plan["junk_paths"].append(path)
             counts["junk_files"] += 1
             issues.append({"code": "junk_file", "path": path, "message": "垃圾文件：%s" % path})
-        elif path not in reachable and _is_registerable(path):
+        elif path not in reachable and _is_registerable(path) and not _is_content_document(path) and not has_scripts:
+            # 绝不把 .xhtml/.html/.htm 正文文档当作「未引用资源」删除，避免静默丢失章节正文。
+            # 含脚本（.js 或内嵌脚本）的 EPUB 可能通过拼接字符串动态引用资源，无法静态穷尽，保守跳过清理。
             plan["unreferenced_paths"].append(path)
             counts["unreferenced_resources"] += 1
             issues.append({"code": "unreferenced_resource", "path": path, "message": "未被引用的资源：%s" % path})
@@ -570,10 +672,13 @@ def _analyze_entries(entries):
     counts["total_issues"] = len(issues)
     report["can_repair"] = not report["needs_reconvert"]
     report["ok"] = True
-    report["message"] = "检测到 %d 个结构问题" % len(issues) if issues else "EPUB 结构正常"
-    report["counts"] = counts
-    if not issues and opf_encoding not in ("utf-8", "ascii") and _needs_utf8(opf_real, entries[opf_real], opf_encoding):
+    if report["needs_reconvert"]:
+        report["message"] = "；".join(severe_messages) if severe_messages else "EPUB 结构损坏严重，无法确认正文结构"
+    elif issues:
+        report["message"] = "检测到 %d 个结构问题" % len(issues)
+    else:
         report["message"] = "EPUB 结构正常"
+    report["counts"] = counts
     return report, plan
 
 
@@ -649,6 +754,17 @@ def _repair_opf(opf_text, opf_path, plan, entries, ci_map, stats):
         if itemref["idref"] in dangling_ids:
             new_text, removed = _remove_raw_tag(text, itemref["raw"])
             text = new_text
+    if plan.get("dangling_spine_toc"):
+        new_text = re.sub(
+            r"<spine\b[^>]*>",
+            lambda match: re.sub(r"\s+toc\s*=\s*(?:\"[^\"]*\"|'[^']*')", "", match.group(0), count=1, flags=re.IGNORECASE),
+            text,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+        if new_text != text:
+            text = new_text
+            stats["fixed_spine_toc"] += 1
     for raw in plan["broken_guide_raw"]:
         new_text, removed = _remove_raw_tag(text, raw)
         text = new_text
@@ -812,6 +928,7 @@ def repair_epub(src, dst, force_reconvert=False, reconverter=None):
                 "removed_manifest": 0,
                 "fixed_toc": 0,
                 "removed_guide": 0,
+                "fixed_spine_toc": 0,
                 "converted_encoding": 0,
                 "fixed_mimetype": 0,
             },
@@ -827,6 +944,7 @@ def repair_epub(src, dst, force_reconvert=False, reconverter=None):
         entries = read_zip_entries(src)
     except (zipfile.BadZipFile, OSError) as exc:
         raise EpubRepairError("无法读取 EPUB：%s" % exc, code="invalid_zip") from exc
+    original_content_paths = {path for path in entries if _is_content_document(path) and not _is_junk(path)}
 
     stats = {
         "removed_junk": 0,
@@ -835,6 +953,7 @@ def repair_epub(src, dst, force_reconvert=False, reconverter=None):
         "removed_manifest": 0,
         "fixed_toc": 0,
         "removed_guide": 0,
+        "fixed_spine_toc": 0,
         "converted_encoding": 0,
         "fixed_mimetype": 0,
         "reconverted": 0,
@@ -928,6 +1047,20 @@ def repair_epub(src, dst, force_reconvert=False, reconverter=None):
     post_check = inspect_epub(dst)
     if post_check.get("rejected") or post_check.get("needs_reconvert"):
         raise EpubRepairError("修复后的 EPUB 仍存在严重结构问题", code="repair_incomplete")
+    try:
+        post_entries = read_zip_entries(dst)
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise EpubRepairError("无法复核修复后的 EPUB：%s" % exc, code="repair_incomplete") from exc
+    after_content = {path for path in post_entries if _is_content_document(path) and not _is_junk(path)}
+    if original_content_paths != after_content:
+        raise EpubRepairError(
+            "修复后的 EPUB 正文文档与原书不一致（%s），已中止交付" % ", ".join(sorted(original_content_paths ^ after_content)),
+            code="repair_incomplete",
+        )
+    before_metadata = report.get("metadata") or {}
+    after_metadata = post_check.get("metadata") or {}
+    if before_metadata != after_metadata:
+        raise EpubRepairError("修复后的 EPUB 元数据与原书不一致，已中止交付", code="repair_incomplete")
     out = dict(report)
     out.update(
         ok=True,

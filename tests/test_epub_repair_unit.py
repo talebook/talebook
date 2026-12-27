@@ -2,6 +2,7 @@
 """EPUB 结构修复核心、Provider 与批量后台服务单测（standalone，不依赖 calibre）。"""
 
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -81,9 +82,13 @@ class FakeSession:
         self.closed += 1
 
 
+def _read_entries(path):
+    with zipfile.ZipFile(path, "r") as source:
+        return {info.filename: source.read(info.filename) for info in source.infolist() if not info.is_dir()}
+
+
 def _replace_entries(src, dst, replacements):
-    with zipfile.ZipFile(src, "r") as source:
-        entries = {info.filename: source.read(info.filename) for info in source.infolist() if not info.is_dir()}
+    entries = _read_entries(src)
     entries.update(replacements)
     with zipfile.ZipFile(dst, "w") as target:
         for name, data in entries.items():
@@ -260,6 +265,253 @@ class TestRepairLib(unittest.TestCase):
         with self.assertRaises(EpubRepairError):
             repair_epub(os.path.join(self.dir, "nope.epub"), os.path.join(self.dir, "out.epub"))
 
+    def test_missing_manifest_and_spine_are_severe_and_do_not_delete_chapters(self):
+        opf = (
+            '<?xml version="1.0" encoding="gb18030"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            "<dc:title>测试书</dc:title><dc:creator>测试作者</dc:creator><dc:language>zh</dc:language>"
+            "</metadata></package>"
+        )
+        severe = os.path.join(self.dir, "missing-manifest-spine.epub")
+        _replace_entries(self.src, severe, {"OEBPS/content.opf": opf.encode("gb18030")})
+        report = inspect_epub(severe)
+        self.assertTrue(report["ok"])
+        self.assertFalse(report["rejected"])
+        self.assertTrue(report["needs_reconvert"])
+        self.assertFalse(report["can_repair"])
+        codes = {issue["code"] for issue in report["issues"]}
+        self.assertIn("missing_manifest", codes)
+        self.assertIn("missing_spine", codes)
+        self.assertIn("manifest", report["message"])
+        self.assertIn("spine", report["message"])
+        unreferenced = {issue["path"] for issue in report["issues"] if issue["code"] == "unreferenced_resource"}
+        self.assertFalse({path for path in unreferenced if path.lower().endswith((".xhtml", ".html", ".htm"))})
+        out = os.path.join(self.dir, "out.epub")
+        with self.assertRaises(EpubRepairError) as ctx:
+            repair_epub(severe, out)
+        self.assertEqual(ctx.exception.code, "needs_reconvert")
+        self.assertIn("强制重转", str(ctx.exception))
+        self.assertFalse(os.path.exists(out))
+
+        clean_fixture = os.path.join(self.dir, "clean-fallback.epub")
+        source = os.path.join(self.dir, "fallback-source.epub")
+        build_demo_corrupted_epub(source)
+        repair_epub(source, clean_fixture)
+
+        def fake_reconverter(_src, dst):
+            shutil.copyfile(clean_fixture, dst)
+
+        fallback_out = os.path.join(self.dir, "reconverted.epub")
+        result = repair_epub(severe, fallback_out, force_reconvert=True, reconverter=fake_reconverter)
+        self.assertTrue(result["reconverted"])
+        self.assertTrue(result["post_check"]["ok"])
+        with zipfile.ZipFile(fallback_out) as zf:
+            names = set(zf.namelist())
+        self.assertIn("OEBPS/ch1.xhtml", names)
+        self.assertIn("OEBPS/ch2.xhtml", names)
+
+    def test_empty_spine_is_severe_and_content_documents_are_never_deleted(self):
+        entries = _read_entries(self.src)
+        opf = entries["OEBPS/content.opf"].decode("gb18030")
+        opf = opf.replace('<spine toc="ncx"><itemref idref="c1"/></spine>', '<spine toc="ncx"></spine>')
+        entries["OEBPS/content.opf"] = opf.encode("gb18030")
+        for path in ("OEBPS/orphan.html", "OEBPS/orphan.htm", "OEBPS/orphan.xhtml"):
+            entries[path] = b"<html><body><p>unregistered chapter</p></body></html>"
+        fixture = os.path.join(self.dir, "empty-spine.epub")
+        with zipfile.ZipFile(fixture, "w") as zf:
+            for name, data in entries.items():
+                zf.writestr(name, data)
+        report = inspect_epub(fixture)
+        self.assertTrue(report["needs_reconvert"])
+        self.assertFalse(report["can_repair"])
+        codes = {issue["code"] for issue in report["issues"]}
+        self.assertIn("missing_spine", codes)
+        self.assertNotIn("missing_manifest", codes)
+        unreferenced = {issue["path"] for issue in report["issues"] if issue["code"] == "unreferenced_resource"}
+        self.assertFalse({path for path in unreferenced if path.lower().endswith((".xhtml", ".html", ".htm"))})
+        out = os.path.join(self.dir, "empty-spine-out.epub")
+        with self.assertRaises(EpubRepairError) as ctx:
+            repair_epub(fixture, out)
+        self.assertEqual(ctx.exception.code, "needs_reconvert")
+        self.assertFalse(os.path.exists(out))
+
+    def test_inline_style_srcset_and_embedded_css_references_are_preserved(self):
+        entries = _read_entries(self.src)
+        ch1 = entries["OEBPS/ch1.xhtml"].decode("gb18030")
+        ch1 = ch1.replace(
+            "</body>",
+            '<div style="background-image:url(images/inline.png)">'
+            '<img srcset="images/src-1x.png 1x, images/src-2x.png 2x" alt=""/></div>'
+            "<style>.cover { background: url(images/from-style-block.png); }</style></body>",
+        )
+        entries["OEBPS/ch1.xhtml"] = ch1.encode("gb18030")
+        style = entries["OEBPS/style.css"].decode("gb18030")
+        style += '\n@import "theme.css";\n.cover { background: url("images/from-css.png"); }\n'
+        entries["OEBPS/style.css"] = style.encode("gb18030")
+        entries["OEBPS/theme.css"] = b".theme { color: #333; }\n"
+        image_names = ("inline.png", "src-1x.png", "src-2x.png", "from-css.png", "from-style-block.png")
+        for name in image_names:
+            entries["OEBPS/images/" + name] = b"\x89PNG\r\n\x1a\n" + name.encode("ascii")
+        fixture = os.path.join(self.dir, "rich-refs.epub")
+        with zipfile.ZipFile(fixture, "w") as zf:
+            for name, data in entries.items():
+                zf.writestr(name, data)
+
+        out = os.path.join(self.dir, "rich-refs-fixed.epub")
+        result = repair_epub(fixture, out)
+        self.assertTrue(result["repaired"])
+        with zipfile.ZipFile(out) as zf:
+            names = set(zf.namelist())
+            opf = zf.read("OEBPS/content.opf").decode("utf-8")
+        for name in image_names:
+            self.assertIn("OEBPS/images/" + name, names)
+            self.assertIn('href="images/%s"' % name, opf)
+        self.assertIn("OEBPS/theme.css", names)
+        self.assertIn('href="theme.css"', opf)
+        self.assertNotIn("OEBPS/unused.css", names)
+        self.assertEqual(inspect_epub(out)["issues"], [])
+
+    def test_scripted_epub_conservatively_keeps_unreferenced_resources(self):
+        entries = _read_entries(self.src)
+        opf = entries["OEBPS/content.opf"].decode("gb18030")
+        opf = opf.replace(
+            "</manifest>",
+            '<item id="appjs" href="app.js" media-type="application/javascript"/></manifest>',
+        )
+        entries["OEBPS/content.opf"] = opf.encode("gb18030")
+        entries["OEBPS/app.js"] = (
+            b'var base = "images/"; var name = chapter; img.src = base + name + ".png";\n'
+            b'var fixedRef = "images/js-static.png";\n'
+        )
+        entries["OEBPS/images/dynamic.png"] = b"\x89PNG\r\n\x1a\nnav\n"
+        entries["OEBPS/images/js-static.png"] = b"\x89PNG\r\n\x1a\nstatic\n"
+        scripted = os.path.join(self.dir, "scripted.epub")
+        with zipfile.ZipFile(scripted, "w") as zf:
+            for name, data in entries.items():
+                zf.writestr(name, data)
+        out = os.path.join(self.dir, "scripted-fixed.epub")
+        result = repair_epub(scripted, out)
+        self.assertTrue(result["repaired"])
+        with zipfile.ZipFile(out) as zf:
+            names = set(zf.namelist())
+            opf = zf.read("OEBPS/content.opf").decode("utf-8")
+        self.assertIn("OEBPS/app.js", names)
+        self.assertIn("OEBPS/images/dynamic.png", names)
+        self.assertIn("OEBPS/images/js-static.png", names)
+        self.assertIn('href="images/js-static.png"', opf)
+        self.assertEqual(inspect_epub(out)["issues"], [])
+
+    def test_inline_scripted_epub_conservatively_keeps_unreferenced_resources(self):
+        scripted = os.path.join(self.dir, "inline-scripted.epub")
+        entries = _read_entries(self.src)
+        ch1 = entries["OEBPS/ch1.xhtml"].decode("gb18030")
+        ch1 = ch1.replace(
+            "</body>",
+            '<script>var base = "images/"; var name = chapter; img.src = base + name + ".png";</script></body>',
+        )
+        entries["OEBPS/ch1.xhtml"] = ch1.encode("gb18030")
+        entries["OEBPS/images/inline-dynamic.png"] = b"\x89PNG\r\n\x1a\nnav\n"
+        with zipfile.ZipFile(scripted, "w") as zf:
+            for name, data in entries.items():
+                zf.writestr(name, data)
+        out = os.path.join(self.dir, "inline-scripted-fixed.epub")
+        result = repair_epub(scripted, out)
+        self.assertTrue(result["repaired"])
+        with zipfile.ZipFile(out) as zf:
+            names = set(zf.namelist())
+        self.assertIn("OEBPS/images/inline-dynamic.png", names)
+        self.assertIn("OEBPS/unused.css", names)
+        self.assertEqual(inspect_epub(out)["issues"], [])
+
+    def test_dangling_spine_toc_is_removed_and_post_check_clean(self):
+        fixture = os.path.join(self.dir, "dangling-spine-toc.epub")
+        entries = _read_entries(self.src)
+        opf = entries["OEBPS/content.opf"].decode("gb18030")
+        opf = opf.replace('href="toc.ncx"', 'href="missing.ncx"')
+        entries["OEBPS/content.opf"] = opf.encode("gb18030")
+        with zipfile.ZipFile(fixture, "w") as zf:
+            for name, data in entries.items():
+                zf.writestr(name, data)
+        report = inspect_epub(fixture)
+        self.assertIn("broken_spine_toc", {issue["code"] for issue in report["issues"]})
+
+        out = os.path.join(self.dir, "dangling-spine-toc-fixed.epub")
+        result = repair_epub(fixture, out)
+        self.assertEqual(result["stats"]["fixed_spine_toc"], 1)
+        with zipfile.ZipFile(out) as zf:
+            opf_out = zf.read("OEBPS/content.opf").decode("utf-8")
+        self.assertIsNone(re.search(r"<spine\b[^>]*\btoc\s*=", opf_out, re.IGNORECASE))
+        self.assertEqual(inspect_epub(out)["issues"], [])
+
+    def test_font_obfuscation_only_is_allowed_but_content_encryption_is_rejected(self):
+        algorithms = ("http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC")
+        for index, algorithm in enumerate(algorithms):
+            encryption = (
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<EncryptedData><EncryptionMethod Algorithm="%s"/></EncryptedData>'
+                "</encryption>"
+            ) % algorithm
+            font_fixture = os.path.join(self.dir, "font-obfuscated-%d.epub" % index)
+            _replace_entries(self.src, font_fixture, {"META-INF/encryption.xml": encryption.encode("utf-8")})
+            report = inspect_epub(font_fixture)
+            self.assertFalse(report["rejected"])
+            self.assertTrue(report["can_repair"])
+            if index == 0:
+                out = os.path.join(self.dir, "font-obfuscated-fixed.epub")
+                result = repair_epub(font_fixture, out)
+                self.assertTrue(result["repaired"])
+                self.assertEqual(inspect_epub(out)["issues"], [])
+
+        content_encrypted = os.path.join(self.dir, "content-encrypted.epub")
+        content_encryption = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            b'<EncryptedData><EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/>'
+            b"</EncryptedData></encryption>"
+        )
+        _replace_entries(self.src, content_encrypted, {"META-INF/encryption.xml": content_encryption})
+        report = inspect_epub(content_encrypted)
+        self.assertTrue(report["rejected"])
+        self.assertEqual(report["reject_code"], "encrypted")
+        self.assertIn("加密", report["message"])
+        out = os.path.join(self.dir, "content-encrypted-out.epub")
+        with self.assertRaises(EpubRepairError) as ctx:
+            repair_epub(content_encrypted, out, force_reconvert=True)
+        self.assertEqual(ctx.exception.code, "encrypted")
+        self.assertFalse(os.path.exists(out))
+
+        rejected_cases = {
+            "rights.xml": {"META-INF/rights.xml": b"<rights/>"},
+            "malformed-encryption.xml": {"META-INF/encryption.xml": b"<encryption"},
+            "missing-algorithm": {
+                "META-INF/encryption.xml": (
+                    b'<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><EncryptedData/></encryption>'
+                )
+            },
+            "mixed-font-and-content-encryption": {
+                "META-INF/encryption.xml": (
+                    b'<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    b'<EncryptedData><EncryptionMethod Algorithm="http://ns.adobe.com/pdf/enc#RC"/></EncryptedData>'
+                    b'<EncryptedData><EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/>'
+                    b"</EncryptedData></encryption>"
+                )
+            },
+        }
+        for label, replacements in rejected_cases.items():
+            fixture = os.path.join(self.dir, "%s.epub" % label)
+            _replace_entries(self.src, fixture, replacements)
+            report = inspect_epub(fixture)
+            self.assertTrue(report["rejected"], label)
+            self.assertEqual(report["reject_code"], "encrypted", label)
+            self.assertFalse(report["can_repair"], label)
+            out = os.path.join(self.dir, "%s-out.epub" % label)
+            with self.assertRaises(EpubRepairError, msg=label) as ctx:
+                repair_epub(fixture, out, force_reconvert=True)
+            self.assertEqual(ctx.exception.code, "encrypted", label)
+            self.assertFalse(os.path.exists(out), label)
+
 
 class TestProvider(unittest.TestCase):
     def setUp(self):
@@ -318,6 +570,8 @@ class TestProvider(unittest.TestCase):
 class TestBatchService(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="talebook-epub-repair-batch-")
+        # AsyncService 的线程本地 session 为类级共享：先清理前序测试模块残留的 session，避免通知写入旧 session。
+        AsyncService().close_session()
         self.service = EpubRepairService()
         self.service.is_running = False
         self.service.task_id = None
@@ -562,6 +816,41 @@ class TestBatchService(unittest.TestCase):
         self.assertEqual(task["status"], BackgroundTask.STATUS_CANCELLED)
         self.assertIn("已取消", self._messages()[-1].data["message"])
         self.assertEqual(self._messages()[-1].status, "warning")
+
+    def test_cancellation_during_last_book_still_marks_task_cancelled(self):
+        calls = {"count": 0}
+
+        def cancel_after_processing(service):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return False
+            self.background.cancel_task(service.task_id)
+            return True
+
+        with mock.patch.object(EpubRepairService, "_cancelled", cancel_after_processing):
+            self.service.start(1, "repair", [1], "overwrite", False)
+        task_id = self._track_task()
+        status = self.service.status()
+        self.assertFalse(status["is_running"])
+        self.assertEqual(status["checked"], 1)
+        self.assertEqual(status["repaired"], 1)
+        self.assertEqual(status["task"]["status"], BackgroundTask.STATUS_CANCELLED)
+        self.assertIn("已取消", status["last_message"])
+        self.assertEqual(self._messages()[-1].status, "warning")
+        self.assertEqual(self.background.get_task(task_id)["status"], BackgroundTask.STATUS_CANCELLED)
+
+    def test_start_failure_marks_task_failed(self):
+        with mock.patch.object(EpubRepairService, "process", side_effect=RuntimeError("draining")):
+            with self.assertRaises(RuntimeError):
+                self.service.start(1, "repair", [1], "overwrite", False)
+        task_id = self._track_task()
+        self.assertIsNotNone(task_id)
+        status = self.service.status()
+        self.assertFalse(status["is_running"])
+        self.assertIn("draining", status["last_message"])
+        self.assertEqual(status["task"]["status"], BackgroundTask.STATUS_FAILED)
+        self.assertIn("draining", status["task"]["error_message"])
+        self.assertEqual(len(self.fake_db.add_format_calls), 0)
 
 
 if __name__ == "__main__":
