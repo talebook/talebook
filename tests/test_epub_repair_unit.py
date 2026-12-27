@@ -658,6 +658,8 @@ class TestBatchService(unittest.TestCase):
         self.dir = tempfile.mkdtemp(prefix="talebook-epub-repair-batch-")
         # AsyncService 的线程本地 session 为类级共享：先清理前序测试模块残留的 session，避免通知写入旧 session。
         AsyncService().close_session()
+        self._previous_async_db = AsyncService.db
+        self._previous_async_session_maker = AsyncService.session_maker
         self.service = EpubRepairService()
         self.service.is_running = False
         self.service.task_id = None
@@ -711,7 +713,8 @@ class TestBatchService(unittest.TestCase):
             self.background._tasks.pop(task_id, None)
         self.service.task_id = None
         self.service.close_session()
-        AsyncService().setup(None, None)
+        # 恢复其他测试模块依赖的全局 Calibre 书库配置，避免单测把 AsyncService.db 置空。
+        AsyncService().setup(self._previous_async_db, self._previous_async_session_maker)
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def _track_task(self):
