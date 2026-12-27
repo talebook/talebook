@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="加固 /get/pcover 图片代理：校验上游状态与类型、白名单转发响应头、限制响应体大小。" />
+    <link rel="icon" href="data:," />
+    <title>加固 /get/pcover 图片代理 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: var(--bg); font-family: var(--sans); line-height: 1.68; }
+      .page { width: min(960px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 48px; }
+      .hero, .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; margin-bottom: 16px; padding: 24px 28px; }
+      h1 { margin: 0 0 8px; font-size: clamp(26px, 4vw, 38px); line-height: 1.2; }
+      h2 { margin: 0 0 12px; font-size: 21px; }
+      h3 { margin: 18px 0 8px; font-size: 16px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 8px 0 0 20px; padding: 0; }
+      li + li { margin-top: 5px; }
+      .sub { margin: 0; color: var(--muted); }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+      .chip { padding: 4px 10px; border-radius: 999px; background: #eef2f7; color: #536176; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .callout { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: #fff8eb; }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      th, td { padding: 8px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { background: #f3f6fa; }
+      .pending { color: #9a4d0c; }
+      .pass { color: var(--green); font-weight: 700; }
+      footer { margin-top: 12px; color: var(--muted); font-size: 12px; text-align: center; }
+      @media (max-width: 640px) { .hero, .card { padding: 18px 16px; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <h1>加固 /get/pcover 图片代理</h1>
+        <p class="sub">阻止上游响应头与 HTML 内容被原样转发到 Talebook 同源域名，并为响应体读取加上流式与大小上限。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：GET /get/pcover</span>
+          <span class="chip">需求来源：TB-673（父任务 TB-636）</span>
+        </div>
+      </header>
+
+      <section id="request" class="card">
+        <h2>1. 原始诉求</h2>
+        <div class="callout warn">“`/get/pcover` 图片代理把上游响应头原样复制到 talebook 同源响应，并一次性缓冲全部响应体……只复制白名单响应头……上游非 2xx 返回 404/502；校验 `Content-Type` 为 `image/`……使用 `stream=True` + `iter_content` 限制最大字节数（如 10MB）。”</div>
+        <p>当前实现会把 <code>Set-Cookie</code>、<code>Content-Encoding</code>、<code>Content-Length</code> 等上游头直接写给客户端；上游 CDN 压缩后 <code>requests</code> 已解压响应体，但仍转发原始编码和长度头，导致图片损坏；上游 HTML 错误页会以同源 200 返回。</p>
+      </section>
+
+      <section id="goals" class="card">
+        <h2>2. 目标与边界</h2>
+        <div class="callout good"><strong>目标：</strong>只以 stream 方式读取白名单图片，限制单次最大 10MB，仅向客户端输出校验后的 <code>Content-Type</code>（拒绝 SVG）、按实际字节计算的 <code>Content-Length</code>、<code>X-Content-Type-Options: nosniff</code>，以及 <code>Cache-Control</code> / <code>ETag</code> / <code>Last-Modified</code> 三个缓存头。</div>
+        <div class="callout"><strong>非目标：</strong>不改变白名单主机校验规则与非法 URL 返回 <code>yoho</code> 的既有行为；不改变前端封面 URL 构造方式；不引入新的外部依赖。</div>
+      </section>
+
+      <section id="evidence" class="card">
+        <h2>4. 现状、根因与证据</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+            <tbody>
+              <tr><td>响应头全部透传</td><td><code>webserver/handlers/files.py:135-138</code></td><td>未做白名单过滤，上游 Set-Cookie / Content-Encoding 可进入同源响应</td></tr>
+              <tr><td>未校验状态码与类型</td><td><code>webserver/handlers/files.py:135</code></td><td>上游 404 / HTML 以 200 返回</td></tr>
+              <tr><td>全量缓冲响应体</td><td><code>webserver/handlers/files.py:138</code></td><td><code>requests.get</code> 未加 <code>stream=True</code>，<code>r.content</code> 无上限读取</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="design" class="card">
+        <h2>5. 方案</h2>
+        <div class="callout good"><strong>方案结论：</strong>在 <code>ProxyImageHandler.get</code> 中以 <code>stream=True</code> 请求上游，先校验状态码（2xx）与 <code>Content-Type</code>（<code>image/*</code> 且非 SVG），再按 64KB 分块读取并累计不超过 <code>MAX_IMAGE_BYTES</code>（10MB）。校验全部通过后才设置安全响应头并一次性写出已受限的响应体；任何失败在写出前返回 404/502，并在 <code>finally</code> 中关闭上游连接。</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>决策点</th><th>选择</th><th>理由</th></tr></thead>
+            <tbody>
+              <tr><td>超限处理</td><td>累计超过 10MB 立即返回 502，不写出部分图片</td><td>避免向客户端发送损坏/截断图片，同时内存占用有确定上限</td></tr>
+              <tr><td>非 2xx 上游</td><td>上游 404 映射 404，其余非 2xx 映射 502</td><td>不把上游错误内容透传给客户端</td></tr>
+              <tr><td>非图片类型</td><td>返回 502；<code>image/svg+xml</code> 同样拒绝</td><td>SVG 可直接导航执行脚本，仍属同源内容注入面</td></tr>
+              <tr><td>响应头</td><td>仅 Content-Type、Content-Length（服务端重算）、X-Content-Type-Options 与三个缓存头</td><td>不转发 Set-Cookie / Content-Encoding / Location 等上游头</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="impact" class="card">
+        <h2>6. 影响范围、风险与回滚</h2>
+        <p>影响文件：<code>webserver/handlers/files.py</code>、<code>tests/test_upload.py</code>；不改变产品规格，<code>spec/</code> 无需更新。风险：依赖上游返回正确的 <code>image/*</code> 类型（现有豆瓣、番茄、百科、七猫、微信读书封面均满足）；若个别 CDN 返回空类型会被拒绝。回滚：回退该提交即可，无数据迁移。</p>
+      </section>
+
+      <section id="tests" class="card">
+        <h2>7. 测试计划与结果</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+            <tbody>
+              <tr><td>单元 / 集成</td><td><code>pytest tests/test_upload.py -q -k ProxyImage</code>（经本地 calibre-debug 包装运行）</td><td>gzip 解压头、Set-Cookie 过滤、HTML/SVG 拒绝、超限拒绝、正常图片与白名单回归</td><td class="pass">通过（28 passed）</td></tr>
+              <tr><td>回归</td><td><code>pytest tests/test_upload.py -q</code>（经本地 calibre-debug 包装运行）</td><td>上传与图片代理相关用例全部通过</td><td class="pass">通过（82 passed）</td></tr>
+              <tr><td>质量门禁</td><td><code>ruff check</code> / <code>ruff format --diff</code> / <code>python scripts/check_design_docs.py</code> / <code>python scripts/check_spec.py</code></td><td>格式、lint 与方案/规格检查通过</td><td class="pass">通过（25 spec 文档通过）</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="decisions" class="card">
+        <h2>8. 决策记录</h2>
+        <ol>
+          <li><strong>2026-12-20：</strong>采用受限缓冲（最多 10MB）而非边读边写，保证超限时可返回 502 而不是截断的 200 图片。</li>
+          <li><strong>2026-12-20：</strong>拒绝 <code>image/svg+xml</code>，并附加 <code>X-Content-Type-Options: nosniff</code>。</li>
+        </ol>
+      </section>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-20</footer>
+    </div>
+  </body>
+</html>

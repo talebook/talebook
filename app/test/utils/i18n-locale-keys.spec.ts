@@ -24,6 +24,7 @@ const excludedDirectories = new Set([
 // codebase must match one of these prefixes, and each prefix must resolve to
 // at least one translated key in every locale.
 const dynamicKeyPrefixes = [
+    'admin.imports.email.errors.',
     'audiobook.chapterStatus_',
     'audiobook.connection_',
     'audiobook.editionAction_',
@@ -36,9 +37,11 @@ const dynamicKeyPrefixes = [
     'audiobook.status_',
     'audiobook.waitReason_',
     'bookTools.zhConverter.directions.',
+    'bookVersions.types.',
     'booksource.config_',
     'brs.',
     'messages.titles.',
+    'messages.uploadStatus.',
     'network.status.',
     'pluginManagement.access_',
     'pluginManagement.action_',
@@ -202,6 +205,26 @@ describe('i18n locale keys', () => {
             [...staticKeys.keys()].filter(key => !(key in locales[name])).sort(),
         ]));
         expect(missing).toEqual({ 'zh-CN': [], 'en-US': [], 'ru-RU': [] });
+    });
+
+    // These components construct a local key before calling t(key).
+    it('keeps annotation and plugin field labels in every locale', () => {
+        const groups = {
+            'annotations.sources.': ['talebook', 'weread', 'calibre', 'brs', 'moke', 'readest'],
+            'annotations.types.': ['highlight', 'note', 'bookmark', 'chapter_comment'],
+            'pluginManagement.field_': [
+                'target_library', 'formats', 'endpoint', 'allowed_hosts', 'path', 'binary_path',
+                'output_format', 'source', 'locale', 'image_quality', 'content_rating', 'timeout_seconds',
+                'recursive', 'api_url', 'api_key', 'model', 'use_thinking', 'username', 'password',
+                'token', 'book_map', 'chapter_map', 'segment_map',
+            ],
+        };
+        for (const [prefix, suffixes] of Object.entries(groups)) {
+            for (const name of localeNames) {
+                const missing = suffixes.filter(suffix => !locales[name][prefix + suffix]);
+                expect(missing, name + ' ' + prefix).toEqual([]);
+            }
+        }
     });
 
     it('only uses documented dynamic key patterns and keeps them translated', () => {
