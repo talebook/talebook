@@ -13,6 +13,7 @@ import sys
 import time
 import unittest
 import urllib
+from email import message_from_string
 from pathlib import Path
 from unittest import mock
 
@@ -1383,7 +1384,9 @@ class TestUserSignUp(TestWithUserLogin):
         rsp = self.fetch("/api/active/%s/%s" % ("unittest", code))
         self.assertEqual(rsp.code, 403)
 
-        code = user.get_active_code()
+        message = message_from_string(self.mail.call_args.args[0])
+        body = message.get_payload(0).get_payload(decode=True).decode()
+        code = body.split("/api/active/unittest/")[1].split()[0]
         rsp = self.fetch("/api/active/%s/%s" % ("unittest", code), follow_redirects=False)
         self.assertEqual(rsp.code, 302)
         user = self.get_user().first()
@@ -1392,7 +1395,7 @@ class TestUserSignUp(TestWithUserLogin):
         self.user.return_value = user.id
         d = self.json("/api/user/active/send")
         self.assertEqual(d["err"], "ok")
-        self.assertEqual(self.mail.call_count, 2)
+        self.assertEqual(self.mail.call_count, 1)
 
         # build fake auth header unittest:unittest
         f = FakeHandler()

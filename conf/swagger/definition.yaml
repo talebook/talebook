@@ -10336,7 +10336,7 @@ paths:
   /api/user/active/send:
     get:
       summary: 重新发送账号激活邮件
-      description: 需要登录。
+      description: 需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。
       security:
       - userCookie: []
         sessionTime: []
@@ -10362,7 +10362,7 @@ paths:
       - user - account | 账户
     post:
       summary: 重新发送账号激活邮件
-      description: 需要登录。
+      description: 需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。
       security:
       - userCookie: []
         sessionTime: []
@@ -10397,7 +10397,7 @@ paths:
     - name: code
       in: path
       required: true
-      description: 邮件链接中的激活码。
+      description: 邮件中的一次性激活码，24 小时内有效，重发后仅最新链接有效。
       schema:
         type: string
     get:
@@ -10412,7 +10412,9 @@ paths:
               schema:
                 type: string
         '403':
-          description: 激活码或账号无效。
+          description: 激活码无效、过期、已使用或账号无效。
+        '429':
+          description: 同一来源 IP 在当前进程 60 秒内超过 10 次激活请求，GET 和 POST 合并计数。
       tags:
       - user - account | 账户
     post:
@@ -10427,7 +10429,9 @@ paths:
               schema:
                 type: string
         '403':
-          description: 激活码或账号无效。
+          description: 激活码无效、过期、已使用或账号无效。
+        '429':
+          description: 同一来源 IP 在当前进程 60 秒内超过 10 次激活请求，GET 和 POST 合并计数。
       tags:
       - user - account | 账户
       deprecated: true
