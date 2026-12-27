@@ -31,6 +31,8 @@ class AudiobookFixture:
             models.AudiobookProgress,
             models.AudiobookDailyStat,
             models.AudiobookChapter,
+            models.AudiobookStudioProject,
+            models.AudiobookStudio,
             models.AudiobookJob,
             models.AudiobookEdition,
         ):
@@ -401,6 +403,25 @@ class TestAudiobookAPI(AudiobookFixture, test_main.TestWithAdminUser):
         self.assertIn("audiobook_callbacks: audiobookCallbacks", page)
         self.assertIn("`${API}/audio/${AUDIOBOOK_EDITION_ID}`", page)
         self.assertIn("`${API}/audio-session/${session_id}`", page)
+
+    def test_complete_edge_catalog_preserves_samples_and_legacy_view(self):
+        voices = [
+            {"engine": "edgetts", "voice_id": "zh-CN-YunxiNeural", "preview_path": "sample.mp3"},
+            {"engine": "qwen3tts", "voice_id": "Ryan"},
+        ]
+        result = mock.Mock(stdout=json.dumps({"voices": voices}))
+        with mock.patch("webserver.handlers.audiobook.subprocess.run", return_value=result), mock.patch.dict(
+            "webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "voicebook-tool"}
+        ):
+            self.assertEqual(len(self.json("/api/audio-voices")["catalog"]["voices"]), 2)
+            items = self.json("/api/audio-voices?all_languages=1")["catalog"]["voices"]
+        edge = [v for v in items if v["engine"] == "edgetts"]
+        self.assertEqual(len(edge), 315)
+        self.assertEqual(len({v["voice_id"] for v in edge}), len(edge))
+        self.assertEqual(len({v["locale"].split("-")[0] for v in edge}), 75)
+        self.assertEqual(sum(v["locale"].startswith("zh-") for v in edge), 14)
+        self.assertTrue(items[0]["preview_url"].endswith("/zh-CN-YunxiNeural.mp3"))
+        self.assertEqual(items[1], voices[1])
 
     def test_voice_preview_accepts_qwen_voice_id_with_spaces(self):
         preview = AudiobookStorage().root / "qwen-preview.mp3"
