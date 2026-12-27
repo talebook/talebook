@@ -11,7 +11,7 @@ from webserver.services.book_reviews import (
     MAX_COMMENT_LENGTH,
     REVIEW_STATUSES,
     BookReviewService,
-    reader_can_review,
+    ReviewBannedError,
     serialize_review,
 )
 
@@ -73,8 +73,6 @@ class BookReview(BaseHandler):
         if not _book_visible(self, book_id):
             return {"err": "params.book.invalid", "msg": _("书籍不存在或无权访问")}
         reader = self.current_user
-        if not reader_can_review(reader):
-            return {"err": "review.banned", "msg": _("你已被禁止发表书评")}
         data = _json_body(self)
         if data is None:
             return {"err": "params.invalid", "msg": _("请求参数错误")}
@@ -89,7 +87,10 @@ class BookReview(BaseHandler):
         comment = comment.strip()
         if len(comment) > MAX_COMMENT_LENGTH:
             return {"err": "params.invalid", "msg": _("书评内容不能超过 5000 字")}
-        row = BookReviewService.upsert(self.session, book_id, reader, rating, comment)
+        try:
+            row = BookReviewService.upsert(self.session, book_id, reader, rating, comment)
+        except ReviewBannedError:
+            return {"err": "review.banned", "msg": _("你已被禁止发表书评")}
         return {
             "err": "ok",
             "review": serialize_review(self.site_url, row, reader, self.user_id()),

@@ -2515,6 +2515,7 @@
       "commentTooLong": "Review must be {max} characters or fewer.",
       "failed": "Failed to submit review. Please try again later.",
       "success": "Review submitted.",
+      "hiddenNotice": "This review was hidden by a moderator. Editing or resubmitting keeps it hidden until a moderator approves or restores it.",
       "deleteFailed": "Failed to delete review. Please try again later.",
       "deleted": "Review deleted."
     }

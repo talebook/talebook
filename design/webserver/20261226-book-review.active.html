@@ -116,7 +116,7 @@
               <tr><td><code>readers.allow_review</code></td><td>Boolean，非空，默认 True</td><td>账号是否允许发表书评；管理员在用户管理中切换。旧库迁移时默认 true。</td></tr>
               <tr><td><code>annotations.rating</code></td><td>Integer，可空</td><td>非空即表示这是一条书评记录；范围 0–10。普通批注保持 NULL。</td></tr>
               <tr><td><code>annotations.review_status</code></td><td>String(16)，可空</td><td>书评状态：<code>pending</code> / <code>approved</code> / <code>hidden</code>。</td></tr>
-              <tr><td><code>annotations.review_prev_status</code></td><td>String(16)，可空</td><td>隐藏前状态，恢复时还原；通过或重新提交后清空。</td></tr>
+              <tr><td><code>annotations.review_prev_status</code></td><td>String(16)，可空</td><td>隐藏前状态，管理员恢复时还原；管理员通过/恢复或未隐藏记录重新提交时清空，已隐藏记录被作者编辑或重新提交时保留。</td></tr>
               <tr><td><code>annotations.deleted_at</code></td><td>DateTime，可空</td><td>书评作者软删除时间；非空记录不出现在普通列表与统计，重新提交时复活。</td></tr>
             </tbody>
           </table>
@@ -136,7 +136,7 @@
             <tbody>
               <tr><td><code>GET /api/book/{book_id}/social-stats</code></td><td>公开只读，逐本 <code>can_view_book</code></td><td><code>{err,reading_count,finished_count,favorite_count,recommend_count,rating_count,rating_average}</code>；不可见书籍按 <code>book.not_found</code> 拒绝。缓存 60 秒，各写入点主动失效。</td></tr>
               <tr><td><code>GET /api/book/{book_id}/reviews</code></td><td>公开只读，逐本 <code>can_view_book</code></td><td><code>{err,total,reviews:[...]}</code>；仅 approved 非软删记录，登录者额外看到自己的 pending/hidden 记录并置顶，时间倒序最多 50 条。</td></tr>
-              <tr><td><code>GET/POST/DELETE /api/book/{book_id}/review</code></td><td><code>@js @auth</code></td><td>GET 返回当前读者有效书评；POST 校验评分整数 0–10、评论 ≤5000、账号可评论、书籍可见，upsert 并按审核开关置 pending/approved；DELETE 软删除，返回 <code>review.not_found</code> 或 <code>ok</code>。</td></tr>
+              <tr><td><code>GET/POST/DELETE /api/book/{book_id}/review</code></td><td><code>@js @auth</code></td><td>GET 返回当前读者有效书评；POST 校验评分整数 0–10、评论 ≤5000、书籍可见；<code>BookReviewService.upsert()</code> 内校验账号可评论（禁评抛 <code>ReviewBannedError</code>，handler 映射为 <code>review.banned</code>），并按审核开关置 pending/approved；已隐藏记录被编辑或删除后重新提交仍保持 hidden 并保留 prev；DELETE 软删除，返回 <code>review.not_found</code> 或 <code>ok</code>。</td></tr>
               <tr><td><code>GET /api/admin/book-reviews</code></td><td><code>@js @auth</code> + 管理员</td><td>可按 <code>status</code> 过滤，分页返回未软删书评与作者昵称/状态，供审核后台使用。</td></tr>
               <tr><td><code>POST /api/admin/book-reviews</code></td><td><code>@js @auth</code> + 管理员</td><td>请求体 <code>{id, action}</code>；<code>approve</code> 置 approved；<code>hide</code> 记录 prev 后置 hidden；<code>restore</code> 还原 prev 或 approved；<code>delete</code> 物理删除记录及其投票。状态变更后失效统计缓存。</td></tr>
             </tbody>
@@ -149,8 +149,9 @@
           <table>
             <thead><tr><th>操作</th><th>提交前</th><th>结果</th></tr></thead>
             <tbody>
-              <tr><td>首次或重新提交（审核开）</td><td>无 / deleted / pending / approved / hidden</td><td><code>pending</code>，清空 prev 与 deleted_at</td></tr>
-              <tr><td>首次或重新提交（审核关）</td><td>同上</td><td><code>approved</code>，清空 prev 与 deleted_at</td></tr>
+              <tr><td>首次或重新提交（审核开）</td><td>无 / deleted / pending / approved（非 hidden）</td><td><code>pending</code>，清空 prev 与 deleted_at</td></tr>
+              <tr><td>首次或重新提交（审核关）</td><td>无 / deleted / pending / approved（非 hidden）</td><td><code>approved</code>，清空 prev 与 deleted_at</td></tr>
+              <tr><td>作者编辑或删除后重新提交（原 hidden）</td><td><code>hidden</code>（含已被作者软删除的隐藏记录）</td><td>保持 <code>hidden</code>，保留 prev，清空 deleted_at；审核开关开启/关闭均不改变</td></tr>
               <tr><td>读者软删除</td><td>任意有效书评</td><td><code>deleted_at=now</code>，不再出现在列表与统计</td></tr>
               <tr><td>管理员通过</td><td>pending / hidden / approved</td><td><code>approved</code>，清空 prev</td></tr>
               <tr><td>管理员隐藏</td><td>非 hidden</td><td><code>hidden</code>，prev 保存原状态</td></tr>
@@ -161,18 +162,19 @@
         </div>
         <ul>
           <li>系统设置新增布尔项 <code>REVIEW_REQUIRES_APPROVAL</code>（默认 False），在 <code>settings.py</code>、<code>AdminSettings</code> 白名单/校验与设置页 UI 中同步。</li>
-          <li>读者 <code>allow_review</code> 默认 True；<code>AdminUsers</code> 列表返回该字段，创建/编辑接受该字段，用户管理页可勾选修改。被禁评时 POST 返回 <code>review.banned</code>。</li>
+          <li>读者 <code>allow_review</code> 默认 True；<code>AdminUsers</code> 列表返回该字段，创建/编辑接受该字段，用户管理页可勾选修改。禁评校验由 <code>BookReviewService.upsert()</code> 执行并抛出 <code>ReviewBannedError</code>，handler 转为 <code>review.banned</code>，直接调用服务方同样被拒绝。</li>
+          <li><code>/api/admin/users/batch</code> 仅批量调整账号能力权限位，不处理 <code>allow_review</code>；<code>spec/用户.md</code> 已分列 <code>/api/admin/users</code> 与批量接口的实际能力。</li>
           <li>统计缓存：进程内线程安全 TTL 缓存，键为 <code>book_social_stats:{book_id}</code>，TTL 60 秒；书评提交/删除/审核/物理删除以及收藏、阅读状态写入时调用 <code>BookReviewService.invalidate_stats(book_id)</code>。</li>
           <li>近期推荐：<code>Index</code> 查询近 7 天 approved 且未软删书评，按 <code>book_id</code> 去重取最新最多 10 条，过滤当前访问者不可见书籍，并入返回 <code>recent_reviews</code>（含 <code>book</code> 简要信息），首页在推荐区下展示。</li>
         </ul>
 
         <h3>4.5 前端</h3>
         <ul>
-          <li>新增 <code>BookReviewPanel.vue</code> 挂载在书籍详情页内容区：展示统计卡片、平均评分（明确标注满分 10 分）与 5 星展示、书评列表、自己的编辑/删除、待审/隐藏状态提示、0–10 分评分输入与 5000 字评论输入；未登录时只读并提示登录；被禁评时显示服务端返回错误；加载失败时只显示错误与刷新入口，不展示误导性的空统计或空表单；点击“编辑”会滚动并聚焦到表单。</li>
+          <li>新增 <code>BookReviewPanel.vue</code> 挂载在书籍详情页内容区：展示统计卡片、平均评分（明确标注满分 10 分）与 5 星展示、书评列表、自己的编辑/删除、待审/隐藏状态提示、0–10 分评分输入与 5000 字评论输入；未登录时只读并提示登录；被禁评时显示服务端返回错误；所属书评已隐藏时保留编辑/删除入口并在表单上方展示警告提示（<code>reviews.form.hiddenNotice</code>），说明编辑或重新提交后仍保持隐藏、需管理员通过或恢复；加载失败时只显示错误与刷新入口，不展示误导性的空统计或空表单；点击“编辑”会滚动并聚焦到表单。</li>
           <li>新增后台书评管理页 <code>app/pages/admin/reviews.vue</code> 及导航入口：列表、状态筛选、书籍跳转链接、通过/隐藏/恢复/物理删除按钮；物理删除需二次确认。</li>
           <li>系统设置页增加“书评需要管理员审核”开关；用户管理页编辑/新建用户增加“允许发表书评”开关。</li>
           <li>首页推荐区下方展示“近期读者推荐”列表，展示书名、作者、评分、读者与最多 3 行评论，链接到书籍详情。</li>
-          <li>新增文案全部同步 <code>app/i18n/locales/zh-CN.json</code>、<code>en-US.json</code>、<code>ru-RU.json</code>，文案中不出现字面 <code>@</code> 或 <code>&lt;</code>；前端请求统一走 <code>$backend</code>；新增图标注册到 <code>app/utils/local-mdi-icons.ts</code> 并通过本地图标全量检查。</li>
+          <li>新增文案全部同步 <code>app/i18n/locales/zh-CN.json</code>、<code>en-US.json</code>、<code>ru-RU.json</code>，文案中不出现字面 <code>@</code> 或 <code>&lt;</code>；前端请求统一走 <code>$backend</code>；新增图标（含导航使用的 <code>mdi-comment-check-outline</code>）注册到 <code>app/utils/local-mdi-icons.ts</code>，本地图标全量检查的扫描根目录覆盖 <code>components</code>、<code>composables</code>、<code>layouts</code>、<code>pages</code> 等生产源码。</li>
         </ul>
       </section>
 
@@ -181,7 +183,8 @@
         <ul>
           <li><strong>数据兼容：</strong>仅新增可空列与带默认值的布尔列，旧批注行 <code>rating</code> 为 NULL，不进入书评逻辑；迁移通过既有自动迁移动态加列，SQLite/MySQL 均可执行。</li>
           <li><strong>接口回归：</strong>通用批注查询需要统一加上 <code>rating IS NULL</code> 过滤，重点回归现有 <code>tests/test_annotations.py</code> 的章评/整书评/回复/投票/同步/导出用例。</li>
-          <li><strong>隐私与越权：</strong>公开书评接口按书籍可见性检查，私藏书仅所有者/管理员可见；普通读者不能看到别人的待审/隐藏/软删记录；列表序列化白名单字段。</li>
+          <li><strong>隐私与越权：</strong>公开书评接口按书籍可见性检查，私藏书仅所有者/管理员可见；普通读者不能看到别人的待审/隐藏/软删记录；列表序列化白名单字段。公开响应仍包含 <code>reader_id</code> 与 <code>avatar</code>；站内注册用户的 <code>avatar</code> 可能是邮箱 MD5 生成的 Gravatar 地址，QA 已提出是否移除 <code>reader_id</code> 或改用站内默认头像的隐私问题，待产品确认，本轮未改动。</li>
+          <li><strong>历史规格：</strong><code>spec/用户.md</code> 已按实现区分 <code>/api/admin/users</code>（读写含 <code>allow_review</code>）与 <code>/api/admin/users/batch</code>（仅批量调整账号能力权限位），批处理不新增 <code>allow_review</code> 能力。</li>
           <li><strong>缓存一致性：</strong>单进程缓存，当前 Tornado 单进程部署可即时失效；如未来多进程部署，其他进程最多读到 60 秒旧值。收藏/阅读状态写入路径统一失效。</li>
           <li><strong>迁移索引：</strong>新字段按需建索引，避免给旧库大表增加不必要写放大；书评按 <code>book_id</code>/<code>reader_id</code> 已有列索引可复用。</li>
           <li><strong>规格文档：</strong>新增 <code>spec/书评.md</code> 并在 <code>spec/索引.md</code> 收录；同步更新 <code>spec/划线笔记.md</code>（批注隔离与 <code>rating IS NULL</code>）、<code>spec/阅读状态.md</code>（社交统计与近期推荐）、<code>spec/系统设置.md</code>（审核开关）、<code>spec/用户.md</code>（禁评字段）、<code>spec/书籍.md</code>（详情页书评与首页近期推荐入口）。</li>
@@ -198,15 +201,14 @@
           <table>
             <thead><tr><th>命令</th><th>结果</th></tr></thead>
             <tbody>
-              <tr><td><code>ruff check ./webserver --no-cache</code>（等价 <code>make lint-py</code> 的检查部分）</td><td>All checks passed!</td></tr>
-              <tr><td><code>ruff format --diff ./webserver --output-format concise --no-cache</code>（等价 <code>make lint-py</code> 的格式检查）</td><td>209 files already formatted</td></tr>
-              <tr><td>Calibre 调试解释器，短路径副本 <code>C:\tb710</code>：<code>tests/test_book_reviews.py tests/test_annotations.py tests/test_reading_state.py tests/test_swagger.py tests/test_models.py -q</code></td><td>106 passed</td></tr>
-              <tr><td>同上：<code>tests/test_main.py tests/test_admin.py -q</code></td><td>169 passed, 1 skipped</td></tr>
-              <tr><td>同上：<code>tests/test_book_reviews.py -q</code>；<code>tests/test_swagger.py -q</code></td><td>13 passed；2 passed</td></tr>
-              <tr><td>同上全量：<code>tests -q</code></td><td>2350 passed, 92 skipped, 39 failed；失败全部位于与本次改动无关的文件：<code>test_check_design_docs.py</code> 29 项、<code>test_audiobook_*.py</code> 8 项、<code>test_check_spec.py</code> 1 项、<code>test_upgrade_calibre_backup.py</code> 1 项，属本机 Windows/Calibre 调试解释器环境限制，未涉及书评或批注用例</td></tr>
+              <tr><td><code>ruff check ./webserver ./tests/test_book_reviews.py --no-cache</code>（等价 <code>make lint-py</code> 的检查部分）</td><td>All checks passed!</td></tr>
+              <tr><td><code>ruff format --diff ./webserver ./tests/test_book_reviews.py --output-format concise --no-cache</code>（等价 <code>make lint-py</code> 的格式检查）</td><td>210 files already formatted</td></tr>
+              <tr><td>Calibre 调试解释器，短路径副本 <code>C:\tb710</code>：<code>tests/test_book_reviews.py tests/test_swagger.py tests/test_annotations.py tests/test_reading_state.py tests/test_models.py tests/test_admin.py -q</code></td><td>163 passed, 1 warning（pytest 配置断言提示）</td></tr>
+              <tr><td>同上：<code>tests/test_book_reviews.py -q</code></td><td>15 passed</td></tr>
               <tr><td><code>python -X utf8 scripts/check_spec.py</code>（等价 <code>make check-spec</code>）</td><td>26 spec document(s) passed</td></tr>
-              <tr><td><code>python -X utf8 scripts/check_design_docs.py</code>（等价 <code>make check-design</code>）</td><td>见本轮提交前校验：全部设计文档通过，无 WIP 残留</td></tr>
+              <tr><td><code>python -X utf8 scripts/check_design_docs.py</code>（等价 <code>make check-design</code>）</td><td>229 design document(s) passed</td></tr>
               <tr><td>Swagger YAML 解析与关键字段校验；三套 locale JSON 解析及新增命名空间禁止字面 <code>@</code>/<code>&lt;</code> 检查</td><td>通过</td></tr>
+              <tr><td>全量 <code>tests -q</code></td><td>本轮未重跑全量；上一轮全量中 39 项失败均位于与本次改动无关的文件（<code>test_check_design_docs.py</code> 29 项、<code>test_audiobook_*.py</code> 8 项、<code>test_check_spec.py</code> 1 项、<code>test_upgrade_calibre_backup.py</code> 1 项），属本机 Windows/Calibre 调试解释器环境限制；本轮定向套件已覆盖所有书评、批注、阅读状态、模型、管理与 Swagger 用例</td></tr>
             </tbody>
           </table>
         </div>
@@ -217,14 +219,15 @@
           <table>
             <thead><tr><th>命令</th><th>结果</th></tr></thead>
             <tbody>
+              <tr><td><code>cd app &amp;&amp; npm ci --no-audit --no-fund --prefer-offline</code>；<code>npx nuxt build</code></td><td>依赖安装成功（841 packages，<code>nuxt prepare</code> 完成）；Nuxt 生产构建成功</td></tr>
               <tr><td><code>cd app &amp;&amp; npm run lint</code></td><td>exit 0；0 errors，631 warnings（均为既有 <code>vue/max-attributes-per-line</code> 等风格 warning）</td></tr>
-              <tr><td><code>cd app &amp;&amp; npx vitest run test/components/</code></td><td>39 个测试文件、188 条测试全部通过</td></tr>
-              <tr><td>新增 <code>test/components/BookReviewPanel.spec.ts</code>、<code>test/components/BookReviewModeration.spec.ts</code>、<code>LocalMdiIcons.spec.ts</code></td><td>8 + 5 + 3 条通过（覆盖游客只读、登录读取自有书评与编辑/删除、评分与长度校验、禁评错误、加载失败、租户/隐私字段展示、审核筛选/分页/通过/隐藏/恢复/删除确认、图标注册）</td></tr>
+              <tr><td><code>cd app &amp;&amp; npx vitest run test/components/BookReviewPanel.spec.ts test/components/BookReviewModeration.spec.ts test/components/LocalMdiIcons.spec.ts</code></td><td>3 个测试文件、17 条测试全部通过（<code>BookReviewPanel</code> 9 + <code>BookReviewModeration</code> 5 + <code>LocalMdiIcons</code> 3；覆盖游客只读、登录读取自有书评与编辑/删除、隐藏书评警告提示与重新提交、评分与长度校验、禁评错误、加载失败、租户/隐私字段展示、审核筛选/分页/通过/隐藏/恢复/删除确认、全量图标注册含 <code>composables</code>）</td></tr>
+              <tr><td><code>cd app &amp;&amp; npx vitest run test/components/</code></td><td>39 个文件中 36 个文件、164 条测试全部通过；<code>AppPress.spec.ts</code>、<code>BookSourceImportDialog.spec.ts</code>、<code>Upload.spec.ts</code> 三个套件在干净 <code>npm ci</code> 环境收集失败：<code>Failed to resolve import "#build/i18n-options.mjs" from node_modules/@nuxtjs/i18n/dist/runtime/context.js</code>，与本次改动无关（本地上一次留存构建产物时的 39 文件/188 测试记录已不再适用，按本轮实际结果记录）</td></tr>
             </tbody>
           </table>
         </div>
 
-        <h3>6.3 interface-review（full 模式）</h3>
+        <h3>6.3 interface-review（首轮 full 模式）</h3>
         <div class="wrap">
           <table>
             <thead><tr><th>Scope 字段</th><th>值</th></tr></thead>
@@ -261,6 +264,37 @@
         </ul>
         <p><strong>最终复核结论：Approve</strong>（无剩余 HIGH/MEDIUM/LOW 可操作发现）。已考虑但驳回：登录后表单始终展开（保留直接编辑与取消草稿能力，点击列表“编辑”会聚焦表单）；最近推荐卡片截断 3 行评论（完整书评在详情页可见，点击整卡进入）。</p>
         <div class="callout warn"><strong>验证缺口（Not verified）：</strong>本环境没有 Chrome DevTools MCP / 可用浏览器会话，未做实机渲染验证与截图；主题对比度、320px 窄屏与真实字体换行仅经静态审查与 happy-dom 组件测试验证。风险限于视觉细节与主题对比度。另：本机无 <code>make</code>，已运行等价的 ruff/npm/vitest/脚本命令；全量后端测试存在 39 项与本改动无关的 Windows 环境失败（见 6.1）。</div>
+
+        <h3>6.4 QA 复审反馈与修复（2026-12-27）</h3>
+        <p>QA 复审提出 1 项阻塞、2 项 Low 与 1 项待产品确认的隐私开放问题，本轮在同一 PR 分支修复并补充回归测试：</p>
+        <div class="wrap">
+          <table>
+            <thead><tr><th>QA 发现</th><th>修复</th><th>验证与文档</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>阻塞：</strong>管理员隐藏的书评被作者编辑，或删除后重新提交后，在审核开关关闭时会直接恢复 <code>approved</code> 并重新公开。</td>
+                <td><code>BookReviewService.upsert()</code> 识别已有记录（含已被作者软删除的隐藏记录）<code>was_hidden</code>：编辑或重新提交时保持 <code>hidden</code> 与 <code>review_prev_status</code>，仅管理员“通过”或“恢复”可解除隐藏。前端保留隐藏书评的编辑/删除入口，并在表单上方展示警告（<code>reviews.form.hiddenNotice</code>、<code>data-testid="review-hidden-notice"</code>），说明修改或重新提交后仍保持隐藏。</td>
+                <td>新增 <code>test_hidden_review_stays_hidden_after_author_edit_and_resubmit</code>（审核开关开/关 × 编辑、删除后重提、管理员恢复/通过、列表与统计可见性、prev 保留）；<code>BookReviewPanel.spec.ts</code> 新增隐藏提示测试；同步更新 <code>spec/书评.md</code> 5.2/5.3、Swagger 两个接口描述与 4.4 状态机。</td>
+              </tr>
+              <tr>
+                <td><strong>Low：</strong><code>usePrimaryNavigation.ts</code> 使用的 <code>mdi-comment-check-outline</code> 未注册到 <code>local-mdi-icons.ts</code>，且 <code>LocalMdiIcons.spec.ts</code> 未扫描 <code>composables</code>。</td>
+                <td>在 <code>app/utils/local-mdi-icons.ts</code> 引入并映射 <code>mdiCommentCheckOutline</code>；图标注册测试扫描根目录加入 <code>composables</code>。</td>
+                <td><code>LocalMdiIcons.spec.ts</code> 3 条通过（扫描 <code>app.vue</code>、<code>components</code>、<code>composables</code>、<code>layouts</code>、<code>pages</code> 与内置工具）；定向组件测试 17 条通过。</td>
+              </tr>
+              <tr>
+                <td><strong>Low：</strong>禁评校验只在 handler 层而 <code>spec/用户.md</code> 称在 <code>BookReviewService.upsert()</code>；<code>spec/用户.md</code> 还称 <code>/api/admin/users/batch</code> 支持 <code>allow_review</code>，实际仅处理权限位。</td>
+                <td>禁评校验下沉到 <code>BookReviewService.upsert()</code>（<code>reader_can_review</code> 不通过抛 <code>ReviewBannedError</code>），handler 捕获后返回 <code>review.banned</code>，直接调用服务方同样被拒绝。<code>/api/admin/users/batch</code> 保持仅调整账号能力权限位，不新增批量 <code>allow_review</code>；<code>spec/用户.md</code> 分列 <code>/api/admin/users</code> 与 <code>/batch</code>。</td>
+                <td>新增 <code>test_service_upsert_enforces_review_ban_for_direct_callers</code>；<code>tests/test_book_reviews.py</code> 15 条通过，定向后端套件 163 条通过；<code>spec/用户.md</code> 7.2/7.4 与 Swagger 同步。</td>
+              </tr>
+              <tr>
+                <td><strong>待产品确认：</strong>公开书评响应包含 <code>reader_id</code> 与 <code>avatar</code>；站内注册用户的头像可能由邮箱 MD5 生成 Gravatar 地址，存在暴露邮箱哈希的隐私疑虑。</td>
+                <td>本轮不擅自改动公开字段与 <code>spec/书评.md</code> 5.4 允许展示字段；保留现状并等待产品确认是否移除 <code>reader_id</code> 或改用站内默认头像。</td>
+                <td>已在工单回复与本方案 5 节标注为待产品确认项。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p><strong>QA 测试缺口说明：</strong>本轮已在本机补跑后端 pytest（定向 163 条通过）与前端 lint、定向组件测试；MySQL 存量库迁移、真实浏览器/移动端窄屏/深浅主题对比度与键盘焦点仍未实机验证，并发双击同一读者首次提交触发唯一约束冲突时返回友好错误也未在本轮扩展范围内处理，作为剩余风险保留。</p>
       </section>
     </main>
   </body>

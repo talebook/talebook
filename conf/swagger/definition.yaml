@@ -21933,7 +21933,7 @@ paths:
       - user - annotations | 笔记与评论
     post:
       summary: 提交或编辑当前读者的书评
-      description: 需要登录。每位读者每本书仅一条书评，重复提交视为编辑；评分必须为 0 到 10 的整数，书评最多 5000 字。被管理员禁止发表书评的账号返回 review.banned。审核开关开启时状态为 pending，否则为 approved。
+      description: 需要登录。每位读者每本书仅一条书评，重复提交视为编辑；评分必须为 0 到 10 的整数，书评最多 5000 字。被管理员禁止发表书评的账号返回 review.banned。审核开关开启时状态为 pending，否则为 approved；已被管理员隐藏的书评编辑或删除后重新提交仍保持 hidden，需管理员通过或恢复。
       security:
       - userCookie: []
         sessionTime: []
@@ -21990,7 +21990,7 @@ paths:
       - user - annotations | 笔记与评论
     delete:
       summary: 软删除当前读者对本书的书评
-      description: 需要登录。删除后书评不再公开展示，读者可再次提交恢复或重新创建记录。
+      description: 需要登录。删除后书评不再公开展示，读者可再次提交恢复或重新创建记录；已被管理员隐藏的书评删除后重新提交仍保持 hidden。
       security:
       - userCookie: []
         sessionTime: []

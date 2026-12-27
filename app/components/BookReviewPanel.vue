@@ -105,8 +105,19 @@
                 </v-alert>
             </div>
 
+            <v-alert
+                v-if="isLogin && ownReview && ownReview.status === 'hidden'"
+                type="warning"
+                variant="tonal"
+                density="compact"
+                class="mb-3"
+                data-testid="review-hidden-notice"
+            >
+                {{ t('reviews.form.hiddenNotice') }}
+            </v-alert>
+
             <v-form
-                v-else
+                v-if="isLogin"
                 ref="formRef"
                 class="review-form"
                 data-testid="review-form"

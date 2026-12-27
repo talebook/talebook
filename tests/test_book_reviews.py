@@ -377,6 +377,94 @@ class TestBookReviews(ReviewTestMixin, TestWithUserLogin):
         self.assertEqual(enabled["err"], "ok")
         self.assertEqual(self._post_review(rating=9, comment="恢复", user_id=2)["err"], "ok")
 
+    def test_service_upsert_enforces_review_ban_for_direct_callers(self):
+        created = self._post_review(rating=8, comment="禁评前", user_id=2)
+        review_id = created["review"]["id"]
+        session = get_db()
+        reader2 = session.get(Reader, 2)
+        reader2.allow_review = False
+        reader3 = session.get(Reader, 3)
+        reader3.allow_review = False
+        session.commit()
+
+        with self.assertRaises(review_service.ReviewBannedError):
+            review_service.BookReviewService.upsert(session, BID_EPUB, reader2, 1, "绕过禁评")
+        with self.assertRaises(review_service.ReviewBannedError):
+            review_service.BookReviewService.upsert(session, BID_EPUB, reader3, 5, "新书评")
+        session.rollback()
+        row = session.get(Annotation, review_id)
+        self.assertEqual((row.rating, row.content), (8, "禁评前"))
+        self.assertIsNone(
+            session.query(Annotation)
+            .filter(
+                Annotation.book_id == BID_EPUB,
+                Annotation.reader_id == 3,
+                Annotation.rating.isnot(None),
+            )
+            .first()
+        )
+
+    def test_hidden_review_stays_hidden_after_author_edit_and_resubmit(self):
+        for requires_approval in (False, True):
+            with self.subTest(requires_approval=requires_approval):
+                self._clear()
+                review_service.CONF["REVIEW_REQUIRES_APPROVAL"] = requires_approval
+                submitted = self._post_review(rating=8, comment="原始内容", user_id=2)
+                self.assertEqual(submitted["err"], "ok")
+                review_id = submitted["review"]["id"]
+                expected_prev = "pending" if requires_approval else "approved"
+                self.assertEqual(submitted["review"]["status"], expected_prev)
+
+                self.user.return_value = 1
+                hidden = self._admin_post(review_id, "hide")
+                self.assertEqual(hidden["review"]["status"], "hidden")
+
+                # 作者编辑：仍保持隐藏，不因审核开关关闭而直接公开，隐藏前状态保留。
+                edited = self._post_review(rating=10, comment="编辑后", user_id=2)
+                self.assertEqual(edited["err"], "ok")
+                self.assertEqual(edited["review"]["status"], "hidden")
+                session = get_db()
+                row = session.get(Annotation, review_id)
+                self.assertEqual((row.rating, row.content), (10, "编辑后"))
+                self.assertEqual(row.review_status, "hidden")
+                self.assertEqual(row.review_prev_status, expected_prev)
+                self.assertEqual(self._stats()["recommend_count"], 0)
+                self.assertEqual(self._stats()["rating_count"], 0)
+                self.user.return_value = None
+                self.assertEqual(self._reviews()["reviews"], [])
+                self.user.return_value = 2
+                self.assertEqual(self._reviews()["reviews"][0]["status"], "hidden")
+
+                # 作者删除后重新提交：仍保持隐藏，隐藏前状态保留。
+                self.assertEqual(self.json("/api/book/%d/review" % BID_EPUB, method="DELETE")["err"], "ok")
+                resubmitted = self._post_review(rating=7, comment="删除后重提", user_id=2)
+                self.assertEqual(resubmitted["err"], "ok")
+                self.assertEqual(resubmitted["review"]["status"], "hidden")
+                session = get_db()
+                row = session.get(Annotation, review_id)
+                self.assertEqual(row.content, "删除后重提")
+                self.assertEqual(row.review_status, "hidden")
+                self.assertEqual(row.review_prev_status, expected_prev)
+                self.assertIsNone(row.deleted_at)
+                self.assertEqual(self._stats()["recommend_count"], 0)
+                self.user.return_value = None
+                self.assertEqual(self._reviews()["reviews"], [])
+
+                # 管理员恢复后回到隐藏前状态；若为 pending 仍需通过后才公开。
+                self.user.return_value = 1
+                restored = self._admin_post(review_id, "restore")
+                self.assertEqual(restored["review"]["status"], expected_prev)
+                if requires_approval:
+                    self.user.return_value = None
+                    self.assertEqual(self._reviews()["reviews"], [])
+                    self.user.return_value = 1
+                    approved = self._admin_post(review_id, "approve")
+                    self.assertEqual(approved["review"]["status"], "approved")
+                self.user.return_value = None
+                self.assertEqual([item["id"] for item in self._reviews()["reviews"]], [review_id])
+                self.assertEqual(self._stats()["recommend_count"], 1)
+        review_service.CONF["REVIEW_REQUIRES_APPROVAL"] = False
+
     def test_review_list_privacy_and_payload_whitelist(self):
         self._post_review(rating=8, comment="公开书评", user_id=2)
         self.user.return_value = 1

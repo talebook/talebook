@@ -257,6 +257,31 @@ describe('BookReviewPanel', () => {
         wrapper.unmount();
     });
 
+    it('explains that a hidden review stays hidden after editing or resubmitting', async () => {
+        const hiddenOwn = makeReview({
+            id: 13,
+            reader_id: 1,
+            is_own: true,
+            status: 'hidden',
+            rating: 5,
+            comment: 'Hidden opinion',
+        });
+        const state = mockServer({ own: hiddenOwn, reviews: [hiddenOwn] });
+        const wrapper = await mountPanel({ isLogin: true });
+
+        expect(wrapper.get('[data-testid="review-hidden-notice"]').text()).toBe('reviews.form.hiddenNotice');
+        expect(wrapper.find('[data-testid="review-status-hidden"]').exists()).toBe(true);
+        expect(wrapper.find('[data-testid="review-form"]').exists()).toBe(true);
+
+        await wrapper.get('[data-testid="review-form"]').trigger('submit.prevent');
+        await flushPromises();
+
+        expect(state.calls.some(call => call.options?.method === 'POST')).toBe(true);
+        expect(wrapper.get('[data-testid="review-hidden-notice"]').text()).toBe('reviews.form.hiddenNotice');
+        expect(wrapper.find('[data-testid="review-status-hidden"]').exists()).toBe(true);
+        wrapper.unmount();
+    });
+
     it('confirms before soft-deleting the own review and reloads', async () => {
         const own = makeReview({ id: 12, is_own: true, status: 'approved' });
         const state = mockServer({ own, reviews: [own] });

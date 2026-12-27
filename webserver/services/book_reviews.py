@@ -58,6 +58,10 @@ def reader_can_review(reader):
     return True if value is None else bool(value)
 
 
+class ReviewBannedError(Exception):
+    """当前读者被管理员禁止发表书评。"""
+
+
 def _reader_name(reader):
     if reader is None:
         return ""
@@ -135,8 +139,11 @@ class BookReviewService:
 
     @classmethod
     def upsert(cls, session, book_id, reader, rating, comment):
+        if not reader_can_review(reader):
+            raise ReviewBannedError()
         now = datetime.datetime.now()
         row = cls._lookup_own(session, book_id, reader.id)
+        was_hidden = row is not None and row.review_status == REVIEW_STATUS_HIDDEN
         if row is None:
             row = Annotation(
                 reader_id=reader.id,
@@ -160,8 +167,13 @@ class BookReviewService:
         row.quote_text = ""
         row.color = ""
         row.deleted_at = None
-        row.review_prev_status = None
-        row.review_status = REVIEW_STATUS_PENDING if cls.requires_approval() else REVIEW_STATUS_APPROVED
+        if was_hidden:
+            # 管理员隐藏处置不因作者编辑或删除后重新提交而解除：
+            # 保持 hidden 与隐藏前状态，只有管理员通过或恢复才能重新公开。
+            row.review_status = REVIEW_STATUS_HIDDEN
+        else:
+            row.review_prev_status = None
+            row.review_status = REVIEW_STATUS_PENDING if cls.requires_approval() else REVIEW_STATUS_APPROVED
         row.update_time = now
         row.user_modified_at = now
         session.commit()
