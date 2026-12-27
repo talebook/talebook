@@ -16,12 +16,12 @@
                     color="success"
                     variant="elevated"
                     to="/signup"
-                    :class="['text-white', cancellable ? 'mr-2' : 'mr-4']"
+                    :class="['text-white', showCloseButton ? 'mr-2' : 'mr-4']"
                 >
                     {{ t('auth.signUp') }}
                 </v-btn>
                 <v-btn
-                    v-if="cancellable"
+                    v-if="showCloseButton"
                     icon="mdi-close"
                     variant="text"
                     :aria-label="t('common.close')"
@@ -47,7 +47,7 @@
                         :label="t('auth.username')"
                         type="text"
                         autocomplete="username"
-                        :autofocus="cancellable"
+                        :autofocus="autofocus"
                     />
                     <v-text-field
                         id="password"
@@ -118,7 +118,7 @@
             >
                 <v-toolbar-title>{{ t('auth.resetPassword') }}</v-toolbar-title>
                 <v-btn
-                    v-if="cancellable"
+                    v-if="showCloseButton"
                     icon="mdi-close"
                     variant="text"
                     :aria-label="t('common.close')"
@@ -217,8 +217,8 @@ import { useI18n } from 'vue-i18n';
 import CaptchaWidget from '~/components/CaptchaWidget.vue';
 
 defineProps({
-    // 浮窗中可以关闭登录表单；独立登录页没有关闭入口。
-    cancellable: { type: Boolean, default: false },
+    autofocus: { type: Boolean, default: false },
+    showCloseButton: { type: Boolean, default: false },
     hint: { type: String, default: '' },
 });
 const emit = defineEmits(['success', 'cancel']);

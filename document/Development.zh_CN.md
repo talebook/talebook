@@ -48,6 +48,8 @@ npm run dev
 
 访问 `http://localhost:3000` 即可，API 请求会自动代理到后端容器。
 
+本地开发容器提供 [Swagger API 文档](Swagger.zh_CN.md) 。
+
 ### 修改代码
 
 - **修改 Python 后端**：直接编辑 `webserver/` 下的文件，容器内的 Tornado 会自动检测并重启，无需重新 `make dev`。

@@ -620,6 +620,7 @@ const cards = computed(() => [
             { icon: 'mdi-code-tags', key: 'FOOTER_EXTRA_HTML', label: t('admin.settings.label.footerExtraHtml'), type: 'textarea' },
             { icon: 'mdi-code-tags', key: 'SIDEBAR_EXTRA_HTML', label: t('admin.settings.label.sidebarExtraHtml'), type: 'textarea' },
             // 首页设置
+            { key: 'MAIN_PAGE_REQUIRE_LOGIN', label: t('admin.settings.label.mainPageRequireLogin'), type: 'checkbox' },
             { icon: 'mdi-shuffle', key: 'MAIN_PAGE_RANDOM_COUNT', label: t('admin.settings.label.mainPageRandomCount'), type: 'select',
                 items: [0, 12, 24, 48, 96, 192, 768].map((v) => ({ text: String(v), value: v }))
             },
@@ -653,6 +654,7 @@ const cards = computed(() => [
         key: 'userSettings',
         title: t('admin.settings.section.userSettings'),
         groups: [
+            { key: 'ALLOW_AUDIOBOOK_STUDIO', label: t('admin.settings.label.allowAudioStudio') },
             {
                 key: 'ALLOW_REGISTER',
                 label: t('admin.settings.label.allowRegister'),
@@ -807,6 +809,7 @@ const cards = computed(() => [
             },
             { icon: 'mdi-information', key: 'avatar_service', label: t('admin.settings.label.avatarService') },
             { icon: 'mdi-information', key: 'MAX_UPLOAD_SIZE', label: t('admin.settings.label.maxUploadSize') },
+            { icon: 'mdi-file-document-outline', key: 'MAX_UPLOAD_BOOKS', label: t('admin.settings.label.maxUploadBooks'), type: 'number' },
             { icon: '', key: 'UPLOAD_CHUNK_ENABLED', label: t('admin.settings.label.uploadChunkEnabled'), type: 'checkbox' },
             { icon: 'mdi-information', key: 'UPLOAD_CHUNK_THRESHOLD', label: t('admin.settings.label.uploadChunkThreshold'), show_when: () => settings.value.UPLOAD_CHUNK_ENABLED },
             { icon: 'mdi-information', key: 'UPLOAD_CHUNK_SIZE', label: t('admin.settings.label.uploadChunkSize'), show_when: () => settings.value.UPLOAD_CHUNK_ENABLED },
@@ -1007,6 +1010,9 @@ const save_settings = () => {
             if ( rsp.err != 'ok' ) {
                 if ($alert) $alert('error', rsp.msg);
             } else {
+                if (!store.sys.demo_mode && Number.isSafeInteger(rsp.rsp?.MAX_UPLOAD_BOOKS) && store.sys.upload) {
+                    store.sys.upload.max_books = rsp.rsp.MAX_UPLOAD_BOOKS;
+                }
                 if ($alert) $alert('success', t('admin.settings.message.saveSuccess'));
             }
         });
@@ -1175,6 +1181,7 @@ useHead(() => ({
     position: sticky;
     top: 96px;
     z-index: 4;
+    background: rgb(var(--v-theme-background));
     border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
 }
 .settings-body {

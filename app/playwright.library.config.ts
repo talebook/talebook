@@ -5,11 +5,14 @@ import base from './playwright.config';
 export default defineConfig(base, {
     testMatch: [
         'library.spec.ts',
+        'book-scope.spec.ts',
+        'book-comments-xss.spec.ts',
         'metadata-api.spec.ts',
         'txt-initial-polling.spec.ts',
         'legado-selection.spec.ts',
         'search-suggestions.spec.ts',
         'book-merge.spec.ts',
+        'header-title.spec.ts',
         'plugins.spec.ts',
         'book-captcha.spec.ts',
         'login-prompt.spec.ts',

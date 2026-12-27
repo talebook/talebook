@@ -12,52 +12,57 @@
                 v-if="btn_search && display.xs.value"
                 #extension
             >
-                <v-container fluid>
-                    <HeaderSearch
-                        ref="mobileSearch"
-                        v-slot="{ inputProps, submitOriginal }"
+                <HeaderSearch
+                    ref="mobileSearch"
+                    v-slot="{ inputProps, submitOriginal }"
+                    v-model="search"
+                    class="mobile-search"
+                    :label="t('common.search')"
+                    mobile
+                >
+                    <v-text-field
+                        v-bind="inputProps"
                         v-model="search"
-                        :label="t('common.search')"
-                        mobile
+                        class="mobile-search-field search-field"
+                        density="comfortable"
+                        flat
+                        hide-details
+                        single-line
+                        prepend-inner-icon="mdi-magnify"
+                        :placeholder="t('common.search')"
+                        variant="solo"
+                    />
+                    <v-btn
+                        class="mobile-search-submit"
+                        color="primary"
+                        height="48"
+                        rounded
+                        type="button"
+                        variant="flat"
+                        @click="submitOriginal"
                     >
-                        <v-row>
-                            <v-col cols="9">
-                                <v-text-field
-                                    v-bind="inputProps"
-                                    v-model="search"
-                                    class="ma-0 pa-0"
-                                    hide-details
-                                    single-line
-                                    variant="solo-inverted"
-                                    :theme="store.theme"
-                                />
-                            </v-col>
-                            <v-col cols="3">
-                                <v-btn
-                                    :theme="store.theme"
-                                    rounded
-                                    color="primary"
-                                    type="button"
-                                    @click="submitOriginal"
-                                >
-                                    {{ t('common.search') }}
-                                </v-btn>
-                            </v-col>
-                        </v-row>
-                    </HeaderSearch>
-                </v-container>
+                        {{ t('common.search') }}
+                    </v-btn>
+                </HeaderSearch>
             </template>
 
-            <v-app-bar-nav-icon @click.stop="sidebar = !sidebar" />
-            <v-toolbar-title class="ml-2 mr-4 align-center">
-                <span
-                    class="site-title"
-                    style="cursor: pointer"
-                    @click="router.push('/')"
-                >
-                    {{ store.sys.title }}
-                </span>
-            </v-toolbar-title>
+            <div class="app-header-brand">
+                <v-app-bar-nav-icon
+                    :aria-label="t('navigation.toggle')"
+                    :aria-expanded="sidebar && !rail"
+                    @click.stop="toggleDrawer"
+                />
+                <v-toolbar-title class="ml-1 mr-1 ml-sm-2 mr-sm-4 align-center">
+                    <span
+                        class="site-title"
+                        style="cursor: pointer"
+                        :title="store.sys.title"
+                        @click="router.push('/')"
+                    >
+                        {{ store.sys.title }}
+                    </span>
+                </v-toolbar-title>
+            </div>
 
             <template v-if="display.smAndUp.value">
                 <HeaderSearch
@@ -77,9 +82,9 @@
                         :label="t('common.search')"
                         class="d-none d-sm-flex search-field"
                         :theme="store.theme"
-                        :bg-color="store.theme === 'light' ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.3)'"
                     />
                 </HeaderSearch>
+                <v-spacer />
             </template>
 
             <v-btn
@@ -96,7 +101,7 @@
             <template v-if="err == 'ok'">
                 <template v-if="store.user.is_login">
                     <v-menu
-                        v-if="messages.length > 0"
+                        v-if="display.mdAndUp.value && messages.length > 0"
                         offset-y
                         right
                         :close-on-content-click="false"
@@ -153,6 +158,7 @@
 
                     <!-- 主题切换按钮 -->
                     <v-btn
+                        :aria-label="t('navigation.switchTheme')"
                         icon
                         @click="toggleTheme"
                     >
@@ -201,7 +207,8 @@
                         <template #activator="{ props }">
                             <v-btn
                                 v-bind="props"
-                                class="mr-4"
+                                class="mr-1 mr-sm-4"
+                                :aria-label="t('messages.userCenter')"
                                 icon
                                 size="45"
                                 variant="outlined"
@@ -277,6 +284,7 @@
                 <template v-else>
                     <!-- 主题切换按钮（未登录状态） -->
                     <v-btn
+                        :aria-label="t('navigation.switchTheme')"
                         icon
                         @click="toggleTheme"
                     >
@@ -318,11 +326,11 @@
                     </v-menu>
 
                     <v-btn
-                        class="px-xs-1 login-btn mr-4"
+                        class="px-xs-1 login-btn mr-1 mr-sm-4"
                         data-testid="header-login"
-                        @click="store.openLoginPrompt()"
                         color="#304ffe"
                         variant="elevated"
+                        @click="store.openLoginPrompt()"
                     >
                         <v-icon
                             class="d-none d-sm-flex me-0"
@@ -337,13 +345,18 @@
 
         <v-navigation-drawer
             v-model="sidebar"
+            :rail="rail"
             class="app-navigation-drawer"
             :order="2"
             mobile-breakpoint="md"
             width="240"
         >
+            <NavigationRail
+                v-if="rail"
+                :items="items"
+            />
             <v-list
-                v-if="items.length > 0"
+                v-else
                 v-model:opened="openedGroups"
                 class="app-navigation-list"
                 density="compact"
@@ -453,6 +466,7 @@
                     </v-list-item>
                 </template>
             </v-list>
+            <HeaderDrawerControls v-if="!display.mdAndUp.value" />
             <SidebarHelpMenu />
         </v-navigation-drawer>
     </div>
@@ -462,9 +476,11 @@
 import { nextTick } from 'vue';
 import { useDisplay } from 'vuetify';
 import { useMainStore } from '@/stores/main';
-import { isPrimaryNavigationItemActive, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
+import { isManagementNavigationPath, isPrimaryNavigationItemActive, useNavigationDrawer, usePrimaryNavigation } from '@/composables/usePrimaryNavigation';
+import NavigationRail from '@/components/NavigationRail.vue';
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
 import HeaderSearch from '@/components/HeaderSearch.vue';
+import HeaderDrawerControls from '@/components/HeaderDrawerControls.vue';
 import { useI18n } from '#i18n';
 
 const store = useMainStore();
@@ -475,7 +491,7 @@ const { locale, locales, setLocale, t } = useI18n();
 
 const err = ref('');
 const openedGroups = ref([]);
-const sidebar = ref(null);
+const { sidebar, rail, toggleDrawer } = useNavigationDrawer(display.mdAndUp);
 const btn_search = ref(false);
 const search = ref('');
 const messages = computed(() => store.messages);
@@ -494,14 +510,13 @@ const allLocales = computed(() => {
 const items = usePrimaryNavigation(store, t);
 
 onMounted(() => {
-    sidebar.value = display.mdAndUp.value;
     store.bootstrap().then((rsp) => {
         err.value = rsp.err;
     });
 });
 
 watch(() => route.path, (path) => {
-    if (path === '/admin' || path.startsWith('/admin/')) {
+    if (isManagementNavigationPath(path)) {
         if (!openedGroups.value.includes('admin')) openedGroups.value = [...openedGroups.value, 'admin'];
         return;
     }
@@ -541,16 +556,80 @@ function toggleTheme() {
 .v-app-bar :deep(.v-toolbar__extension:has(.header-search__list--open)) {
     overflow: visible;
 }
+.v-app-bar {
+    --header-search-width: clamp(250px, 40vw, 600px);
+}
+.mobile-search {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin-inline: 12px;
+}
+.mobile-search-field {
+    flex: 1;
+    min-width: 0;
+}
+.mobile-search-field :deep(.v-field) {
+    outline: 1px solid rgba(var(--v-theme-on-surface), 0.4);
+    outline-offset: -1px;
+}
+.mobile-search-field :deep(.v-field:focus-within) {
+    outline: 2px solid rgba(var(--v-theme-on-surface), 0.55);
+    outline-offset: -2px;
+}
+.mobile-search-field :deep(input::placeholder) {
+    color: currentColor;
+    opacity: 1;
+}
+.mobile-search-submit {
+    flex: none;
+}
+.app-header-brand {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    padding-inline-start: 4px;
+}
+.app-header-brand :deep(.v-app-bar-nav-icon) {
+    flex-shrink: 0;
+}
+@media (max-width: 599px) {
+    .site-title {
+        font-size: 17px;
+    }
+}
+.app-header-brand:has(+ .search-wrapper) {
+    max-width: calc((100% - var(--header-search-width)) / 2);
+}
 .search-wrapper {
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    width: 40vw;
-    max-width: 600px;
-    min-width: 250px;
+    width: var(--header-search-width);
 }
-.search-field {
+.search-wrapper .search-field,
+.search-wrapper .search-field :deep(.v-input__control) {
     width: 100% !important;
+}
+.search-field :deep(.v-field) {
+    background-color: rgba(255, 255, 255, 0.2);
+    border-radius: 10px;
+}
+.search-field :deep(.v-field__overlay) {
+    background-color: transparent !important;
+}
+.search-field :deep(.v-icon) {
+    opacity: 1 !important;
+}
+.search-wrapper .search-field :deep(.v-field__input),
+.search-wrapper .search-field :deep(.v-icon) {
+    color: white !important;
+}
+.search-wrapper .search-field :deep(.v-label) {
+    color: rgba(255, 255, 255, 0.85) !important;
 }
 
 :deep(.app-navigation-drawer .v-navigation-drawer__content) {
@@ -563,30 +642,6 @@ function toggleTheme() {
     min-height: 0;
     overflow-y: auto !important;
 }
-.search-field :deep(.v-input__control) {
-    width: 100% !important;
-}
-.search-field :deep(.v-field) {
-    border-radius: 10px !important;
-}
-.search-field :deep(.v-field__overlay) {
-    background-color: transparent !important;
-}
-
-.search-field :deep(.v-field__input) {
-    color: white !important;
-}
-.search-field :deep(.v-label) {
-    color: rgba(255, 255, 255, 0.85) !important;
-}
-.search-field :deep(.v-icon) {
-    color: rgba(255, 255, 255, 1) !important;
-    opacity: 1 !important;
-}
-.search-field :deep(.v-field--variant-solo-inverted) {
-    background-color: rgba(255, 255, 255, 0.2) !important;
-}
-
 /* 侧边栏字体大小 */
 :deep(.v-navigation-drawer) .v-list-item-title {
     font-size: 13px !important;

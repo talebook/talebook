@@ -1,0 +1,205 @@
+{% autoescape true %}
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} · {{ translate("WAP 简版") }} · {{ site_title }}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #152638; background: #fff; font: 15px/1.5 "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; overflow-wrap: break-word; }
+    a { color: #145ca1; text-underline-offset: 3px; }
+    :focus-visible { outline: 2px solid #1976d2; outline-offset: 2px; }
+    h1, h2, p { margin: 0; }
+    .wap-top { display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 0 12px; background: #eff6fc; border-bottom: 1px solid #dce4ec; }
+    .wap-top a, .logout button { display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; font-size: 13px; white-space: nowrap; }
+    .wap-top .wordmark { display: block; align-content: center; min-width: 0; margin-right: auto; padding-left: 0; overflow: hidden; text-overflow: ellipsis; color: #152638; font-size: 16px; font-weight: 700; text-decoration: none; }
+    .wordmark span { font-size: 13px; font-weight: 400; margin-left: 5px; color: #506175; }
+    .logout button { border: 0; background: transparent; color: #145ca1; text-decoration: underline; }
+    main { padding: 14px 12px 16px; }
+    h1 { font-size: 22px; line-height: 1.4; margin-bottom: 10px; overflow-wrap: anywhere; }
+    h2 { font-size: 16px; margin-bottom: 4px; }
+    input, select, button { font: inherit; color: inherit; }
+    input:not([type="hidden"]), select { width: 100%; min-width: 0; min-height: 44px; border: 1px solid #8799ac; border-radius: 4px; padding: 6px 8px; background: #fff; }
+    button { cursor: pointer; }
+    .search-label { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 700; }
+    .searchline { display: flex; gap: 8px; }
+    .searchline input { flex: 1; }
+    .primary { background: #145ca1; border: 1px solid #145ca1; color: #fff; border-radius: 4px; min-height: 44px; padding: 0 12px; font-weight: 700; white-space: nowrap; }
+    .section { margin-top: 17px; }
+    .quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid #dce4ec; }
+    .quick a { display: grid; place-items: center; min-height: 44px; text-align: center; font-size: 14px; }
+    .quick a + a { border-left: 1px solid #dce4ec; }
+    .titles { list-style: none; margin: 0; padding: 0; border-top: 1px solid #dce4ec; }
+    .titles li { border-bottom: 1px solid #dce4ec; }
+    .titles a { display: block; min-height: 59px; padding: 7px 0; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; text-decoration: none; }
+    .titles strong { text-decoration: underline; }
+    .titles span { display: block; color: #506175; font-size: 13px; font-weight: 400; }
+    .pagination { display: grid; grid-template-columns: 1fr 1.4fr 1fr; align-items: center; gap: 4px; margin-top: 5px; font-size: 13px; }
+    .pagination a, .back, .fixed-filter a { display: inline-flex; align-items: center; min-height: 44px; }
+    .pagination a { justify-content: center; grid-row: 1; }
+    .pagination [rel="next"] { grid-column: 3; }
+    .pagination span { grid-column: 2; grid-row: 1; text-align: center; color: #506175; }
+    .filter { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 8px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+    .fixed-filter { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px; background: #eff6fc; border: 1px solid #dce4ec; border-radius: 4px; }
+    .fixed-filter a { flex-shrink: 0; }
+    .result-summary, .author { color: #506175; font-size: 13px; }
+    .result-summary { margin: 14px 0 4px; }
+    .back { margin-top: -7px; margin-bottom: 2px; font-size: 14px; }
+    .book-title { font-size: 23px; line-height: 1.33; margin-bottom: 5px; }
+    .author { font-size: 14px; }
+    .downloads { margin-top: 16px; background: #eff6fc; border: 1px solid #d6e5f3; padding: 10px; }
+    .formats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .formats a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 108px; padding: 0 9px; border: 1px solid #145ca1; border-radius: 4px; background: #fff; font-size: 14px; font-weight: 700; text-decoration: none; }
+    .abstract { line-height: 1.65; }
+    form[method="post"] p { margin-bottom: 8px; }
+    img { max-width: 100%; height: auto; }
+  </style>
+</head>
+<body>
+  <header class="wap-top">
+    <a class="wordmark" href="{{ public_url('/wap/') }}">{{ site_title }}<span>{{ translate("简版") }}</span></a>
+    <a href="{{ public_url(full_url) }}">{{ translate("完整版") }}</a>
+    {% if current_user %}
+    <form class="logout" method="post" action="{{ public_url('/wap/logout') }}">
+      {{ xsrf_form_html() | safe }}
+      <button type="submit">{{ translate("退出登录") }}</button>
+    </form>
+    {% elif page in ("library", "browse", "book") %}
+    <a href="{{ public_url(header_login) }}">{{ translate("登录") }}</a>
+    {% endif %}
+  </header>
+
+  <main>
+    {% if page != "book" %}<h1>{{ title }}</h1>{% endif %}
+    {% if page in ("library", "browse") %}
+      <form method="get" action="{{ public_url(action) }}">
+        {% if page == "library" and not home %}
+        <div class="filter">
+          {% if value %}
+          <input type="hidden" name="value" value="{{ value }}">
+          <span>{{ filter_label }}</span><span class="fixed-filter">{{ filter_value }} <a href="{{ public_url(clear_filter) }}">{{ translate("清除筛选") }}</a></span>
+          {% endif %}
+          <label for="scope">{{ translate("搜索范围") }}</label>
+          <select id="scope" name="scope">
+            <option value="">{{ translate("全部字段") }}</option>
+            {% for key, label in search_fields %}
+            <option value="{{ key }}"{% if key == scope %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% endif %}
+        <label class="search-label" for="q">{{ translate("查找名称" if page == "browse" else "搜索书库" if home else "关键词") }}</label>
+        <div class="searchline">
+          <input id="q" name="q" type="text" value="{{ keyword }}"{% if page == "library" and home %} placeholder="{{ translate('书名、作者或 ISBN') }}"{% endif %}>
+          <button class="primary" type="submit">{{ translate("搜索") }}</button>
+        </div>
+      </form>
+
+      {% if page == "library" and home %}
+      <section class="section">
+        <h2>{{ translate("浏览") }}</h2>
+        <nav class="quick" aria-label="{{ translate('浏览书库') }}">
+          {% for url, label in browse_navigation %}<a href="{{ public_url(url) }}">{{ label }}</a>{% endfor %}
+        </nav>
+      </section>
+      {% if current_user %}
+      <section class="section">
+        <h2>{{ translate("我的书单") }}</h2>
+        <nav class="quick" aria-label="{{ translate('我的书单') }}">
+          {% for url, label in personal_navigation %}<a href="{{ public_url(url) }}">{{ label }}</a>{% endfor %}
+        </nav>
+      </section>
+      {% endif %}
+      <h2 class="section">{{ translate("最近入库") }}</h2>
+      {% elif page == "library" and total %}
+      <p class="result-summary">{{ translate("找到 %d 本书") % total }}</p>
+      {% endif %}
+
+      {% if page == "browse" %}
+        {% if entries %}
+        <ul class="titles section">
+          {% for name, count, url in entries %}
+          <li><a href="{{ public_url(url) }}" aria-label="{{ name }}"><strong>{{ name }}</strong><span>{{ translate("%d 本书") % count }}</span></a></li>
+          {% endfor %}
+        </ul>
+        {% else %}<p>{{ translate("没有找到分类") }}</p>{% endif %}
+      {% elif books %}
+      <ul class="titles">
+        {% for book, url in books %}
+        <li>
+          <a href="{{ public_url(url) }}" aria-label="{{ book.title }}"><strong>{{ book.title }}</strong>{% if book.authors %}<span>{{ book.authors | join(", ") }}</span>{% endif %}</a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="section">{{ translate("没有找到书籍") }}</p>
+      {% endif %}
+      {% if previous or following %}
+      <nav class="pagination" aria-label="{{ translate('分页') }}">
+        {% if previous %}<a href="{{ public_url(previous) }}" rel="prev">{{ translate("上一页") }}</a>{% endif %}
+        {% if following %}<a href="{{ public_url(following) }}" rel="next">{{ translate("下一页") }}</a>{% endif %}
+        {% if page_number %}<span>{{ translate("第 %(page)d / %(total)d 页") % {"page": page_number, "total": page_count} }}</span>{% endif %}
+      </nav>
+      {% endif %}
+
+    {% elif page == "book" %}
+      <a class="back" href="{{ public_url(back) }}">{{ back_label }}</a>
+      <h1 class="book-title">{{ title }}</h1>
+      {% if author %}<p class="author">{{ translate("作者") }} · {{ author }}</p>{% endif %}
+      <section class="downloads">
+      <h2>{{ translate("下载") }}</h2>
+      {% if not downloads %}
+      <p>{{ translate("暂无可下载的格式") }}</p>
+      {% elif denial %}
+      <p>{{ denial[1] }}</p>
+      {% if denial[0] == "not_login" and not current_user %}
+      <p><a href="{{ public_url(login_url) }}">{{ translate("登录后下载") }}</a></p>
+      {% endif %}
+      {% elif image %}
+      <form method="post" action="{{ public_url(verify_url) }}">
+        {{ xsrf_form_html() | safe }}
+        <input type="hidden" name="book_id" value="{{ book_id }}">
+        {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+        <p><img src="{{ image }}" alt="{{ translate('图形验证码') }}"></p>
+        <p><label for="captcha">{{ translate("验证码") }}</label> <input id="captcha" name="captcha_code" required></p>
+        <button class="primary" type="submit">{{ translate("验证") }}</button>
+      </form>
+      {% else %}
+      <div class="formats">
+        {% for format, url in downloads %}
+        <a href="{{ public_url(url) }}">{{ translate("下载") }} {{ format }}</a>
+        {% endfor %}
+      </div>
+      {% endif %}
+      </section>
+      <section class="section">
+        <h2>{{ translate("简介") }}</h2>
+        <p class="abstract">{{ description }}</p>
+      </section>
+
+    {% elif page in ("welcome", "login") %}
+      {% if message %}<p>{{ message }}</p>{% endif %}
+      {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+      <form method="post" action="{{ public_url(action) }}">
+        {{ xsrf_form_html() | safe }}
+        {% if page == "login" %}
+        <p><label for="username">{{ translate("用户名") }}</label> <input id="username" name="username" autocomplete="username" required></p>
+        <p><label for="password">{{ translate("密码") }}</label> <input id="password" name="password" type="password" autocomplete="current-password" required></p>
+        {% else %}
+        <p><label for="invite-code">{{ translate("访问码") }}</label> <input id="invite-code" name="invite_code" type="password" required></p>
+        {% endif %}
+        {% if image %}
+        <p><img src="{{ image }}" alt="{{ translate('图形验证码') }}"></p>
+        <p><label for="captcha">{{ translate("验证码") }}</label> <input id="captcha" name="captcha_code" required></p>
+        {% endif %}
+        <button class="primary" type="submit">{{ title if page == "login" else translate("验证") }}</button>
+      </form>
+
+    {% elif fallback %}
+      <p><a href="{{ public_url(fallback) }}">{{ translate("前往完整版完成人机验证") }}</a></p>
+    {% endif %}
+  </main>
+</body>
+</html>
+{% endautoescape %}

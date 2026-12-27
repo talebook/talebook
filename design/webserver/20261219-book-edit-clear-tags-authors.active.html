@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="书籍编辑清空全部标签/作者：让前端删除标记在 BookEdit 中真正生效。" />
+    <link rel="icon" href="data:," />
+    <title>书籍编辑清空标签/作者 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#evidence"><span class="rail-index">04</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">08</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <header class="hero">
+        <h1>让书籍编辑的删除标记真正清空标签与作者</h1>
+        <p class="sub">编辑页把“清空全部标签/作者”提交为删除标记，但 BookEdit 对多值字段直接跳过，用户收到“更新成功”而数据未变。本次让标签真正清空、作者落为 Calibre 的 Unknown 占位，并同步规格与回归测试。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-19</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：<code>webserver/handlers/book.py</code>、<code>spec/元数据.md</code>、<code>tests/test_book_edit_clear_lists.py</code></span>
+          <span class="chip">需求来源：TB-645（TB-636 QA 排查）</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“书籍编辑中清空全部标签/作者无效。前端在空数组时发送 <code>['__DELETE__']</code>；后端对 <code>tags</code>/<code>authors</code> 的 <code>is_delete</code> 分支是 <code>pass</code>，只在 <code>not data[\"tags\"]</code> 时调用 <code>set_tags(bid, [])</code>。<code>['__DELETE__']</code> 不是空数组，既不会清空标签，元数据里的标签/作者也保持原值。用户在编辑页删除全部标签或作者后收到“更新成功”，但实际数据未变。”— TB-645</div>
+            <p>触发背景：TB-636 的 QA 静态排查发现前端、后端对“清空”的约定不一致。用户可见后果是编辑结果被静默丢弃：界面提示成功，重新打开书籍仍是旧标签/作者，属于数据编辑失败而非展示问题。</p>
+          </section>
+
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul><li>编辑页清空全部标签后保存，重新读取书籍得到空标签集合。</li><li>编辑页清空全部作者后保存，旧作者不再保留；作者落为 Calibre 的 Unknown 占位作者。</li><li>其余字段的删除标记语义、编辑权限、别名处理保持不变。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不改变前端删除标记的格式：<code>[]</code> 与 <code>['__DELETE__']</code> 都接受，前端无需同步改造。</li><li>不实现“书籍没有任何作者”的状态：Calibre 的元数据写入强制至少一个作者，本次不做绕过 Calibre 的私有写库。</li><li>不处理评分、标题等单值字段既有的删除标记细节，也不改动批量编辑入口。</li></ul></article>
+            </div>
+          </section>
+
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <p>同一份编辑接口同时服务 Web 与移动端；权限口径不变：需要编辑权限且是书籍收藏者，管理员不受所有者限制。</p>
+            <div class="matrix-legend" aria-label="功能矩阵图例">
+              <span class="matrix-yes">支持</span>
+              <span class="matrix-conditional">条件支持</span>
+              <span class="matrix-no">不支持 / 不在范围</span>
+            </div>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>用户任务 / 功能</th><th>游客</th><th>登录用户</th><th>管理员</th><th>Web</th><th>移动端</th><th>API / 协议</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">书籍编辑</th>
+                    <td><strong>清空全部标签</strong><br /><span class="matrix-note">把一本书的标签全部删除并保存</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">条件</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>保存后重新读取书籍，标签为空集合；无权限时返回「无权操作」且数据不变</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">书籍编辑</th>
+                    <td><strong>清空全部作者</strong><br /><span class="matrix-note">移除一本书当前的全部作者</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">条件</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>旧作者不再保留；作者落为 Unknown 占位，排序名同步重算</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">书籍编辑</th>
+                    <td><strong>清空其他单值字段</strong><br /><span class="matrix-note">出版社、丛书、简介等</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">条件</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>删除标记仍写为空值，不在本次改变范围内</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="evidence" class="card">
+            <h2>4. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>编辑页清空全部标签/作者后仍显示旧值，但提示“更新成功”</td><td><code>app/pages/book/[bid]/edit.vue:416-421</code>：空数组被替换为 <code>['__DELETE__']</code>；<code>webserver/handlers/book.py:997-1006</code>：多值字段的删除分支为 <code>pass</code></td><td>删除标记未被消费，<code>mi</code> 保持旧值并原样写回</td></tr>
+                  <tr><td>后端本来就准备支持清空标签</td><td><code>webserver/handlers/book.py:1031</code>：<code>if "tags" in data and not data["tags"]: self.db.set_tags(bid, [])</code>（2022 年加入）</td><td>“空标签数组即清空”是既有意图，前端改发标记后前后端契约断裂</td></tr>
+                  <tr><td>Calibre 对空集合有自己的规范化规则</td><td>Calibre <code>db/cache.py</code> 的 <code>set_metadata()</code>：<code>mi.is_null('tags')</code> 为真时跳过 tags；<code>if not mi.authors: mi.authors = [_('Unknown')]</code></td><td>标签必须用 <code>set_tags()</code> 显式清空；作者不可能真正为空，只能落为 Unknown</td></tr>
+                  <tr><td>规格文档曾把该现象写成产品规则</td><td><code>spec/元数据.md</code> 原文：“作者和标签这类多值字段不支持清空……提交删除标记对它们无效”</td><td>该行记录的是断裂后的现状，且与同一文件内既有的 <code>set_tags(bid, [])</code> 代码矛盾；本次随行为一起更正</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>前端发送的标记形式、后端分支行为、Calibre 的规范化规则均已从源码核实，并在 Windows Calibre 运行镜像（<code>talebook:tb585-servercore-cli</code>）中真实调用接口读回验证：标签为空集合，作者为 Unknown。所谓“零作者”仍属推断上的不可达状态，因为 Calibre 写入层强制至少一个作者。</div>
+          </section>
+
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>在 <code>BookEdit</code> 的删除分支中，对 <code>tags</code>／<code>authors</code> 直接置空列表；标签在写库前调用 <code>db.set_tags(bid, [])</code> 显式清空，作者交由 Calibre 规范化为 Unknown 并重算 <code>author_sort</code>。前端标记格式不变：<code>[]</code> 与 <code>['__DELETE__']</code> 等价。</div>
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>编辑提交</b><p><code>POST /api/book/&lt;bid&gt;/edit</code>，JSON 体携带字段子集，空集合为 <code>[]</code> 或 <code>['__DELETE__']</code></p></article>
+              <article class="step"><span class="label">Guard</span><b>权限与白名单</b><p>先校验编辑权限与收藏者身份，再只处理 <code>BookEdit.KEYS</code> 内的字段</p></article>
+              <article class="step"><span class="label">Core</span><b>清空与写库</b><p>标签：<code>mi.tags=[]</code> + <code>set_tags(bid, [])</code>；作者：<code>mi.authors=[]</code> + <code>author_sort=None</code> 交给 Calibre</p></article>
+              <article class="step"><span class="label">Output</span><b>可验证结果</b><p>返回“更新成功”；重新读取标签为空集合，作者为 Unknown；无权限时返回「无权操作」</p></article>
+            </div>
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>清空语义放在哪一层</td><td>后端同时接受 <code>[]</code> 与 <code>['__DELETE__']</code></td><td>前端已在发标记，后端兼容两种形式成本最低，也不会让其他 API 调用方回归</td><td>只改前端发 <code>[]</code>：其他客户端与历史脚本仍会发标记</td></tr>
+                  <tr><td>标签如何清空</td><td><code>mi.tags=[]</code> 之后调用 <code>db.set_tags(bid, [])</code></td><td>Calibre 的 <code>set_metadata</code> 把空 tags 当作 null 跳过，必须走专用接口</td><td>用 <code>force_changes=True</code>：会连带覆盖未提交字段，影响面不可控</td></tr>
+                  <tr><td>作者清空的终点</td><td>交由 Calibre 规范化为 Unknown 占位作者</td><td>Calibre 写入层强制至少一个作者；Unknown 是它对外展示“无作者”的标准值</td><td>直接 SQL 删除作者关联行：绕过 Calibre 缓存与目录维护，会破坏后续元数据操作</td></tr>
+                  <tr><td>前后端契约</td><td>前端发送方式保持不变</td><td>后端已兼容标记，前端无需参与联调与发版</td><td>统一改成空数组：需要前端同步发版，收益仅是形式一致</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <pre aria-label="请求与预期"><code>POST /api/book/1/edit
+{"tags": ["__DELETE__"], "authors": ["__DELETE__"]}
+
+# 读回
+GET /api/book/1  →  book.tags == []        # 标签真正清空
+                 →  book.authors == ["Unknown"]  # Calibre 的占位作者</code></pre>
+          </section>
+
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p>代码：<code>webserver/handlers/book.py</code> 的 <code>BookEdit.post()</code>（新增 <code>clear_tags</code> 分支与清空调用）；产品行为：<code>spec/元数据.md</code> 第 5.2 节与 7.3 的 <code>__DELETE__</code> 定义；测试：新增 <code>tests/test_book_edit_clear_lists.py</code>。无数据库结构、无迁移、无配置项变化，API 请求/响应形状不变。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>单值字段（publisher、series、comments 等）仍然写入 <code>" "</code> 由 Calibre 转为空值；编辑权限与收藏者判断、别名处理、封面上传、前端标记格式全部不变。其他入口（批量导入、自动补全、WebDAV）不经过本分支。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>①把 <code>['__DELETE__']</code> 当作清空后，如果用户真的创建了一个名字为 <code>__DELETE__</code> 的标签，单独提交该标签会被误清空（需同时只剩下这一个标签；概率极低，后续如需彻底避免可换成结构化字段）。②清空作者后落为 Unknown 占位，而不是空作者；若产品后续要求“零作者”，需要单独的 Calibre 写入层方案。③清空作者会触发 Calibre 更新书籍目录（作者目录改为 Unknown），与“修改作者”的既有行为一致，属于预期副作用。缓解：两类多值字段均有回归测试，单值字段语义有对照用例。</div>
+            <div class="callout"><strong>回滚：</strong>回滚单位为 <code>webserver/handlers/book.py</code> 与 <code>spec/元数据.md</code> 的单次提交；无迁移、无数据清理。已清空的标签/作者不会自动恢复，需要用户重新填写。</div>
+          </section>
+
+          <section id="tests" class="card">
+            <h2>7. 测试计划与结果</h2>
+            <p>实际运行环境：<code>talebook:tb585-servercore-cli</code>（Windows Calibre 运行镜像），挂载本分支源码，用 <code>calibre-debug.exe -e</code> 跑 unittest，<code>--isolation=process --network=none</code>。</p>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>接口回归</td><td><code>tests.test_book_edit_clear_lists</code></td><td>标记与空数组都调用 <code>set_tags(1, [])</code>，传给 <code>set_metadata</code> 的 <code>mi.tags</code>/<code>mi.authors</code> 为空；单值字段仍为 <code>" "</code>；真实读回标签为空集合、作者为 Unknown</td><td class="verified">5 项通过</td></tr>
+                  <tr><td>相关回归</td><td><code>tests.test_aliases</code>、<code>tests.test_book_write_permissions</code>、<code>tests.test_refer_candidates</code>、<code>tests.test_swagger</code></td><td>别名、编辑权限制、元数据候选与 Swagger 定义不受影响</td><td class="verified">40 项全部通过</td></tr>
+                  <tr><td>更广回归</td><td><code>tests.test_main</code>（116 项）</td><td>与书籍编辑无关的 admin 设置用例不因本次改动失败</td><td class="pending">2 项失败，与本次改动无关</td></tr>
+                  <tr><td>静态检查</td><td><code>ruff check ./webserver</code>、<code>ruff format --diff ./webserver</code>、<code>python -m py_compile</code>、<code>scripts/check_spec.py</code>、<code>scripts/check_design_docs.py</code></td><td>无 lint、格式与文档门禁问题</td><td class="verified">通过</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout warn"><strong>未通过项与限制：</strong><code>tests.test_main</code> 中 <code>TestAdmin.test_admin_settings</code> 与 <code>test_admin_settings_accepts_consistent_chunk_sizes</code> 返回 <code>file.permission</code>；把 <code>webserver/handlers/book.py</code> 换回未打补丁的版本复跑，两项仍然失败，属 Windows 容器下 <code>/tmp</code> 设置路径不可写的环境问题，与本次改动无关。<code>tests.test_upload</code> 与 <code>tests.test_scan</code> 在镜像中无法导入（其依赖的 <code>test_pdf_import_cover</code> 顶层 <code>import pytest</code>，镜像未安装 pytest），将由 CI 的 <code>make pytest</code> 覆盖。</div>
+          </section>
+
+          <section id="decisions" class="card">
+            <h2>8. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-19：</strong>确认“清空无效”是前后端契约断裂，不是产品刻意限制：后端早在 2022 年就支持空标签数组清空，前端后来改发 <code>['__DELETE__']</code> 才失效。</li>
+              <li><strong>2026-12-19：</strong>作者不追求“零作者”：Calibre 写入层强制至少一个作者，产品口径定为 Unknown 占位，并同步修正 <code>spec/元数据.md</code> 中“对 authors/tags 无效”的旧描述。</li>
+              <li><strong>2026-12-19：</strong>前端不改：后端同时接受空数组与删除标记，避免为纯兼容性问题引入一次前端发版。</li>
+            </ol>
+          </section>
+        </main>
+
+      </div>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-19</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          // 保留第一节作为页首默认项，遇到还未进入阅读区的章节就停止查找。
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          // 一帧内只测量一次章节位置，合并滚动和窗口尺寸变化。
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>
