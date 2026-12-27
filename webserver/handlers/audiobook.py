@@ -744,7 +744,7 @@ class AudiobookJobs(BaseHandler):
         book_ids = {job.book_id for job in jobs}
         books = {}
         for source in self.db.get_data_as_dict(ids=list(book_ids)) if book_ids else []:
-            value = utils.SimpleBookFormatter(source, self.cdn_url, self.api_url).format()
+            value = utils.SimpleBookFormatter(source, self.cdn_url, self.api_url, self.db).format()
             books[value["id"]] = {
                 "id": value["id"],
                 "title": value["title"],
