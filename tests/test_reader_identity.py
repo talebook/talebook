@@ -1,15 +1,13 @@
+import datetime
 import json
-import os
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlencode
-from uuid import uuid4
 
 import pytest
 from social_sqlalchemy.storage import SQLAlchemyMixin
 from sqlalchemy import create_engine, inspect, select, text
-from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.schema import CreateTable
@@ -18,7 +16,7 @@ from tornado.web import Application, create_signed_value
 
 from webserver import loader, main, models
 from webserver.handlers.admin import AdminInstall, AdminUsers
-from webserver.handlers.user import SignUp
+from webserver.handlers.user import SignUp, UserActive, UserInfo, UserSendActive, activation_attempts
 from webserver.migrate_db import compare_and_migrate
 
 
@@ -133,26 +131,6 @@ def test_legacy_conflicts_preserve_accounts_and_relationships(sqlite_engine, cap
         assert connection.execute(text("SELECT reader_id, note FROM reader_notes")).all() == [(7, "keep this note")]
 
 
-@pytest.fixture
-def mysql_engine():
-    test_url = os.environ.get("TALEBOOK_TEST_MYSQL_URL")
-    if not test_url:
-        pytest.skip("set TALEBOOK_TEST_MYSQL_URL to a MySQL 8 test server with CREATE DATABASE permission")
-    url = make_url(test_url)
-    database = f"talebook_reader_test_{uuid4().hex}"
-    server = create_engine(url)
-    with server.begin() as connection:
-        connection.exec_driver_sql(f"CREATE DATABASE {database} CHARACTER SET utf8mb4")
-    engine = create_engine(url.set(database=database))
-    try:
-        yield engine
-    finally:
-        engine.dispose()
-        with server.begin() as connection:
-            connection.exec_driver_sql(f"DROP DATABASE {database}")
-        server.dispose()
-
-
 @pytest.mark.parametrize(
     "collation, first, second, conflicts",
     [
@@ -204,10 +182,19 @@ class TestReaderIdentityEndpoints(AsyncHTTPTestCase):
             patch.dict(self.conf, {"ALLOW_REGISTER": True, "DEMO_MODE": False, "INVITE_MODE": False, "installed": True})
         )
         self.enterContext(patch("webserver.handlers.user.check_captcha", return_value=(True, "")))
-        self.mail = self.enterContext(patch.object(SignUp, "send_active_email"))
+        self.mail = self.enterContext(patch("webserver.handlers.user.MailService.send_mail"))
+        self.enterContext(patch.dict(self.conf, {"SIGNUP_MAIL_CONTENT": "%(active_link)s"}))
+        activation_attempts.cache_clear()
+        self.addCleanup(activation_attempts.cache_clear)
         self.cookie_secret = "fixture-secret"
         return Application(
-            [(r"/api/user/sign_up", SignUp), (r"/api/admin/users", AdminUsers), (r"/api/admin/install", AdminInstall)],
+            [
+                (r"/api/user/sign_up", SignUp),
+                (r"/api/user/active/send", UserSendActive),
+                (r"/api/active/(.*)/(.*)", UserActive),
+                (r"/api/admin/users", AdminUsers),
+                (r"/api/admin/install", AdminInstall),
+            ],
             SessionMaker=self.session_maker,
             legacy=SimpleNamespace(new_api=None),
             build_time=0,
@@ -215,8 +202,8 @@ class TestReaderIdentityEndpoints(AsyncHTTPTestCase):
             cookie_secret=self.cookie_secret,
         )
 
-    def admin_cookie(self):
-        cookies = {"user_id": "1", "lt": str(int(time.time()))}
+    def user_cookie(self, user_id="1"):
+        cookies = {"user_id": user_id, "lt": str(int(time.time()))}
         return "; ".join(
             f"{name}={create_signed_value(self.cookie_secret, name, value).decode()}" for name, value in cookies.items()
         )
@@ -227,13 +214,89 @@ class TestReaderIdentityEndpoints(AsyncHTTPTestCase):
         if endpoint == "/api/admin/users":
             fields["name"] = "Reader"
             body = json.dumps(fields)
-            headers["Cookie"] = self.admin_cookie()
+            headers["Cookie"] = self.user_cookie()
         else:
             fields["title"] = "My library"
             body = urlencode(fields)
         response = self.fetch(endpoint, method="POST", body=body, headers=headers)
         assert response.code == 200
         return json.loads(response.body)["err"]
+
+    def test_activation_rotation_and_single_use(self):
+        assert self.post_account("reader", "reader@example.com") == "ok"
+        first = self.mail.call_args.args[3].split("/api/active/")[1]
+        with self.session_maker() as session:
+            reader = session.query(models.Reader).filter_by(username="reader").one()
+            token = reader.extra["email_activation"]
+            assert token["digest"] == reader.activation_digest(first.split("/")[1])
+            assert first.split("/")[1] not in json.dumps(reader.extra)
+            assert 86390 <= token["expires_at"] - time.time() <= 86400
+            handler = SimpleNamespace(current_user=reader, can_use_audio_studio=lambda: False)
+            assert "email_activation" not in UserInfo.get_user_info(handler, True)["extra"]
+            cookie = self.user_cookie(str(reader.id))
+        response = self.fetch("/api/admin/users", headers={"Cookie": self.user_cookie()})
+        assert json.loads(response.body)["users"]["total"] == 2
+        assert b"email_activation" not in response.body
+        response = self.fetch("/api/user/active/send", headers={"Cookie": cookie})
+        assert json.loads(response.body)["err"] == "ok"
+        second = self.mail.call_args.args[3].split("/api/active/")[1]
+        assert first != second
+        assert self.fetch("/api/active/" + first).code == 403
+        url = "/api/active/" + second
+        response = self.fetch(url, method="POST", body="", follow_redirects=False)
+        assert response.code == 302
+        assert response.headers["Location"] == "/active/success"
+        assert self.fetch(url).code == 403
+        with self.session_maker() as session:
+            assert session.get(models.Reader, reader.id).active
+            assert session.get(models.Reader, reader.id).extra == {"kindle_email": ""}
+
+    def test_activation_rejects_unissued_expired_and_changed_email(self):
+        with self.session_maker.begin() as session:
+            reader = session.get(models.Reader, 1)
+            reader.active = False
+            reader.create_time = datetime.datetime(2026, 12, 27, 6, 30, 15)
+            reader.salt = "__bcrypt__"
+        path = "/api/active/existing/"
+        legacy = "a9b6e0e578ca28bb6f89ad76205aace3511bedf8f993fe07d5992695255acf72"
+        assert self.fetch(path + legacy).code == 403
+        with self.session_maker.begin() as session:
+            reader = session.get(models.Reader, 1)
+            with patch("webserver.models.time", time=lambda: time.time() - 86401):
+                code = reader.issue_activation_code()
+        assert self.fetch(path + code).code == 403
+        with self.session_maker.begin() as session:
+            reader = session.get(models.Reader, 1)
+            code = reader.issue_activation_code()
+            reader.email = "other@example.com"
+        assert self.fetch(path + code).code == 403
+        with self.session_maker() as session:
+            assert not session.get(models.Reader, 1).active
+
+    def test_stale_profile_cannot_restore_replaced_activation(self):
+        with self.session_maker.begin() as session:
+            reader = session.get(models.Reader, 1)
+            reader.active = False
+            session.flush()
+            first = reader.issue_activation_code()
+        with self.session_maker() as stale:
+            reader = stale.get(models.Reader, 1)
+            with self.session_maker.begin() as session:
+                second = session.get(models.Reader, 1).issue_activation_code()
+            reader.editable_extra()["kindle_email"] = "kindle@example.com"
+            stale.commit()
+        assert self.fetch("/api/active/existing/" + first).code == 403
+        assert self.fetch("/api/active/existing/" + second, follow_redirects=False).code == 302
+        with self.session_maker() as session:
+            assert session.get(models.Reader, 1).extra == {"kindle_email": "kindle@example.com"}
+
+    def test_activation_rate_limit(self):
+        url = "/api/active/missing/invalid"
+        for _ in range(10):
+            assert self.fetch(url).code == 403
+        assert self.fetch(url, method="POST", body="").code == 429
+        with patch("webserver.handlers.user.time", monotonic=lambda: time.monotonic() + 61):
+            assert self.fetch(url).code == 403
 
     def test_signup_rejects_duplicate_username(self):
         assert self.post_account("Existing", "new@example.com") == "params.username.exist"
@@ -268,7 +331,7 @@ class TestReaderIdentityEndpoints(AsyncHTTPTestCase):
         response = self.fetch(
             "/api/admin/users",
             method="POST",
-            headers={"Cookie": self.admin_cookie()},
+            headers={"Cookie": self.user_cookie()},
             body=json.dumps({"id": 2, "permission": "D", "username": "existing", "email": "r@example.com"}),
         )
         assert response.code == 200
