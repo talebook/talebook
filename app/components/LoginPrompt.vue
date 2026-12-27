@@ -11,7 +11,9 @@
     >
         <LoginForm
             :key="store.authEpoch"
-            cancellable
+            autofocus
+            :show-close-button="!isRestrictedHomepage"
+            :hint="store.loginPrompt.hint"
             @success="onSuccess"
             @cancel="store.closeLoginPrompt"
         />
@@ -29,6 +31,7 @@ const route = useRoute();
 
 // 独立登录页自身就是登录表单，不再叠加浮窗。
 const visible = computed(() => store.loginPrompt.show && route.path !== '/login');
+const isRestrictedHomepage = computed(() => route.path === '/' && store.loginPrompt.requiredPath === '/');
 
 // 浮窗不是由 Vuetify activator 打开的，关闭后手动把焦点还给打开它的控件。
 let returnFocusTo = null;

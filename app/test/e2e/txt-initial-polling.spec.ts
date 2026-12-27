@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { Router } from 'vue-router';
 
-const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
+const mockApi = process.env.PLAYWRIGHT_MOCK_URL || process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
 const ready = {
     err: 'ok', msg: '已解析',
     data: { name: '排队测试', content: [{ title: '第一章', start: 0, end: -1 }] },

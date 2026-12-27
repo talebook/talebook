@@ -223,6 +223,22 @@ class TestRecommendationIndex(harness.TestApp):
             self.assertIn(2, ids)
             self.assertEqual(result["random_books_count"], len(ids))
 
+    def test_homepage_requires_login_only_when_enabled(self):
+        self.user.return_value = None
+        self.assertFalse(CONF["MAIN_PAGE_REQUIRE_LOGIN"])
+        self.assertGreater(self.json("/api/index")["visible_books_count"], 0)
+        with mock.patch.dict(CONF, {"MAIN_PAGE_REQUIRE_LOGIN": True}):
+            response = self.json("/api/index")
+            self.assertEqual(response["err"], "user.need_login")
+            self.assertNotIn("new_books", response)
+            self.assertNotIn("random_books", response)
+            info = self.json("/api/user/info")
+            self.assertTrue(info["sys"]["main_page_require_login"])
+            self.assertFalse(info["user"]["is_login"])
+
+            self.user.return_value = 1
+            self.assertGreater(self.json("/api/index")["visible_books_count"], 0)
+
     def test_guest_does_not_inherit_personal_reading_states(self):
         self.user.return_value = None
         with reading_state(1, read_state=2):

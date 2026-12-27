@@ -843,6 +843,12 @@
                     @delete-book="delete_book"
                 />
 
+                <BookVersions
+                    v-if="book.id"
+                    :key="book.id"
+                    :book="book"
+                />
+
                 <!-- Zone 4: Introduction and annotations -->
                 <section
                     class="book-introduction"
@@ -860,9 +866,9 @@
                     </h2>
                     <div class="book-introduction__body">
                         <div
-                            v-if="book.id > 0 && book.comments && book.comments !== '暂无简介'"
+                            v-if="book.id > 0 && safeBookComments && safeBookComments !== '暂无简介'"
                             class="book-comments"
-                            v-html="book.comments"
+                            v-html="safeBookComments"
                         />
                         <p v-else-if="book.id > 0">
                             {{ t('book.viewDetails') }}
@@ -894,8 +900,10 @@ import BookCards_Small from '~/components/BookCards_Small.vue';
 import BookConvertDialog from '~/components/BookConvertDialog.vue';
 import BookDetailActions from '~/components/BookDetailActions.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
+import BookVersions from '~/components/BookVersions.vue';
 import { READING_STATE, useBookReadingState } from '~/composables/useBookReadingState';
 import { readerPathForBook } from '~/utils/comic-reader';
+import { sanitizeBookComments } from '~/utils/safe-html';
 
 const route = useRoute();
 const router = useRouter();
@@ -935,6 +943,7 @@ const book = ref({
     media_type_locked: false,
     online_readable: null
 });
+const safeBookComments = computed(() => sanitizeBookComments(book.value.comments));
 const hasBookLabels = computed(() => (
     book.value.tags?.some(Boolean)
     || (book.value.media_type && book.value.media_type !== 'unknown')
@@ -1314,16 +1323,26 @@ const set_refer = async (provider_key, provider_value, opt = {}) => {
     }
 };
 
+let scopeChangeInProgress = false;
 const set_scope = async () => {
+    if (scopeChangeInProgress) return;
+    scopeChangeInProgress = true;
+    const bid = bookid.value;
     try {
-        const rsp = await $backend(`/book/${bookid.value}/setscope`, {
+        const rsp = await $backend(`/book/${bid}/setscope`, {
             method: 'POST',
         });
 
         if (rsp.err === 'ok') {
             if ($alert) $alert('success', rsp.msg);
-            const refreshRsp = await $backend(`/book/${bookid.value}`);
-            if (refreshRsp.err === 'ok' && refreshRsp.book) {
+            const [detail] = await Promise.allSettled([
+                $backend(`/book/${bid}`),
+                store.loadUserInfo(),
+            ]);
+            if (detail.status === 'rejected') throw detail.reason;
+
+            const refreshRsp = detail.value;
+            if (bookid.value === bid && refreshRsp.err === 'ok' && refreshRsp.book) {
                 Object.assign(book.value, refreshRsp.book);
             }
         } else {
@@ -1331,6 +1350,8 @@ const set_scope = async () => {
         }
     } catch (e) {
         if ($alert) $alert('error', t('book.setFailed'));
+    } finally {
+        scopeChangeInProgress = false;
     }
 };
 

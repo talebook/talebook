@@ -70,6 +70,7 @@ settings = {
     # 允许上传的最大文件大小。分片关闭时限制单文件（整体上传）；
     # 分片开启时限制分片合并后的总文件大小（单分片大小由 UPLOAD_CHUNK_SIZE 控制）
     "MAX_UPLOAD_SIZE": "100MB",
+    "MAX_UPLOAD_BOOKS": 10,
 
     # 分片上传：允许的最大分片数量
     "MAX_CHUNK_COUNT": 4096,
@@ -87,6 +88,7 @@ settings = {
 
     "AUDIOBOOK_ENABLED": True,
     "AUDIOBOOK_PATH": "/data/books/audiobooks",
+    "ALLOW_AUDIOBOOK_STUDIO": True,
     "AUDIOBOOK_OWNER_GENERATE": False,
     "AUDIOBOOK_WORKERS": 1,
     "AUDIOBOOK_MIN_FREE_GB": 5,
@@ -101,12 +103,12 @@ settings = {
     "AUDIOBOOK_RUNNER_ENABLED": True,
     "VOICEBOOK_COMMAND": "voicebook-tool",
     "AUDIOBOOK_PROGRESS_STALE_SECONDS": 15,
-    "VOICEBOOK_EDGE_CONCURRENCY": 1,
+    "VOICEBOOK_EDGE_CONCURRENCY": 10,
     "VOICEBOOK_QWEN_CONCURRENCY": 2,
     # Empty means AUDIOBOOK_PATH/rate-limits/edge-budget.sqlite3, shared by every worker.
     "VOICEBOOK_EDGE_BUDGET_PATH": "",
-    "VOICEBOOK_EDGE_MAX_CONCURRENCY": 1,
-    "VOICEBOOK_EDGE_INTERVAL": 5,
+    "VOICEBOOK_EDGE_MAX_CONCURRENCY": 10,
+    "VOICEBOOK_EDGE_INTERVAL": 0,
     "VOICEBOOK_MAX_RETRIES": 2,
     "VOICEBOOK_RETRY_BACKOFF": 1,
     "VOICEBOOK_MAX_WAIT_SECONDS": 300,
@@ -203,6 +205,7 @@ settings = {
     'SHOW_NETWORK_LIBRARY': True,
 
     # 首页设置
+    'MAIN_PAGE_REQUIRE_LOGIN': False,
     'MAIN_PAGE_RANDOM_COUNT': 12,
     'MAIN_PAGE_RECENT_COUNT': 12,
     'DEFAULT_PAGE_SIZE': 60,
