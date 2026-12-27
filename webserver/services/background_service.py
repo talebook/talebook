@@ -29,14 +29,15 @@ class BackgroundTask:
     _id_counter = 0
     _id_lock = threading.Lock()
 
-    def __init__(self, service_type, service_item, book_id=0, progress=0, progress_data=None, tag=""):
+    def __init__(self, service_type, service_item, book_id=0, progress=0, progress_data=None, tag="", owner_id=None):
         with BackgroundTask._id_lock:
             BackgroundTask._id_counter += 1
             self.id = BackgroundTask._id_counter
 
         self.service_type = service_type
         self.service_item = service_item
-        self.tag = tag  # 调用方自定义的定位键（如 online_save:{source_id}:{book_url}），用于按请求参数查找任务
+        self.tag = tag  # 调用方自定义的定位键（如 online_save:{user_id}:{source_id}:{book_url}），用于按请求参数查找任务
+        self.owner_id = owner_id  # 任务所属用户 ID；为空表示不按用户隔离的内部任务
         self.status = self.STATUS_RUNNING
         self.progress = progress
         self.progress_data = progress_data or {}
@@ -51,6 +52,7 @@ class BackgroundTask:
             "service_type": self.service_type,
             "service_item": self.service_item,
             "tag": self.tag,
+            "owner_id": self.owner_id,
             "service_book_id": self.service_book_id,
             "status": self.status,
             "progress": self.progress,
@@ -81,7 +83,14 @@ class BackgroundService:
             self._last_cleanup = datetime.datetime.now()
             self._initialized = True
 
-    def add_task(self, service_type: str, service_item: str, book_id: int = 0, tag: str = ""):
+    def add_task(
+        self,
+        service_type: str,
+        service_item: str,
+        book_id: int = 0,
+        tag: str = "",
+        owner_id: Optional[int] = None,
+    ):
         try:
             task = self.update_task(
                 service_type=service_type,
@@ -90,6 +99,7 @@ class BackgroundService:
                 progress=0,
                 progress_data={"total": 1, "done": 0},
                 tag=tag,
+                owner_id=owner_id,
             )
             logging.info(f"Added background task: {service_item}")
             return task
@@ -106,6 +116,7 @@ class BackgroundService:
         progress_data: Optional[Dict] = None,
         error_message: Optional[str] = None,
         tag: str = "",
+        owner_id: Optional[int] = None,
     ) -> BackgroundTask:
         """
         更新或创建任务状态
@@ -151,6 +162,7 @@ class BackgroundService:
                 progress=progress,
                 progress_data=progress_data or {},
                 tag=tag,
+                owner_id=owner_id,
             )
 
             if error_message:
@@ -336,15 +348,18 @@ class BackgroundService:
             matching_tasks.sort(key=lambda t: t.create_time, reverse=True)
             return matching_tasks[0].to_dict()
 
-    def get_task_by_tag(self, tag: str) -> Optional[Dict]:
+    def get_task_by_tag(self, tag: str, owner_id: Optional[int] = None) -> Optional[Dict]:
         """按 tag 获取最近一条任务（优先运行中，否则取最近更新的一条）。
 
-        用于前端按请求参数（如 online_save:{source_id}:{book_url}）定位任务并轮询进度。
+        用于前端按请求参数（如 online_save:{user_id}:{source_id}:{book_url}）定位任务并轮询进度。
+        传入 owner_id 时只匹配该用户的任务，避免跨用户读取任务字段。
         """
         if not tag:
             return None
         with self._tasks_lock:
-            matching = [task for task in self._tasks.values() if task.tag == tag]
+            matching = [
+                task for task in self._tasks.values() if task.tag == tag and (owner_id is None or task.owner_id == owner_id)
+            ]
             if not matching:
                 return None
             running = [t for t in matching if t.status == BackgroundTask.STATUS_RUNNING]
