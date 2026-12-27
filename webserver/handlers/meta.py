@@ -2,7 +2,6 @@
 # -*- coding: UTF-8 -*-
 import logging
 from functools import cmp_to_key
-from urllib.parse import quote
 
 import tornado.escape
 
@@ -32,31 +31,6 @@ def get_author_book_ids(handler, names):
 def get_visible_author_book_count(handler, names):
     book_ids = get_author_book_ids(handler, names)
     return len(book_ids - handler._get_private_book_ids())
-
-
-class AuthorBooksUpdate(ListHandler):
-    def post(self, name):
-        category = "authors"
-        author_id = self.cache.get_item_id(category, name)
-        ids = self.db.get_books_for_category(category, author_id)
-        for book_id in list(ids)[:40]:
-            self.do_book_update(book_id)
-        self.redirect("/author/" + quote(name, safe=""), status=302)
-
-
-class PubBooksUpdate(ListHandler):
-    def post(self, name):
-        category = "publisher"
-        publisher_id = self.cache.get_item_id(category, name)
-        if publisher_id:
-            ids = self.db.get_books_for_category(category, publisher_id)
-        else:
-            ids = self.cache.search_for_books("")
-            books = self.db.get_data_as_dict(ids=ids)
-            ids = [b["id"] for b in books if not b["publisher"]]
-        for book_id in list(ids)[:40]:
-            self.do_book_update(book_id)
-        self.redirect("/publisher/" + quote(name, safe=""), status=302)
 
 
 class MetaList(ListHandler):
@@ -270,6 +244,4 @@ def routes():
         (r"/api/author/(.*)/alias", AuthorAliases),
         (r"/api/(author|publisher|tag|rating|series|format)", MetaList),
         (r"/api/(author|publisher|tag|rating|series|format)/(.*)", MetaBooks),
-        (r"/api/author/(.*)/update", AuthorBooksUpdate),
-        (r"/api/publisher/(.*)/update", PubBooksUpdate),
     ]

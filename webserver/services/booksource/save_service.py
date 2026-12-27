@@ -21,6 +21,7 @@ from webserver.services.background_service import BackgroundService
 from webserver.services.booksource.engine import FINISHED_KEYWORDS, SERIAL_KEYWORDS
 from webserver.services.convert import ConvertService
 from webserver.services.source_catalog import SourceCatalogService
+from webserver.utils import sanitize_book_comments
 
 
 CONF = loader.get_settings()
@@ -67,7 +68,7 @@ def _build_metadata(detail):
     author = (detail.authors[0] if detail.authors else "").strip() or _("佚名")
     mi.authors = [author]
     mi.author_sort = author
-    mi.comments = detail.description or ""
+    mi.comments = sanitize_book_comments(detail.description or "")
     if detail.categories:
         mi.tags = list(detail.categories)
     mi.pubdate = utcnow()
@@ -110,9 +111,9 @@ def _attach_cover(mi, cover_url, plugin_key="", max_concurrency=DEFAULT_HOST_CON
 
 class SaveOnlineBookService(AsyncService):
     @staticmethod
-    def make_tag(source_id, book_url):
-        """前后端一致的任务定位键：按书源 + 书籍 URL 唯一。"""
-        return "online_save:%s:%s" % (source_id, book_url)
+    def make_tag(user_id, source_id, book_url):
+        """前后端一致的任务定位键：按用户 + 书源 + 书籍 URL 唯一，避免跨用户串用任务。"""
+        return "online_save:%s:%s:%s" % (user_id, source_id, book_url)
 
     @AsyncService.register_service
     def save_online_book(self, user_id, source_key, book_url, fmt="txt", clean=True, task_id=None, is_admin=False):

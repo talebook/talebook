@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="修复 /api/done/ 在匿名访问或 auto_login 开启时对空用户调用 can_login() 抛出 AttributeError 返回 500 的问题，并补充回归测试。" />
+    <link rel="icon" href="data:," />
+    <title>/api/done/ 空用户分支保护 · ACTIVE</title>
+    <style>
+      body { max-width: 56rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.7 system-ui, sans-serif; color: #1f2937; }
+      header { margin-bottom: 1.5rem; }
+      h1 { margin: 0 0 0.4rem; font-size: 1.9rem; line-height: 1.25; }
+      h2 { margin: 0 0 0.6rem; font-size: 1.25rem; }
+      p { margin: 0 0 0.75rem; }
+      ul, ol { margin: 0.4rem 0 0.8rem 1.25rem; padding: 0; }
+      section { margin-top: 1.5rem; padding: 1.1rem 1.25rem; border: 1px solid #d7dfeb; border-radius: 12px; background: #fff; }
+      .meta { color: #5a6475; font-size: 0.92rem; }
+      code { padding: 0.08em 0.3em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; font-family: Consolas, monospace; font-size: 0.92em; }
+      pre { margin: 0.6rem 0 0; padding: 0.9rem 1rem; overflow-x: auto; border-radius: 10px; color: #eef3f8; background: #263244; font: 0.86rem/1.6 Consolas, monospace; }
+      table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+      th, td { padding: 0.45rem 0.55rem; border: 1px solid #c9d2e0; text-align: left; vertical-align: top; }
+      th { background: #f6f8fc; }
+      .pass { color: #166534; font-weight: 700; }
+      .pending { color: #9a5c09; font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>/api/done/ 空用户分支保护</h1>
+        <p class="meta">2026-12-20 · webserver · ACTIVE · 需求来源：TB-683（父 issue TB-636 QA 周期复查第 15 轮，Low）</p>
+      </header>
+
+      <section id="request">
+        <h2>1. 原始诉求</h2>
+        <p>TB-683 报告：<code>webserver/handlers/user.py:30-61</code> 的 <code>Done.get()</code> 先调用 <code>update_userinfo()</code>，后者在 <code>auto_login</code> 开启、无有效 <code>user_id</code> cookie、查不到 <code>Reader</code> 或用户没有社交绑定时返回 <code>None</code>；非演示模式下 <code>demo_mode.can_login(CONF, None)</code> 返回 <code>True</code>，随后 <code>user.can_login()</code> 对 <code>None</code> 取属性抛出 <code>AttributeError</code> 并返回 500。</p>
+        <p>验收要求：非演示模式匿名访问 <code>GET /api/done/</code> 返回 403 或登录重定向，不再 500；<code>auto_login</code> 开启时不 500；演示模式保持 403；已有合法 <code>user_id</code> 且 <code>can_login()</code> 为真的登录路径保持可用；补充回归测试。</p>
+      </section>
+
+      <section id="goals">
+        <h2>2. 目标与边界</h2>
+        <ul>
+          <li>目标：在 <code>Done.get()</code> 使用 <code>user</code> 前增加空值分支，空用户明确返回 403，不再抛出 <code>AttributeError</code>。</li>
+          <li>目标：保持 <code>demo_mode.can_login(CONF, user)</code> 先于空值分支判定，使演示模式匿名访问仍以既有 403 原因拒绝；保留 <code>user.can_login()</code> 校验。</li>
+          <li>目标：补充非演示匿名、未知用户 cookie、<code>auto_login</code> 开启、演示模式、合法登录路径与 <code>can_login()</code> 为假的回归测试。</li>
+          <li>非目标：不修改账号 <code>active</code> 校验（TB-672）、Basic Auth / 会话恢复的 <code>can_login()</code> 绕过（TB-682），不引入无关重构。</li>
+        </ul>
+      </section>
+
+      <section id="evidence">
+        <h2>3. 现状、根因与证据</h2>
+        <table>
+          <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><code>update_userinfo()</code> 在多个分支返回 <code>None</code></td>
+              <td><code>webserver/handlers/user.py:31-48</code></td>
+              <td><code>auto_login</code> 为真直接返回；无 cookie、查不到用户、无社交绑定时也返回 <code>None</code>。</td>
+            </tr>
+            <tr>
+              <td>非演示模式对空用户仍通过演示模式检查</td>
+              <td><code>webserver/demo_mode.py:57-58</code></td>
+              <td><code>can_login()</code> 为 <code>not is_demo_mode(conf) or ...</code>，非演示模式直接返回 <code>True</code>。</td>
+            </tr>
+            <tr>
+              <td>随后解引用空用户</td>
+              <td><code>webserver/handlers/user.py:52-55</code></td>
+              <td><code>user.can_login()</code> 对 <code>None</code> 抛 <code>AttributeError</code>，成为未处理 500。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="design">
+        <h2>4. 方案</h2>
+        <ol>
+          <li>保留 <code>demo_mode.can_login(CONF, user)</code> 判定顺序，先对演示模式（包括空用户）维持既有 403。</li>
+          <li>在其后、<code>user.can_login()</code> 之前加入 <code>if not user: raise web.HTTPError(403, reason=_("请先登录"))</code>。</li>
+          <li>保留后续 <code>if not user.can_login()</code> 与 <code>self.login_user(user)</code>，合法用户与能力权限既有行为不变。</li>
+          <li>更新 <code>spec/用户.md</code> 说明社交登录完成入口的未登录与演示模式行为，并同步 Swagger 描述；补充独立回归测试文件。</li>
+        </ol>
+        <pre><code># webserver/handlers/user.py Done.get()
+user = self.update_userinfo()
+if not demo_mode.can_login(CONF, user):
+    raise web.HTTPError(403, reason=_("演示模式仅允许指定账号登录"))
+if not user:
+    raise web.HTTPError(403, reason=_("请先登录"))
+if not user.can_login():
+    raise web.HTTPError(403, reason=_("无权登录"))</code></pre>
+      </section>
+
+      <section id="impact">
+        <h2>5. 影响与风险</h2>
+        <ul>
+          <li>影响范围：<code>webserver/handlers/user.py</code> 的 <code>/api/done/</code> 回调入口；<code>spec/用户.md</code> 与 <code>conf/swagger/definition.yaml</code> 同步说明。</li>
+          <li>兼容性：演示模式仍返回 403 且原因不变；合法社交登录 cookie 路径仍可完成登录并重定向；<code>can_login()</code> 为假的账号仍被拒绝。</li>
+          <li>风险：<code>auto_login</code> 开启时该入口仍无法完成登录（<code>update_userinfo()</code> 保持原语义返回 <code>None</code>），但现在明确返回 403 而非 500；若后续需要支持 <code>auto_login</code> 自动登录，应作为独立需求设计。</li>
+          <li>无界面影响：纯后端错误分支与测试调整，不改变页面、交互或数据结构，不涉及本地界面审查。</li>
+        </ul>
+      </section>
+
+      <section id="tests">
+        <h2>6. 测试结果</h2>
+        <table>
+          <thead><tr><th>验证层</th><th>实际命令</th><th>预期 / 断言</th><th>结果</th></tr></thead>
+          <tbody>
+            <tr><td>新增回归测试</td><td><code>calibre-debug.exe -e run_tests.py -- tests/test_done_endpoint.py -q</code></td><td>匿名、未知用户、auto_login、演示模式返回 403；合法登录 302；无权登录 403</td><td class="pass">通过：6 passed</td></tr>
+            <tr><td>主回归集</td><td><code>calibre-debug.exe -e run_tests.py -- tests/test_done_endpoint.py tests/test_main.py -q</code></td><td>新增用例与既有用户/登录/系统信息用例全部通过</td><td class="pass">通过：119 passed, 1 skipped</td></tr>
+            <tr><td>演示模式、社交登录与 Swagger 回归</td><td><code>calibre-debug.exe -e run_tests.py -- tests/test_demo_mode.py tests/test_demo_mode_policy.py tests/test_social_registration.py tests/test_swagger.py -q</code></td><td>演示模式与社交登录回调行为不回归，Swagger 定义有效</td><td class="pass">通过：32 passed</td></tr>
+            <tr><td>后端 lint 与格式</td><td><code>ruff check ./webserver tests/test_done_endpoint.py --no-cache</code>、<code>ruff format --diff ./webserver tests/test_done_endpoint.py --output-format concise --no-cache</code></td><td>ruff 检查与格式通过</td><td class="pass">通过：All checks passed；格式一致</td></tr>
+            <tr><td>领域规格与内部方案门禁</td><td><code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code></td><td>check_spec 与 check_design 通过</td><td class="pass">通过：25 spec documents passed；design 检查通过</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+  </body>
+</html>
+
+<!-- 测试环境说明：本机 Python 3.12 未安装 Calibre 扩展模块，使用项目本地 Windows 运行时 calibre-debug.exe 执行 pytest；测试工作树复制到短路径 C:\tb683\talebook 以满足 Calibre 书库路径长度限制。完整 Docker 测试套件未执行，剩余风险为其他未运行模块的集成回归。 -->
