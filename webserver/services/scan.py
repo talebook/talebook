@@ -10,6 +10,7 @@ import time
 from contextlib import contextmanager
 from functools import wraps
 from itertools import chain, islice
+from pathlib import Path
 
 from sqlalchemy import func, or_
 
@@ -18,6 +19,7 @@ from webserver.i18n import _
 from webserver.models import Item, ScanFile
 from webserver.services import AsyncService
 from webserver.services.autofill import AutoFillService
+from webserver.services.email_import import EmailImportError
 from webserver.services.external_index import (
     EXTERNAL_INDEX_FLAG,
     add_external_index_record,
@@ -38,7 +40,7 @@ from webserver.services.media_analysis import (
     analyze_media_file,
     merge_media_type,
 )
-from webserver.services.scan_runtime import FolderEvents, MetadataCache, file_signature, full_hash, prepared_files
+from webserver.services.scan_runtime import FolderEvents, MetadataCache, file_signature, hash_for_signature, prepared_files
 
 
 CONF = loader.get_settings()
@@ -184,14 +186,11 @@ class ScanService(AsyncService):
         from calibre.ebooks.metadata.book.base import Metadata
         from calibre.ebooks.metadata.meta import get_metadata
 
-        signature = file_signature(path)
+        signature = file_signature(path, self._cancel.is_set)
         cached = self._metadata_cache.get(path, signature)
         if cached is not None:
             return cached
-        saved = saved or {}
-        digest = saved.get("content_hash") if saved.get("file_signature") == signature else None
-        if not digest or not digest.startswith("sha256:"):
-            digest = full_hash(path, self._cancel.is_set)
+        digest = hash_for_signature(path, signature, saved, self._cancel.is_set)
         fmt = path.rsplit(".", 1)[-1].lower()
         analysis = analyze_media_file(path, fmt)
         if fmt in MANAGED_DOCUMENT_FORMATS:
@@ -212,7 +211,7 @@ class ScanService(AsyncService):
         if fmt in ("txt", "pdf"):
             mi.title = os.path.splitext(os.path.basename(path))[0]
             mi.authors = [_("佚名")]
-        if file_signature(path) != signature:
+        if file_signature(path, self._cancel.is_set) != signature:
             raise OSError("file changed while preparing metadata")
         result = {"metadata": mi, "analysis": analysis, "signature": signature, "hash": digest}
         # A cover pathname may refer to a Calibre temporary directory. Retain the
@@ -275,11 +274,15 @@ class ScanService(AsyncService):
                     except Exception as err:
                         del self._local.scan_deletes[delete_count:]
                         del self._local.scan_autofill[autofill_count:]
-                        logging.exception("scan file operation failed: %s", row.path)
                         row.status = ScanFile.FAILED
-                        self._set_row_data(row, processing_error=str(err))
-                        if isinstance(err, InvalidMediaError):
-                            self._set_row_data(row, analysis_error=err.message, analysis_error_code=err.code)
+                        if (row.hash or "").startswith(ScanFile.EMAIL_HASH_PREFIX):
+                            self._set_row_data(row, email_error=err.code if isinstance(err, EmailImportError) else None)
+                            logging.warning("Email attachment import failed (candidate %s)", row.id)
+                        else:
+                            logging.exception("scan file operation failed: %s", row.path)
+                            self._set_row_data(row, processing_error=str(err))
+                            if isinstance(err, InvalidMediaError):
+                                self._set_row_data(row, analysis_error=err.message, analysis_error_code=err.code)
                         self.session.add(row)
                         with self._progress_lock:
                             self._progress["processed"] += 1
@@ -540,15 +543,12 @@ class ScanService(AsyncService):
                 prepared = None
             if isinstance(prepared, Exception):
                 raise prepared
-            signature = file_signature(fpath)
+            signature = file_signature(fpath, self._cancel.is_set)
             if prepared is None or prepared["signature"] != signature:
                 prepared = self._metadata_cache.get(fpath, signature)
                 if prepared is None:
-                    saved = row.data or {}
-                    digest = saved.get("content_hash") if saved.get("file_signature") == signature else None
-                    if not digest or not digest.startswith("sha256:"):
-                        digest = full_hash(fpath, self._cancel.is_set)
-                    if file_signature(fpath) != signature:
+                    digest = hash_for_signature(fpath, signature, row.data, self._cancel.is_set)
+                    if file_signature(fpath, self._cancel.is_set) != signature:
                         raise OSError("file changed while hashing")
                     prepared = {"hash": digest, "signature": signature}
         except FileNotFoundError:
@@ -661,7 +661,7 @@ class ScanService(AsyncService):
             return False
 
         try:
-            if signature is not None and file_signature(fpath) != signature:
+            if signature is not None and file_signature(fpath, self._cancel.is_set) != signature:
                 raise OSError("source file changed after import; retained instead of deleting")
             os.remove(fpath)
             logging.info("删除源文件: %s", fpath)
@@ -745,6 +745,62 @@ class ScanService(AsyncService):
     def do_import(self, hashlist, user_id, delete_after=False, import_mode=None):
         return self._do_import(hashlist, user_id, delete_after=delete_after, import_mode=import_mode)
 
+    @AsyncService.register_function
+    def review_email_attachment(self, identity, user_id, approve):
+        try:
+            return self._review_email_attachment(identity, user_id, approve)
+        finally:
+            self.close_session()
+
+    @scan_operation("import")
+    def _review_email_attachment(self, identity, user_id, approve):
+        if not identity.startswith(ScanFile.EMAIL_HASH_PREFIX):
+            return None
+        row = self.session.query(ScanFile).filter_by(hash=identity).one_or_none()
+        reviewable = (ScanFile.EMAIL_PENDING, ScanFile.FAILED) if approve else (ScanFile.EMAIL_PENDING,)
+        if row is None or row.status not in reviewable:
+            return None
+
+        if approve:
+            imported = []
+            digest = identity.removeprefix(ScanFile.EMAIL_HASH_PREFIX)
+            marker = f"talebook-email-{digest}"
+
+            def import_attachment(candidate):
+                prepared = self._prepare_file(candidate.path)
+                if prepared["hash"].removeprefix("sha256:") != digest:
+                    raise ValueError("Staged attachment has changed")
+                self._set_row_data(candidate, file_signature=prepared["signature"], email_error=None)
+                self._import_row(
+                    candidate, user_id, IMPORT_MODE_COPY, int(time.time()), imported, prepared=prepared, email_marker=marker
+                )
+                if candidate.status not in (ScanFile.IMPORTED, ScanFile.EXIST):
+                    candidate.status = ScanFile.FAILED
+                    self.save_or_rollback(candidate)
+                else:
+                    fmt = Path(candidate.path).suffix.lstrip(".").upper()
+                    if self.db.new_api.format_hash(candidate.book_id, fmt) != digest:
+                        raise EmailImportError("content_conflict")
+
+            self._process_rows([row], import_attachment)
+        else:
+            row.status = ScanFile.EMAIL_REJECTED
+            if not self.save_or_rollback(row):
+                return None
+
+        if row.status in (ScanFile.IMPORTED, ScanFile.EXIST, ScanFile.EMAIL_REJECTED):
+            path = Path(row.path)
+            try:
+                path.unlink(missing_ok=True)
+                path.parent.rmdir()
+            except OSError:
+                logging.warning("Email attachment cleanup failed (candidate %s)", row.id)
+        if approve and imported:
+            AutoFillService().auto_fill_all(imported)
+        if row.status == ScanFile.FAILED and (code := row.data.get("email_error")):
+            raise EmailImportError(code)
+        return row.status
+
     @scan_operation("import")
     def _do_import(self, hashlist, user_id, delete_after=False, import_mode=None):
         import_mode = normalize_import_mode(import_mode, delete_after)
@@ -772,13 +828,25 @@ class ScanService(AsyncService):
         if imported:
             AutoFillService().auto_fill_all(imported)
 
-    def _import_row(self, row, user_id, import_mode, import_id, imported, prepared=None):
+    def _resume_email_book(self, mi, path, fmt, marker):
+        cache = self.db.new_api
+        book_ids = cache.search(f"identifiers:{marker}:true")
+        if not book_ids:
+            return None
+        if len(book_ids) != 1:
+            raise ValueError("Email attachment matches multiple library books")
+        (book_id,) = book_ids
+        if not cache.has_format(book_id, fmt.upper()):
+            add_book_format(self.db, book_id, mi, path, fmt, replace=False)
+        return book_id
+
+    def _import_row(self, row, user_id, import_mode, import_id, imported, prepared=None, email_marker=None):
         fpath = row.path
         fmt = fpath.rsplit(".", 1)[-1].lower()
         try:
             if isinstance(prepared, Exception):
                 raise prepared
-            if prepared is None or prepared["signature"] != file_signature(fpath):
+            if prepared is None or prepared["signature"] != file_signature(fpath, self._cancel.is_set):
                 prepared = self._prepare_file(fpath, row.data)
         except FileNotFoundError:
             row.status = ScanFile.DROP
@@ -798,6 +866,16 @@ class ScanService(AsyncService):
         self._set_row_data(row, import_mode=import_mode, file_signature=prepared["signature"], **analysis.to_dict())
         self.save_or_rollback(row)
 
+        if email_marker:
+            book_id = self._resume_email_book(mi, fpath, fmt, email_marker)
+            if book_id is not None:
+                row.book_id = book_id
+                self._set_item_media_type(book_id, user_id, analysis.media_type)
+                self._mark_imported(row, fpath, fmt, import_mode)
+                return
+            # Calibre saves identifiers when it creates the book, before copying the format.
+            mi.set_identifier(email_marker, "1")
+
         # 再次检查是否有重复书籍
         ids = self.db.books_with_same_title(mi)
         if ids:
@@ -812,6 +890,7 @@ class ScanService(AsyncService):
                 if fmt in MANAGED_DOCUMENT_FORMATS or set(book_authors) == set(mi_authors):
                     same_author_book_id = b["id"]
                     if fmt.upper() in b.get("available_formats", ""):
+                        row.book_id = same_author_book_id
                         row.status = ScanFile.EXIST
                         self._set_row_data(row, import_mode=import_mode)
                         self.save_or_rollback(row)
@@ -835,9 +914,15 @@ class ScanService(AsyncService):
                 # 同名同作者，添加格式到现有书籍
                 row.book_id = same_author_book_id
                 logging.info("import [%s] from %s with format %s", repr(mi.title), fpath, fmt)
+                if email_marker:
+                    cache = self.db.new_api
+                    with cache.write_lock:
+                        identifiers = dict(cache.field_for("identifiers", row.book_id) or {})
+                        identifiers[email_marker] = "1"
+                        cache.set_field("identifiers", {row.book_id: identifiers})
                 if fmt == "pdf" and not self.db.new_api.field_for("cover", row.book_id):
                     ensure_pdf_cover(fpath, mi)
-                add_book_format(self.db, row.book_id, mi, fpath, fmt)
+                add_book_format(self.db, row.book_id, mi, fpath, fmt, replace=email_marker is None)
                 self._set_item_media_type(row.book_id, user_id, analysis.media_type)
                 self._mark_imported(row, fpath, fmt, import_mode)
                 if fmt in MANAGED_DOCUMENT_FORMATS:
