@@ -55,12 +55,12 @@ class BookShareService:
 
     @staticmethod
     def fingerprint(share: BookShare) -> str:
-        # This is a short revocation marker, not a password verifier.  Key it
-        # with the unguessable share token so the password never becomes the
-        # direct input to a fast, unkeyed digest.
+        # This is a short revocation marker, not a password verifier.  The
+        # nonce rotates when the password changes, so no password material is
+        # passed to a fast digest and existing grants are revoked immediately.
         return hmac.new(
             str(share.token or "").encode("utf-8"),
-            str(share.password or "").encode("utf-8"),
+            str(share.grant_nonce or "").encode("utf-8"),
             hashlib.sha256,
         ).hexdigest()[:16]
 
@@ -149,8 +149,9 @@ class BookShareService:
                 row.create_time = now
                 if password is None:
                     row.password = ""
-            if password is not None:
+            if password is not None and password != row.password:
                 row.password = password
+                row.grant_nonce = secrets.token_hex(16)
             row.allow_read = allow_read
             row.allow_download = allow_download
             row.max_views = max_views

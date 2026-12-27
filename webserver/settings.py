@@ -212,6 +212,9 @@ settings = {
     'MAIN_PAGE_RECENT_COUNT': 12,
     'DEFAULT_PAGE_SIZE': 60,
 
+    # AI 模块总开关。关闭时不提供 MCP 工具入口与令牌管理接口，前端隐藏相关入口。
+    'AI_ENABLED': False,
+
     # 网络书库 / 书源配置
     'BOOKSOURCE_CLEAN_ENABLED': True,        # 保存正文时是否去广告
     'BOOKSOURCE_HTTP_TIMEOUT': 20,           # 单次请求超时(秒)

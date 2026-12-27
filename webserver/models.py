@@ -1485,6 +1485,7 @@ class BookShare(Base, SQLAlchemyMixin):
     book_id = Column(Integer, nullable=False, unique=True)
     token = Column(String(64), nullable=False, unique=True)
     password = Column(String(32), nullable=False, default="")
+    grant_nonce = Column(String(32), nullable=False, default="")
     allow_read = Column(Boolean, nullable=False, default=True)
     allow_download = Column(Boolean, nullable=False, default=False)
     expire_time = Column(DateTime, nullable=True)
@@ -1513,6 +1514,7 @@ class BookShare(Base, SQLAlchemyMixin):
         self.token = token
         self.creator_id = creator_id
         self.password = password or ""
+        self.grant_nonce = secrets.token_hex(16)
         self.allow_read = allow_read
         self.allow_download = allow_download
         self.expire_time = expire_time
@@ -1534,6 +1536,23 @@ class BookShare(Base, SQLAlchemyMixin):
 
     def allows_grants(self, now=None):
         return self.status == self.STATUS_ACTIVE and not self.is_expired(now)
+
+
+class McpToken(Base, SQLAlchemyMixin):
+    """Account-bound bearer credential for the MCP tool interface."""
+
+    __tablename__ = "mcp_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(100), default="", nullable=False)
+    kind = Column(String(16), default="session", nullable=False)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    token_prefix = Column(String(16), default="", nullable=False)
+    expires_at = Column(DateTime)
+    revoked_at = Column(DateTime)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    last_used_at = Column(DateTime)
 
 
 def user_syncdb(engine):
