@@ -216,6 +216,29 @@ class TestFormatPruningService(unittest.TestCase):
         self.assertEqual(self.messages()[-1].status, "warning")
         self.assertIn("已取消", self.messages()[-1].data["message"])
 
+    def test_cancellation_during_last_book_still_marks_task_cancelled(self):
+        original_process = self.service._process_book
+
+        def process_and_cancel(book_id, target_formats):
+            original_process(book_id, target_formats)
+            self.background.cancel_task(self.service.task_id)
+
+        with mock.patch.object(self.service, "_process_book", side_effect=process_and_cancel):
+            self.run_start(["pdf"], idlist=[1])
+        task_id = self.service.task_id
+        status = self.service.status()
+        self.assertFalse(status["is_running"])
+        self.assertEqual(self.remove.call_count, 1)
+        self.assertEqual(status["checked"], 1)
+        self.assertEqual(status["cleaned"], 1)
+        task = self.background.get_task(task_id)
+        self.assertEqual(task["status"], BackgroundTask.STATUS_CANCELLED)
+        # 已取消的任务不能被后续收尾覆盖为 completed。
+        self.assertTrue(self.background.complete_task(task_id))
+        self.assertEqual(self.background.get_task(task_id)["status"], BackgroundTask.STATUS_CANCELLED)
+        self.assertEqual(self.messages()[-1].status, "warning")
+        self.assertIn("已取消", self.messages()[-1].data["message"])
+
     def test_normalize_groups_returns_ordered_unique_keys(self):
         self.assertEqual(normalize_groups(["PDF", "kindle", "pdf", "txt"]), ["pdf", "kindle", "txt"])
 

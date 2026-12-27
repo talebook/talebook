@@ -27,9 +27,8 @@ def setUpModule():
 
 
 @contextlib.contextmanager
-def temporary_formats(book_id, formats):
+def temporary_formats(db, book_id, formats):
     """给测试书籍临时添加格式文件，结束后移除，避免污染共享测试书库。"""
-    db = get_db()
     with tempfile.TemporaryDirectory() as directory:
         for fmt in formats:
             path = os.path.join(directory, "sample.%s" % fmt.lower())
@@ -109,7 +108,7 @@ class TestFormatPruningApi(FormatPruningAdminCase):
         self.assertFalse(FormatPruningService().status()["is_running"])
 
     def test_dry_run_does_not_delete_formats(self):
-        with temporary_formats(BID_EPUB, ["PDF"]):
+        with temporary_formats(self._app.settings["legacy"], BID_EPUB, ["PDF"]):
             response = self.json(
                 BASE_URL,
                 method="POST",
@@ -128,7 +127,7 @@ class TestFormatPruningApi(FormatPruningAdminCase):
     def test_prunes_only_redundant_formats_and_notifies(self):
         # 书 1 有 EPUB + PDF + TXT；书 4 只有 AZW3。选择 TXT + AZW3/MOBI 组后：
         # 书 1 只删 TXT 并保留 EPUB；书 4 因删除后无剩余格式必须保留 AZW3。
-        with temporary_formats(BID_EPUB, ["PDF", "TXT"]):
+        with temporary_formats(self._app.settings["legacy"], BID_EPUB, ["PDF", "TXT"]):
             db = self._app.settings["legacy"]
             before_meta = db.get_metadata(BID_EPUB, index_is_id=True)
             before_title = before_meta.title
@@ -172,7 +171,7 @@ class TestFormatPruningApi(FormatPruningAdminCase):
             self.assertIn("保留 1 本", message.data["message"])
 
     def test_failure_is_isolated_per_book(self):
-        with temporary_formats(BID_EPUB, ["PDF"]):
+        with temporary_formats(self._app.settings["legacy"], BID_EPUB, ["PDF"]):
             response = self.json(
                 BASE_URL,
                 method="POST",
@@ -213,8 +212,17 @@ class TestFormatPruningApi(FormatPruningAdminCase):
         finally:
             background._tasks.pop(task.id, None)
 
-        with temporary_formats(BID_EPUB, ["PDF"]):
-            with mock.patch.object(FormatPruningService, "_cancelled", side_effect=[False, True]):
+        with temporary_formats(self._app.settings["legacy"], BID_EPUB, ["PDF"]):
+            original_cancelled = FormatPruningService._cancelled
+            checks = {"count": 0}
+
+            def cancel_on_second_check(service):
+                checks["count"] += 1
+                if checks["count"] == 2:
+                    background.cancel_task(service.task_id)
+                return original_cancelled(service)
+
+            with mock.patch.object(FormatPruningService, "_cancelled", cancel_on_second_check):
                 FormatPruningService().start(1, ["pdf"], [BID_EPUB, BID_AZW3], False)
             status = FormatPruningService().status()
             self.assertFalse(status["is_running"])

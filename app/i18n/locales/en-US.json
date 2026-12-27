@@ -2195,6 +2195,7 @@
     "formatPruning": {
       "title": "Format Pruning",
       "description": "Batch-remove redundant formats from the library by format type to free up storage.",
+      "adminOnly": "Only administrators can use the format pruning tool.",
       "warning": "Pruning permanently deletes the selected formats. Only formats from books that keep at least one other format are removed; metadata and remaining formats stay intact.",
       "groupsLabel": "Choose format groups to prune",
       "allSelected": "You cannot select all format groups at once. Keep at least one format.",

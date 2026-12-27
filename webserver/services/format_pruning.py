@@ -193,7 +193,15 @@ class FormatPruningService(AsyncService):
                 self._process_book(book_id, target_formats)
                 self.checked = index
                 self._update_task(book_id)
+            if not cancelled and self._cancelled():
+                # 管理员可能在最后一本书处理期间取消任务，循环结束后仍需按取消处理，
+                # 避免 complete_task 把已取消的任务覆盖回 completed。
+                cancelled = True
             if cancelled:
+                if self.task_id:
+                    task = BackgroundService().get_task(self.task_id)
+                    if task and task.get("status") == BackgroundTask.STATUS_RUNNING:
+                        BackgroundService().cancel_task(self.task_id)
                 self.last_message = _("格式精简任务已取消，已检查 %d 本书") % self.checked
                 self.add_msg(user_id, "warning", self.last_message)
             else:

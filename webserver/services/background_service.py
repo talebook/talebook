@@ -220,6 +220,12 @@ class BackgroundService:
                 logging.warning(f"Task {task_id} not found")
                 return False
 
+            if task.status == BackgroundTask.STATUS_CANCELLED:
+                # 用户已取消的任务不因自然收尾或异常路径被覆盖为 completed / failed。
+                task.update_time = datetime.datetime.now()
+                logging.info(f"Skip completing cancelled task {task_id}: {task.service_type} - {task.service_item}")
+                return True
+
             task.status = BackgroundTask.STATUS_COMPLETED
             task.progress = 100
             task.update_time = datetime.datetime.now()
