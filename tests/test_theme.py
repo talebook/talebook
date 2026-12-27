@@ -118,6 +118,61 @@ class TestThemeAdmin(TestWithAdminUser):
         mock_save_active_theme.assert_called_once_with("")
         self.assertNotIn("theme", d)
 
+    def test_activate_invalid_body_returns_params_invalid(self):
+        """非对象 JSON 请求体应返回 params.invalid，而不是未处理异常。"""
+        theme_module.CONF["ACTIVE_THEME"] = "graphite"
+        for payload in ([], "str", 123, None, True):
+            with mock.patch("webserver.handlers.theme.save_active_theme") as mock_save_active_theme:
+                d = self.json(
+                    "/api/themes/activate",
+                    method="POST",
+                    body=json.dumps(payload),
+                )
+            self.assertEqual(d["err"], "params.invalid", payload)
+            mock_save_active_theme.assert_not_called()
+            self.assertEqual(theme_module.CONF["ACTIVE_THEME"], "graphite")
+
+    def test_activate_invalid_name_type_returns_params_invalid(self):
+        """name 为 null/数字/对象等非字符串时应返回 params.invalid。"""
+        theme_module.CONF["ACTIVE_THEME"] = "graphite"
+        for payload in ({"name": None}, {"name": 123}, {"name": ["brass"]}, {"name": {}}):
+            with mock.patch("webserver.handlers.theme.save_active_theme") as mock_save_active_theme:
+                d = self.json(
+                    "/api/themes/activate",
+                    method="POST",
+                    body=json.dumps(payload),
+                )
+            self.assertEqual(d["err"], "params.invalid", payload)
+            mock_save_active_theme.assert_not_called()
+            self.assertEqual(theme_module.CONF["ACTIVE_THEME"], "graphite")
+
+    def test_activate_missing_or_blank_name_restores_default(self):
+        """缺失 name 或仅含空白字符视同空串，恢复默认主题。"""
+        for payload in ({}, {"name": "   "}):
+            theme_module.CONF["ACTIVE_THEME"] = "graphite"
+            with mock.patch("webserver.handlers.theme.save_active_theme") as mock_save_active_theme:
+                d = self.json(
+                    "/api/themes/activate",
+                    method="POST",
+                    body=json.dumps(payload),
+                )
+            self.assertEqual(d["err"], "ok", payload)
+            mock_save_active_theme.assert_called_once_with("")
+            self.assertNotIn("theme", d)
+
+    def test_activate_malformed_json_returns_params_invalid(self):
+        """非法 JSON 仍应返回 params.invalid。"""
+        theme_module.CONF["ACTIVE_THEME"] = "graphite"
+        with mock.patch("webserver.handlers.theme.save_active_theme") as mock_save_active_theme:
+            d = self.json(
+                "/api/themes/activate",
+                method="POST",
+                body="{not json",
+            )
+        self.assertEqual(d["err"], "params.invalid")
+        mock_save_active_theme.assert_not_called()
+        self.assertEqual(theme_module.CONF["ACTIVE_THEME"], "graphite")
+
     def test_active_theme_endpoint(self):
         """激活内置主题后 /api/themes/active 应返回对应主题。"""
         theme_module.CONF["ACTIVE_THEME"] = "warm-red"

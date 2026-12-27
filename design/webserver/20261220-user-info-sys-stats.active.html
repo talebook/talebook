@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>用户信息系统统计按私有书可见性过滤 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #c9ced6; padding: 0.4rem 0.55rem; text-align: left; vertical-align: top; }
+    .pass { color: #166534; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>用户信息系统统计按私有书可见性过滤</h1>
+      <p>2026-12-20 · webserver · ACTIVE · TB-680</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p><code>GET /api/user/info</code> 的 <code>sys</code> 系统统计中，<code>books</code> 扣除了全部 <code>scope=private</code> 书籍，导致管理员与私有书所有者看不到自己可见的私有书数量；而 <code>tags</code>、<code>authors</code>、<code>publishers</code>、<code>series</code>、<code>formats</code> 直接统计全库，游客与其他用户可据此推断私有书独占的分类和格式。该接口由无鉴权的 <code>UserInfo.get_sys_info()</code> 提供。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>让 <code>sys</code> 中的书籍数、标签数、作者数、出版社数、丛书数与格式种数都按当前访问者的可见书籍统计：游客与其他非所有者只统计公开书及其关联条目，私有书所有者与管理员统计其可见的私有书，与书籍列表使用的 <code>BaseHandler._get_private_book_ids()</code> 口径一致。保持 <code>/api/user/info</code> 响应字段与结构不变，不改动其他接口与权限规则。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p><code>UserInfo.get_sys_info()</code> 改用 <code>self._get_private_book_ids()</code> 得到当前访问者不可见的私有书 ID 集合。<code>books</code> 使用 <code>len(self.cache.all_book_ids() - private_book_ids)</code>。不存在不可见私有书时保持原有统计查询不变；存在时使用与 TB-641（PR #1185）相同的 SQLite <code>json_each(?)</code> 排除片段，对 <code>books_tags_link</code>、<code>books_authors_link</code>、<code>books_publishers_link</code>、<code>books_series_link</code> 与 <code>data</code> 表按可见书统计去重数量，私有书独占的分类与格式不再计入。TB-641 的 <code>_sql_exclude_private_books()</code> 当前位于未合并的 PR #1185 中，因此本改动在 <code>user.py</code> 内使用同一排除语义，避免与 PR #1185 产生重复方法或合并冲突。</p>
+      <p><code>tests/test_main.py</code> 的 <code>TestSystemInfo</code> 更新管理员与所有者的 <code>sys.books</code> 预期，并新增游客、其他登录用户（user 3）、所有者（user 2）与管理员（user 1）四种身份对六项统计的断言，覆盖私有书独占标签/作者/出版社/丛书、独占格式 AZW3、全私有书库与不在书库中的陈旧私有记录。同时更新 <code>spec/用户.md</code> 的系统信息统计口径。</p>
+    </section>
+    <section>
+      <h2>影响与风险</h2>
+      <p>仅影响 <code>/api/user/info</code> 的 <code>sys</code> 统计数值：游客与其他用户的统计不再包含私有书分类/格式，管理员与私有书所有者的 <code>books</code> 恢复计入可见私有书。依赖 Calibre 随附 SQLite 的 JSON 函数；存在不可见私有书时统计为 5 条按主键关联表的去重计数查询，数据量较大时仍是单表去重扫描。回滚只需恢复 <code>webserver/handlers/user.py</code> 与相应测试和规格改动，无数据迁移。</p>
+      <p><strong>无界面影响：</strong>本改动仅调整既有 JSON 字段的数值，响应结构与前端消费方式不变，不涉及页面、布局、文案或交互；已同步 <code>spec/用户.md</code> 。剩余风险为未在本地运行完整后端测试套件与浏览器验收（环境无 Linux Docker，使用 Windows Calibre 8.5 内嵌 Python 3.11 运行定向 pytest）。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <table>
+        <thead><tr><th>验证层</th><th>实际命令</th><th>预期 / 断言</th><th>结果</th></tr></thead>
+        <tbody>
+          <tr><td>定向接口测试</td><td><code>calibre-debug.exe -e &lt;runner&gt; -- tests/test_main.py -q -k TestSystemInfo</code></td><td>3 项通过：混合书库、全私有书库、四种身份六项统计</td><td class="pass">3 passed</td></tr>
+          <tr><td>回归测试</td><td><code>calibre-debug.exe -e &lt;runner&gt; -- tests/test_main.py tests/test_book_write_permissions.py -q</code></td><td>主测试与写权限测试全部通过</td><td class="pass">120 passed, 1 skipped</td></tr>
+          <tr><td>相关接口回归</td><td><code>calibre-debug.exe -e &lt;runner&gt; -- tests/test_demo_mode.py tests/test_conditional_reading_progress.py tests/test_swagger.py -q</code></td><td>演示模式、阅读进度与 Swagger 校验通过</td><td class="pass">32 passed</td></tr>
+          <tr><td>与 TB-641 一致性</td><td>在临时副本叠加 PR #1185 的 <code>base.py</code>、<code>meta.py</code>、<code>opds.py</code> 与 <code>tests/test_private_category_privacy.py</code> 后运行 <code>-k "TestSystemInfo or TestPrivateCategoryPrivacy"</code></td><td>两套可见性统计测试同时通过，无冲突</td><td class="pass">6 passed</td></tr>
+          <tr><td>质量门禁</td><td><code>ruff check ./webserver --no-cache</code>、<code>ruff format --diff ./webserver --output-format concise --no-cache</code>、<code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code></td><td>lint、格式、规格与方案检查通过</td><td class="pass">均通过</td></tr>
+        </tbody>
+      </table>
+      <p>说明：测试 runner 通过 <code>calibre-debug.exe -e</code> 启动内嵌 Python 3.11，并在短路径副本中执行 pytest，以规避 Calibre 对书库路径长度（小于 89 个字符）的限制；测试文件与提交内容一致。未执行完整 <code>pytest tests</code> 与 Docker 集成测试，已用上述相关模块与 TB-641 联合测试覆盖本改动路径。</p>
+    </section>
+  </main>
+</body>
+</html>

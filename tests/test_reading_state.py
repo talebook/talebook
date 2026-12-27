@@ -4,8 +4,9 @@
 import hashlib
 import json
 import uuid
+from unittest import mock
 
-from tests.test_main import BID_EPUB, TestWithUserLogin, get_db, temporary_book_scope
+from tests.test_main import BID_EPUB, BaseHandler, TestWithUserLogin, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init
 
 
@@ -236,6 +237,60 @@ class TestBookReadingProgress(TestWithUserLogin):
         body = json.dumps({"progress": {"percentage": 1}})
         d = self.json("/api/book/99999/progress", method="POST", body=body)
         self.assertEqual(d["err"], "params.book.invalid")
+
+    def test_progress_get_nonexistent_book(self):
+        d = self.json("/api/book/99999/progress")
+        self.assertEqual(d["err"], "params.book.invalid")
+        self.assertNotIn("progress", d)
+
+    def test_progress_rejects_user_without_read_permission(self):
+        from tests.test_main import mock_permission
+        from webserver.models import ReadingState
+
+        self._clear_reading_state(BID_EPUB)
+        body = json.dumps({"progress": {"percentage": 42}})
+        try:
+            with mock_permission() as user:
+                user.set_permission("R")
+                d = self.json("/api/book/%d/progress" % BID_EPUB)
+                self.assertEqual(d["err"], "user.no_permission")
+                self.assertNotIn("progress", d)
+                d = self.json("/api/book/%d/progress" % BID_EPUB, method="POST", body=body)
+                self.assertEqual(d["err"], "user.no_permission")
+            session = get_db()
+            state = (
+                session.query(ReadingState)
+                .filter(ReadingState.book_id == BID_EPUB, ReadingState.reader_id == 1)
+                .first()
+            )
+            self.assertIsNone(state)
+        finally:
+            self._clear_reading_state(BID_EPUB)
+
+    def test_progress_hides_private_book_from_other_user(self):
+        self._clear_reading_state(BID_EPUB, reader_id=2)
+        try:
+            progress = {"cfi": "epubcfi(/6/4!/4/2/2)", "percentage": 25}
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                d = self.json("/api/book/%d/progress" % BID_EPUB, method="POST", body=json.dumps({"progress": progress}))
+                self.assertEqual(d["err"], "ok")
+
+                with temporary_book_scope(BID_EPUB, "private", collector_id=1):
+                    d = self.json("/api/book/%d/progress" % BID_EPUB)
+                    self.assertEqual(d["err"], "params.book.invalid")
+                    self.assertNotIn("progress", d)
+                    d = self.json(
+                        "/api/book/%d/progress" % BID_EPUB,
+                        method="POST",
+                        body=json.dumps({"progress": {"percentage": 99}}),
+                    )
+                    self.assertEqual(d["err"], "params.book.invalid")
+
+                d = self.json("/api/book/%d/progress" % BID_EPUB)
+                self.assertEqual(d["err"], "ok")
+                self.assertEqual(d["progress"], progress)
+        finally:
+            self._clear_reading_state(BID_EPUB, reader_id=2)
 
     def test_conditional_progress_uses_calibre_epub(self):
         self._clear_reading_state(BID_EPUB)

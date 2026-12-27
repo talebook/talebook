@@ -11,6 +11,10 @@ DEMO_SESSION_PATHS = {
     "/api/captcha/verify",
     "/api/user/sign_in",
     "/api/welcome",
+    "/wap/invite",
+    "/wap/login",
+    "/wap/logout",
+    "/wap/verify",
 }
 
 DEMO_BLOCKED_GET_PATHS = {
