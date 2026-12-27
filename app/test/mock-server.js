@@ -1243,6 +1243,16 @@ app.use('/api/admin/scan/list', eventHandler(() => ({
   ]
 })));
 
+router.get('/api/admin/import/email/settings', eventHandler(() => ({
+    err: 'ok',
+    settings: { enabled: false, host: '', port: 993, username: '', has_password: false, pulling: false, queue_revision: 0 },
+})));
+
+router.get('/api/admin/import/task', eventHandler(() => ({
+    err: 'ok',
+    task: { active: false, cancelled: false, kind: '', processed: 0, failed: 0 },
+})));
+
 router.get('/api/admin/import/settings', eventHandler(() => ({
   err: 'ok',
   settings: importSettings
@@ -1895,6 +1905,10 @@ router.post('/api/book/:id/media_type', eventHandler(async (event) => {
     media_type_locked: true,
   };
 }));
+
+router.get('/api/book/:id/versions', eventHandler(() => ({
+  err: 'ok', can_edit: false, version_type: null, versions: [],
+})));
 
 router.get('/api/book/:id', eventHandler((event) => {
   const id = getRouterParam(event, 'id');
