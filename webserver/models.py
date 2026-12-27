@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import secrets
+import time
 
 import bcrypt
 from social_sqlalchemy.storage import JSONType, SQLAlchemyMixin
@@ -24,6 +25,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.mutable import Mutable
 from sqlalchemy.orm import declarative_base, object_session, relationship
@@ -261,14 +263,51 @@ class Reader(Base, SQLAlchemyMixin):
         if social_user.provider == "github":
             self.avatar = "https://avatars.githubusercontent.com/u/%s" % social_user.extra_data["id"]
 
-    def get_active_code(self):
-        # 激活码始终使用原有的SHA256方法，与密码哈希方法无关
-        # 这样可以确保激活码功能在任何情况下都能正常工作
-        p1 = hashlib.sha256(self.create_time.strftime("%Y-%m-%d %H:%M:%S").encode("UTF-8")).hexdigest()
-        # 如果有salt，使用原有的salt，如果没有（bcrypt情况），还是用一个固定的或者空字符串
-        salt_to_use = self.salt if self.salt != "__bcrypt__" else ""
-        p2 = hashlib.sha256((salt_to_use + p1).encode("UTF-8")).hexdigest()
-        return p2
+    def public_extra(self):
+        return {k: v for k, v in (self.extra or {}).items() if k != "email_activation"}
+
+    def editable_extra(self):
+        # Serialize pending account edits so a stale profile cannot restore a superseded code.
+        if not self.active:
+            session = object_session(self)
+            if session.get_bind().dialect.name == "sqlite":
+                session.query(Reader).filter_by(id=self.id).update({"active": Reader.active}, synchronize_session=False)
+            session.refresh(self, ["extra", "active", "email"], with_for_update=True)
+        if self.extra is None:
+            self.extra = {}
+        return self.extra
+
+    def activation_digest(self, code):
+        return hashlib.sha256(f"{self.id}\0{self.email}\0{code}".encode()).hexdigest()
+
+    def issue_activation_code(self):
+        extra = self.editable_extra()
+        if self.active:
+            return None
+        code = secrets.token_hex(32)
+        extra["email_activation"] = {"digest": self.activation_digest(code), "expires_at": int(time.time()) + 86400}
+        self.shrink_column_extra()
+        return code
+
+    @classmethod
+    def activate(cls, session, username, code):
+        user = session.query(cls).filter_by(username=username, active=False).first()
+        if not user or not user.email:
+            return False
+        token = (user.extra or {}).get("email_activation")
+        if not isinstance(token, dict) or not isinstance(token.get("expires_at"), int) or token["expires_at"] <= time.time():
+            return False
+        digest = token.get("digest")
+        if not isinstance(digest, str) or not secrets.compare_digest(digest.encode(), user.activation_digest(code).encode()):
+            return False
+        # Invalid guesses never acquire a write lock. Recheck after any concurrent resend.
+        email = user.email
+        extra = user.editable_extra()
+        if user.active or user.email != email or extra.get("email_activation") != token or token["expires_at"] <= time.time():
+            return False
+        del extra["email_activation"]
+        user.active = True
+        return True
 
     def get_social_username(self, si):
         for k in ["username", "login"]:
@@ -396,6 +435,16 @@ class Item(Base, SQLAlchemyMixin):
         self.src_path = ""
 
 
+class BookVersionMember(Base):
+    __tablename__ = "book_version_members"
+
+    # Calibre owns book IDs and may restore or switch libraries independently.
+    book_uuid = Column(String(36), primary_key=True)
+    book_id = Column(Integer, nullable=False)
+    work_id = Column(String(32), nullable=False, index=True)
+    version_type = Column(String(16), nullable=False)
+
+
 class BookAlias(Base, SQLAlchemyMixin):
     """Talebook-owned alternate titles for a Calibre book."""
 
@@ -419,10 +468,18 @@ class AuthorAlias(Base, SQLAlchemyMixin):
     canonical_normalized_name = Column(String(500), nullable=False, index=True)
 
 
+class EmailImportMailbox(Base, SQLAlchemyMixin):
+    __tablename__ = "email_import_mailbox"
+
+    id = Column(Integer, primary_key=True)
+    data = Column(MutableDict.as_mutable(JSONType), nullable=False)
+
+
 class ScanFile(Base, SQLAlchemyMixin):
     __tablename__ = "scanfiles"
     __table_args__ = (
         Index("ix_scanfiles_path", "path", mysql_length=191),
+        Index("ix_scanfiles_book_id", "book_id"),
         Index("ix_scanfiles_scan_id_status", "scan_id", "status"),
         Index("ix_scanfiles_import_id_status", "import_id", "status"),
         Index("ix_scanfiles_status_id", "status", "id"),
@@ -458,6 +515,9 @@ class ScanFile(Base, SQLAlchemyMixin):
     DELETE_FAILED = "delete_failed"
     DOWNLOADING = "downloading"
     FAILED = "failed"
+    EMAIL_PENDING = "email_pending"
+    EMAIL_REJECTED = "email_rejected"
+    EMAIL_HASH_PREFIX = "email:sha256:"
 
     def __init__(self, path, hash_value, scan_id):
         super(ScanFile, self).__init__()
@@ -884,6 +944,30 @@ class OnlineBookMeta(Base, SQLAlchemyMixin):
         }
 
 
+class StudioDraftFields:
+    revision = Column(Integer, nullable=False, default=0)
+    draft = Column(JSONType(impl=Text().with_variant(LONGTEXT(), "mysql", "mariadb")))
+    latest_job_id = Column(Integer, nullable=False)
+    title = Column(String(512), nullable=False)
+
+
+class AudiobookStudio(StudioDraftFields, Base, SQLAlchemyMixin):
+    __tablename__ = "audiobook_studios"
+    book_id = Column(Integer, primary_key=True, autoincrement=False)
+
+
+class AudiobookStudioProject(StudioDraftFields, Base, SQLAlchemyMixin):
+    __tablename__ = "audiobook_studio_projects"
+    project_key = Column(String(32), primary_key=True)
+    book_id = Column(Integer, nullable=False, index=True)
+
+
+def studio_project_query(session, book_id, project_key=None):
+    if project_key:
+        return session.query(AudiobookStudioProject).filter_by(book_id=int(book_id), project_key=project_key)
+    return session.query(AudiobookStudio).filter_by(book_id=int(book_id))
+
+
 class AudiobookEdition(Base, SQLAlchemyMixin):
     __tablename__ = "audiobook_editions"
 
@@ -1279,6 +1363,9 @@ class PluginRun(Base, SQLAlchemyMixin):
     finished_at = Column(DateTime)
 
     def to_public_dict(self):
+        cursor_after = dict(self.cursor_after or {})
+        if self.trigger == "capability" and self.action == "write":
+            cursor_after.pop("backup_path", None)
         return {
             "id": self.id,
             "connection_id": self.connection_id,
@@ -1289,7 +1376,7 @@ class PluginRun(Base, SQLAlchemyMixin):
             "requested_by": self.requested_by,
             "counts": dict(self.counts or {}),
             "cursor_before": dict(self.cursor_before or {}),
-            "cursor_after": dict(self.cursor_after or {}),
+            "cursor_after": cursor_after,
             "error_code": self.error_code or "",
             "error_message": self.error_message or "",
             "attempt": self.attempt,
@@ -1387,4 +1474,7 @@ class PluginPermission(Base, SQLAlchemyMixin):
 
 
 def user_syncdb(engine):
+    from webserver.migrate_db import ensure_studio_draft_capacity
+
     Base.metadata.create_all(engine)
+    ensure_studio_draft_capacity(engine)

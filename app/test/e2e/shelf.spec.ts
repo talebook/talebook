@@ -11,6 +11,7 @@ const books = JSON.parse(fs.readFileSync(path.join(mockDir, 'books.json'), 'utf-
 const book = books[0];
 const mockApiUrl = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
 
+// Exercise Vue Router's in-place route change with the previous book page still mounted.
 const navigateWithinApp = async (page: Page, target: string) => {
     await page.evaluate((path) => {
         const currentState = window.history.state || {};

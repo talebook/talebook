@@ -13,10 +13,14 @@ const MOCK_DIR = path.join(__dirname, 'e2e/mocks');
 // State
 let isInstalled = true;
 let isLoggedIn = true;
+let isAdmin = true;
+let allowAudioStudio = true;
+const canUseAudioStudio = () => isLoggedIn && (isAdmin || allowAudioStudio);
 let inviteMode = false;
 let isInvited = true;
 let demoMode = false;
 let showNetworkLibrary = true;
+let mainPageRequireLogin = false;
 let networkSourceState = 'ready';
 let indexOverride = null;
 let readingBooksOverride = null;
@@ -172,10 +176,13 @@ router.post('/_test/reset', eventHandler(async (event) => {
     isInstalled = true;
   }
   isLoggedIn = body?.loggedIn !== false;
+  isAdmin = body?.admin !== false;
+  allowAudioStudio = body?.allowAudioStudio !== false;
   inviteMode = !!body?.inviteMode;
   isInvited = body?.invited !== false;
   demoMode = !!(body && body.demoMode);
   showNetworkLibrary = body?.showNetworkLibrary !== false;
+  mainPageRequireLogin = body?.mainPageRequireLogin === true;
   networkSourceState = body?.networkSourceState || 'ready';
   indexOverride = body?.indexData || null;
   readingBooksOverride = body?.readingBooks ?? null;
@@ -250,6 +257,13 @@ router.post('/_test/reset', eventHandler(async (event) => {
       ]
     : [];
   if (body?.audiobookVersions || body?.audiobookPublished) audiobookPublishedEdition = audiobookEdition();
+  if (body?.secondPerformance) {
+    audiobookManagedEditions.push({
+      ...audiobookEdition(), id: 989, config: { studio: true, studio_title: '第二种演绎' },
+      metadata: { title: '百年孤独 · 多人版' },
+      chapters: [{ ...audiobookChapters[0], title: '多人版开篇' }],
+    });
+  }
   audiobookWorkspace = workspacePayload();
   audiobookCapacityOk = body?.audiobookCapacityOk !== false;
   podcastTokenHint = '';
@@ -555,9 +569,9 @@ router.get('/api/book/:bookId/audios', eventHandler((event) => {
     generation: {
       enabled: true,
       compatible,
-      permitted: true,
-      can_generate: audiobookCapacityOk && compatible,
-      can_manage: true,
+      permitted: canUseAudioStudio(),
+      can_generate: canUseAudioStudio() && audiobookCapacityOk && compatible,
+      can_manage: isLoggedIn && isAdmin,
       reason: compatible ? (audiobookCapacityOk ? '' : 'disk.low') : 'format.not_supported',
       health: compatible ? { ok: true, version: 'voicebook-tool 0.4.0', reason: '' } : null,
       capacity: { ok: audiobookCapacityOk, free_bytes: audiobookCapacityOk ? 10737418240 : 1073741824, minimum_bytes: 5368709120 },
@@ -638,7 +652,24 @@ router.post('/_test/audiobook-jobs', eventHandler(async (event) => {
   return { err: 'ok' };
 }));
 
-router.get('/api/audio-jobs', eventHandler(() => {
+router.get('/api/audio-studios', eventHandler((event) => {
+  const ids = getQuery(event).include_legacy === '1'
+    ? new Set(audiobookJobs.filter(job => !job.config?.studio).map(job => job.book_id))
+    : new Set();
+  const projects = [...ids].map(id => {
+    const book = audiobookBook(id);
+    const published = audiobookPublishedEdition?.book_id === id;
+    return {
+      book_id: id, title: book.title, book_title: book.title, author: book.author,
+      legacy: true, cover: book.img, saved_at: 0, published, versions: published ? 1 : 0, published_version: published ? 1 : 0,
+    };
+  });
+  return { err: 'ok', projects };
+}));
+
+router.get('/api/book/:bookId/audio-studio', eventHandler(() => ({ err: 'not_found' })));
+
+router.get('/api/audio-jobs', eventHandler((event) => {
   if (audiobookJobs.length && !audiobookJobs[0].generation) {
     audiobookJobPolls += 1;
     const job = audiobookJobs[0];
@@ -663,7 +694,10 @@ router.get('/api/audio-jobs', eventHandler(() => {
       job.progress = 0.35;
     }
   }
-  return { err: 'ok', jobs: audiobookJobs.map(audiobookJobPayload) };
+  const { job_id, legacy_book_id } = getQuery(event);
+  const jobs = audiobookJobs.filter(job => (!job_id || String(job.id) === job_id)
+    && (!legacy_book_id || (String(job.book_id) === legacy_book_id && !job.config?.studio)));
+  return { err: 'ok', jobs: jobs.map(audiobookJobPayload) };
 }));
 
 router.patch('/api/audio-job/:jobId', eventHandler(async (event) => {
@@ -885,6 +919,7 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
     users: 5,
     friends: [],
     show_network_library: showNetworkLibrary,
+    main_page_require_login: mainPageRequireLogin,
     opds_enabled: true,
     webdav_enabled: true,
     FEEDBACK_URL: 'https://github.com/talebook/talebook/issues',
@@ -895,7 +930,9 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
   },
   user: {
     is_login: isLoggedIn,
-    is_admin: isLoggedIn,
+    id: isLoggedIn ? (isAdmin ? 'admin' : 'reader') : '',
+    is_admin: isLoggedIn && isAdmin,
+    can_use_audio_studio: canUseAudioStudio(),
     nickname: isLoggedIn ? 'Admin' : '',
     avatar: '',
     extra: historyOverride || {},
@@ -946,6 +983,7 @@ router.get('/api/index', eventHandler(() => {
   console.log('[Mock] GET /api/index, isInstalled:', isInstalled);
   const accessError = accessControlEnvelope();
   if (accessError) return accessError;
+  if (mainPageRequireLogin && !isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
   return indexOverride || readJson('api_index.json') || { err: 'error', msg: 'mock not found' };
 }));
 
@@ -962,6 +1000,8 @@ router.post('/api/admin/install', eventHandler(async (event) => {
 }));
 
 // Admin Settings
+router.get('/api/admin/upgrade', eventHandler(() => ({ err: 'ok', status: { phase: 'idle' } })));
+
 router.get('/api/admin/settings', eventHandler(() => ({
   err: 'ok',
   site_url: 'http://localhost:8000',
@@ -973,12 +1013,14 @@ router.get('/api/admin/settings', eventHandler(() => ({
     site_title: 'Talebook Mock',
     ALLOW_REGISTER: true,
     SHOW_NETWORK_LIBRARY: showNetworkLibrary,
+    MAIN_PAGE_REQUIRE_LOGIN: mainPageRequireLogin,
     SOCIALS: [],
     FRIENDS: [],
     smtp_server: 'smtp.example.com',
     smtp_username: 'user',
     smtp_password: 'password',
     smtp_encryption: 'SSL',
+    ALLOW_AUDIOBOOK_STUDIO: allowAudioStudio,
     AUDIOBOOK_BACKUP_RETENTION: 3,
     DOWNLOAD_FILENAME_FORMAT: 'id-title',
   }
@@ -986,8 +1028,12 @@ router.get('/api/admin/settings', eventHandler(() => ({
 
 router.post('/api/admin/settings', eventHandler(async (event) => {
   const body = await readBody(event);
+  if (body?.ALLOW_AUDIOBOOK_STUDIO !== undefined) allowAudioStudio = body.ALLOW_AUDIOBOOK_STUDIO;
   if (body?.SHOW_NETWORK_LIBRARY !== undefined) {
     showNetworkLibrary = body.SHOW_NETWORK_LIBRARY !== false;
+  }
+  if (body?.MAIN_PAGE_REQUIRE_LOGIN !== undefined) {
+    mainPageRequireLogin = body.MAIN_PAGE_REQUIRE_LOGIN === true;
   }
   return { err: 'ok', msg: 'Settings saved' };
 }));
@@ -1195,6 +1241,16 @@ app.use('/api/admin/scan/list', eventHandler(() => ({
   ]
 })));
 
+router.get('/api/admin/import/email/settings', eventHandler(() => ({
+    err: 'ok',
+    settings: { enabled: false, host: '', port: 993, username: '', has_password: false, pulling: false, queue_revision: 0 },
+})));
+
+router.get('/api/admin/import/task', eventHandler(() => ({
+    err: 'ok',
+    task: { active: false, cancelled: false, kind: '', processed: 0, failed: 0 },
+})));
+
 router.get('/api/admin/import/settings', eventHandler(() => ({
   err: 'ok',
   settings: importSettings
@@ -1313,12 +1369,13 @@ router.get('/api/recent', eventHandler(() => {
   return readJson('api_recent.json') || { err: 'error', msg: 'mock not found' };
 }));
 
-router.get('/api/library', eventHandler(() => {
+router.get('/api/library', eventHandler((event) => {
   const data = readJson('api_recent.json') || { title: '本地书库', total: 0, books: [] };
   const books = (data.books || []).map((book, index) => ({
     ...book,
     state: { read_state: index === 0 ? 2 : 0 },
   }));
+  if (getQuery(event).stream !== '1') return { err: 'ok', total: books.length, books };
   const lines = [
     JSON.stringify({ err: 'ok', title: '本地书库', total: books.length }),
     ...books.map(book => JSON.stringify(book)),
@@ -1710,13 +1767,6 @@ router.get('/api/plugins/tools/books', eventHandler(() => ({
   books: [{ id: 1, title: '测试书', authors: ['测试作者'], formats: ['EPUB', 'TXT'] }],
 })));
 
-router.post('/api/plugins/tools/text-replace/preview', eventHandler(() => ({
-  err: 'ok',
-  matches: 1,
-  truncated: false,
-  samples: [{ pre: '开始', match: '测试', post: '结束' }],
-})));
-
 router.get('/api/plugins/tools/book-actions', eventHandler((event) => {
   const bookId = Number(getQuery(event).book_id || 0);
   const installation = pluginInstallations.find(item => item.plugin_key === 'talebook.tool.txt-fixer');
@@ -1731,11 +1781,8 @@ router.get('/api/plugins/tools/book-actions', eventHandler((event) => {
   return { err: 'ok', actions };
 }));
 
-router.post('/api/plugins/:pluginKey/features/:action', eventHandler(async (event) => {
-  const pluginKey = getRouterParam(event, 'pluginKey');
-  const action = getRouterParam(event, 'action');
-  if (pluginKey !== 'talebook.combo.weread') return { err: 'plugin.not_found', msg: 'plugin not found' };
-  const body = await readBody(event);
+async function mockWereadFeature(pluginKey, action, body) {
+  if (pluginKey !== 'talebook.combo.weread') return { err: 'plugin.feature_not_supported', msg: 'Plugin feature is not supported' };
   if (body?.credentials?.api_key) wereadConfigured = true;
   const data = {
     search: {
@@ -1769,7 +1816,7 @@ router.post('/api/plugins/:pluginKey/features/:action', eventHandler(async (even
     connection: wereadConnection(),
     data,
   };
-}));
+}
 
 router.post('/api/plugins/connections/:id/:action', eventHandler(async (event) => {
   const body = await readBody(event);
@@ -1832,6 +1879,10 @@ router.post('/api/book/:id/media_type', eventHandler(async (event) => {
     media_type_locked: true,
   };
 }));
+
+router.get('/api/book/:id/versions', eventHandler(() => ({
+  err: 'ok', can_edit: false, version_type: null, versions: [],
+})));
 
 router.get('/api/book/:id', eventHandler((event) => {
   const id = getRouterParam(event, 'id');
@@ -2182,9 +2233,8 @@ router.post('/api/admin/plugins/preferences', eventHandler(async (event) => {
   return { err: 'ok', metadata: pluginMetadataPreferences, DEVICES: globalPluginDevices };
 }));
 
-router.post('/api/admin/plugins/:pluginKey/metadata/search', eventHandler(async (event) => {
-  const body = await readBody(event);
-  const query = body?.query || {};
+function mockMetadataSearch(body) {
+  const query = body?.params || {};
   return {
     err: 'ok',
     capability: 'metadata.lookup',
@@ -2197,16 +2247,15 @@ router.post('/api/admin/plugins/:pluginKey/metadata/search', eventHandler(async 
       provider_value: 'mock-metadata-result',
     }],
   };
-}));
+}
 
-router.post('/api/admin/plugins/:pluginKey/source/search', eventHandler(async (event) => {
-  const body = await readBody(event);
+function mockSourceSearch(body) {
   return {
     err: 'ok',
     capability: 'sources.search',
     items: [{
       external_id: 'standard-ebooks:pride-and-prejudice',
-      title: `${body?.query || 'Pride'} and Prejudice`,
+      title: `${body?.params?.query || 'Pride'} and Prejudice`,
       authors: ['Jane Austen'],
       format: 'epub',
       access: 'download',
@@ -2214,21 +2263,88 @@ router.post('/api/admin/plugins/:pluginKey/source/search', eventHandler(async (e
     failures: [],
     has_more: false,
   };
-}));
+}
 
-router.post('/api/admin/plugins/:pluginKey/reviews/lookup', eventHandler(async (event) => {
-  const body = await readBody(event);
+function mockReviewLookup(body) {
   return {
     err: 'ok',
     capability: 'reviews.lookup',
     items: [{
       source: 'Google Books',
-      external_id: `google-books:${body?.query?.isbn || 'unknown'}`,
+      external_id: `google-books:${body?.params?.isbn || 'unknown'}`,
       rating: { value: 4.5, scale: 5, sample_count: 120 },
     }],
     failures: [],
     has_more: false,
   };
+}
+
+const bookToolFixtures = {
+  'talebook.tool.text-replace': {
+    formats: ['TXT', 'EPUB'],
+    preview: params => ({ matches: 1, truncated: false, samples: [{ pre: '开始', match: params.pattern, post: '结束' }] }),
+    result: () => ({ matches: 1 }),
+  },
+  'talebook.tool.txt-fixer': {
+    formats: ['TXT'],
+    preview: () => ({ encoding: 'UTF-8', confidence: 1, preview: '测试书正文' }),
+    result: () => ({ encoding: 'UTF-8' }),
+  },
+  'talebook.tool.zh-converter': {
+    formats: ['EPUB', 'TXT'],
+    options: { directions: [{ value: 't2s', label: '繁体 → 简体' }] },
+    preview: params => ({ direction: params.direction, direction_label: '繁体 → 简体' }),
+    result: params => ({ direction: params.direction, direction_label: '繁体 → 简体' }),
+  },
+  'talebook.tool.epub-beautify': {
+    formats: ['EPUB'],
+    outputModes: ['new'],
+    options: {
+      presets: [{ id: 'classic', name: '经典排版', description: '经典 EPUB 排版' }],
+      toc_styles: [{ id: 'elegant', name: '雅致目录' }],
+      textures: [],
+    },
+    preview: () => ({ analysis: { title: '测试书', text_entries: 1, ncx_entries: 0, nav_entries: 0 } }),
+    result: params => ({ preset: params.preset, stats: {} }),
+  },
+};
+
+function mockBookTool(pluginKey, action, body) {
+  const tool = bookToolFixtures[pluginKey];
+  if (!tool) return { err: 'booktools.failed', msg: '书籍工具不可用' };
+  const outputModes = tool.outputModes || ['new', 'overwrite'];
+  if (action === 'tool.describe') {
+    return { err: 'ok', plugin_key: pluginKey, formats: tool.formats, output_modes: outputModes, options: tool.options || {} };
+  }
+  const params = body?.params || {};
+  if (body?.book_id !== 1) return { err: 'booktools.failed', msg: '书籍不存在' };
+  if (action === 'tool.preview') return { err: 'ok', book_id: body.book_id, ...tool.preview(params) };
+  const outputMode = body.output_mode || 'new';
+  if (!outputModes.includes(outputMode)) return { err: 'plugin.request_invalid', msg: '写回方式无效' };
+  return {
+    err: 'ok',
+    book_id: outputMode === 'new' ? 2 : body.book_id,
+    format: tool.formats[0],
+    output_mode: outputMode,
+    ...tool.result(params),
+  };
+}
+
+// 插件能力统一调用：POST /api/plugins/<key>/exec/<action>。
+router.post('/api/plugins/:pluginKey/exec/:action', eventHandler(async (event) => {
+  const pluginKey = getRouterParam(event, 'pluginKey');
+  const action = getRouterParam(event, 'action');
+  if (!isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
+  if (['metadata.search', 'source.search', 'review.lookup', 'tool.run'].includes(action) && !isAdmin) {
+    return { err: 'permission.not_admin', msg: '当前用户非管理员' };
+  }
+  const body = await readBody(event);
+  if (action === 'metadata.search') return mockMetadataSearch(body);
+  if (action === 'source.search') return mockSourceSearch(body);
+  if (action === 'review.lookup') return mockReviewLookup(body);
+  if (['tool.describe', 'tool.preview', 'tool.run'].includes(action)) return mockBookTool(pluginKey, action, body);
+  if (action.includes('.')) return { err: 'plugin.action_not_supported', msg: `Plugin action is not supported: ${action}` };
+  return mockWereadFeature(pluginKey, action, body);
 }));
 
 router.get('/api/admin/plugins/runs', eventHandler(() => ({ err: 'ok', runs: pluginRuns })));
