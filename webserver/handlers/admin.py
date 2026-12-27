@@ -490,6 +490,8 @@ class AdminSettings(BaseHandler):
 
         if "ALLOW_AUDIOBOOK_STUDIO" in data and type(data["ALLOW_AUDIOBOOK_STUDIO"]) is not bool:
             return {"err": "params.audio_studio", "msg": _("有声书工作室权限需要布尔值")}
+        if "AI_ENABLED" in data and type(data["AI_ENABLED"]) is not bool:
+            return {"err": "params.ai_enabled", "msg": _("AI 模块开关需要布尔值")}
 
         if "AUDIOBOOK_BACKUP_RETENTION" in data:
             try:
@@ -599,6 +601,7 @@ class AdminSettings(BaseHandler):
             "DEFAULT_PAGE_SIZE",
             "ALLOW_AUDIOBOOK_STUDIO",
             "AUDIOBOOK_BACKUP_RETENTION",
+            "AI_ENABLED",
         ]
 
         args = loader.SettingsLoader()
