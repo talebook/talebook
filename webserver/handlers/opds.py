@@ -465,6 +465,9 @@ class OpdsHandler(BaseHandler):
     def categories(self):
         if not self.can_view_books():
             return {}
+        private_ids = self._get_private_book_ids()
+        if private_ids:
+            return self.cache.get_categories(book_ids=set(self.cache.all_book_ids()) - private_ids)
         return self.db.get_categories()
 
     def render_navigation(self, feed, updated):
