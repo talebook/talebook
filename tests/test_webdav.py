@@ -10,6 +10,7 @@ Run with the dependency installed: ``pip install -r requirements.txt``.
 """
 
 import logging
+import urllib.parse
 from unittest import mock
 
 import pytest
@@ -18,7 +19,7 @@ import pytest
 pytest.importorskip("wsgidav")
 
 from tests.test_main import TestApp  # noqa: E402
-from tests.test_main import setUpModule as init, get_db  # noqa: E402
+from tests.test_main import setUpModule as init, get_db, temporary_book_scope  # noqa: E402
 
 
 logger = logging.getLogger(__name__)
@@ -186,6 +187,191 @@ class TestWebDav(TestApp):
             item.scope = original_scope
             item.collector_id = original_collector_id
             session.commit()
+
+    PRIVATE_SECTIONS = ("最新", "我的收藏", "我的待读", "我的在读", "我的已读")
+
+    def _webdav_provider(self):
+        from webserver.webdav.dav_provider import MyBooksDavProvider
+
+        return MyBooksDavProvider(self.get_app().settings["cache"], get_session_func=get_db)
+
+    def _fetch_webdav_book(self, section, filename, username, password):
+        url = "/books/%s/%s" % (urllib.parse.quote(section), filename)
+        return self.fetch(url, headers={"Authorization": self._auth_header(username, password)})
+
+    def test_private_book_direct_access_denied_for_other_user_in_all_sections(self):
+        """普通用户不能通过五个目录直达下载他人私有书籍。"""
+        from webserver import loader
+        from webserver.models import Reader
+
+        session = get_db()
+        admin = session.query(Reader).filter(Reader.username == "admin").one()
+        provider = self._webdav_provider()
+        environ = {"wsgidav.auth.user_name": "other_dav", "wsgidav.provider": provider}
+        conf = loader.get_settings()
+        original_enabled = conf.get("ENABLE_WEBDAV_SERVICE")
+        conf["ENABLE_WEBDAV_SERVICE"] = True
+        try:
+            with temporary_book_scope(1, "private", collector_id=admin.id):
+                for section in self.PRIVATE_SECTIONS:
+                    with self.subTest(section=section):
+                        resource = provider.get_resource_inst("/%s/1.x.epub" % section, environ)
+                        self.assertIsNone(resource)
+                        rsp = self._fetch_webdav_book(section, "1.x.epub", "other_dav", "other_dav")
+                        self.assertEqual(rsp.code, 404)
+        finally:
+            conf["ENABLE_WEBDAV_SERVICE"] = original_enabled
+
+    def test_own_private_and_public_book_direct_access_allowed_in_all_sections(self):
+        """自己的私有书籍与公开书籍仍可通过五个目录直达访问。"""
+        from webserver import loader
+        from webserver.models import Reader
+
+        session = get_db()
+        other = session.query(Reader).filter(Reader.username == "other_dav").one()
+        provider = self._webdav_provider()
+        environ = {"wsgidav.auth.user_name": "other_dav", "wsgidav.provider": provider}
+        conf = loader.get_settings()
+        original_enabled = conf.get("ENABLE_WEBDAV_SERVICE")
+        conf["ENABLE_WEBDAV_SERVICE"] = True
+        try:
+            for scope, collector_id in (("private", other.id), ("public", other.id)):
+                with temporary_book_scope(1, scope, collector_id=collector_id):
+                    for section in self.PRIVATE_SECTIONS:
+                        with self.subTest(scope=scope, section=section):
+                            resource = provider.get_resource_inst("/%s/1.x.epub" % section, environ)
+                            self.assertIsNotNone(resource)
+                            rsp = self._fetch_webdav_book(section, "1.x.epub", "other_dav", "other_dav")
+                            self.assertEqual(rsp.code, 200)
+        finally:
+            conf["ENABLE_WEBDAV_SERVICE"] = original_enabled
+
+    def test_maintenance_mode_rejects_webdav_requests(self):
+        """MAINTENANCE marker blocks WebDAV before any library/WSGI work."""
+        from webserver import loader
+        from webserver.handlers.base import BaseHandler
+        from webserver.webdav.handler import WebDAVHandler
+
+        loader.get_settings()["ENABLE_WEBDAV_SERVICE"] = True
+        original_handle = WebDAVHandler._handle_request
+        with (
+            mock.patch("webserver.services.application_upgrade.MAINTENANCE") as maintenance,
+            mock.patch.object(WebDAVHandler, "_handle_request", side_effect=AssertionError("WSGI must not run")),
+        ):
+            maintenance.exists.return_value = True
+            rsp = self.fetch(
+                "/books/",
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header("admin", "admin")},
+                allow_nonstandard_methods=True,
+            )
+        self.assertEqual(rsp.code, 503)
+        self.assertIn(b"maintenance", rsp.body)
+
+        # Marker removed: requests work again and the counter returns to baseline.
+        baseline = BaseHandler.upgrade_requests
+        with mock.patch.object(WebDAVHandler, "_handle_request", original_handle):
+            rsp = self.fetch(
+                "/books/",
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header("admin", "admin")},
+                allow_nonstandard_methods=True,
+            )
+        self.assertEqual(rsp.code, 207)
+        self.assertEqual(BaseHandler.upgrade_requests, baseline)
+
+    def test_invite_mode_challenges_webdav_without_invite(self):
+        """INVITE_MODE rejects anonymous WebDAV access with a Basic challenge."""
+        from webserver import loader
+
+        conf = loader.get_settings()
+        original_mode = conf.get("INVITE_MODE")
+        conf["INVITE_MODE"] = True
+        try:
+            rsp = self.fetch("/books/", method="PROPFIND", allow_nonstandard_methods=True)
+            self.assertEqual(rsp.code, 401)
+            self.assertIn("WWW-Authenticate", rsp.headers)
+        finally:
+            conf["INVITE_MODE"] = original_mode
+
+    def test_invite_mode_accepts_webdav_basic_credentials(self):
+        """INVITE_MODE accepts valid WebDAV credentials with WsgiDAV's username normalization."""
+        from webserver import loader
+
+        conf = loader.get_settings()
+        original_mode = conf.get("INVITE_MODE")
+        conf["INVITE_MODE"] = True
+        try:
+            for username in ("admin", "Admin"):
+                with self.subTest(username=username):
+                    rsp = self.fetch(
+                        "/books/",
+                        method="PROPFIND",
+                        headers={"Authorization": self._auth_header(username, "admin")},
+                        allow_nonstandard_methods=True,
+                    )
+                    self.assertEqual(rsp.code, 207)
+
+            wrong = self.fetch(
+                "/books/",
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header("Admin", "wrong")},
+                allow_nonstandard_methods=True,
+            )
+            self.assertEqual(wrong.code, 401)
+            self.assertIn("WWW-Authenticate", wrong.headers)
+        finally:
+            conf["INVITE_MODE"] = original_mode
+
+    def test_webdav_requests_are_counted_for_upgrade_probe(self):
+        """In-flight WebDAV requests increment upgrade_requests and always release it."""
+        from webserver.handlers.base import BaseHandler
+        from webserver.webdav.handler import WebDAVHandler
+
+        baseline = BaseHandler.upgrade_requests
+        observed = []
+        original_handle = WebDAVHandler._handle_request
+
+        def spy(handler):
+            observed.append(BaseHandler.upgrade_requests)
+            return original_handle(handler)
+
+        with mock.patch.object(WebDAVHandler, "_handle_request", spy):
+            rsp = self.fetch(
+                "/books/",
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header("admin", "admin")},
+                allow_nonstandard_methods=True,
+            )
+        self.assertEqual(rsp.code, 207)
+        self.assertEqual(observed, [baseline + 1])
+        self.assertEqual(BaseHandler.upgrade_requests, baseline)
+
+        with mock.patch.object(WebDAVHandler, "_handle_request", side_effect=RuntimeError("boom")):
+            rsp = self.fetch(
+                "/books/",
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header("admin", "admin")},
+                allow_nonstandard_methods=True,
+            )
+        self.assertEqual(rsp.code, 500)
+        self.assertEqual(BaseHandler.upgrade_requests, baseline)
+
+    def test_malformed_basic_header_gets_challenge_not_500(self):
+        """Malformed Basic Authorization gets a 401 challenge instead of a 500."""
+        from webserver import loader
+
+        loader.get_settings()["ENABLE_WEBDAV_SERVICE"] = True
+        for header in ("Basic", "Basic !!!", "Basic ", "basic !!!", "Basic dXNlcg", "Basic /w==", "Basic \xff"):
+            with self.subTest(header=header):
+                rsp = self.fetch(
+                    "/books/",
+                    method="PROPFIND",
+                    headers={"Authorization": header},
+                    allow_nonstandard_methods=True,
+                )
+                self.assertEqual(rsp.code, 401)
+                self.assertIn("WWW-Authenticate", rsp.headers)
 
 
 if __name__ == "__main__":

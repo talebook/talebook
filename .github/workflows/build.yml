@@ -347,11 +347,13 @@ jobs:
             $tags = @("$variant-$($env:SAFE_REF.ToLowerInvariant())")
             if ($env:GITHUB_REF_TYPE -eq 'tag') { $tags += $variant }
           }
+          $maxAttempts = 6
+          $retryDelays = @(5, 15, 30, 60, 60)
           $published = foreach ($tag in $tags) {
             $image = "${repository}:${tag}"
             docker tag $env:LOCAL_IMAGE $image
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            for ($attempt = 1; $attempt -le 3; $attempt++) {
+            for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
               $digest = $null
               $previousPreference = $ErrorActionPreference
               try {
@@ -369,9 +371,10 @@ jobs:
                 }
               }
               if ($pushExit -eq 0) { break }
-              if ($attempt -eq 3 -or !($push | Select-String -SimpleMatch -Quiet 'unknown blob')) { exit $pushExit }
-              Write-Warning 'The registry reported an unknown blob. Retrying the same image push.'
-              Start-Sleep -Seconds (3 * $attempt)
+              if ($attempt -eq $maxAttempts -or !($push | Select-String -SimpleMatch -Quiet 'unknown blob')) { exit $pushExit }
+              $delay = $retryDelays[$attempt - 1]
+              Write-Warning "The registry reported an unknown blob. Retrying the same image push in ${delay}s (attempt $($attempt + 1)/$maxAttempts)."
+              Start-Sleep -Seconds $delay
             }
             if (!$digest) { throw "Registry digest was not recorded for $image." }
             if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:FRONTEND -eq 'spa' -and $tag -eq $tags[0]) {
