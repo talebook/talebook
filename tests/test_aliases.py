@@ -217,8 +217,12 @@ class TestAliasService(TestWithUserLogin):
         self.assertEqual(args[2:], ("authors", {10: "Hans Christian Andersen"}, {BID_MOBI}))
 
     def test_native_rename_restores_external_index_paths(self):
-        db = mock.Mock()
-        db.new_api.rename_items.return_value = ({BID_MOBI}, {10: 10})
+        cache = mock.MagicMock()
+        db = mock.Mock(new_api=cache)
+        fields = {"title": "Fairy Tales", "authors": ["Andersen"]}
+        cache.field_for.side_effect = lambda field, _book_id: fields[field]
+        library_path = f"Andersen/Fairy Tales ({BID_MOBI})"
+        cache.backend.construct_path_name.return_value = library_path
         source_path = "/external/books/andersen.epub"
 
         with (
@@ -226,10 +230,17 @@ class TestAliasService(TestWithUserLogin):
                 "webserver.services.external_index.external_index_format_paths",
                 side_effect=lambda _session, book_id: {"EPUB": source_path} if book_id == BID_MOBI else {},
             ),
-            mock.patch("webserver.services.external_index.clear_book_path") as clear_path,
             mock.patch("webserver.services.external_index.set_external_format_record") as restore_format,
             mock.patch("webserver.services.external_index.os.path.exists", return_value=True),
         ):
+            def rename_items(_field, _rename_map):
+                cache.backend.execute.assert_called_once_with(
+                    "UPDATE books SET path=? WHERE id=?", (library_path, BID_MOBI)
+                )
+                restore_format.assert_not_called()
+                return {BID_MOBI}, {10: 10}
+
+            cache.rename_items.side_effect = rename_items
             result = rename_items_preserving_external_paths(
                 db,
                 self.session,
@@ -239,8 +250,8 @@ class TestAliasService(TestWithUserLogin):
             )
 
         self.assertEqual(result, ({BID_MOBI}, {10: 10}))
-        clear_path.assert_called_once_with(db, BID_MOBI)
-        db.new_api.rename_items.assert_called_once_with("authors", {10: "Hans Christian Andersen"})
+        cache.backend.construct_path_name.assert_called_once_with(BID_MOBI, "Fairy Tales", "Andersen")
+        cache.rename_items.assert_called_once_with("authors", {10: "Hans Christian Andersen"})
         restore_format.assert_called_once_with(db, BID_MOBI, source_path, "EPUB")
 
     def test_non_admin_cannot_change_global_author_aliases(self):
