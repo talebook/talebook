@@ -553,6 +553,7 @@ import { useMainStore } from '@/stores/main';
 const store = useMainStore();
 const { $backend, $alert } = useNuxtApp();
 const { t } = useI18n();
+const siteLocaleOptions = useSiteLocaleOptions();
 const display = useDisplay();
 
 store.setNavbar(true);
@@ -615,6 +616,9 @@ const cards = computed(() => [
         title: t('admin.settings.section.basicInfo'),
         fields: [
             { icon: 'mdi-home', key: 'site_title', label: t('admin.settings.label.siteTitle'), },
+            { icon: 'mdi-translate', key: 'site_default_locale', label: t('common.siteDefaultLanguage'), type: 'select',
+                items: siteLocaleOptions.value
+            },
             { icon: 'mdi-copyright', key: 'HEADER', label: t('admin.settings.label.siteAnnouncement'), type: 'textarea' },
             { icon: 'mdi-copyright', key: 'FOOTER', label: t('admin.settings.label.siteFooter'), type: 'textarea' },
             { icon: 'mdi-code-tags', key: 'FOOTER_EXTRA_HTML', label: t('admin.settings.label.footerExtraHtml'), type: 'textarea' },

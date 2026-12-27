@@ -6,6 +6,7 @@ import datetime
 import functools
 import hashlib
 import html
+import io
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import tornado.escape
+from PIL import Image
 from tornado import web
 
 from webserver import demo_mode, loader, utils
@@ -1054,6 +1056,7 @@ class BookEdit(BaseHandler):
             "image/jpeg",
             "image/png",
             "image/gif",
+            "image/webp",
             "image/jpg",
             "image/pjpeg",
             "image/x-png",
@@ -1067,6 +1070,7 @@ class BookEdit(BaseHandler):
                 "jpeg",
                 "png",
                 "gif",
+                "webp",
                 "pjp",
                 "jpe",
                 "pjpeg",
@@ -1074,7 +1078,7 @@ class BookEdit(BaseHandler):
             ]:
                 return {
                     "err": "params.cover.type",
-                    "msg": _("只允许上传JPG、JPEG、PNG、GIF、PJP、PJPEG、JFIF、JPE格式的图片"),
+                    "msg": _("只允许上传 JPEG、PNG、GIF、WebP 格式的图片"),
                 }
 
         # 检查文件大小（限制为5MB）
@@ -1092,10 +1096,22 @@ class BookEdit(BaseHandler):
             if file_data.startswith(magic):
                 file_ext = ext
                 break
+        if file_data.startswith(b"RIFF") and file_data[8:12] == b"WEBP":
+            # Calibre serves covers as JPEG. Decode before updating the existing cover.
+            try:
+                with Image.open(io.BytesIO(file_data), formats=["WEBP"]) as image, io.BytesIO() as jpeg:
+                    frame = image.convert("RGBA")
+                    cover = Image.new("RGB", frame.size, "white")
+                    cover.paste(frame, mask=frame.getchannel("A"))
+                    cover.save(jpeg, "JPEG", quality=90)
+                    file_data = jpeg.getvalue()
+            except (OSError, ValueError, Image.DecompressionBombError):
+                return {"err": "params.cover.invalid", "msg": _("无法读取 WebP 封面图")}
+            file_ext = "jpeg"
         if file_ext is None:
             return {
                 "err": "params.cover.type",
-                "msg": _("只允许上传 JPEG、PNG、GIF 格式的图片"),
+                "msg": _("只允许上传 JPEG、PNG、GIF、WebP 格式的图片"),
             }
 
         try:
@@ -1114,17 +1130,10 @@ class BookEdit(BaseHandler):
             # 保存元数据
             set_metadata_preserving_external_paths(self.db, self.session, bid, mi)
 
-            # 清除缓存，确保下次获取书籍信息时从数据库读取最新数据
-            self.cache.invalidate()
-
             return {"err": "ok", "msg": _("封面图上传成功")}
-        except Exception as e:
-            import traceback
-
-            logging.error(f"上传封面图失败: {e}")
-            logging.error(f"错误堆栈: {traceback.format_exc()}")
-            # 尝试直接返回成功，因为实际封面可能已经保存
-            return {"err": "ok", "msg": _("封面图上传成功")}
+        except Exception:
+            logging.exception("上传封面图失败")
+            return {"err": "params.cover.save", "msg": _("封面图保存失败")}
 
 
 class BookDelete(BaseHandler):
