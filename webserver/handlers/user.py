@@ -435,6 +435,8 @@ class UserInfo(BaseHandler):
             "main_page_require_login": CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False),
             "opds_enabled": CONF.get("OPDS_ENABLED", True),
             "webdav_enabled": CONF.get("ENABLE_WEBDAV_SERVICE", True),
+            "ai_enabled": CONF.get("AI_ENABLED", False) is True,
+            "mcp_enabled": CONF.get("AI_ENABLED", False) is True,
             "FEEDBACK_URL": CONF["FEEDBACK_URL"],
             "allow": {
                 "register": CONF["ALLOW_REGISTER"] and not demo_mode.is_demo_mode(CONF),
