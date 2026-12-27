@@ -108,6 +108,7 @@
 <script setup>
 import { computed } from 'vue';
 import BookReadBadge from '@/components/BookReadBadge.vue';
+import { sanitizeBookComments } from '@/utils/safe-html';
 
 const props = defineProps({
     books: {
@@ -124,6 +125,7 @@ const render_books = computed(() => {
     return props.books.map( b => {
         return {
             ...b,
+            comments: sanitizeBookComments(b.comments),
             href: b.href ?? '/book/' + b.id,
         };
     });

@@ -3,5 +3,7 @@
 </template>
 
 <script setup>
-await navigateTo('/admin/settings/general', { replace: true });
+definePageMeta({
+    redirect: '/admin/settings/general',
+});
 </script>

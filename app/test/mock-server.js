@@ -16,6 +16,8 @@ let isLoggedIn = true;
 let unreadMessages = [];
 let nextMessageId = 1;
 let isAdmin = true;
+let allowAudioStudio = true;
+const canUseAudioStudio = () => isLoggedIn && (isAdmin || allowAudioStudio);
 let inviteMode = false;
 let isInvited = true;
 let demoMode = false;
@@ -179,6 +181,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
   unreadMessages = [];
   nextMessageId = 1;
   isAdmin = body?.admin !== false;
+  allowAudioStudio = body?.allowAudioStudio !== false;
   inviteMode = !!body?.inviteMode;
   isInvited = body?.invited !== false;
   demoMode = !!(body && body.demoMode);
@@ -258,6 +261,13 @@ router.post('/_test/reset', eventHandler(async (event) => {
       ]
     : [];
   if (body?.audiobookVersions || body?.audiobookPublished) audiobookPublishedEdition = audiobookEdition();
+  if (body?.secondPerformance) {
+    audiobookManagedEditions.push({
+      ...audiobookEdition(), id: 989, config: { studio: true, studio_title: '第二种演绎' },
+      metadata: { title: '百年孤独 · 多人版' },
+      chapters: [{ ...audiobookChapters[0], title: '多人版开篇' }],
+    });
+  }
   audiobookWorkspace = workspacePayload();
   audiobookCapacityOk = body?.audiobookCapacityOk !== false;
   podcastTokenHint = '';
@@ -563,9 +573,9 @@ router.get('/api/book/:bookId/audios', eventHandler((event) => {
     generation: {
       enabled: true,
       compatible,
-      permitted: true,
-      can_generate: audiobookCapacityOk && compatible,
-      can_manage: true,
+      permitted: canUseAudioStudio(),
+      can_generate: canUseAudioStudio() && audiobookCapacityOk && compatible,
+      can_manage: isLoggedIn && isAdmin,
       reason: compatible ? (audiobookCapacityOk ? '' : 'disk.low') : 'format.not_supported',
       health: compatible ? { ok: true, version: 'voicebook-tool 0.4.0', reason: '' } : null,
       capacity: { ok: audiobookCapacityOk, free_bytes: audiobookCapacityOk ? 10737418240 : 1073741824, minimum_bytes: 5368709120 },
@@ -646,7 +656,24 @@ router.post('/_test/audiobook-jobs', eventHandler(async (event) => {
   return { err: 'ok' };
 }));
 
-router.get('/api/audio-jobs', eventHandler(() => {
+router.get('/api/audio-studios', eventHandler((event) => {
+  const ids = getQuery(event).include_legacy === '1'
+    ? new Set(audiobookJobs.filter(job => !job.config?.studio).map(job => job.book_id))
+    : new Set();
+  const projects = [...ids].map(id => {
+    const book = audiobookBook(id);
+    const published = audiobookPublishedEdition?.book_id === id;
+    return {
+      book_id: id, title: book.title, book_title: book.title, author: book.author,
+      legacy: true, cover: book.img, saved_at: 0, published, versions: published ? 1 : 0, published_version: published ? 1 : 0,
+    };
+  });
+  return { err: 'ok', projects };
+}));
+
+router.get('/api/book/:bookId/audio-studio', eventHandler(() => ({ err: 'not_found' })));
+
+router.get('/api/audio-jobs', eventHandler((event) => {
   if (audiobookJobs.length && !audiobookJobs[0].generation) {
     audiobookJobPolls += 1;
     const job = audiobookJobs[0];
@@ -671,7 +698,10 @@ router.get('/api/audio-jobs', eventHandler(() => {
       job.progress = 0.35;
     }
   }
-  return { err: 'ok', jobs: audiobookJobs.map(audiobookJobPayload) };
+  const { job_id, legacy_book_id } = getQuery(event);
+  const jobs = audiobookJobs.filter(job => (!job_id || String(job.id) === job_id)
+    && (!legacy_book_id || (String(job.book_id) === legacy_book_id && !job.config?.studio)));
+  return { err: 'ok', jobs: jobs.map(audiobookJobPayload) };
 }));
 
 router.patch('/api/audio-job/:jobId', eventHandler(async (event) => {
@@ -904,7 +934,9 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
   },
   user: {
     is_login: isLoggedIn,
+    id: isLoggedIn ? (isAdmin ? 'admin' : 'reader') : '',
     is_admin: isLoggedIn && isAdmin,
+    can_use_audio_studio: canUseAudioStudio(),
     nickname: isLoggedIn ? 'Admin' : '',
     avatar: '',
     extra: historyOverride || {},
@@ -1012,6 +1044,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
     smtp_username: 'user',
     smtp_password: 'password',
     smtp_encryption: 'SSL',
+    ALLOW_AUDIOBOOK_STUDIO: allowAudioStudio,
     AUDIOBOOK_BACKUP_RETENTION: 3,
     DOWNLOAD_FILENAME_FORMAT: 'id-title',
   }
@@ -1019,6 +1052,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
 
 router.post('/api/admin/settings', eventHandler(async (event) => {
   const body = await readBody(event);
+  if (body?.ALLOW_AUDIOBOOK_STUDIO !== undefined) allowAudioStudio = body.ALLOW_AUDIOBOOK_STUDIO;
   if (body?.SHOW_NETWORK_LIBRARY !== undefined) {
     showNetworkLibrary = body.SHOW_NETWORK_LIBRARY !== false;
   }
@@ -1231,6 +1265,16 @@ app.use('/api/admin/scan/list', eventHandler(() => ({
   ]
 })));
 
+router.get('/api/admin/import/email/settings', eventHandler(() => ({
+    err: 'ok',
+    settings: { enabled: false, host: '', port: 993, username: '', has_password: false, pulling: false, queue_revision: 0 },
+})));
+
+router.get('/api/admin/import/task', eventHandler(() => ({
+    err: 'ok',
+    task: { active: false, cancelled: false, kind: '', processed: 0, failed: 0 },
+})));
+
 router.get('/api/admin/import/settings', eventHandler(() => ({
   err: 'ok',
   settings: importSettings
@@ -1349,12 +1393,13 @@ router.get('/api/recent', eventHandler(() => {
   return readJson('api_recent.json') || { err: 'error', msg: 'mock not found' };
 }));
 
-router.get('/api/library', eventHandler(() => {
+router.get('/api/library', eventHandler((event) => {
   const data = readJson('api_recent.json') || { title: '本地书库', total: 0, books: [] };
   const books = (data.books || []).map((book, index) => ({
     ...book,
     state: { read_state: index === 0 ? 2 : 0 },
   }));
+  if (getQuery(event).stream !== '1') return { err: 'ok', total: books.length, books };
   const lines = [
     JSON.stringify({ err: 'ok', title: '本地书库', total: books.length }),
     ...books.map(book => JSON.stringify(book)),
@@ -1858,6 +1903,10 @@ router.post('/api/book/:id/media_type', eventHandler(async (event) => {
     media_type_locked: true,
   };
 }));
+
+router.get('/api/book/:id/versions', eventHandler(() => ({
+  err: 'ok', can_edit: false, version_type: null, versions: [],
+})));
 
 router.get('/api/book/:id', eventHandler((event) => {
   const id = getRouterParam(event, 'id');
