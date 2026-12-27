@@ -1,7 +1,5 @@
-<template>
-    <AudioJobsPage />
-</template>
-
 <script setup lang="ts">
-import AudioJobsPage from '@/components/AudioJobsPage.vue';
+definePageMeta({
+    redirect: to => ({ path: '/audio-studio', query: to.query, hash: to.hash }),
+});
 </script>

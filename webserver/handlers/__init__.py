@@ -4,12 +4,14 @@ import logging
 
 
 def routes():
+    from webserver.handlers import book_versions
     from webserver.webdav import handler as webdav
 
     from . import (
         admin,
         annotations,
         audiobook,
+        audiobook_studio,
         book,
         book_lists,
         booksource_admin,
@@ -28,6 +30,7 @@ def routes():
         theme,
         upgrade,
         user,
+        wap,
     )
 
     routes = []
@@ -39,14 +42,17 @@ def routes():
     routes += book_lists.routes()
     routes += reading_progress.routes()
     routes += annotations.routes()
+    routes += book_versions.routes()
     routes += kosync.routes()
     routes += comic.routes()
     routes += user.routes()
+    routes += wap.routes()
     routes += meta.routes()
     routes += booksource_admin.routes()
     routes += network_library.routes()
     routes += network_comic.routes()
     routes += audiobook.routes()
+    routes += audiobook_studio.routes()
     routes += plugins.routes()
     routes += plugin_exec.routes()
     captcha_routes = captcha.routes()

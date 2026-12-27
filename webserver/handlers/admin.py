@@ -117,7 +117,7 @@ class AdminUsers(BaseHandler):
                 "is_active": user.is_active(),
                 "is_admin": user.is_admin(),
                 "is_demo": demo_mode.is_demo_user(CONF, user),
-                "extra": dict(user.extra),
+                "extra": user.public_extra(),
                 "provider": user.social_auth[0].provider
                 if hasattr(user, "social_auth") and user.social_auth.count()
                 else "register",
@@ -268,12 +268,15 @@ class AdminUsersBatch(BaseHandler):
 
 class AdminTestMail(BaseHandler):
     @js
-    @auth
+    @is_admin
     def post(self):
-        mail_enc = self.get_argument("smtp_encryption")
-        mail_server = self.get_argument("smtp_server")
-        mail_username = self.get_argument("smtp_username")
-        mail_password = self.get_argument("smtp_password")
+        mail_enc = self.get_argument("smtp_encryption", "")
+        mail_server = self.get_argument("smtp_server", "")
+        mail_username = self.get_argument("smtp_username", "")
+        mail_password = self.get_argument("smtp_password", "")
+
+        if not mail_server or not mail_username:
+            return {"err": "params.invalid", "msg": _("请填写 SMTP 服务器和发件邮箱")}
 
         mail_from = mail_username
         mail_to = mail_username
@@ -292,9 +295,9 @@ class AdminTestMail(BaseHandler):
                 encryption=mail_enc,
             )
             return {"err": "ok", "msg": _("发送成功")}
-        except Exception as e:
-            logging.error(traceback.format_exc())
-            return {"err": "email.server_error", "msg": str(e)}
+        except Exception:
+            logging.exception("Failed to send SMTP test mail")
+            return {"err": "email.server_error", "msg": _("邮件发送失败，请检查 SMTP 配置后重试")}
 
 
 class AdminOwnerMode(BaseHandler):
@@ -454,6 +457,18 @@ class AdminSettings(BaseHandler):
         if "DOWNLOAD_FILENAME_FORMAT" in data and data["DOWNLOAD_FILENAME_FORMAT"] not in DOWNLOAD_FILENAME_FORMATS:
             return {"err": "params.download_filename_format", "msg": _("请选择有效的下载文件名格式")}
 
+        if "MAX_UPLOAD_BOOKS" in data:
+            count = data["MAX_UPLOAD_BOOKS"]
+            try:
+                if type(count) is not int and not (isinstance(count, str) and count.strip().isdecimal()):
+                    raise ValueError("invalid book count")
+                count = int(count)
+                if not 1 <= count <= 2**53 - 1:
+                    raise ValueError("book count outside representable range")
+            except ValueError:
+                return {"err": "params.max_upload_books", "msg": _("单次上传书籍上限必须是正整数")}
+            data["MAX_UPLOAD_BOOKS"] = count
+
         # 验证：上传相关的大小类配置必须是合法的大小字符串（如 4MB），
         # 否则会导致 /api/user/info 或 Tornado max_buffer_size 在解析时抛异常
         for size_key in ("MAX_UPLOAD_SIZE", "UPLOAD_CHUNK_THRESHOLD", "UPLOAD_CHUNK_SIZE"):
@@ -470,6 +485,9 @@ class AdminSettings(BaseHandler):
                     raise ValueError("chunk count must be positive")
             except (TypeError, ValueError):
                 return {"err": "params.max_chunk_count", "msg": _("最大分片数量必须是正整数")}
+
+        if "ALLOW_AUDIOBOOK_STUDIO" in data and type(data["ALLOW_AUDIOBOOK_STUDIO"]) is not bool:
+            return {"err": "params.audio_studio", "msg": _("有声书工作室权限需要布尔值")}
 
         if "AUDIOBOOK_BACKUP_RETENTION" in data:
             try:
@@ -523,6 +541,7 @@ class AdminSettings(BaseHandler):
             "INVITE_MESSAGE",
             "INVITE_MODE",
             "MAX_UPLOAD_SIZE",
+            "MAX_UPLOAD_BOOKS",
             "UPLOAD_CHUNK_ENABLED",
             "UPLOAD_CHUNK_THRESHOLD",
             "UPLOAD_CHUNK_SIZE",
@@ -575,6 +594,7 @@ class AdminSettings(BaseHandler):
             "MAIN_PAGE_RANDOM_COUNT",
             "MAIN_PAGE_RECENT_COUNT",
             "DEFAULT_PAGE_SIZE",
+            "ALLOW_AUDIOBOOK_STUDIO",
             "AUDIOBOOK_BACKUP_RETENTION",
         ]
 
@@ -972,7 +992,10 @@ class AdminBookList(BaseHandler):
             end = start + num
             page_ids = all_ids[start:end]
         if page_ids:
-            books = [utils.SimpleBookFormatter(b, self.cdn_url, self.api_url).format() for b in self.get_books(ids=page_ids)]
+            books = [
+                utils.SimpleBookFormatter(b, self.cdn_url, self.api_url, self.db).format()
+                for b in self.get_books(ids=page_ids)
+            ]
 
         return {"err": "ok", "items": books, "total": total}
 

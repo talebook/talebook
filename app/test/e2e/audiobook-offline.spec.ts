@@ -13,21 +13,13 @@ test('offline quick and advanced jobs play real MP3; page cancellation reaches t
         await expect(page.locator('.v-main')).toBeVisible({ timeout: 45000 });
     }
     await page.goto('/audio-jobs');
-    await expect(page.getByTestId('create-audiobook-from-jobs')).toBeVisible({ timeout: 45000 });
+    await expect(page.getByRole('heading', { name: '有声书工作室' })).toBeVisible({ timeout: 45000 });
     const playback = [];
     for (const mode of ['quick', 'advanced']) {
-        await page.goto('/audios/create?book=1');
-        await expect(page.getByTestId('select-audiobook-book-1')).toBeVisible({ timeout: 45000 });
-        await expect(page.getByTestId('selected-book-panel')).toContainText('EPUB');
-        await expect(page.getByTestId('create-wizard-unsupported-format')).toHaveCount(0);
-        if (mode === 'advanced') await page.getByRole('button', { name: '高级模式', exact: true }).click();
-        await page.getByRole('combobox', { name: '语音引擎' }).focus();
-        await page.keyboard.press('ArrowDown');
-        await page.getByRole('option', { name: 'Qwen3 TTS', exact: true }).click();
-        await expect(page.getByTestId('submit-create-wizard')).toBeEnabled();
-        const response = page.waitForResponse(response => response.url().endsWith('/api/book/1/audio-jobs') && response.request().method() === 'POST');
-        await page.getByTestId('submit-create-wizard').click();
-        const created = await (await response).json();
+        // Seed pre-studio jobs through the compatibility API. The studio only creates projects.
+        const created = await (await request.post(`${backend}/api/book/1/audio-jobs`, {
+            data: { mode, engine: 'qwen3tts' },
+        })).json();
         expect(created.err).toBe('ok');
         const id = created.job.id;
         await page.goto(`/audio-job/${id}`);
@@ -65,6 +57,17 @@ test('offline quick and advanced jobs play real MP3; page cancellation reaches t
         await page.getByTestId('player-toggle').click();
         await page.screenshot({ path: resolve(folder, `offline-${mode}-playback.png`), fullPage: true });
     }
+    await page.goto('/audio-studio');
+    const history = page.locator('a[href="/audio-studio/legacy/1"]');
+    await expect(history).toHaveCount(1);
+    await expect(history).toContainText('已发布');
+    await history.click();
+    await expect(page.locator('[data-job-id]')).toHaveCount(2);
+    await expect(page.locator('.job-book img')).toHaveCount(1);
+    await expect(page.locator('.job-body.compact')).toHaveCount(2);
+    await page.getByTestId('job-plan-toggle-1').click();
+    await expect(page.getByTestId('job-plan-1')).toBeVisible();
+    await expect(page.getByTestId('generation-progress')).toHaveCount(1);
     await request.post(`${backend}/_test/offline`, { data: { hold: true } });
     const created = await (await request.post(`${backend}/api/book/1/audio-jobs`, { data: { mode: 'quick', engine: 'qwen3tts', speed: 'x1.1' } })).json();
     expect(created.err).toBe('ok');
