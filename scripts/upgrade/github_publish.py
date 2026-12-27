@@ -76,15 +76,16 @@ class GitHub:
         gh(*args)
 
 
-def publish(store, directory, keys, commit, version, release_tag=""):
-    """Validate the entire matrix before writing any Release assets or channels."""
+def publish(store, directory, keys, commit, version, release_tag="", platform="linux"):
+    """Validate a platform's full matrix before writing its Release assets or channels."""
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or not keys:
         raise ValueError("A full commit and trusted signing keys are required")
-    expected = {f"stable-{arch}.json" for arch in ARCHITECTURES}
+    architectures = {"linux": ARCHITECTURES, "windows": {"windows-amd64"}}[platform]
+    expected = {f"stable-{arch}.json" for arch in architectures}
     if {path.name for path in directory.glob("stable-*.json")} != expected:
-        raise ValueError("All three architecture manifests are required")
+        raise ValueError("The complete release architecture matrix is required")
     assets = []
-    for arch in sorted(ARCHITECTURES):
+    for arch in sorted(architectures):
         path = directory / f"stable-{arch}.json"
         manifest = verify(path.read_bytes(), keys)
         if manifest["arch"] != arch or manifest["commit"] != commit or manifest["version"] != version:
@@ -115,4 +116,5 @@ if __name__ == "__main__":
         os.environ["RELEASE_COMMIT"],
         os.environ["RELEASE_VERSION"],
         os.environ.get("RELEASE_TAG", ""),
+        platform=os.environ.get("UPGRADE_PLATFORM", "linux"),
     )

@@ -11,6 +11,8 @@ if (!process.argv[2] || source === target || source.startsWith(target + path.sep
     !existsSync(path.join(source, '_next/static'))) {
   throw new Error('Pass the upstream Reader-only export directory (out/readest)');
 }
+// Build the pinned upstream revision with the manifest's patches, then pass its Reader-only export here.
+// The launcher and other host files are maintained by Talebook and survive each sync.
 const manifest = JSON.parse(readFileSync(path.join(target, 'TALEBOOK_SOURCE.json'), 'utf8'));
 const retained = new Set([...manifest.hostFiles, 'TALEBOOK_SOURCE.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md']);
 const existingText = new Map();
@@ -29,6 +31,8 @@ for (const name of readdirSync(target)) {
 for (const name of readdirSync(source)) {
   if (!retained.has(name)) cpSync(path.join(source, name), path.join(target, name), {recursive: true});
 }
+// Either page can be the first navigation under an obsolete Readest worker.
+// Put its cleanup module ahead of the exported Next.js script tags on both pages.
 for (const name of ['reader.html', '404.html']) {
   const filename = path.join(target, name);
   const html = readFileSync(filename, 'utf8');
@@ -51,6 +55,7 @@ function normalizeText(directory) {
   }
 }
 normalizeText(target);
+// Talebook owns the launcher markup. Refresh its preload block against the new Reader entry point.
 const launcherPath = path.join(target, 'talebook-launch.html');
 if (existsSync(launcherPath)) {
   writeFileSync(launcherPath, updateLauncherPreloads(

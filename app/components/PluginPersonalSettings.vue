@@ -378,6 +378,7 @@ async function save() {
     }
     saving.value = true;
     try {
+        // 留空表示保留保存的凭证，只提交本次填写的字段。
         const credentials = Object.fromEntries(Object.entries(credentialValues.value).filter(([, value]) => value));
         const rsp = await $backend('/plugins/connections', {
             method: 'POST',

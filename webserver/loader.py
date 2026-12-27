@@ -16,11 +16,12 @@ def atomic_write_text(path, text):
     fd, temp_path = tempfile.mkstemp(dir=directory, prefix=".%s." % filename, suffix=".tmp")
     try:
         try:
-            try:
-                mode = stat.S_IMODE(os.stat(path).st_mode)
-            except FileNotFoundError:
-                mode = 0o644
-            os.fchmod(fd, mode)
+            if hasattr(os, "fchmod"):
+                try:
+                    mode = stat.S_IMODE(os.stat(path).st_mode)
+                except FileNotFoundError:
+                    mode = 0o644
+                os.fchmod(fd, mode)
             output = os.fdopen(fd, "w", encoding="utf-8")
         except Exception:
             try:
@@ -82,6 +83,9 @@ class SettingsLoader(dict):
             self.update(manual.settings)
         except:
             pass
+
+        # Discard the retired search switch from existing configuration files.
+        self.pop("SIMPLIFIED_METADATA_SEARCH", None)
 
     def dumpfile(self, filename="auto.py"):
         s = "\n".join("%-30s: %s," % (repr(k), repr(v)) for k, v in sorted(self.items()))

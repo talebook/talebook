@@ -4,26 +4,32 @@ import logging
 
 
 def routes():
+    from webserver.handlers import book_versions
     from webserver.webdav import handler as webdav
 
     from . import (
         admin,
         annotations,
         audiobook,
+        audiobook_studio,
         book,
         booksource_admin,
         captcha,
         comic,
         files,
+        kosync,
         meta,
         network_comic,
         network_library,
         opds,
+        plugin_exec,
         plugins,
+        reading_progress,
         scan,
         theme,
         upgrade,
         user,
+        wap,
     )
 
     routes = []
@@ -32,15 +38,21 @@ def routes():
     routes += scan.routes()
     routes += opds.routes()
     routes += book.routes()
+    routes += reading_progress.routes()
     routes += annotations.routes()
+    routes += book_versions.routes()
+    routes += kosync.routes()
     routes += comic.routes()
     routes += user.routes()
+    routes += wap.routes()
     routes += meta.routes()
     routes += booksource_admin.routes()
     routes += network_library.routes()
     routes += network_comic.routes()
     routes += audiobook.routes()
+    routes += audiobook_studio.routes()
     routes += plugins.routes()
+    routes += plugin_exec.routes()
     captcha_routes = captcha.routes()
     routes += captcha_routes
     logging.info("CAPTCHA routes registered: %s", [r[0] for r in captcha_routes])

@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>从书库到有声书工作室 · ACTIVE</title><style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+      details { padding: 10px 0; }
+      summary { cursor: pointer; font-size: 15px; font-weight: 600; }
+      .card code { overflow-wrap: anywhere; }
+      </style></head><body><div class="page">
+<header class="hero">
+<h1>从书库到有声书工作室</h1><p>选书、制作、试听、发布，以项目为单位继续创作。</p>
+<div class="chips"><span class="chip active">ACTIVE</span><span class="chip">2026-12-12</span><span class="chip">app</span><span class="chip">来源 · PR #1153 本地体验反馈与 12 月 11 日交互稿</span></div></header>
+<main id="main-content">
+<section class="card"><h2>原始诉求与目标</h2>
+<p>原来从管理菜单打开的是制作任务列表。第一轮把该列表放在工作室首页的「执行记录」下，导致操作者遇到两个制作入口、两套创建表单。反馈要求按照交互稿重构整条制作流程，书库外框只在编辑项目时收起。</p>
+<p>读者到有声书架收听已发布作品。制作者从书籍详情创建或继续制作，也可以从「书库浏览」下方的「有声书工作室」找回项目。首页的主要对象是一张项目封面和它代表的草稿、角色与版本。</p></section>
+<section class="card"><h2>方案与交互边界</h2>
+<h3>收听入口与制作权限</h3>
+<p>按用户确认的范围，把浏览成品移入书库浏览的「有声书」页签，沿用页签、说明栏和工具按钮样式，保留续听、搜索、播放和播客。旧地址保留重定向。工作室移到书库浏览下方独立显示。系统设置的用户设置提供默认开启的开关，普通登录用户可为所有有阅读权的原书制作、发布自己的版本。关闭后只允许管理员查看和使用工作室。公开收听沿用原书访问权限。删除和站点维护权限仍归管理员。原有版本管理只列出非工作室的历史版本，批量清理也按这一范围执行，避免清除其他制作者可回滚的版本。空书库只在空状态提供一次创建入口。发布按项目互斥，同书不同项目可同时发布，读者从有声书页签或原书有声书详情切换不同演绎。旧制作方式生成的非工作室版本作为独立的一组。不同演绎用项目名及版本编号区分，从播放页进入版本选择时保留选中项和各自的进度。用户可发布和回滚自己项目的成品。任务创建时记录账户归属，管理员代为更新不转移项目。旧数据按原制作人识别，不追溯修改旧版本状态。</p>
+<p>入口与直接 URL 按用户信息返回的实际能力判断。服务端逐次检查设置、登录、阅读、书籍可见性与项目归属。每个制作者按原书拥有独立默认项目，复用命名项目存储，任务记录携带不可由客户端指定的归属信息。草稿、音效和历史版本不跨账户访问，旧项目沿用原有路径。站点管理员保留管理能力。验证跨账户、禁用、匿名、私有书、用户设置持久化和历史链接。</p>
+<p>影响 <code>spec/有声书.md</code>、<code>spec/书库.md</code>、系统配置、导航、书库页、用户信息、制作与发布接口、预览媒体和 Swagger。复测制作及发布流程，核对用户权限变化后的书架状态。</p>
+<h3>项目列表</h3>
+<p>使用 Talebook 原生 Nuxt 页面，复用站点主题、侧栏、应用栏和语言设置。内容区依照交互稿，标题右侧只有「创建新项目」。标题下依次为整行搜索和两种视图切换、发布状态与项目计数、三列封面网格或紧凑列表。默认展示所有可见项目，按最近保存时间排序。草稿还没有保存时间时使用关联任务的创建时间。空书架、筛选无结果、载入失败分别处理。移除全站任务列表入口及其独立路由。</p>
+<h3>从选书到剧本</h3>
+<p>从书架新建时，在同一弹窗内选择原书和填写项目名称。列表按需读取，选中后以单书接口核实格式和权限。允许同书不同项目。项目名暂存在当前标签页，开始识别或快速制作时才在服务端建项。书籍详情直达该书默认项目，沿用已有草稿。旧创建链接进入同一流程，移除旧制作表单。向导保留站点框架。高级制作确认角色和音色后校对剧本，快速制作进入项目内的生成进度。</p>
+<h3>编辑、生成和发布</h3>
+<p>项目首页及选书弹窗保持完整的 Talebook 框架。从工作室或原书进入制作页时，桌面导航默认缩至 Vuetify 的 56 像素图标栏，保留顶部栏与常用入口。各图标提供名称，顶部菜单可切回完整导航。只在制作布局内生效，不改变书库、手机或项目列表的导航设置。检查默认主题和内置主题，验证确认角色、进入全屏编辑和返回首页。</p>
+<p>全站悬浮的上传书籍按钮不属于制作流程。工作室首页、选书、向导、历史项目和旧任务详情通过页面元信息关闭全站上传入口。离开时按目标页面显示，不改动书库及编辑器内部的素材导入。检查同一会话连续进出页面时按钮的可见性。</p>
+<p>按确认角色页的操作区统一创建向导。制作方式、格式或权限阻断、识别中、确认角色均在分隔线下左侧提供返回按钮，依入口回到有声书工作室或书籍详情，右侧提供当前步骤的主操作。删除生成后的发布说明，操作栏仅保留必要按钮。可修改制作方式时由首个步骤进入，避免与离开项目的按钮混淆。检查按钮位置、命名项目与默认项目的返回目标和转换入口。</p>
+<p>进入编辑模式后隐藏书库页头、侧栏、悬浮上传和播放器。保留交互稿中的角色及工具、可拖拽留白、右侧目录和多音轨。项目顶部三个标签依次为剧本编辑、执行记录、发布管理。保存写入草稿，生成创建候选版本。记录可定位到版本，试听及发布、回滚沿用项目权限。退出前保存，菜单回到实际项目列表或原书详情，清除演示说明及示例导航。</p>
+<h3>旧地址与历史作品</h3>
+<p>旧管理列表书签打开项目首页。用户选择将旧任务按原书聚合，每本书在工作室首页显示一张历史项目卡片。历史项目独立于同书的新草稿，封面取自原书。卡片使用当前账号可见的任务、成品版本数和发布状态。点进后仅在页头展示一次封面、书名和作者，各次制作分别展示时间、状态与操作。已完成的历史制作默认收起技术指标，展开时可查看逐章明细。封面保持原图比例，不裁掉书名。从项目首页进入制作向导时，左上角可返回工作室，从原书进入时可返回原书。旧任务详情书签定位到原任务或关联的新工作室项目。继续支持查看进度、取消、重试、审查与修订。旧音频继续使用已有播放接口。</p>
+</section>
+<section class="card"><h2>长篇角色识别与确认</h2>
+<p>本轮反馈要求使用 Vuetify 进度条，并以本地第 12 号书《神秘复苏》整本为例，在十几秒内完成角色识别。目标从点击开始识别计至全部章节的角色名单可交互。单独记录剧本可校对时间，不用抽样或缓存代替全书识别。</p>
+<p>本地《西游记》任务从创建到待审查为 53.5 秒。原工具建立全书人名表后，逐章重新分词建表，人物画像又按每位候选人遍历所有段落。规则优先查看引文后面的名字，在连续对话中会把下一句说话人归给上一句。将“悟空应声”等动作连在人名后也会造成虚假角色。</p>
+<p>工作室内置识别器以引文附近的署名和动作收集全书说话人证据，分章归属引文。遇到明确的前置署名优先归属，后置署名不跨到下一轮对话，低把握的台词保留待确认。按实际发言量排序，固定旁白。人物画像取该角色的局部证据，保留 Voicebook 格式、段落定位及切分。自定义工具和其他制作方式保留兼容路径。</p>
+<p>沿用原有任务租约和取消控制。全部章节归属完成后，将本次识别的角色和样例提供给向导，整理完整剧本和定位数据期间允许选音色，完成后带入草稿。未有真实分母时展示 Vuetify 不定进度条，向导跳转或退出时移除。当前项目的状态接口按需返回选角信息，绑定本次尝试和项目权限。</p>
+<p>追加四本独立样本《神秘复苏》《这个地下城长蘑菇了》《诡秘之主》《沃伦·巴菲特全集》。区分小说引语与访谈逐行署名，单独人工核对说话人，记录核对范围、别名、漏识别、误报和引用证据；程序结果不作为人工真值。龙套保留原角色和台词，用户确认全书最多三句且只在一章发言才按年龄、性别复用音色，可在界面更换。即使只制作部分章节，也按全书判断资格，只显示所选章节的角色、示例和正文。补测跨章角色和仅在未选章节出现的人物。核查未匹配名单时，区分仅被提及的人物和有原文证据的发言人。对姓名与说话动词之间隔着短动作的情况，结合正文中的独立人名证据判断，复测时单独记录新增误报。新增部署限制为单核、2 GB 内存的 CPU 边缘环境。以独立容器设置 1 个 CPU 配额、2 GB 内存上限和禁用额外交换空间，记录全书名单生成、剧本写盘和容器峰值。结合真实服务流程检查是否有超限风险。同时统计剔除音效的全部引语候选和其中未归属项，评估后续模型需要处理的实际工作量。小模型作为后续讨论，本轮不引入模型下载、GPU 或云端依赖。测试书仅在本地读取，不将原书或生成剧本提交到仓库。</p></section>
+<p>四本书按原文分别整理独立的发言提示、称呼与动作索引，人工筛选命名角色和群体署名，译名异写在评测中合并，剧情中各自配音的身份保留。另按原书索引批量比对可检索的明确署名，与程序的命中、漏项、拆分和未核候选分别计数。未逐段推理的无署名台词不得视为人工真值。使用 Voicebook 随附的结巴词典判别常用词性，仅筛候选，不为每章重做分词。角色确认只载入本次任务的小份数据，点击校对才读取剧本，按角色名合并用户选择，不用过期初始选角覆盖已保存的版本。</p><p>真实第 12 号书的首轮交互观察到 408 行选角将下一步推到页面底部。将名单和示例分别限制在向导内部滚动，长名单增加搜索和共用音色筛选。初始选角再次打开也走轻量预览，已有编辑保留原来的读取路径。正文中的转引、帖子、信件不能仅按前一句出现的人名决定说话人，样例优先使用署名明确的对白。</p><section class="card"><h2>影响范围</h2><p>Nuxt 主导航与布局、工作室、选书、书籍详情操作、有声书架、历史任务兼容及相关测试。沿用现有存储。项目列表增加可选的历史项目聚合，任务查询可按单个任务或历史项目取数，避免全站最近 200 条限制截断记录。原书不可见时隐藏历史卡片，管理员可管理站内任务，其他人限本人。另涉及工作室识别子进程、选角预览和进度组件。同步 Swagger。对应规格为 <a href="../../spec/有声书.md">有声书</a> 。设计参考为 20261211-audiobook-studio-demo.active.html 。</p></section>
+<section class="card"><h2>角色资料与原文去重</h2>
+<p>《神秘复苏》的封面与简介排在正文之前。校对时发现位置 4 的「第二章 临时讲课」在选角引用中多了「第四章」。编辑器在引用和 Markdown 标题直接显示原章名。拖动只移动开篇书名，重命名只同步未改写且未锁定的同章朗读标题。分章文件名用数字顺序前缀，避免重复合成章号。补充换序、改名和朗读验证。</p>
+<p>实书第 5、6 章在标题内用换行分隔章号和章名，又在下一段重复完整标题。Voicebook 将它们分别切章。对照原书目录和来源路径核对 1,994 个解析片段，375 个短片段只含章名，另有跨段重复标题和整章重复的情况。只在制作副本内清理，不写回 EPUB。按来源、顺序和文本三者判断，合并同文件连续重复标题时保留两侧正文。不同来源中相邻同标题且正文完整匹配的章节去重。实书第 657 章仅相差一个连续句号，允许在千字以上长章中折叠重复句号进行对照，不忽略其他标点或任何正文文字差异。保留不同内容的同名章、异名章和重复对白。历史草稿只清理未经编辑的冗余内容，保留正文定位、章节 ID、音轨、发布快照与手工修改。进入编辑后按原有保存流程生效。</p>
+<p>从旧版补回角色定位、性别、年龄、地域与语速，在确认角色页展示人物属性并可调整语速，在角色设置子页提供完整资料与音色、语速调整。地域用于匹配方言音色，是否带口音由实际音色决定。选角和校对之间按姓名传递修改，实际生成读角色字段。发言比例的颜色底条起点对齐名字，排除头像和间距。默认头像继续显示两个字，内置至少 100 张按常见小说类型分类的原创肖像。在确认角色与角色设置中从头像进入图库，可切换分类、选择或恢复文字头像。编辑元数据仅保存头像编号，不将图片写进剧本，页内所有角色标识同步。验证覆盖选角、编辑、保存重开、长列表占比、真实 EPUB 及历史草稿保护。</p>
+<p>正文改成整章共享一个浏览器可编辑区。原生选区在正文段落之间连续移动，段落、标题、角色和停顿仍单独维护。只复制选中文字和段落换行，支持正反向拖选、键盘扩选、批量标记角色、剪切、替换与撤销。禁止跨越锁定段落或书名章名边界的删除。测试覆盖跨段替换、输入法、锁定和原有选区试听。</p>
+<p>浏览器替换完整一段时可能移除文字容器，造成保存旧值。统一由正文选区逻辑处理这类替换，包括全选一段后输入带前后空格的文本。先完成角色定位再生成选角预览，使主角与重要角色在确认和校对时一致。</p>
+<p>实测《神秘复苏》第一章至第十章。经用户同意，仅发送这十章朗读文本给当前配置的微软 Edge TTS。在本地开发容器独立目录调用检查、剧本快照、Voicebook 生成和工作室混音，沿用服务全局限流，记录逐章耗时、重试与成品校验。测试不发布、不更新书库草稿。十章基准完成后，使用相同的第一章剧本单独对照两路并发且附加启动间隔为零的效果。使用独立的临时目录和冷缓存，保留错误退避和服务端要求的等待，不与其他任务并行，不修改站点配置。</p>
+<details><summary>内置头像库 · 生成提示词</summary><p>内置 imagegen 工具制作四张方形图集，每组 25 个角色。打包时转为 WebP。公共提示与下列各主题提示依次组合。</p><p>Create a SQUARE 1:1 sprite atlas of exactly TWENTY FIVE different original novel character head portraits arranged precisely in FIVE COLUMNS and FIVE ROWS. Five equal-width cells per row. Each cell is a SQUARE filled edge to edge with a single flat muted pastel color background, varying by cell, no frames, no circles, no margins, absolutely NO gutters, NO writing, no text or logos. Boundaries at exactly 20%, 40%, 60%, 80% of canvas in both axes. Each portrait shows one head and collar only. Face centered in middle of its own square for circular icon crop, hair with small breathing room at top. Heads all similar scale. Faces legible and distinctive at tiny sizes. Beautiful polished hand-drawn editorial illustration from a contemporary Chinese illustrated novel, fine ink edges, warm crisp graphic cel shading, reserved rich colors, directional light, exquisite characteristic eyes, expressive brows, distinctive varied ages and facial silhouettes. Fully dressed, no props obstructing faces. Character brief in row order from left to right.</p><h4>city</h4><p>Modern Chinese life. Row 1 curious school boy with messy hair, school girl with braids, teenage male student with glasses, teenage girl bob cut, cheerful young male athlete. Row 2 thoughtful woman student, smart male detective in his 20s, short hair young lady reporter, business man side part, bespectacled female teacher. Row 3 middle aged male doctor, female nurse, weary male driver, warm mother with bun, sturdy male worker. Row 4 curly-haired auntie, older uncle with receding hairline, elderly Chinese grandmother, old grandpa scholar, white-haired elderly lady gardener. Row 5 bold young male singer, confident young woman painter, stylish female lawyer, serious male manager, mature woman scientist with round glasses.</p><h4>historical</h4><p>Ancient Chinese historical fiction, wuxia and xianxia; beautiful Han period clothing, ink, jade, vermilion and gold. Row 1 young scholar, young woman swordswoman, boy novice monk, little girl with two hair buns, young prince. Row 2 imperial princess, male sovereign, mature empress, gray haired chancellor, young maid. Row 3 calm young Daoist man, white-haired immortal woman, ancient bearded master, black-haired stern general, woman general. Row 4 male merchant, innkeeper woman, elderly grandmother, elderly monk, middle aged physician. Row 5 male wandering hero with headband, veiled mysterious lady eyes exposed, handsome male court musician, silver-haired man with forehead mark, fiery sorceress.</p><h4>fantasy</h4><p>Epic European fantasy fiction, original diverse characters, vivid rich teal, violet, ochre. Row 1 young male traveling bard, young redhead heroine, old white haired male wizard, blond woman knight, old dwarf king with big beard. Row 2 dark-haired elf lord, green-haired elf princess, female alchemist with goggles, small smiling fairy boy, blue-skinned female sorcerer. Row 3 orc shaman, woman with small dragon horns, silver haired wolf boy, female fox spirit, goblin merchant. Row 4 old woman witch, brown skinned woman paladin, dark skinned young male healer, fair prince with curls, regal dark skinned queen. Row 5 traveling female archer, male ranger hood up, dashing male pirate captain, freckled young girl apprentice, anthropomorphic wise owl librarian.</p><h4>mystery</h4><p>Contemporary supernatural mystery and science fiction novels, moody cinematic light with mist blue, dusty pink, amber and dark teal. Most characters East Asian. Row 1 sharp-eyed male high schooler in black blazer, anxious male classmate in glasses, female class monitor, stern male investigator, female detective. Row 2 mysterious old man, pale spectral old woman, serious middle aged male teacher, woman medium with dark fringe, smiling eerie doll with porcelain face. Row 3 male hacker hoodie, woman engineer wearing goggles, older male laboratory professor, Asian female lab assistant, friendly old male janitor. Row 4 female astronaut, young male starship pilot, older dark skinned woman commander, young man with cybernetic eye, female android. Row 5 small round robot, handsome masked agent, distinguished mustached gentleman in fedora, ghostly woman with long white hair, black cat with golden eyes.</p></details><p>素材在 <code>app/public/studio/portraits/</code> 。</p></section>
+<section class="card" id="role-benchmark"><h2>四本书的选角实测</h2>
+<p><strong>前期实测，去重前的开发库从点击到可选角色 2.78 秒，6.61 秒可校对。</strong> 在 Chrome DevTools 中从本地第 12 号书进入高级制作。用页面观察器分别记录点击、列表渲染及下一步启用时刻。首轮 3.66 秒显示 408 行，7.42 秒可校对。发现转引帖子的阅读者被当作发帖者，以及长列表将下一步挤出首屏。调整后用同一本书的独立命名项目重新识别，2,779 毫秒出现 376 行，含一位旁白。6,605 毫秒校对按钮可用。在高 682 像素的窗口，按钮底部距顶端 614 像素。25 毫秒时已出现 4 像素高的 Vuetify 不定进度条。两个本地项目均停在校对前，没有发起语音合成或发布。后续补充动作与称谓规则，两个草稿保留原名单。首轮参考名单命中从 681 组提升至 693 组。例子包括弥拉、郑经理及卫兵长。下面的限额复测使用最终规则。</p>
+<p>独立测试库逐步进入校对并更换李阳的音色，3.01 秒可选角，9.14 秒可校对，11.21 秒进入编辑器。全量草稿保存返回 200 时共用 37.17 秒，修订号从 1 升至 2，刷新可重开。大请求被 Chrome 调试缓存淘汰后改查服务端修订号。仅改音色仍需序列化和保存整本，长书的保存耗时需要继续处理。</p>
+<h3>单核和 2 GB 内存下的运行情况</h3>
+<p>Docker 使用 <code>--cpus=1 --memory=2000000000 --memory-swap=2000000000 --network none</code>。容器内核对 CPU 配额、内存限制和零额外交换空间。峰值取自容器的 <code>memory.peak</code>。测试机只限制资源配额，没有模拟某款低功耗处理器的单核性能。这是一次本地测量，未覆盖并行任务。</p>
+<p>去重前使用测试账户与临时书库，注入第 12 号书的原 EPUB，隔离运行 Talebook API、调度器、子进程与数据库。提交高级制作后 2.597 秒通过接口拿到 385 个选角项，含固定旁白，内存峰值 413 MB。9.346 秒草稿就绪，10.106 秒读完 127,780,008 字节的草稿响应。容器峰值 1,113 MB。没有发生内存耗尽或进程被杀。计时包含轮询和本机回环传输，不含浏览器渲染、合成和发布。</p>
+<p>去重前，另用相同限制依次启动四个新识别进程，测量从创建进程到选角文件可读、剧本与定位文件写完的耗时。按下表书序分别为 2.195 / 4.600 秒、1.041 / 1.905 秒、1.718 / 3.400 秒、1.135 / 2.728 秒。四次所在容器的整体内存峰值 708 MB。</p>
+<h3>名单覆盖与署名对白分开统计</h3>
+<p><strong>去重后复测</strong>　按同样的 1 核、2 GB 容器限制断网复测，四书顺序评测峰值 212 MB。在同一进程随后重新对第 12 号书执行完整识别并写出文件，2.227 秒可读选角，4.066 秒写完剧本，累计峰值 735 MB。含旁白共 385 位。入口传输与浏览器渲染不在此计时内。</p>
+<p>《神秘复苏》从 1,994 个片段整理为 1,611 项，含封面和简介。抽查第五、六章各保留一项。两个旧项目在只读核对时均可还原为 1,611 项，手动指定杨间朗读的第 35 章仍保留。已有生成历史的版本不重新排章。不同名的原文内容保留，例如原书第 533 章后混入的另一篇首章，需制作者取舍。</p>
+<p>四个 EPUB 都按全书读取。参考名单从正文的独立发言提示、人物动作、称呼和访谈行首署名索引人工整理，首轮共 731 组。不含固定旁白。斜线表示同组拼写，不同身份需各自配音时单列。名单外结果再回查原文，补充 365 个角色及泛称，单列别名和误报。评测数据与识别代码隔离。此次迭代用这四本书调试过规则，不属于未见过的盲测。长篇小说未逐段人工穷举全部无署名对白，无法证明名单完备。名单命中比例不代表全书准确率。</p>
+<p>署名抽查只统计有明确行首署名或可以由原文提示独立定位的引语，使用段序和段内偏移核对。未确定和分错人都按未命中处理。同一人物不同写法重复出现时计一次名单命中，同时列为拆分。下表在相同资源限制下使用评测脚本单独计时，包含读书、全书归属和画像，不含写剧本、HTTP 与浏览器绘制。待确认统计全部引语候选中未能确定说话人的条目，排除识别出的拟声词。仍可能包含引用文字或短语，不能按全部真人对白理解。</p>
+<div class="table-wrap"><table><thead><tr><th>原书</th><th>解析章节</th><th>识别</th><th>候选角色</th><th>首轮命中</th><th>署名抽查</th><th>待确认 / 引语候选</th><th>共用音色</th></tr></thead><tbody><tr><td>神秘复苏</td><td>1,611</td><td>2.020 秒</td><td>384</td><td>262 / 272</td><td>7,017 / 7,028</td><td>23,769 / 52,219</td><td>7</td></tr><tr><td>这个地下城长蘑菇了</td><td>940</td><td>0.828 秒</td><td>293</td><td>171 / 184</td><td>150 / 150</td><td>8,571 / 13,163</td><td>6</td></tr><tr><td>诡秘之主</td><td>1,253</td><td>1.469 秒</td><td>352</td><td>162 / 177</td><td>305 / 305</td><td>20,461 / 39,684</td><td>1</td></tr><tr><td>沃伦·巴菲特全集</td><td>188</td><td>0.934 秒</td><td>107</td><td>98 / 98</td><td>17,306 / 17,306</td><td>2,576 / 19,892</td><td>0</td></tr></tbody></table></div>
+<p>四本书的署名抽查覆盖 445 组，均在返回名单内。首轮参考中还有 38 组未精确匹配，其中包括别称、仅被提及的人物以及发言证据不足的候选。复核发现 22 项明确误报、11 项疑似异写。人皮纸的文字是否应单独配音尚未确定。保留原文姓名供编辑者复查，不按字形相近直接合并人物。</p>
+<p>对照复测截取相同输入，旧工具按全段、逐章归属、批量画像运行，新工具按同范围归属及画像。《神秘复苏》从第 3 个解析章节开始的 12 章用时从 0.82 秒降至 0.06 秒，两个版本的署名命中均为 16 / 16。《沃伦·巴菲特全集》首个芒格署名章节从 0.95 秒降至 0.05 秒，行首发言命中从 0 / 316 升到 316 / 316。小样本对照不外推成整书加速倍数。</p>
+<h3>后续算法讨论</h3>
+<p>《神秘复苏》有 23,824 条待确认的引语候选。同章前后三轮的已知说话人去重后，6,802 条只有一名候选，11,078 条有两名，1,562 条没有候选。说话人可能不在窗口内，不能将唯一候选直接当成答案。若额外分配 5 秒，每条仅约 0.21 毫秒。建议先对人名、称谓与别名建立索引，用邻近发言人、对话顺序、被称呼者和距离等特征训练小型排序器，允许拒绝选择。再用难例对照字符级卷积网络或蒸馏后的短文本编码器。生成式模型可在训练机辅助标注。当前版本未加载模型，以上均未实测。</p>
+<p>可参考 Yu 等的中文说话人识别研究 <a href="https://aclanthology.org/2022.naacl-main.165/">End-to-End Chinese Speaker Identification</a>，以及 <a href="https://aclanthology.org/2024.sighan-1.1/">Automatic Quote Attribution in Chinese Literary Works</a> 对明确署名与隐含说话人的区分。下一轮应由人工独立标注无署名对话，按整书划分训练与保留样本，单独报告名单召回、误报、拒答和错配。</p>
+<p>复测使用 <code>python3 -m scripts.benchmark_audiobook_roles --book-dir /path/to/epubs --report /tmp/cast.json</code> ，按文件名选书，也可通过 <code>--book</code>、<code>--mush</code>、<code>--lord</code> 和 <code>--buffett</code> 指定路径。四份名单和复核标签保存在 <code>tests/fixtures/audiobook_roles/</code> 。书籍和原文不随测试分发。</p>
+<details><summary>神秘复苏 · 名单与逐项差异</summary><p>原书 SHA-256 前 16 位为 <code>5b2fb9f177a33384</code> 。可与复测报告核对。</p><p>署名抽查涉及 226 组，未分配 10 句，错配 1 句。</p><h4>参考名单未命中 · 10</h4><p>吕跃、孙经理、张总、方平、林山、猎人、王叔叔、王总、王阿姨、苏蕾</p><h4>候选误报 · 5</h4><p>大海市叶师傅、家伙、尸体、朋友、鬼影</p><h4>疑似异写，未自动合并 · 11</h4><p>万珊珊、何月薄、何玉莲、官云、张羡、杨见、熊文、王寨灵、王班珊、陆文、黄雅</p><h4>身份或发言待确认 · 1</h4><p>人皮纸</p><h4>另查出的称呼或别名 · 9</h4><p>副部长曹延华 → 曹延华、坟场主罗千 → 罗千、陸志文 → 陆志文、刘队长 → 刘队、杨队 → 杨间、沈队 → 沈良、章队 → 章华、三岛 → 三岛社长、外国女子 → 凯利</p><h4>复核补充人名与通用角色 · 96</h4><p>万州、万路德、中年妇女、中年经理、中年队长、于成志、伯母、信使、候选队长、凯利、出租车司机、出租车师傅、出租车老司机、刘欣悦、刘洋、副驾驶男子、医生、华佗、同事、同学、员工、国外女子、国王、坟场老人、墨镜男子、外国人、外国男子、大巴司机、女人、女尸、女生、女联络员、奸商、妇女、客服小姐、富二代、小伙子、小刘、小女孩、小老板、少女、局长、屠夫、干尸男子、年轻人、年轻男子、张元清、张隼、徐明、放映员、易娣、曹斌、李庆之、李洋、梁圆、段鹏、王老师、男同事、男子、男孩、男生、白发男子、矮胖男子、秃头中年男子、秃头男子、纸人、绅士、美女、老大爷、老总、老者、胡佳佳、苏晴、苗教授、荷官、虎哥、表妹小圆、西装中年女子、西装女子、西装青年、记者、负责人、赵小雅、郑小荣、部长、钱信、钱蓉、销售人员、销售经理、闻忠、阿伟、陈星、驭鬼者、鬼童、鸭舌帽男子、鹰哥</p><h4>首轮参考名单 · 272 组</h4><p>杨间 李阳 王小明 童倩 柳三 张伟 刘小雨 江艳 冯全 李军 王珊珊 孙瑞 曹延华 张丽琴 周登 张羡光 苗小善 刘奇 曹洋 黄子雅 王察灵 赵建国 张显贵 老鹰 柳青青 何银儿 何月莲 张韩 王勇 熊文文 杨小花 沈良 叶真 严力 李乐平 阿南 张雷 杨孝 陆志文 李瑶 赵开明 林北 沈林 刘老板 李易 王彬 红姐 章华 阿红 刘队 孙义 高明 姜尚白 叶枫 刘紫 陈博士 贺峰 王善 樊兴 陈淑美 骆胜 长泽 香兰 秦媚柔 卫景 罗素一 钟山 董玉兰 王国强 许峰 杨问 刘强 万德路 老李 王信 王海燕 王小强 陈义 方世明 三岛社长 张一鸣 孙于佳 孙仁 朱见 周正 赵磊 张芬 费总 王泉 惠子 独眼老人 王根全 瞎眼老人 郭凡 廖凡 王江 小圆 李跃 何老板 郑义静 方镜 阿飞 叶俊 苏凡 陈桥羊 唐老板 郝少文 张高 柳白穆 王风 钟燕 孙俪红 王晗 李经理 张浩 黄飞 王东 周杰峰 郭幽 张庆 刘思悦 林蕴徽 吴越 王岳 山崎 张志东 周泽 吴峰 钱枫 秦老 蔡玉 大强 何龙 聂英平 小茹 罗文松 张文文 秦总 顾程 万皓 萧阳 上官云 周梅 刘岩 张大爷 江姨 王教授 老王 何川 林龙 保罗 贺天雄 裴东 阿珍 安娜 罗大师 小郑 林落梅 胡凯 万兴 阿武 孟小董 张幼红 庄园主 马钧 魏群 马有财 高志强 徐一平 王野 刘助理 林辉 刘明新 万铜 秦开 何连生 王杰 傅风 戴森 张元 孔峰 黛西 罗永 吴云 曲洪涛 赵丰 杨子锋 王陆 王卓 王阿姨 丽姐 马总 戴勇 林山 白教授 钱毅 张建 美岛 周林 刘子文 凯丽 张展 张洞 查理 罗千 传教士 举棺人 张涛 苏蕾 钱万豪 王叔叔 欧阳天 孙经理 钱总 张总 阿海 钱医生 郑经理 张辉 方平 田野 吕跃 杜洪 张怡 西蒙 钢琴家 船长 挖墓人 王总 孙大爷 张伯华 刘建明 雷虎 刘驰 周浩 张蕾 婉月 林昊 王悦 吴组长 林小夕 唐燕燕 刘元 张鑫
+众人 经理 队长 老人 服务员 工作人员 中年女子 青年保安 老板 司机大哥 女子 小卖部老板 光头师傅 中年男子 司机 警员 老婆婆 女销售 通讯员 西装男子 保安 保镖 女孩 青年 老头 服务生 猎人 助手</p><h4>程序输出及识别到的发言次数 · 384 项</h4><p>杨间 × 11538　李阳 × 892　王小明 × 596　江艳 × 568　张伟 × 509　柳三 × 492　童倩 × 452　冯全 × 393　刘小雨 × 377　李军 × 369　孙瑞 × 366　曹延华 × 336　王珊珊 × 318　张丽琴 × 313　周登 × 303　黄子雅 × 280　苗小善 × 272　熊文文 × 248　曹洋 × 227　叶真 × 224　王察灵 × 209　张羡光 × 206　老鹰 × 192　杨小花 × 184　张显贵 × 180　张韩 × 178　何月莲 × 178　柳青青 × 172　赵建国 × 168　刘奇 × 166　何银儿 × 156　沈良 × 139　张雷 × 139　严力 × 131　姜尚白 × 127　李瑶 × 126　王勇 × 125　红姐 × 117　罗素一 × 110　陆志文 × 110　林北 × 102　沈林 × 102　赵开明 × 97　杨孝 × 95　刘老板 × 95　刘紫 × 94　李易 × 94　李乐平 × 93　章华 × 92　陈淑美 × 86　王彬 × 85　阿南 × 83　樊兴 × 81　许峰 × 80　王善 × 79　阿红 × 78　贺峰 × 78　钟山 × 76　叶枫 × 74　高明 × 71　刘队 × 69　秦媚柔 × 69　万德路 × 66　香兰 × 66　孙义 × 65　卫景 × 60　王信 × 60　王小强 × 59　陈博士 × 57　郭凡 × 56　经理 × 55　何老板 × 54　陈义 × 52　朱见 × 52　小圆 × 51　长泽 × 50　独眼老人 × 50　陈桥羊 × 49　王海燕 × 48　赵磊 × 45　王泉 × 45　廖凡 × 45　女子 × 44　王江 × 44　骆胜 × 44　王国强 × 44　男子 × 43　张一鸣 × 42　方世明 × 42　惠子 × 41　三岛社长 × 40　王东 × 38　张大爷 × 38　刘强 × 37　董玉兰 × 37　孙于佳 × 36　孙仁 × 36　李经理 × 35　郝少文 × 35　王风 × 35　瞎眼老人 × 35　张芬 × 34　周正 × 33　老人 × 33　阿飞 × 32　官云 × 32　老李 × 32　苏凡 × 32　周泽 × 32　方镜 × 31　中年男子 × 31　叶俊 × 31　大强 × 31　柳白穆 × 30　张庆 × 30　王根全 × 30　唐老板 × 29　费总 × 29　郭幽 × 29　李跃 × 28　妇女 × 28　郑义静 × 28　罗文松 × 28　庄园主 × 28　林蕴徽 × 28　张文文 × 28　秦老 × 26　蔡玉 × 26　小茹 × 25　杨问 × 25　贺天雄 × 23　张高 × 22　王晗 × 22　传教士 × 22　周梅 × 22　王岳 × 20　秦总 × 20　张浩 × 19　三岛 × 19　钟燕 × 19　阿珍 × 19　罗大师 × 18　孙俪红 × 18　赵小雅 × 18　顾程 × 18　钱总 × 17　高志强 × 17　周杰峰 × 17　张志东 × 17　保罗 × 16　西装男子 × 16　马钧 × 16　王卓 × 16　众人 × 15　司机 × 15　马有财 × 15　服务员 × 15　林落梅 × 15　山崎 × 15　万兴 × 15　刘思悦 × 15　孟小董 × 15　吴峰 × 14　魏群 × 14　人皮纸 × 14　吴越 × 14　工作人员 × 14　罗永 × 14　张建 × 14　刘明新 × 14　女尸 × 14　中年女子 × 14　阿武 × 13　绅士 × 13　青年 × 12　司机大哥 × 12　驭鬼者 × 12　黄飞 × 12　裴东 × 12　万铜 × 12　何连生 × 12　聂英平 × 12　萧阳 × 12　戴森 × 12　王陆 × 12　警员 × 11　孔峰 × 11　林龙 × 11　唐燕燕 × 11　罗千 × 11　钱枫 × 10　保安 × 10　美女 × 10　林昊 × 10　上官云 × 10　林小夕 × 10　秦开 × 10　赵丰 × 10　刘子文 × 10　何龙 × 10　张幼红 × 10　钢琴家 × 10　屠夫 × 10　刘岩 × 10　江姨 × 10　老板 × 9　保镖 × 9　老王 × 9　副部长曹延华 × 9　光头师傅 × 9　戴勇 × 9　万皓 × 9　外国男子 × 9　傅风 × 9　欧阳天 × 8　黛西 × 8　胡佳佳 × 8　吴云 × 8　胡凯 × 8　钱信 × 8　张元清 × 8　安娜 × 8　于成志 × 8　杨见 × 7　女销售 × 7　同事 × 7　李洋 × 7　王野 × 7　刘助理 × 7　美岛 × 7　梁圆 × 7　林辉 × 7　男生 × 7　纸人 × 7　青年保安 × 6　出租车司机 × 6　虎哥 × 6　小卖部老板 × 6　白教授 × 6　王悦 × 6　周林 × 6　老总 × 6　曲洪涛 × 6　张洞 × 6　张涛 × 6　小郑 × 5　年轻男子 × 5　老头 × 5　何川 × 5　年轻人 × 5　苏晴 × 5　万州 × 5　阿伟 × 5　张展 × 5　王杰 × 5　张隼 × 5　闻忠 × 5　李庆之 × 5　富二代 × 4　老婆婆 × 4　鸭舌帽男子 × 4　周浩 × 4　万路德 × 4　西装青年 × 4　钱毅 × 4　华佗 × 4　田野 × 4　表妹小圆 × 4　秃头中年男子 × 4　助手 × 4　凯丽 × 4　易娣 × 4　查理 × 4　放映员 × 4　张伯华 × 4　同学 × 3　段鹏 × 3　奸商 × 3　服务生 × 3　雷虎 × 3　女孩 × 3　局长 × 3　家伙 × 3　通讯员 × 3　刘驰 × 3　张辉 × 3　尸体 × 3　员工 × 3　钱蓉 × 3　刘元 × 3　张鑫 × 3　鬼童 × 3　徐明 × 3　信使 × 3　杨子锋 × 3　坟场主罗千 × 3　凯利 × 3　西装女子 × 3　张怡 × 3　国王 × 3　挖墓人 × 3　孙大爷 × 3　钱万豪 × 2　中年队长 × 2　小老板 × 2　丽姐 × 2　女人 × 2　小女孩 × 2　万珊珊 × 2　马总 × 2　张元 × 2　小刘 × 2　销售人员 × 2　阿海 × 2　王教授 × 2　队长 × 2　女生 × 2　钱医生 × 2　鬼影 × 2　男同事 × 2　沈队 × 2　朋友 × 2　徐一平 × 2　婉月 × 2　老大爷 × 2　出租车师傅 × 2　小伙子 × 2　伯母 × 2　陈星 × 2　荷官 × 2　杜洪 × 2　郑小荣 × 2　王班珊 × 2　坟场老人 × 2　外国女子 × 2　西蒙 × 2　陆文 × 2　大巴司机 × 2　举棺人 × 2　曹斌 × 2　苗教授 × 2　记者 × 2　王老师 × 1　刘建明 × 1　刘队长 × 1　出租车老司机 × 1　销售经理 × 1　矮胖男子 × 1　部长 × 1　老者 × 1　外国人 × 1　章队 × 1　女联络员 × 1　郑经理 × 1　负责人 × 1　客服小姐 × 1　张蕾 × 1　刘洋 × 1　男孩 × 1　吴组长 × 1　少女 × 1　副驾驶男子 × 1　刘欣悦 × 1　中年经理 × 1　秃头男子 × 1　杨队 × 1　干尸男子 × 1　白发男子 × 1　大海市叶师傅 × 1　鹰哥 × 1　中年妇女 × 1　国外女子 × 1　医生 × 1　何玉莲 × 1　墨镜男子 × 1　陸志文 × 1　候选队长 × 1　西装中年女子 × 1　何月薄 × 1　王寨灵 × 1　张羡 × 1　黄雅 × 1　熊文 × 1　船长 × 1</p></details><details><summary>这个地下城长蘑菇了 · 名单与逐项差异</summary><p>原书 SHA-256 前 16 位为 <code>f9a289ff0e9a53bf</code> 。可与复测报告核对。</p><p>署名抽查涉及 55 组，未分配 0 句，错配 0 句。</p><h4>参考名单未命中 · 13</h4><p>十四、哈伊、噗西、小诺、拉尔夫、拉文克罗、新月、短斧、老头、阿黄、马可大师、黄皮书、黄皮噗叽</p><h4>同组名称拆分 · 1</h4><p>蜜拉贝儿</p><h4>候选误报 · 11</h4><p>人类、史莱姆、大师、明问、来人、渡亡之手、菇体、菇帽、菌丝、菌堡、龙瞳</p><h4>另查出的称呼或别名 · 4</h4><p>塞缪尔祭司 → 塞缪尔、半龙人加尔 → 加尔、马可 → 马可大师、法尔会长 → 法尔</p><h4>复核补充人名与通用角色 · 106</h4><p>七号、中年男人、中队长、丽塔、二组队长、侍卫队长、克鲁玛、前勇者、剑士、助手、勇者、医生、十三、半魔、卡尔文、厄尔利、吉尔斯、同伴、噗叽们、埃文、塔骨、塞拉尔、士兵、大主教、奥克斯、女人、女子、女孩、妈妈、威尔、孔学儒、守卫、安东、安格斯伯爵、室友、小女孩、小姑娘、小男孩、小绿、小队长、少女、尤利安、总指挥、战士、拉玛、指挥官、教徒、斥候噗叽、族长、杜瓦林、死神、母亲、比安卡、沃伦、涅芙瑞拉、深炉氏族长、游侠、狐人、猪人公爵、玛尔加斯、瑞德、瓦伦、男人、男子、男孩、皇帝、神木、福伯、科马克、纳萨、维马克、绿龙、罗纳、老人、老兵、老师、老狼、老者、老锤、老鱼人、胖子、臭鱼、船长、艾尔林、艾登、茜尔维娅、茱莉亚、菌主、菜鸟、薇拉莉丝、蘑裔、虚影、血族、角魔、语音噗叽、赛伦、赛门、迪塔斯、酒客、酒馆老板、金斯、青年、骑士、魔族、魔裔、龙人</p><h4>首轮参考名单 · 184 组</h4><p>林珺 诺里斯 维拉 迪兰 伊南娜 魔王 西吉蒙德 西瑞安 索菲亚 阿拉玛 大龙 路易莎 法尔 托林 埃里克 林克 十五 萨利安 贝拉 诺瓦 格雷 艾丁 洛伦佐 格伦姆 巴铎 基罗 剑圣 菲灵 菲音 小黑 田中 小蓝 艾尔维恩 狄恩 伊洛斯 十号 莫提斯 噗叽 加尔 星火 巴洛克 四号 夜鸮 蜜拉贝儿 / 蜜拉贝尔 哈克 索拉琳 副官 赛菲丽亚 老大 姬妮 黄皮书 莉莉安 艾拉雯 巴斯塔尔多斯 埃科 盖拉德丽尔 小猪 布蕾塔 阿兹拉 艾琳诺 咕咕噜 号角 加仑 卡伦 塞尔丹 塞缪尔 粉噗叽 新月 伊薇特 莫芙蕾 狂狼 风一 达雷安 威尔斯 树妖 梅恩 诺亚 瑞尔 佩拉格尔 奥瑞尔 安吉拉 布罗加 卡西纳尔 卡戎 奥卡斯 铁颚 加丁 尤金 鲁恩 剑圣噗叽 伊万 伊尼戈 拉库斯 短斧 格哈德 梦娅 秮彦 老熊 兰伯特 维萨留斯 加文 二号 十二 老巴德利 塞伦 波洛克 拉文克罗 马可大师 雷纳德 欧文 伍德 元帅噗叽 列维 艾梅 古格 奇斯 布伦努斯 派恩 厄根 米罗 杰夫 奈特子爵 莫顿 阿列克谢 五号叽 厄恩 十四 奥萝拉 哈伊 罗南 戈尔 阿黄 博纳 黄皮噗叽 深炉 弥拉 库鲁格 九号 斯维尔吉斯 五号 贝利安 叽达 莉亚 噗西 小诺 佩罗 科尔 拉尔夫 克洛洛 艾维娜
+队长 众人 商人 法师 精灵 子爵 蜥蜴人 祭司 狼人 侍卫长 游荡者 卫兵 牧师 总管 老板 冒险者 人鱼 长老 少年 老精灵 老族长 老头 首领 亲王 蛇人 大祭司 猫人祭司 侯爵 红龙 公爵 矮人 卫兵长 海盗大副 农妇</p><h4>程序输出及识别到的发言次数 · 293 项</h4><p>林珺 × 428　诺里斯 × 195　维拉 × 161　伊南娜 × 152　西吉蒙德 × 138　迪兰 × 119　魔王 × 106　菲灵 × 88　法尔 × 79　阿拉玛 × 76　格伦姆 × 75　托林 × 66　剑圣 × 65　西瑞安 × 65　噗叽 × 60　十五 × 59　洛伦佐 × 56　路易莎 × 55　艾丁 × 51　索菲亚 × 50　四号 × 46　田中 × 44　菲音 × 43　诺瓦 × 42　贝拉 × 41　伊洛斯 × 41　副官 × 38　基罗 × 37　夜鸮 × 34　萨利安 × 34　号角 × 31　元帅噗叽 × 31　巴铎 × 31　艾琳诺 × 30　格雷 × 29　小黑 × 29　语音噗叽 × 29　星火 × 28　小猪 × 28　十号 × 27　林克 × 27　蜜拉贝儿 × 26　索拉琳 × 26　艾尔维恩 × 24　小蓝 × 24　队长 × 22　维萨留斯 × 22　莫提斯 × 22　埃里克 × 21　老大 × 21　少女 × 21　埃科 × 21　九号 × 21　赛菲丽亚 × 21　矮人 × 20　巴洛克 × 20　莫芙蕾 × 20　大龙 × 20　比安卡 × 19　神木 × 19　莉莉安 × 18　梦娅 × 18　艾拉雯 × 18　瑞尔 × 18　奥卡斯 × 18　巴斯塔尔多斯 × 16　鲁恩 × 16　蜥蜴人 × 15　狄恩 × 15　精灵 × 14　卡伦 × 14　玛尔加斯 × 14　佩拉格尔 × 14　厄恩 × 14　半魔 × 13　波洛克 × 13　布蕾塔 × 13　涅芙瑞拉 × 13　伊万 × 12　商人 × 12　克洛洛 × 12　塞缪尔 × 12　艾梅 × 12　盖拉德丽尔 × 12　加文 × 12　臭鱼 × 12　博纳 × 12　风一 × 12　加尔 × 11　法师 × 11　布伦努斯 × 11　士兵 × 11　血族 × 11　卡戎 × 11　十三 × 11　欧文 × 11　威尔斯 × 10　姬妮 × 10　布罗加 × 10　铁颚 × 10　克鲁玛 × 10　卡尔文 × 9　格哈德 × 9　加仑 × 9　派恩 × 9　塞尔丹 × 9　安吉拉 × 9　马可 × 9　死神 × 9　达雷安 × 9　同伴 × 8　冒险者 × 8　咕咕噜 × 8　老锤 × 8　卫兵 × 8　菌丝 × 8　杰夫 × 8　游荡者 × 8　库鲁格 × 8　尤金 × 8　伊薇特 × 8　阿兹拉 × 8　祭司 × 7　牧师 × 7　厄尔利 × 7　兰伯特 × 7　菜鸟 × 7　侍卫长 × 7　薇拉莉丝 × 7　莫顿 × 7　拉玛 × 7　室友 × 7　十二 × 7　塞拉尔 × 7　深炉 × 7　五号 × 7　加丁 × 7　雷纳德 × 7　狂狼 × 7　皇帝 × 6　梅恩 × 6　噗叽们 × 6　男人 × 6　女人 × 6　诺亚 × 6　古格 × 6　魔裔 × 6　剑士 × 6　迪塔斯 × 6　族长 × 6　狼人 × 6　中队长 × 6　奥瑞尔 × 6　老巴德利 × 6　杜瓦林 × 6　塞伦 × 6　茱莉亚 × 6　角魔 × 6　深炉氏族长 × 6　茜尔维娅 × 6　米罗 × 5　艾登 × 5　尤利安 × 5　守卫 × 5　海盗大副 × 5　指挥官 × 5　长老 × 5　丽塔 × 5　金斯 × 5　狐人 × 5　维马克 × 5　奈特子爵 × 5　子爵 × 5　老兵 × 5　塞缪尔祭司 × 5　卡西纳尔 × 5　菇帽 × 5　埃文 × 5　老人 × 5　斯维尔吉斯 × 5　伍德 × 5　勇者 × 4　纳萨 × 4　总管 × 4　战士 × 4　游侠 × 4　小绿 × 4　秮彦 × 4　蜜拉贝尔 × 4　小队长 × 4　魔族 × 4　二号 × 4　侯爵 × 4　罗南 × 4　威尔 × 4　七号 × 4　大祭司 × 4　教徒 × 4　奥克斯 × 3　公爵 × 3　伊尼戈 × 3　来人 × 3　科尔 × 3　艾维娜 × 3　老板 × 3　树妖 × 3　女孩 × 3　拉库斯 × 3　奇斯 × 3　蛇人 × 3　老精灵 × 3　首领 × 3　老族长 × 3　厄根 × 3　吉尔斯 × 3　老狼 × 3　半龙人加尔 × 3　沃伦 × 3　五号叽 × 3　虚影 × 3　戈尔 × 3　科马克 × 3　弥拉 × 3　人类 × 3　人鱼 × 3　列维 × 3　贝利安 × 3　前勇者 × 3　佩罗 × 2　胖子 × 2　骑士 × 2　龙人 × 2　卫兵长 × 2　中年男人 × 2　哈克 × 2　船长 × 2　酒馆老板 × 2　粉噗叽 × 2　众人 × 2　侍卫队长 × 2　小姑娘 × 2　瓦伦 × 2　蘑裔 × 2　女子 × 2　亲王 × 2　大主教 × 2　猪人公爵 × 2　男孩 × 2　男子 × 2　塔骨 × 2　安东 × 2　老鱼人 × 2　赛伦 × 2　菌堡 × 2　猫人祭司 × 2　明问 × 2　绿龙 × 2　总指挥 × 2　红龙 × 2　小女孩 × 2　菇体 × 2　艾尔林 × 2　妈妈 × 2　莉亚 × 2　青年 × 1　老师 × 1　酒客 × 1　老者 × 1　农妇 × 1　少年 × 1　法尔会长 × 1　老熊 × 1　安格斯伯爵 × 1　孔学儒 × 1　斥候噗叽 × 1　叽达 × 1　助手 × 1　阿列克谢 × 1　菌主 × 1　福伯 × 1　渡亡之手 × 1　奥萝拉 × 1　史莱姆 × 1　二组队长 × 1　赛门 × 1　大师 × 1　罗纳 × 1　医生 × 1　剑圣噗叽 × 1　龙瞳 × 1　小男孩 × 1　瑞德 × 1　母亲 × 1</p></details><details><summary>诡秘之主 · 名单与逐项差异</summary><p>原书 SHA-256 前 16 位为 <code>18ce6f7dbb090450</code> 。可与复测报告核对。</p><p>署名抽查涉及 66 组，未分配 0 句，错配 0 句。</p><h4>参考名单未命中 · 15</h4><p>卡伦、卡维图瓦、卢卡·布鲁斯特、夏洛克、奥利安娜太太、汤森、沃尔女士、燕尾服小丑、神父、米勒·卡特、罗塞尔、老头、老祭司、贝利亚、阿尔戈斯</p><h4>同组名称拆分 · 4</h4><p>克雷斯泰、威尔·昂赛汀、梅迪奇、雪曼</p><h4>候选误报 · 6</h4><p>勾勒出、左轮、成员、投影、斯文、蔚蓝</p><h4>另查出的称呼或别名 · 17</h4><p>马赫特议员 → 马赫特、奥利安娜 → 奥利安娜太太、米勒 → 米勒·卡特、卢卡 → 卢卡·布鲁斯特、尼尔 → 老尼尔、管家瓦尔特 → 瓦尔特、加尔文上校 → 加尔文、月城大祭司尼姆 → 尼姆、黑发女士洛络塔 → 洛络塔、大祭司尼姆 → 尼姆、艾弥留斯上将 → 艾弥留斯、魔镜阿罗德斯 → 阿罗德斯、科勒 → 老科勒、米歇尔副教授 → 米歇尔、萨默尔太太 → 斯塔琳、斯内克大主教 → 斯内克枢机主教、多丽丝老太太 → 多丽丝太太</p><h4>复核补充人名与通用角色 · 163</h4><p>中年男子、中老年男子、乌尔迪·布兰奇、乔治三世、亨特利、人影、伯爵、伯爵夫人、侍女、侍者、保镖、保镖小姐、信徒、先生、克里斯蒂娜、兰尔乌斯、利奥马斯特、加尔文、劳伦斯、医生、博尔吉亚、占卜师、卡斯帕斯、同学、吸血鬼、哈吉斯、圣安东尼、埃德蒙顿、埃莱克特拉主教、塞西尔、多拉古、大人、大律师、大男孩、天使、奥尔默、奥德斯、女仆、女士、女声、女子、女孩、姑娘、威利斯夫人、威廉姆斯、威曼迪、婴儿、安东尼·史蒂文森、安妮、小女孩、小姐、小姑娘、小婴儿、小男孩、少女、少年、尤里斯安、巨人骑士、巴兹、希伯特·霍尔、希尔伯特、年轻人、年轻男子、弗兰米、德尼尔、德维尔、戈多普斯、托勒、教区主教、斯卡特、斯厄阿、斯维因、斯考尔、斯诺曼、晚礼服女士、杜克、校长先生、格罗塞尔、格罗夫亲王、梅桑耶斯、梅纳德夫人、梅高欧丝、比尔特、汉密尔顿、波特兰·莫蒙特、洛维莎、海盗首领、灰眸警官、牧师、特里斯、瑞乔德议员、男主人、男人、男子、瘦弱女士、监控者、福克斯、科尔多瓦、科恩、米斯特拉尔、精灵、索托斯、红马甲侍者、约书亚、约德森、维尔玛、绿眼男子、罗萨戈、老先生、老太太、老师、老者、老鼠、胖药师、胡德·欧根、英俊男子、药师、莱特、蓝色短毛猫、蕊妮、血族、行宫伯爵、西迦·特昂、西里斯、警员、警察、记者、诺玛夫人、贝格、负责登记女士、赫尔莫修因、路德维尔、辛德拉斯男爵、辛迪、达斯特、邮差、酒保、里巴克、金发侍女、金眼半神、队员、阿古希德、阿德米索尔、雷帕德、雷达尔·瓦伦丁、霍尔伯爵、霍拉米克、首席、首领、马戏团团长、马车夫、高希纳姆、高瘦男子、鲁恩人警官、麦哈姆斯、黄发男子、黄金面具男、黑影、黑斗篷男子、黑袍男子、黑裙少女、齐林格斯、龙泽尔</p><h4>首轮参考名单 · 177 组</h4><p>克莱恩 / 克莱恩·莫雷蒂 奥黛丽 / 奥黛丽·霍尔 佛尔思 阿尔杰 / 阿尔杰·威尔逊 嘉德丽雅 戴里克 / 戴里克·伯格 伦纳德 / 伦纳德·米切尔 邓恩 / 邓恩·史密斯 埃姆林 / 埃姆林·怀特 格尔曼·斯帕罗 / 格尔曼 安德森 / 安德森·胡德 达尼兹 梅丽莎 莎伦 阿蒙 科林 / 科林·伊利亚特 老尼尔 阿兹克 / 阿兹克先生 班森 艾德雯娜 / 艾德雯娜·爱德华兹 帕列斯·索罗亚斯德 / 帕列斯 艾尔兰 马里奇 伊恩 艾伦 多里安 艾辛格 恶灵 特莉丝 贝尔纳黛 赫温·兰比斯 苏茜 莫贝特 海柔尔 弗莱 戴莉 迈克 瓦尔特 周明瑞 罗珊 埃德萨克 安洁莉卡 科恩黎 于尔根 塔利姆 老科勒 洛薇雅 伊康瑟 克里维斯 夏塔丝 阿罗德斯 道恩·唐泰斯 理查德森 威尔·昂赛汀 / 威尔·昂塞汀 阿里安娜 卡斯兰娜 斯图亚特 奥兹尔 索斯特 塞尼奥尔 潘娜蒂亚 斯特福德子爵 乌特拉夫斯基 / 乌特拉夫斯基神父 / 乌特拉夫斯基主教 黛西 卡尔森 堂娜 达克威尔 弗兰克·李 / 弗兰克 奥克法 玛丽 夏尔夫 布提斯 洛耀 克雷斯泰 / 塞西玛 赫拉斯 卡西米 卡拉特 伊莲 艾弥留斯 / 艾弥留斯·利维特 阿尔弗雷德 帕特里克·布雷恩 丘纳斯·科尔格 格拉西斯 安娜 乔伊斯 洛络塔 艾尔·哈森 / 艾尔 因斯·赞格威尔 拉夫特·庞德 亚特鲁 斯内克枢机主教 沃尔女士 特雷茜 / 特蕾茜 卡诺 吕尔安 妮娜 海因姆 贝琳 休 / 休·迪尔查 雪曼 / 谢尔曼 雷尔夫 布莱特 奥利安娜太太 博格达 赛琳娜 海莉叶 高文 伊丽莎白 雪伦夫人 斯塔琳 / 斯塔琳·萨默尔 默尔索 卢克 米勒·卡特 罗塞尔 史蒂夫 丽芙 艾芙洛 夏洛克 / 莫里亚蒂侦探 麦维提 乌斯·肯特 希斯 / 希斯·道尔 莉亚娜 查拉图 帕格尼 伊思兰特 蕾妮特·缇尼科尔 恩尤尼 卢卡·布鲁斯特 克斯玛 阿达尔 尼姆 燕尾服小丑 卡伦 多丽丝太太 贝克朗 格莱林特 / 格莱林特子爵 泰尔 卡平 康斯 达克 尼根公爵 贝利亚 尼拜斯 弗莱娅 老奎因 卡维图瓦 米索尔 / 米索尔·金 汤森 辛西娅 福莱特·肯 吉尔希艾斯 奥德尔 瓦哈娜 阿尔戈斯 米歇尔 马赫特 恩佐 亚当 梅迪奇 / 索伦·艾因霍恩·梅迪奇 欧内斯 卡特琳娜
+队长 车夫 老板 船长 神父 众人 长老 警官 警长 面具男 守卫 老祭司 信使 主教 执事 老头</p><h4>程序输出及识别到的发言次数 · 352 项</h4><p>克莱恩 × 5842　奥黛丽 × 1176　佛尔思 × 750　阿尔杰 × 655　伦纳德 × 647　嘉德丽雅 × 467　戴里克 × 464　邓恩 × 456　埃姆林 × 445　达尼兹 × 384　先生 × 349　安德森 × 289　老尼尔 × 199　科林 × 193　休·迪尔查 × 185　梅丽莎 × 158　小姐 × 154　帕列斯·索罗亚斯德 × 152　格尔曼·斯帕罗 × 150　阿蒙 × 144　班森 × 139　莎伦 × 133　阿兹克 × 120　艾辛格 × 117　艾尔兰 × 110　艾德雯娜 × 93　罗珊 × 87　迈克 × 83　伊恩 × 80　多里安 × 80　霍尔伯爵 × 77　戴莉 × 76　艾伦 × 74　恶灵 × 74　马里奇 × 70　弗兰克 × 70　索斯特 × 67　瓦尔特 × 66　乌特拉夫斯基 × 64　伊康瑟 × 63　女士 × 60　堂娜 × 59　弗莱 × 58　蕾妮特·缇尼科尔 × 58　安洁莉卡 × 57　老科勒 × 57　阿里安娜 × 57　比尔特 × 55　伊丽莎白 × 54　斯塔琳 × 52　玛丽 × 52　克里维斯 × 48　达克威尔 × 47　克雷斯泰 × 46　威尔·昂赛汀 × 46　特莉丝 × 46　贝尔纳黛 × 44　阿罗德斯 × 43　塞尼奥尔 × 43　酒保 × 42　周明瑞 × 41　于尔根 × 41　莫贝特 × 41　格拉西斯 × 39　海柔尔 × 38　苏茜 × 37　马赫特议员 × 37　达斯特 × 36　卡西米 × 36　格莱林特 × 34　老先生 × 34　博格达 × 33　塔利姆 × 33　黄金面具男 × 32　赫温·兰比斯 × 32　洛薇雅 × 31　伊思兰特 × 31　道恩·唐泰斯 × 31　潘娜蒂亚 × 31　斯图亚特 × 30　卡特琳娜 × 30　布提斯 × 30　特雷茜 × 29　埃德萨克 × 29　埃莱克特拉主教 × 29　老板 × 28　赛琳娜 × 28　托勒 × 28　卡斯帕斯 × 28　药师 × 27　卡尔森 × 27　理查德森 × 27　德维尔 × 25　安妮 × 24　卡斯兰娜 × 24　胖药师 × 24　路德维尔 × 24　男子 × 23　米索尔 × 23　瓦哈娜 × 23　尼姆 × 23　艾弥留斯 × 22　米勒 × 21　汉密尔顿 × 21　乔伊斯 × 20　卢克 × 20　夏尔夫 × 20　卢卡 × 20　安娜 × 19　老者 × 19　伊莲 × 19　夏塔丝 × 19　高文 × 18　贝克朗 × 18　卡拉特 × 18　雷尔夫 × 18　奥兹尔 × 18　艾尔 × 17　丽芙 × 17　贝琳 × 16　加尔文 × 16　车夫 × 15　雷帕德 × 15　希伯特·霍尔 × 15　塞西玛 × 15　麦维提 × 15　妮娜 × 15　莉亚娜 × 15　高希纳姆 × 15　阿古希德 × 14　科恩黎 × 14　女仆 × 14　卡平 × 14　哈吉斯 × 14　丘纳斯·科尔格 × 14　面具男 × 13　希尔伯特 × 13　乌斯·肯特 × 13　卡诺 × 13　奥克法 × 13　灰眸警官 × 12　奥利安娜 × 12　洛耀 × 12　少年 × 12　中老年男子 × 12　亚特鲁 × 12　霍拉米克 × 12　赫拉斯 × 12　弗兰米 × 12　斯考尔 × 12　索托斯 × 12　希斯 × 12　波特兰·莫蒙特 × 12　谢尔曼 × 12　安东尼·史蒂文森 × 12　阿尔弗雷德 × 12　帕特里克·布雷恩 × 12　勾勒出 × 11　梅高欧丝 × 11　保镖 × 11　红马甲侍者 × 11　劳伦斯 × 11　守卫 × 11　圣安东尼 × 11　辛西娅 × 11　梅迪奇 × 11　龙泽尔 × 11　辛迪 × 11　恩佐 × 11　恩尤尼 × 11　少女 × 10　尼尔 × 10　主教 × 10　克里斯蒂娜 × 10　黛西 × 10　尼拜斯 × 10　吕尔安 × 10　米歇尔 × 10　格罗塞尔 × 10　管家瓦尔特 × 10　辛德拉斯男爵 × 10　加尔文上校 × 10　欧内斯 × 10　米斯特拉尔 × 10　阿达尔 × 10　队长 × 9　海莉叶 × 9　侍者 × 9　斯维因 × 9　康斯 × 9　保镖小姐 × 9　威廉姆斯 × 9　拉夫特·庞德 × 9　达克 × 9　德尼尔 × 9　婴儿 × 9　斯特福德子爵 × 9　长老 × 9　克斯玛 × 9　女子 × 8　占卜师 × 8　中年男子 × 8　乔治三世 × 8　斯卡特 × 8　蔚蓝 × 8　西迦·特昂 × 8　齐林格斯 × 8　老太太 × 8　兰尔乌斯 × 8　男主人 × 8　约书亚 × 8　塞西尔 × 8　科尔多瓦 × 8　利奥马斯特 × 8　海因姆 × 8　赫尔莫修因 × 8　马赫特 × 8　雷达尔·瓦伦丁 × 8　月城大祭司尼姆 × 8　尼根公爵 × 7　瘦弱女士 × 7　默尔索 × 7　吸血鬼 × 7　泰尔 × 7　警察 × 7　弗莱娅 × 7　小男孩 × 7　亨特利 × 7　年轻男子 × 7　尤里斯安 × 7　老鼠 × 7　晚礼服女士 × 7　金眼半神 × 7　因斯·赞格威尔 × 7　雪曼 × 7　巴兹 × 7　布莱特 × 6　黑发女士洛络塔 × 6　左轮 × 6　伯爵 × 6　斯内克枢机主教 × 6　金发侍女 × 6　约德森 × 6　亚当 × 6　蓝色短毛猫 × 6　维尔玛 × 6　查拉图 × 6　梅桑耶斯 × 6　索伦·艾因霍恩·梅迪奇 × 6　斯厄阿 × 6　大祭司尼姆 × 6　黄发男子 × 5　科恩 × 5　特里斯 × 5　萨默尔太太 × 5　罗萨戈 × 5　诺玛夫人 × 5　黑斗篷男子 × 5　福克斯 × 5　船长 × 5　艾弥留斯上将 × 5　吉尔希艾斯 × 5　血族 × 5　精灵 × 5　威尔·昂塞汀 × 5　洛维莎 × 5　麦哈姆斯 × 5　天使 × 5　小婴儿 × 5　马车夫 × 4　高瘦男子 × 4　洛络塔 × 4　年轻人 × 4　梅纳德夫人 × 4　多丽丝太太 × 4　大男孩 × 4　警长 × 4　黑影 × 4　黑袍男子 × 4　伯爵夫人 × 4　史蒂夫 × 4　首席 × 4　监控者 × 4　艾芙洛 × 4　成员 × 4　乌尔迪·布兰奇 × 4　埃德蒙顿 × 4　信徒 × 4　马戏团团长 × 4　投影 × 4　斯诺曼 × 4　奥德尔 × 4　执事 × 4　黑裙少女 × 4　帕格尼 × 4　奥尔默 × 4　警官 × 3　人影 × 3　女孩 × 3　博尔吉亚 × 3　多拉古 × 3　奥德斯 × 3　行宫伯爵 × 3　教区主教 × 3　老奎因 × 3　贝格 × 3　蕊妮 × 3　魔镜阿罗德斯 × 3　福莱特·肯 × 3　老师 × 3　瑞乔德议员 × 3　里巴克 × 3　戈多普斯 × 3　海盗首领 × 3　莱特 × 2　警员 × 2　众人 × 2　胡德·欧根 × 2　雪伦夫人 × 2　科勒 × 2　小女孩 × 2　多丽丝老太太 × 2　侍女 × 2　斯文 × 2　小姑娘 × 2　女声 × 2　鲁恩人警官 × 2　牧师 × 2　米歇尔副教授 × 2　格罗夫亲王 × 2　首领 × 2　巨人骑士 × 2　杜克 × 2　医生 × 1　西里斯 × 1　阿德米索尔 × 1　斯内克大主教 × 1　姑娘 × 1　同学 × 1　英俊男子 × 1　邮差 × 1　记者 × 1　男人 × 1　威曼迪 × 1　队员 × 1　绿眼男子 × 1　负责登记女士 × 1　大人 × 1　信使 × 1　威利斯夫人 × 1　校长先生 × 1　大律师 × 1</p></details><details><summary>沃伦·巴菲特全集 · 名单与逐项差异</summary><p>原书 SHA-256 前 16 位为 <code>a556e977bcb94389</code> 。可与复测报告核对。</p><p>署名抽查涉及 98 组，未分配 0 句，错配 0 句。</p><h4>同组名称拆分 · 6</h4><p>福雷斯特·克鲁特、贝基·阿米克、贝基·奎克、克里夫·加兰特、杰伊·格尔布、詹妮弗·采伦蒂斯</p><h4>首轮参考名单 · 98 组</h4><p>沃伦·巴菲特 查理·芒格 查理·罗斯 比尔·盖茨 梅琳达·盖茨 苏茜·巴菲特 霍华德·巴菲特 小霍华德·巴菲特 唐·基奥
+沃尔特·斯科特 小沃尔特·斯科特 福雷斯特·克鲁特 / 福里斯特·克鲁特 罗伯特·菲茨西蒙斯 克里斯托弗·戴维斯 本杰明·巴伦 大卫·戈特斯曼 蕾娜·迪·科斯蒂洛伊 戴尔·沃卡维茨 贝基·阿米克 / 贝姬·阿米克 / 贝琪·阿米克 / 贝齐·阿米克 / 丽贝卡·阿米克 马尔科姆·蔡斯 马克·拉比诺夫 克里斯滕·施拉姆 埃弗里特·皮尤里 拉里·惠特曼 马克·厄斯坦 杰里·冈萨雷斯 海梅·麦克马洪 庆子·马哈利克 斯科特·拉德 史蒂文·莫舍 克里斯·弗里德 汤姆·斯特罗巴尔 大卫·索科尔 埃坦·韦特海默 雅各布·哈帕兹 斯蒂夫·韦特海默 吉米·巴菲特 乔·布兰登 朱迪思·波特 杰拉尔德·波特 杰森·米勒 鲍勃·埃德加 马克·汉堡 苏珊·卢奇 卡萝尔·卢米斯 贝基·奎克 / 贝姬·奎克 安德鲁·罗斯·索尔金 亚历克斯·罗泽克 咪咪·克鲁格 西蒙·比伦内斯 诺尔玛·梅希亚·卡斯特利亚诺斯 约翰·霍兰德 萨布丽娜·丘格 罗恩·奥尔森 布鲁斯·赫伯特 克里夫·加兰特 / 克利夫·加兰特 杰伊·格尔布 / 杰伊·盖尔布 加里·兰瑟姆 格雷格·阿贝尔 肯·马斯 乔纳森·布兰特 道格·卡斯 马特·罗斯 格雷格·沃伦 莎伦·赫克 琳达·恩科西 布雷迪·安德森 马克·瓦西纳 詹姆斯·汉森博士 吉姆·琼斯 简·克利布 理查德·米勒 艾琳·德瑞 迈克尔·曼恩 理查德·萨默维尔 大卫·蒂特利 弗兰克·拉米尔 斯蒂芬妮·余 克里斯蒂安·马克斯 詹妮弗·采伦蒂斯 / 珍妮弗·采伦蒂斯 弗里达·卡斯卡特 阿吉特·贾因
+台下听众 台下声音 现场听众 台下众声 全场听众 现场声音 众人齐声 现场众人 工作人员 短片旁白 现场译员 大会工作人员 全场齐声 现场众声 众人 现场听众与查理·芒格</p><h4>程序输出及识别到的发言次数 · 107 项</h4><p>沃伦·巴菲特 × 8876　查理·芒格 × 3293　查理·罗斯 × 2030　现场听众 × 1772　比尔·盖茨 × 232　贝基·奎克 × 107　卡萝尔·卢米斯 × 105　安德鲁·罗斯·索尔金 × 93　梅琳达·盖茨 × 89　现场声音 × 56　沃尔特·斯科特 × 55　乔纳森·布兰特 × 52　台下声音 × 42　格雷格·沃伦 × 39　霍华德·巴菲特 × 33　贝姬·奎克 × 24　小沃尔特·斯科特 × 22　格雷格·阿贝尔 × 21　众人齐声 × 20　加里·兰瑟姆 × 20　贝基·阿米克 × 18　诺尔玛·梅希亚·卡斯特利亚诺斯 × 18　现场译员 × 18　克里夫·加兰特 × 16　罗恩·奥尔森 × 15　杰伊·格尔布 × 15　贝姬·阿米克 × 14　道格·卡斯 × 14　福雷斯特·克鲁特 × 13　苏珊·卢奇 × 11　马克·汉堡 × 9　唐·基奥 × 9　众人 × 8　克利夫·加兰特 × 8　杰伊·盖尔布 × 8　台下众声 × 7　大卫·索科尔 × 7　短片旁白 × 7　贝琪·阿米克 × 7　乔·布兰登 × 6　埃坦·韦特海默 × 5　福里斯特·克鲁特 × 4　工作人员 × 4　雅各布·哈帕兹 × 4　亚历克斯·罗泽克 × 4　莎伦·赫克 × 4　艾琳·德瑞 × 4　吉米·巴菲特 × 3　罗伯特·菲茨西蒙斯 × 3　马特·罗斯 × 3　弗里达·卡斯卡特 × 3　大卫·戈特斯曼 × 2　全场听众 × 2　杰拉尔德·波特 × 2　杰森·米勒 × 2　咪咪·克鲁格 × 2　马克·瓦西纳 × 2　理查德·米勒 × 2　阿吉特·贾因 × 2　现场众声 × 2　小霍华德·巴菲特 × 2　台下听众 × 1　克里斯托弗·戴维斯 × 1　本杰明·巴伦 × 1　蕾娜·迪·科斯蒂洛伊 × 1　戴尔·沃卡维茨 × 1　马尔科姆·蔡斯 × 1　马克·拉比诺夫 × 1　克里斯滕·施拉姆 × 1　埃弗里特·皮尤里 × 1　拉里·惠特曼 × 1　马克·厄斯坦 × 1　杰里·冈萨雷斯 × 1　海梅·麦克马洪 × 1　庆子·马哈利克 × 1　斯科特·拉德 × 1　现场众人 × 1　现场听众与查理·芒格 × 1　史蒂文·莫舍 × 1　克里斯·弗里德 × 1　汤姆·斯特罗巴尔 × 1　斯蒂夫·韦特海默 × 1　丽贝卡·阿米克 × 1　朱迪思·波特 × 1　鲍勃·埃德加 × 1　西蒙·比伦内斯 × 1　约翰·霍兰德 × 1　萨布丽娜·丘格 × 1　贝齐·阿米克 × 1　布鲁斯·赫伯特 × 1　大会工作人员 × 1　肯·马斯 × 1　琳达·恩科西 × 1　布雷迪·安德森 × 1　詹姆斯·汉森博士 × 1　吉姆·琼斯 × 1　简·克利布 × 1　迈克尔·曼恩 × 1　理查德·萨默维尔 × 1　大卫·蒂特利 × 1　弗兰克·拉米尔 × 1　斯蒂芬妮·余 × 1　克里斯蒂安·马克斯 × 1　詹妮弗·采伦蒂斯 × 1　全场齐声 × 1　珍妮弗·采伦蒂斯 × 1　苏茜·巴菲特 × 1</p></details></section>
+<section class="card" id="version-confirm"><h2>生成版本确认框</h2>
+<p>12 月 13 日，用户反馈《三国志演义》的 29,061 段待生成统计占满窗口。整本与当前章节两种范围都只显示版本号、范围、生成说明和操作按钮。打开窗口和切换范围时不再逐段汇总未生成的台词。实际生成仍校验正文，导出时仍保留原有统计。</p>
+<p>影响编辑台、浏览器用例与 <code>spec/有声书.md</code>，不改变生成接口、版本存储和发布行为。</p>
+<p id="version-confirm-results">Chrome DevTools MCP 核对真实开发库《三国志演义》项目的桌面浅色界面。完整项目、当前章节、切回整本三个状态都没有角色统计卡片，弹窗内容高度和可视高度均为 284 像素，说明及操作名称随范围更新。未提交真实生成任务。隔离环境执行 <code>playwright test --config=playwright.nav-offline.config.ts -g "design workflow persists"</code> 通过，覆盖完整生成和后续单章生成。<code>vitest run test/components/AudiobookStudioScript.spec.ts</code> 通过 4 项。<code>node --check app/public/studio/studio.js</code>、<code>git diff --check 23938141</code>、<code>make check-spec</code> 通过。<code>npm run lint</code> 无错误，576 个警告。</p>
+<p>复核 <code>interface-review full</code> 全分支及工作树，与下文范围相同。对照两端变更，检查弹窗的标题、焦点、生成范围、提示、主操作和导出入口。删除统计后没有移除操作或校验。当时发现的语言问题已在 12 月 14 日复核中解决。</p></section><section class="card" id="draft-playback"><h2>十路生成与点击播放</h2>
+<p>用户确认将并发用于制作，点击播放时直接生成试听。默认单书与全站 Edge 请求上限均设为 10，取消额外的 5 秒启动间隔。保持现有任务数、Qwen 参数、重试、共享冷却和窗口配额。显式配置优先。为避免旧站点因预算配置不一致而中断，仅对内置预算文件的原厂默认组合，在没有活动或排队请求时原位更新两个配置值，保留请求数、下一次允许启动的时刻、限流和冷却状态。自定义路径及参数不自动改写。开发环境真实试听发现基准测试产生的预算文件属于 root，已交还服务用户。已完成升级的预算只读取配置，读取或升级失败时给出权限与锁定提示。</p>
+<p>播放从播放头所在段开始。先用匹配当前脚本和音色的试听缓存或本地录音，缺少音频时显示生成中并允许停止。首段就绪即播，提前生成仅在播放时预取下一段。关闭提前生成或启用段落后暂停时不预取。停止、跳章或内容变化后，已发送的请求可以完成，不能恢复旧播放或触发后续段落。试听不创建发布版本。复用现有私有试听接口，沿用共享预算。</p>
+<p>影响 <code>spec/有声书.md</code>、工作室播放器、服务默认参数、旧预算兼容、使用文档和测试。播放沿用原有接口。计划检查新旧预算与多进程并发、首段启动、预取、缓存、停止、失败与多音轨时间位置。</p><h3>音色按书稿语言分组</h3>
+<p>用户要求列全 Edge 音色，中文书只展示中文。向开发环境的 Edge 服务查询得到 315 个音色，中文 14 个。将语言、地区、性别和服务 ID 作为本地目录，避免每次进入编辑器都访问外网。通过 <code>GET /api/audio-voices?all_languages=1</code> 返回完整目录，保留旧入口与 Qwen。选角及编辑以剧本语言为准，中文包含大陆、香港、台湾，按口音分组，已存草稿按 ID 补齐可选项并保留原有下标。无内置录音时按需生成试听，选角预览附带语言。</p>
+<p>Voicebook 0.8 的固定目录同时用于音色校验和自动分配。仅在内置 Edge 生成子进程注册扩展目录供手动指定，自动分配仍用原有候选。影响有声书规格、Swagger、选角和段落试听、生成入口，验证目录完整性、多语言过滤、草稿恢复及官方引擎选角校验。检查发现 Voicebook 仅识别基础汉字、英文字母和阿拉伯数字。内置 Edge 的试听、生成、混音对齐为 Unicode 字母和数字，继续忽略纯标点，保留 Qwen 现有行为。</p><h3 id="draft-playback-results">并发、试听和音色验证</h3>
+<p>查询开发容器的 <code>edge_tts.list_voices()</code>，得到 315 个唯一 ID，按 75 种语言、142 种地区或口音归类。中文 14 个。核对所有 ID 可通过 Voicebook 手动选角校验，未登记的 ID 仍拒绝。本地目录是本次查询的快照，服务端音色变化时需要刷新。Qwen 保持自己的目录。</p>
+<p>开发库原有空闲预算从 1 路、启动间隔 5 秒升级为 10 路、间隔 0 秒，保留 1,079 次请求记录。独立测试同时准入 10 个片段并让第 11 个等待。使用自写短句让香港云龙和台湾晓雨共同生成一个真实章节，得到 80,761 字节的 MP3。初次浏览器尝试因目录归属 root 出现只读错误。恢复给开发服务用户后，在桌面 Chrome 浅色主题《神秘复苏》编辑页，使用角色设置试听云龙，收到 HTTP 200 的 291,500 字节音频。使用 Chrome DevTools MCP 在本地调试标签临时拦截单次段落请求，检查加载、停止和迟到响应，不写入真实书稿。此项属于状态验证。</p>
+<p>隔离副本使用固定版本依赖。<code>pytest -q tests/test_swagger.py</code> 通过 2 项，<code>make pytest</code> 通过 2,380 项，跳过 47 项。<code>make lint-py-fix</code>、<code>make lint-py</code>、<code>make check-spec</code>、<code>git diff --check 23938141</code> 与两个工作室 JS 文件的 <code>node --check</code> 通过。<code>npm run lint</code> 0 错误、576 个警告。Vitest 首次找不到 Nuxt i18n 虚拟模块，隔离副本通过 Nuxt 的模板生成钩子输出该模块后，上传、剧本、双主题导航和书库页签 5 个文件共 41 个组件用例通过。</p>
+<p><code>playwright test --config=playwright.nav-offline.config.ts</code> 在短时独立 Docker 与 Chrome 中通过 12 项。首次两个断言查找了错误的子页面或早于 iframe 加载，修正后复跑全组。新增覆盖首段先播、只预取一段、取消、失败重试、段落后暂停、关闭提前生成、刷新复用、不创建版本、恢复旧稿、中文与英文筛选、香港音色试听和保存。受控网络时序仅用于自动化。没有逐一云端合成全部 315 种音色。</p>
+</section>
+<section class="card" id="real-edge"><h2>十路并发复测</h2>
+<p>用户希望继续提高并发，验证十路同时生成的实际收益。用同一份第一章、同一音色和冷缓存运行，单书与全局并发上限均为 10，启动间隔为 0。沿用上轮测试隔离与退避，检测到限流即停。核对实际峰值、请求数、重试与限流、墙钟用时、逐段顺序、音色和整章解码。此次实测不改用户书库、站点配置或发布状态。</p>
+<p id="ten-lanes-result">2026 年 12 月 12 日补测完成。在本机开发容器中使用 <code>voicebook-tool generate</code>，限定 <code>--chapters 1 --engine edgetts --concurrency 10 --edge-max-concurrency 10 --edge-interval 0</code>。任务开始前检查没有其他运行中的制作任务和未结束的冷却。使用独立的临时目录，单次采样。</p>
+<div class="table-wrap"><table><thead><tr><th>实际并发峰值</th><th>额外启动间隔</th><th>启动至章节完成</th><th>单次请求均值</th><th>请求第 95 百分位</th></tr></thead>
+<tbody><tr><td>1</td><td>5 秒</td><td>489.66 秒</td><td>2.51 秒</td><td>4.44 秒</td></tr>
+<tr><td>2</td><td>0 秒</td><td>87.28 秒</td><td>1.70 秒</td><td>2.21 秒</td></tr>
+<tr><td>10</td><td>0 秒</td><td>26.82 秒</td><td>1.69 秒</td><td>2.44 秒</td></tr></tbody></table></div>
+<p>计时从启动子进程到首章完成事件。十路相对双路用时降低 69.3%，相对最初的单路设置快约 18.3 倍。含进程收尾的生成耗时 26.85 秒，工作室混音另用 1.65 秒，总计 28.50 秒。十路运行共 97 次实际请求，0 次缓存命中、0 次重试、0 次限流。</p>
+<p>三次第一章的 97 段时间轴完全相同，逐项比较包含文本、序号、来源、角色、音色、语速与起止毫秒。<code>ffprobe</code> 确认均为 696.792 秒，<code>ffmpeg -xerror</code> 完整解码成功。解码后的音频散列各不相同，未逐句人工听校。结果适用于本次首章测试，长篇连续十路负载尚未验证。站点的持久并发与间隔配置未改变。</p></section>
+<section class="card" id="real-edge"><h2>《神秘复苏》前十章合成实测</h2>
+<p>2026 年 12 月 12 日，使用真实开发书库第 12 号书的前十章，按原有音色、正文和章序执行剧本检查、快照、Voicebook 生成、工作室混音。调用微软 Edge TTS。使用开发容器内独立的任务目录，未在书库建立发布版本。仅这十章的生成路径实测，不涵盖整本书、调度队列或发布。</p>
+<p>正文 28,638 字符、1,101 段，生成进度共 1,120 个工作单元。准备约 2.27 秒，单路生成累计 5,553.29 秒，混音 16.54 秒。第七章第 109 段出现一次未分类的 RuntimeError，原记录未标记 HTTP 限流，不能据此归因为限流。约 144.52 秒后以 <code>--resume</code> 从已完成的章节及片段缓存继续。含中断和准备，从开始到混音完毕约 1 小时 35 分 17 秒。未计入后续验证耗时。</p>
+<div class="table-wrap"><table><thead><tr><th>章节</th><th>正文字符</th><th>实际请求</th><th>生成分秒</th><th>成品分秒</th></tr></thead><tbody><tr><td>第一章 论坛里的鬼故事。</td><td>3,127</td><td>97</td><td>08:10</td><td>11:37</td></tr><tr><td>第二章 临时讲课</td><td>3,126</td><td>105</td><td>09:01</td><td>11:58</td></tr><tr><td>第三章 鬼域。</td><td>3,127</td><td>105</td><td>08:52</td><td>11:59</td></tr><tr><td>第四章 恐怖敲门鬼</td><td>2,615</td><td>101</td><td>08:57</td><td>10:14</td></tr><tr><td>第五章 迷路</td><td>3,255</td><td>134</td><td>11:15</td><td>12:49</td></tr><tr><td>第六章 厕所中的手</td><td>2,262</td><td>82</td><td>07:16</td><td>08:45</td></tr><tr><td>第七章 身后的脚步</td><td>2,944</td><td>121</td><td>10:07</td><td>11:36</td></tr><tr><td>第八章 奇怪的树</td><td>2,702</td><td>115</td><td>09:53</td><td>10:52</td></tr><tr><td>第九章 鬼婴</td><td>3,208</td><td>121</td><td>10:28</td><td>12:34</td></tr><tr><td>第十章 恶鬼之力</td><td>2,272</td><td>98</td><td>08:36</td><td>09:13</td></tr></tbody></table></div>
+<p>十章合计 1,079 次请求，记录到 0 次限流。最终 10 个 MP3 共 52,390,280 字节。用 <code>ffprobe</code> 读取时长，逐章执行 <code>ffmpeg -nostdin -xerror -v error -i 章节.mp3 -f null -</code> 全部通过，成品总时长 1 小时 51 分 36.53 秒。Chrome 读取本机试听页，十个播放器均返回有效时长。仅验证文件和结构，未逐句人工听校。</p>
+<h3>第一章冷缓存对照</h3>
+<div class="table-wrap"><table><thead><tr><th>设置</th><th>实际并发峰值</th><th>相邻启动间隔中位数</th><th>请求平均用时</th><th>生成阶段</th></tr></thead><tbody>
+<tr><td>单路，启动间隔 5 秒</td><td>1</td><td>5.02 秒</td><td>2.51 秒</td><td>489.53 秒</td></tr>
+<tr><td>双路，零额外间隔</td><td>2</td><td>0.80 秒</td><td>1.70 秒</td><td>87.28 秒</td></tr>
+</tbody></table></div>
+<p>两次均为 97 次请求，文本顺序和角色音色一致，两份混音时长均为 696.792 秒。第二次使用独立空缓存，将临时命令中的 <code>--concurrency</code>、<code>--edge-max-concurrency</code> 和 <code>--edge-interval</code> 分别设为 2、2 和 0。未触发退避、重试或限流。双路混音另用 1.78 秒，连同启动和生成共 89.08 秒。两次生成用时相差约 5.6 倍，同时受请求耗时波动影响。站点的 5 秒设置限制相邻请求的启动时间，提高并发但保留启动间隔仍需等待。本轮未改站点配置。长篇多书持续运行的限流情况尚未验证。</p></section>
+<section class="card" id="verification"><h2>测试结果</h2>
+<p>验证日期为 2026 年 12 月 12 日。以下检查使用本工作树，临时测试运行在独立副本，避免占用用户的开发服务或书库。</p>
+<div class="table-wrap"><table><thead><tr><th>检查</th><th>执行方式</th><th>结果</th></tr></thead><tbody>
+<tr><td>真实书库</td><td>Docker 内 <code>curl -fsS http://127.0.0.1:8080/api/welcome</code>，Chrome DevTools 打开 <code>/audio-studio</code>，查看导航、切换视图，选中《西游记》</td><td>后端 200，工作室首页无全站记录入口，选书后可编辑项目名。该轮仅检查入口。在线合成另作独立计时。</td></tr>
+<tr><td>首屏与语言</td><td>独立 Chrome 会话打开开发站点，切换深浅主题和中、英、俄语言，从首页选择书籍，进入向导并返回</td><td>首页、创建弹窗、向导和编辑器均跟随站点语言，见下方复核。</td></tr>
+<tr><td>全程制作</td><td><code>playwright test --config=playwright.nav-offline.config.ts</code>，临时配置运行 <code>audiobook-offline.spec.ts</code> 和 <code>audiobook-studio.spec.ts</code></td><td>8 项通过。覆盖确认角色时的对白出处、换序改名时的朗读标题、制作页收拢和返回、头像选择、属性保存、正反向跨段选区、键盘扩选、全章复制、锁定、整段替换及撤销。隔离 Docker 服务使用 0.8.0 的 Voicebook 源码与包信息，使用离线音频供应商。验证按书合并、旧任务展开、MP3 播放、取消与重试、编辑、选区试听、混音、单章生成、版本切换、回滚和多项目隔离。1440 × 900 下对比原稿与编辑器的七个区域，位置、尺寸、字体与颜色一致。</td></tr>
+<tr><td>入口与兼容</td><td><code>playwright test --config=playwright.nav.cjs audiobooks.spec.ts</code>。临时配置连接测试服务，运行在 Chrome 中。</td><td>16 项通过。覆盖用户设置开关的保存、普通用户与游客直接访问、同书不同演绎的切换、旧链接、书籍详情、制作向导、历史稿件、发布、容量不足及播放恢复。</td></tr>
+<tr><td>格式与进度</td><td><code>playwright test --config=playwright.audiobook-progress.config.ts</code></td><td>7 项通过。覆盖 EPUB、TXT、MOBI、进度刷新、重试、超时和连接恢复。</td></tr>
+<tr><td>脚本与静态检查</td><td><code>vitest run test/components/{AudiobookStudioScript,AppHeader,BuiltinThemeHeader,Upload,RouteTabShell}.spec.ts</code>、<code>npm run lint</code>、<code>make lint-py-fix</code>、<code>make lint-py</code>、<code>make check-spec</code>、<code>git diff --check</code></td><td>组件 41 项通过，ESLint 0 错误、576 警告。后端格式检查通过，规格 25 篇通过。</td></tr>
+<tr><td>后端与接口</td><td><code>python3 -m pytest -q -rs tests/test_swagger.py tests/test_audiobook*.py tests/test_admin.py</code></td><td>201 项通过。用两个非管理员建立同书个人项目，检查互相隔离、同时发布、备份清理、回滚以及开关禁用。无独立 MySQL 8 测试库，跳过 1 项大草稿字段升级用例。识别专项 13 项通过。验证 51 条同书任务、跨页游标、重试版本去重、用户隔离及新项目排除。</td></tr>
+<tr><td>仓库全量与基线对照</td><td>在隔离镜像运行 <code>make pytest</code>。另从基线 <code>23938141</code> 导出原始文件，同镜像重跑初次失败的五个测试模块。</td><td>最终 2,375 项通过、47 项跳过，未失败，覆盖率 77%。站点和书库数据未变更。镜像原始结果为 2,357 项通过、47 项跳过、18 项失败。基线复现相同 18 项。临时容器加载项目锁定的 Tornado 6.5.10 并补齐 Git 后剩 1 项。Calibre 的 html5-parser 与外部 lxml 使用不同版本的 libxml2，优先加载 Calibre 自带的 lxml 后，长书名导入和两项 Swagger 测试通过。以修正后的依赖重跑全套通过。</td></tr>
+<tr><td>方案检查</td><td><code>make check-design</code></td><td>通过路径、状态、结构和单文件资源校验。</td></tr>
+</tbody></table></div>
+<p>多演绎用例首次未给首屏提供第二个版本，改用测试服务预置两种演绎后切换和回到指定版本均通过。两个套件并行运行会重置同一临时库，改为串行复测后全部通过。首次运行中，测试镜像的 Voicebook 命令报告 0.7.1，导致进度协议不一致，取消超时并影响后续排队任务。切换到开发环境使用的 0.8.0 后重跑通过。测试镜像的 Edge SDK 从 7.2.8 调整为项目锁定的 7.3.1 后，版本断言通过。历史页面合并重复状态，旧断言改为检查当前阶段和实际进度，重跑通过。</p>
+</section>
+<section class="card"><h2>全分支界面审查</h2>
+<h3>范围与覆盖</h3>
+<p>按 <code>interface-review</code> 的 <code>full</code> 模式审查。目标为当前分支及工作树，基线为与 <code>origin/master</code> 的共同祖先 <code>2393814105b9f2a2443e27364268319516bb275d</code>，本地头为 <code>6504be48</code>。共 12 次提交、80 个未提交文件（12 月 13 日精简图册前）。当时相对基线涉及 145 个受跟踪文件和 24 个新文件。全部纳入变更清点，生产界面审查以 Nuxt、Vue、Vuetify 和编辑器为主。测试、协议、二进制资源、领域文档及原有截图用于核对行为和原稿，不作为独立用户页面。</p>
+<p>依据仓库开发约定、前端项目约定和 12 月 11 日交互稿，对照新增与删除内容。覆盖默认与内置主题导航、书籍详情、收听书架、历史任务书签、首页、选书及格式阻断、制作向导、角色确认、全屏编辑、生成进度、发布管理、试听与播放器。包括加载、空结果、错误、不可用、已发布和未发布等状态。以 PC 为验收目标，未做手机改版。</p>
+<div class="table-wrap"><table><thead><tr><th>领域</th><th>证据</th><th>结论</th></tr></thead><tbody>
+<tr><td>可访问性</td><td>检查原生链接、搜索标签、视图切换的按下状态、弹窗名称、输入焦点和错误提示。</td><td>未发现阻断操作的问题</td></tr>
+<tr><td>布局</td><td>检查导航和应用栏进出项目时的状态、窗口边界、双视图和无项目状态。对照交互稿测量编辑区域。</td><td>通过</td></tr>
+<tr><td>用词</td><td>对照三种站点语言，检查创建、返回、错误提示、编辑和发布操作。</td><td>已修正并复核</td></tr>
+<tr><td>排版</td><td>核对首页标题、搜索控件、卡片层次、长标题换行及编辑器文字尺寸。</td><td>通过</td></tr>
+<tr><td>颜色</td><td>浅深主题对照首页、选书和命名弹窗。核对编辑器浅色角色区域和选中状态。</td><td>通过</td></tr>
+<tr><td>控件</td><td>修复历史页返回箭头缺失、同书封面重复、完成状态重复及新建项目排在末尾等问题，复核截图和交互。</td><td>通过</td></tr>
+</tbody></table></div>
+<h3>发现</h3>
+<p><strong>MEDIUM · 用词 · Introduced</strong>　<code>app/public/studio/index.html</code> 和 <code>app/public/studio/studio.js</code> 中向导和编辑器固定为中文。文件入口第 2 行固定语言，脚本第 4611 行和第 4631 行分别写死制作方式和开始操作。英语、俄语会话从本地化的创建窗口进入后，下一步回到中文，影响理解制作和发布操作。应以站点语言提供相应控件、状态和校验提示。此项已修复，验证见 12 月 14 日复核。</p>
+<h3>取舍与已有问题</h3>
+<p>在项目内保留「执行记录」用于逐章生成和故障处理，工作室首页只展示项目。旧任务未必有可编辑草稿，历史项目保留原始审查和重试能力，不凭空构造剧本。现有书架和播放器继续使用 Talebook 的配色。没有另外归因于既有代码的界面问题。</p>
+<h3>验证与结论</h3>
+<p>12 月 12 日按 <code>interface-review full</code> 复查本地分支和工作树。<code>git branch -r</code> 确认默认分支。<code>git merge-base HEAD origin/master</code> 和 <code>git log --format="%h %s" 23938141..HEAD</code> 确认范围。<code>git diff --name-status 23938141</code>、<code>git status --porcelain -uall</code> 与 <code>git ls-files --others --exclude-standard</code> 覆盖新增、迁移、删除及未跟踪文件。<code>git diff 23938141 --check</code> 在清理图册末行空行后通过。审查不写入 Git 引用。</p>
+<p>核对两端差异及其消费者。书库页签承接原有声书入口，旧链接保留查询参数。管理员和普通用户使用同一个侧栏条目。检查表单名称、焦点、开关保存、关闭后的直达路径、发布与回滚的说明、空列表和同书多种演绎的辨识。修正空列表重复创建按钮、用户设置复选框错位、从播放页返回时选错演绎、选角引用与朗读重复章号。Chrome DevTools 连接真实开发库，复核浅色桌面书库、工作室、用户设置、制作方式、确认角色。权限切换和双演绎使用自动化测试库，未更改开发库的开关。删除侧栏的有声书条目和编辑页隐藏上传按钮均与产品决策一致。移动端与辅助技术实机未验。未发现新增高风险界面阻断。</p>
+<p>按 full 范围复查了完整分支及本地新增的角色确认、任务轮询、进度、取消、长名单筛选、选区、内置头像和折叠导航。桌面 Chrome 浅色主题实测 56 像素图标栏，菜单展开为 240 像素，收回后工作区左边界由 256 回到 72 像素。内置极简主题通过组件挂载验证。另核对全局上传按钮和向导返回操作。在第 8 号书《三国志演义》制作方式页，两按钮顶边为 351 像素。第 12 号书角色确认页两按钮顶边为 582 像素。Chrome 实测返回工作室后导航宽度 240 像素，顶部应用栏高度 48 像素。首页、向导及角色确认页全局上传按钮数量均为零。自动化核对离开后恢复上传。核对进度条的无障碍名称、选中行及筛选按钮状态、搜索空结果、滚动容器、当前窗口底部操作和原框架。首轮名单撑高问题已修复。长书全量保存耗时另见四书实测。实际操作和自动检查列于上表。未验证生产 TTS 计费、所有外部主题、屏幕阅读器和手机全流程。此轮提出的用词问题在下文跟进。</p>
+<p>12 月 13 日的 <code>interface-review full</code> 在本轮自动化结束后复核同一基线下的全部已提交、未提交和未跟踪内容。沿用上文 6 个领域的审查，对照移除的按钮、导航、表单、链接和替代入口。展开主应用栏、内置主题头、项目编辑容器、原书详情和书库页签 5 个消费者。新增检查语言分组、颜色与选中勾、按键名称、停止和错误提示、空列表、长列表、等待时计时区位置及录音持久化。修复同名变量导致的音色弹框空白。音色筛选依据书稿语言，站点语言不参与筛选。此轮未发现其他阻断项。</p></section><section class="card"><h2>提交前整理</h2><p>12 月 13 日按用户要求移除工作室界面对照图册、索引、测量副本与方案内嵌截图。保留操作步骤、自动化对照、验收结论和交互稿本身所需的资源。仅整理文档，无产品行为或接口变化。</p><p>分支相对基线清理了 74 个 PNG、图册索引和测量文件，本文移除了 19 幅内嵌图片。交互稿与本文均通过 HTML 结构和离线资源检查。提交前复跑 <code>make lint-py-fix</code>、<code>make lint-py</code> 和 <code>make check-spec</code> 通过。<code>pytest -q tests/test_swagger.py</code> 通过 2 项，<code>make pytest</code> 通过 2,380 项，跳过 47 项。<code>npm run lint</code> 无错误，576 个警告。<code>vitest run test/components/</code> 通过 37 个文件的 173 项测试。</p></section><section class="card" id="header-merge"><h2>与站点标题布局兼容</h2><p>12 月 13 日提交后，主分支合入长标题与搜索框布局修复。默认主题和内置主题沿用主分支标题容器、截断和完整标题提示，菜单按钮保留工作室的收拢行为、无障碍名称和展开状态。不新增产品规则，沿用 <code>spec/有声书.md</code> 和主分支站点标题规范。只合入工作分支。</p><p id="header-check">以 <code>origin/master</code> 的 <code>1b47a4e4</code> 为基线，按 <code>interface-review full</code> 复核工作室 13 个提交及本地整合改动，共涉及 94 个文件。差异中无截图。本次复查涵盖相同的界面范围。新增核对 <code>AppHeader.vue</code> 第 51 行和 <code>BuiltinThemeHeader.vue</code> 第 10 行周围的菜单按钮、标题截断、焦点和搜索区域。Chrome DevTools 在实际开发库验证首页 5 个项目、标题与搜索框分离，侧栏的展开状态可以切换并恢复。临时配置中执行 <code>playwright test --config=playwright.nav.cjs test/e2e/header-title.spec.ts</code>，6 种主题逐一验证 640 和 1440 像素，全部通过。</p>
+<p>整合后复跑 <code>vitest run test/components/</code> 通过 174 项，<code>npm run lint</code> 0 个错误、576 个警告。<code>pytest -q tests/test_swagger.py</code> 通过 2 项，<code>make pytest</code> 通过 2,382 项，跳过 47 项。后端格式、规格及差异检查通过。</p></section><section class="card" id="studio-languages"><h2>12 月 14 日 · 英文、俄文与容器验收</h2>
+<p>用户要求补齐英文、俄文并确保 PR 的 CI 通过。工作室沿用站点语言，覆盖制作向导、角色与头像、剧本编辑、执行记录、发布管理、弹窗、键盘提示及错误反馈。保留书名、章节、角色原名和用户输入，旁白和角色属性仅翻译展示值，剧本标记与保存格式保持稳定。音色仍按原书语言筛选。影响范围包括 <code>spec/有声书.md</code> 、工作室静态资源和前端测试，接口保持不变。</p>
+<p>Windows SSR 与 SPA 在旧向导的 TXT 面板断言处失败。调整烟测，按新入口验证 TXT、引擎、生成和发布后播放，保留实际媒体请求。同步 master 至 b5f6f009，协调工具栏语言入口、书库分栏及导航行为。验证计划包括三语界面、保存往返、长文案布局、组件测试、离线端到端、仓库检查及全分支界面审查。</p>
+<h3>验证结果</h3>
+<p>Chrome DevTools 在连接 Docker 开发库的桌面 Chrome 中检查了《神秘复苏》的英俄制作方式、快速制作按钮，以及《三国志演义》的中文、英文、俄文编辑页。检查角色设置、头像库、模型、工具、音效和音乐、生成范围、执行记录、发布管理、导出和原始 Markdown。1236 像素宽时，俄语工具栏原有溢出，调整宽度和按钮高度后复核控件完整，长书名与章节允许省略。未向外部引擎发送书稿，未对开发库执行发布。验证完将站点语言恢复为简体中文。</p>
+<p>合入主分支后执行 <code>make lint-py-fix</code>、<code>make lint-py</code>、<code>make check-spec</code> 和 <code>git diff --check</code> 均通过。隔离 Docker 中 <code>pytest -q tests/test_swagger.py</code> 通过 2 项、<code>make pytest</code> 通过 2395 项，跳过 47 项。临时依赖目录中 <code>npm run lint</code> 无错误、573 个警告。最初缺少 Nuxt 生成的语言模块，在临时目录生成模板后 <code>vitest run test/components/</code> 通过 37 个文件、175 项，含双语消息和占位符完整性检查。</p>
+<p>首次启动容器时测试服务只监听容器内回环地址导致超时。在临时副本中改为容器内监听全部地址，宿主仅映射到本机回环，<code>playwright test --config=playwright.nav-offline.config.ts</code> 通过 14 项。覆盖真实离线生成、混音、发布与回滚。两项语言用例隔离模拟音色与草稿，检查 1236 像素布局、角色属性回写、原书音色与旁白标签。<code>playwright test --config=playwright.win-flow.ts</code> 用离线样书和本地 Chrome 复核 Windows 测试的新版操作路径，1 项通过。原生 Windows SSR 和 SPA 及 TXT 样书由远端 CI 执行。</p>
+<h3>12 月 14 日完整界面复核</h3>
+<table><thead><tr><th>目标</th><th>范围</th></tr></thead><tbody>
+<tr><td>interface-review full</td><td>默认分支 origin/master 共同祖先 b5f6f009fbab33ba0277a9fc9137b00e64b2cd1b 至本地 fc1b4bee，含 15 个提交、11 个工作树文件（含新语言文件），合计 96 个差异文件。</td></tr>
+<tr><td>取证范围</td><td>以 git merge-base、git diff --name-status、git ls-files --others --exclude-standard 和 git diff -U0 查看新增与删除两侧。排除二进制字体、图片与音频、第三方编码器及生成的音色目录。展开默认应用栏、主题应用栏、全屏容器、原书详情操作、书库页签五处消费者。</td></tr>
+</tbody></table>
+<p>按前文六个领域复核。可访问性检查按钮名称、焦点、弹窗及进度条。布局检查菜单、角色侧栏、切换页签和底部轨道。用词核对原有制作入口、状态提示、角色属性、脚本帮助和本地化错误。排版检查长标题、俄文按钮和头像库换行。颜色核对角色占比与选中勾。控件核对创建、试听、生成、发布和回滚的入口与禁用状态。早前固定中文的 MEDIUM 问题已解决。无新增或回归的 HIGH、MEDIUM 问题。</p>
+<p>保留原剧本的旁白和空白标记，保证跨语言编辑可往返。保留按书稿筛选的中文音色，避免站点语言改变配音。既有用户内容、外部服务原始诊断不当作界面词条处理。未覆盖移动端或读屏器实机。本次改动未发现待处理的界面问题。</p>
+<p><strong>Approve</strong></p></section><section class="card"><h2>12 月 14 日 · Windows 成品混音</h2>
+<p>在本次 PR 尚未合并的验收中，Windows 的浏览器首次进入完整制作流程，生成作业报 WinError 2。镜像把 FFmpeg 放在独立目录，Voicebook 子进程会临时设置自己的 PATH，工作室在主进程中单独编码成品和转换录音，无法继承子进程修改。原生测试运行器额外把该目录加入 PATH，未复现生产环境的缺失。</p>
+<p>两种调用共用一个可执行文件解析函数。Windows 优先使用镜像自带 FFmpeg 的绝对路径，也适用于应用目录已切换的 SPA 升级版本。其他环境继续按 PATH 解析，不修改服务器的全局搜索路径。仅修复原定 Windows 制作能力，<code>spec/有声书.md</code> 的既有行为、接口及配置不变。</p>
+<p>修复后在隔离 Docker 中运行 <code>pytest -q tests/test_audiobook_studio.py</code>，11 项通过、1 项跳过，覆盖 Windows 镜像有无内置文件、Linux 继续按 PATH 调用、实际混音及重复生成。<code>pytest -q tests/test_swagger.py</code> 通过 2 项，<code>make pytest</code> 通过 2398 项、跳过 47 项。<code>make lint-py-fix</code>、<code>make lint-py</code>、<code>make check-spec</code> 和 <code>git diff --check</code> 均通过。Mac 本机无法运行 Windows 容器，原生 SSR 和 SPA 对同一条 TXT 生成、发布和音频播放链路的验证以最新提交的 CI 为准。</p>
+<p>补充执行临时配置 <code>playwright test --config=playwright.studio-locales.ts</code>，共 26 项通过。首次安装页混跑时，菜单项刚挂载，按键仍作用于语言按钮。改为校验菜单项可见且已获得焦点，再按回车，保留俄文标题、字段、Cookie 与刷新断言。键盘切换、窄屏安装和工作室进入向导的检查连续 4 轮通过。<code>playwright test --config=playwright.nav.cjs test/e2e/header-title.spec.ts</code> 复跑六种主题，全部通过。</p>
+<p>按 <code>interface-review full</code> 复核同一主分支基线至 36776196 的 17 次提交和未提交修改，合计 97 个文件。沿用上述排除项、五个消费者和六个领域。新增差异仅为测试、文档、后台编码器路径，界面无变动。原中文固定显示问题已经解决，未发现新的界面问题。</p>
+<p><strong>Approve</strong></p></section></main></div></body></html>

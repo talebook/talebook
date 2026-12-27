@@ -30,10 +30,13 @@ class TxtFixerTransformPlugin(TextTransformPlugin):
             supports_auto_trigger=True,
         )
 
+    new_book_suffix = "（编码修复版）"
+
     def preview(self, src, context):
         content = src.get("content")
         if content is None and src.get("path"):
             with open(src["path"], "rb") as handle:
+                # Preview only samples the input. Actual repair reads the entire book before writing UTF-8.
                 content = handle.read(ANALYZE_LIMIT)
         if not isinstance(content, bytes):
             raise UpstreamError("TXT fixer requires byte content")

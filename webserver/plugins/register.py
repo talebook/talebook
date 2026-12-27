@@ -1,5 +1,7 @@
 """内置插件的唯一装配入口；类型包不维护第二份隐式注册表。"""
 
+import os
+
 from webserver.plugins.annotation.brs import PROVIDER as BRS_PROVIDER
 from webserver.plugins.combo.open_library import PROVIDER as OPEN_LIBRARY_PROVIDER
 from webserver.plugins.combo.weread.provider import PROVIDER as WEREAD_PROVIDER
@@ -36,6 +38,7 @@ from webserver.plugins.source.venera import PROVIDER as VENERA_PROVIDER
 from webserver.plugins.source.watch_folder import PROVIDER as WATCH_FOLDER_PROVIDER
 from webserver.plugins.source.webdav import PROVIDER as WEBDAV_PROVIDER
 from webserver.plugins.tool.epub_beautify.provider import PROVIDER as EPUB_BEAUTIFY_PROVIDER
+from webserver.plugins.tool.epub_merge_provider import PROVIDER as EPUB_MERGE_PROVIDER
 from webserver.plugins.tool.text_replace.provider import PROVIDER as TEXT_REPLACE_PROVIDER
 from webserver.plugins.tool.txt_fixer.provider import PROVIDER as TXT_FIXER_PROVIDER
 from webserver.plugins.tool.zh_converter.provider import PROVIDER as ZH_CONVERTER_PROVIDER
@@ -53,8 +56,11 @@ SOURCE_PROVIDERS = (
     WEBDAV_PROVIDER,
     WATCH_FOLDER_PROVIDER,
     TOMATO_DOWNLOADER_PROVIDER,
-    VENERA_PROVIDER,
 )
+# Venera uses a Unix worker, so only expose it on platforms that can run that worker.
+if os.name != "nt":
+    SOURCE_PROVIDERS += (VENERA_PROVIDER,)
+
 META_PROVIDERS = (
     DOUBAN_V2_PROVIDER,
     BAIKE_PROVIDER,
@@ -73,7 +79,13 @@ REVIEW_PROVIDERS = (
     FILE_IMPORT_PROVIDER,
 )
 ANNOTATION_PROVIDERS = (BRS_PROVIDER,)
-TOOL_PROVIDERS = (TEXT_REPLACE_PROVIDER, ZH_CONVERTER_PROVIDER, TXT_FIXER_PROVIDER, EPUB_BEAUTIFY_PROVIDER)
+TOOL_PROVIDERS = (
+    TEXT_REPLACE_PROVIDER,
+    ZH_CONVERTER_PROVIDER,
+    TXT_FIXER_PROVIDER,
+    EPUB_BEAUTIFY_PROVIDER,
+    EPUB_MERGE_PROVIDER,
+)
 PUSH_PROVIDERS = (
     KINDLE_PROVIDER,
     DUOKAN_PROVIDER,

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docker Hub 版本标签支持 Windows SPA</title>
+  <style>
+    body { max-width: 50rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Docker Hub 版本标签支持 Windows SPA</h1>
+  <p>创建日期 2026-12-05 · 所属模块 project · 状态 ACTIVE · 需求来源 TB-569</p>
+  <h2>原始诉求与目标</h2>
+  <p>让 Windows Server 2022 用户通过与 Linux 共用的 Docker Hub 版本标签拉取 SPA。从
+    <code>v26.12.04</code> 开始补齐 <code>windows/amd64</code>，保留现有的三个 Linux 摘要。</p>
+  <h2>方案</h2>
+  <p>发布作业复用 Windows SPA 构建输出的 GHCR 摘要，将同一镜像复制到 Docker Hub。等三个 Linux
+    构建和 Windows 构建完成后才写版本标签。写入前校验四个平台和 Windows <code>os.version</code>，
+    写入后匿名读回公开索引，再由 Windows Server 2022 runner 直接拉取版本标签并启动 Calibre。</p>
+  <p>本次历史版本用原 Linux 索引和同版 Windows SPA 摘要作为固定输入。部署文档新增共用版本标签示例。
+    本次涉及镜像发布和安装，没有领域规格或应用界面变更。</p>
+  <h2>验证</h2>
+  <ul>
+    <li>匿名读回 Docker Hub <code>v26.12.04</code>，索引摘要为
+      <code>sha256:b6a3d641f8b91c035684dbdeb75b319bb6b2df236592a64a6ec563097ac3bfc4</code>。
+      三个 Linux 摘要逐字比对一致，Windows 条目为 <code>10.0.20348.5873</code>。</li>
+    <li>本地工作流和签名发布契约回归 23 项通过，6 项 Ubuntu 专用用例在 Windows 上跳过。
+      actionlint 1.7.8 和 Ruff 检查通过。</li>
+    <li>Buildx 0.39.1 分别用原 Linux 索引和三个独立 Linux 摘要进行 dry-run。两种输入均生成四个平台，
+      子镜像摘要与输入逐字一致，Windows 条目保留镜像配置中的 <code>os.version</code>。</li>
+    <li>本机 act 0.2.99 使用真实回填工作流和 push 事件。Windows Docker 无法挂载 Ubuntu runner
+      的 <code>/opt/hostedtoolcache</code>，因此用 GitHub 托管 runner 完成仓库发布和原生 Windows 实拉。</li>
+    <li>GitHub Actions 47510531495 在 Windows Server 2022 的原生 Docker 上实拉
+      <code>talebook/talebook:v26.12.04</code>。本地镜像配置摘要为
+      <code>sha256:f49f094f40331ddd92af89a36b03c2789fcf410221163dc61a68539716afd67a</code>，
+      平台为 <code>windows/amd64</code>，版本为 <code>10.0.20348.5873</code>。
+      进程隔离容器成功运行 Calibre 8.5。</li>
+  </ul>
+</main>
+</body>
+</html>

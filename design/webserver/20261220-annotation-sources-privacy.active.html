@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>批注列表隐藏他人外部同步详情 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>批注列表隐藏他人外部同步详情</h1>
+      <p>2026-12-20 · webserver · ACTIVE · TB-656</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p><code>GET /api/book/&lt;id&gt;/annotations</code> 的默认列表直接使用 <code>_annotation_dict()</code> 序列化，<code>Annotation.to_api_dict()</code> 总是输出 <code>sources</code>，因此其他读者的公开记录会把其外部同步连接 ID、外部批注 ID、同步批次、原始指纹与错误信息一并返回给调用方。阅读器分页列表 <code>_reader_items()</code> 已经对非作者剥离 <code>sources</code>，默认列表漏了同样的处理。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>默认列表对非当前读者的记录不再返回 <code>sources</code> 字段，覆盖 <code>scope=visible</code>、<code>scope=public</code>、<code>scope=mine</code> 三种范围；其他读者也看不到记录作者的 <code>client_id</code>（插件导入记录的 <code>client_id</code> 由来源名、连接 ID 与外部批注 ID 派生，回滚映射后仍可能残留）。<code>source_*</code> 筛选只作用于当前读者自己的记录，其他读者不能通过返回集合探测他人公开记录的外部来源。作者本人查看自己的记录仍保留 <code>sources</code> 与 <code>client_id</code>，以支持来源展示、导出与回滚；阅读器分页列表、导出和来源清理的既有行为不变，不改动同步协议或其他接口。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>在 <code>webserver/handlers/annotations.py</code> 的 <code>_annotation_dict()</code> 中统一按当前用户过滤序列化结果：当 <code>reader_id</code> 不是当前读者时移除 <code>sources</code> 与 <code>client_id</code>，<code>BookAnnotations.get</code>、单条读取、阅读器分页列表与回复列表都复用同一序列化入口，作者自己的记录不剥离。</p>
+      <p><code>_apply_filters()</code> 处理 <code>source_*</code> 条件时在外连接 <code>annotation_sources</code> 的同时限定 <code>annotations.reader_id</code> 为当前读者，使来源筛选只命中自己的记录，不泄露他人公开记录是否匹配某个外部来源。</p>
+      <p>在 <code>tests/test_annotations.py</code> 补充两用户回归测试：A 的外部公开记录带派生 <code>client_id</code>，A 在默认列表、各 scope、导出与来源筛选中仍能看到完整详情；B 在默认列表、各 scope、单条读取、阅读器分页列表和回复列表中只能看到公开正文，响应不包含 <code>sources</code>、<code>client_id</code> 或任何来源标识；B 用匹配/不匹配的 <code>source_*</code> 条件查询结果一致且不包含 A 的记录，B 自己的来源记录仍可筛选。</p>
+      <p><code>spec/划线笔记.md</code> 的 5.2 可见性硬约束补充“外部副本只属于作者本人”及客户端幂等标识与来源筛选边界；<code>conf/swagger/definition.yaml</code> 为 <code>sources</code> 字段与 GET 列表补充仅作者本人可见的说明。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <p>在本地 Calibre Python 环境运行 <code>tests.test_annotations</code> 全部 37 项用例：<code>Ran 37 tests in 13.703s</code>，<code>OK</code>，包含两用户回归测试 <code>test_default_annotation_list_hides_foreign_sync_sources</code> 与 <code>test_source_filters_only_match_own_records_and_foreign_client_id_is_hidden</code>。测试应用需要 Calibre 书库路径短于 89 字符，因此将工作树复制到短路径 <code>C:\tb656</code> 后运行，用例通过。</p>
+      <p>运行 <code>python -m py_compile webserver/handlers/annotations.py tests/test_annotations.py</code> 通过；运行 <code>python scripts/check_design_docs.py</code> 输出 <code>225 design document(s) passed</code>；运行 <code>python scripts/check_spec.py</code> 输出 <code>25 spec document(s) passed</code>；直接调用 <code>tests.test_swagger</code> 的两项检查输出 <code>swagger checks ok</code>；<code>git diff --check</code> 通过。</p>
+      <p>未运行完整 pytest 套件、<code>tests.test_plugin_entity_writers</code> 与 ruff/black/isort 检查：当前 Calibre Python 环境未安装 pytest/ruff，无法加载 pytest 风格用例；本次未改动插件写入器与 <code>client_id</code> 生成规则。剩余风险限定于其他调用 <code>_apply_filters()</code> 的路径，现有 <code>/api/annotations</code> 与导出均先限制为当前读者，已复核不受影响。</p>
+    </section>
+  </main>
+</body>
+</html>

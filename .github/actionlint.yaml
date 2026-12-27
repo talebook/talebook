@@ -4,3 +4,8 @@ paths:
     ignore:
       - '^missing input "app-id" which is required by action "actions/create-github-app-token@v3"'
       - '^input "client-id" is not defined in action "actions/create-github-app-token@v3"'
+self-hosted-runner:
+  labels:
+    - talebook-windows-17763
+    - talebook-windows-19044
+    - talebook-windows-19045

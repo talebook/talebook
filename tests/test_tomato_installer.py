@@ -1,5 +1,6 @@
 import hashlib
 import io
+import os
 from unittest import mock
 
 import pytest
@@ -20,7 +21,8 @@ def test_install_verifies_bytes_and_preserves_license(tmp_path, monkeypatch):
     with mock.patch.object(installer.urllib.request, "urlopen", return_value=io.BytesIO(binary)) as download:
         result = installer.install(tmp_path, "amd64")
     assert result.read_bytes() == binary
-    assert result.stat().st_mode & 0o111
+    if os.name != "nt":
+        assert result.stat().st_mode & 0o111
     license_text = (tmp_path / "LICENSE").read_text()
     assert "Copyright (c) 2025 zhongbai2333" in license_text
     assert "THE SOFTWARE IS PROVIDED" in license_text

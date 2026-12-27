@@ -89,6 +89,7 @@ class BatchConvertService(AsyncService):
     def _collect_books_to_convert(self, idlist: list) -> list:
         books_to_convert = []
 
+        # The admin endpoint uses an omitted or empty selection to request a whole-library run.
         if idlist is None or len(idlist) == 0:
             all_book_ids = list(self.db.all_book_ids())
             logging.info("[BatchConvert] Scanning all books for Kindle formats")

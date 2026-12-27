@@ -4,8 +4,11 @@
 
 import json
 import os
+import tempfile
+from pathlib import Path
 from unittest import mock
 
+from tests.test_epub_to_cbz import write_comic_epub
 from tests.test_main import (
     BID_AZW3,
     BID_EPUB,
@@ -19,7 +22,9 @@ from tests.test_main import (
 )
 
 from webserver.handlers.base import BaseHandler
-from webserver.models import Reader
+from webserver.models import Item, Message, Reader
+from webserver.services.background_service import BackgroundService
+from webserver.services.convert import ConvertService
 
 
 def setUpModule():
@@ -303,6 +308,127 @@ class TestBookConvert(TestWithUserLogin):
 
         self.assertEqual(d["err"], "ok")
         mock_convert.assert_called_once_with(1, mock_book, "/tmp/test.epub", "pdf")
+
+    def test_convert_comic_epub_and_read_cbz_from_same_book(self):
+        db = self._app.settings["legacy"]
+        # Reuse the TXT fixture so the shared library's next book ID is unchanged.
+        book_id = BID_TXT
+        formats = set(db.new_api.formats(book_id))
+        self.assertTrue({"EPUB", "CBZ"}.isdisjoint(formats))
+        session = get_db()
+        item = session.get(Item, book_id)
+        original_media_type = item.media_type
+        last_message_id = session.query(Message.id).order_by(Message.id.desc()).limit(1).scalar() or 0
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, "ordered.epub")
+            expected = write_comic_epub(source)
+            original = source.read_bytes()
+            try:
+                self.assertTrue(db.add_format(book_id, "EPUB", str(source), index_is_id=True, replace=False))
+                item.media_type = "comic"
+                session.commit()
+                base = f"/api/book/{book_id}"
+                before = self.json(base)
+                self.assertTrue(next(x["available"] for x in before["conversion_options"] if x["target_format"] == "cbz"))
+
+                body = "source_format=epub&target_format=cbz"
+                with (
+                    mock.patch.object(ConvertService, "convert_comic_and_save") as queue,
+                    self.assertLogs(level="ERROR") as submit_log,
+                ):
+                    first = self.json(f"{base}/convert", method="POST", body=body)
+                    repeated = self.json(f"{base}/convert", method="POST", body=body)
+                    self.assertEqual(first, repeated)
+                    self.assertEqual(first["status"], "running")
+                    queue.assert_called_once()
+                    self.assertFalse(any("'password':" in line for line in submit_log.output))
+                    task_id = first["task_id"]
+                    background = BackgroundService()
+                    try:
+                        background.update_progress(task_id, 35)
+                        self.assertEqual(self.json(f"{base}/convert?task_id={task_id}")["progress"], 35)
+                        with mock.patch.object(BaseHandler, "get_book", return_value={"id": book_id + 1}):
+                            other = self.json(f"/api/book/{book_id + 1}/convert?task_id={task_id}")
+                            self.assertEqual(other["err"], "params.convert.task_missing")
+                        with (
+                            mock.patch.object(BaseHandler, "is_admin", return_value=False),
+                            mock.patch.object(BaseHandler, "is_book_owner", return_value=False),
+                        ):
+                            self.assertEqual(self.json(f"{base}/convert?task_id={task_id}")["err"], "user.no_permission")
+                            denied = self.json(f"{base}/convert", method="POST", body=body)
+                            self.assertEqual(denied["err"], "user.no_permission")
+                    finally:
+                        background.cancel_task(task_id)
+
+                stale_book = {
+                    "id": book_id,
+                    "title": before["book"]["title"],
+                    "media_type": "comic",
+                    "fmt_epub": str(source),
+                }
+                with (
+                    mock.patch.object(BaseHandler, "get_book", return_value=stale_book),
+                    mock.patch.dict("webserver.services.convert.CONF", {"convert_path": directory}),
+                ):
+                    write_comic_epub(source, second_image=b"broken")
+                    failed = self.json(f"{base}/convert", method="POST", body=body)
+                self.assertEqual(failed["err"], "ok")
+                failed_status = self.json(f"{base}/convert?task_id={failed['task_id']}")
+                self.assertEqual(failed_status["status"], "failed")
+                self.assertIn("第 2 页", failed_status["error_message"])
+                self.assertFalse(db.new_api.has_format(book_id, "CBZ"))
+                self.assertEqual(list(Path(directory).iterdir()), [source])
+                notifications = (
+                    get_db().query(Message).filter_by(reader_id=1, status="danger").filter(Message.id > last_message_id)
+                )
+                self.assertTrue(
+                    any(
+                        f"[{book_id}]" in msg.data.get("message", "") and "第 2 页" in msg.data["message"]
+                        for msg in notifications
+                    )
+                )
+
+                with mock.patch.dict("webserver.services.convert.CONF", {"convert_path": directory}):
+                    completed = self.json(f"{base}/convert", method="POST", body=body)
+                self.assertEqual(completed["err"], "ok")
+                self.assertEqual(completed["status"], "completed")
+                self.assertEqual(completed["progress"], 100)
+
+                detail = self.json(base)
+                self.assertEqual({f["format"].upper() for f in detail["book"]["files"]}, formats | {"EPUB", "CBZ"})
+                self.assertEqual(Path(db.format_abspath(book_id, "EPUB", index_is_id=True)).read_bytes(), original)
+                self.assertEqual(list(Path(directory).iterdir()), [source])
+
+                cbz = Path(db.format_abspath(book_id, "CBZ", index_is_id=True))
+                converted = cbz.read_bytes()
+                duplicate = self.json(f"{base}/convert", method="POST", body=body)
+                self.assertEqual(duplicate["err"], "params.convert.target_exists")
+                self.assertEqual(cbz.read_bytes(), converted)
+
+                # Model a CBZ added after this request read the book.
+                with (
+                    mock.patch.object(BaseHandler, "get_book", return_value=stale_book),
+                    mock.patch.dict("webserver.services.convert.CONF", {"convert_path": directory}),
+                ):
+                    write_comic_epub(source, page_content="<html><body><img src='../images/a'/></body></html>")
+                    stale = self.json(f"{base}/convert", method="POST", body=body)
+                    self.assertEqual(stale["err"], "params.convert.target_exists")
+                self.assertEqual(cbz.read_bytes(), converted)
+
+                manifest = self.json(f"{base}/comic/pages")
+                self.assertEqual(manifest["err"], "ok")
+                self.assertEqual([page["width"] for page in manifest["pages"]], [97, 62, 148, 97])
+                self.assertEqual(tuple(self.fetch(page["url"]).body for page in manifest["pages"]), expected)
+            finally:
+                session = get_db()
+                for msg in session.query(Message).filter_by(reader_id=1).filter(Message.id > last_message_id):
+                    if f"[{book_id}]" in msg.data.get("message", ""):
+                        session.delete(msg)
+                session.get(Item, book_id).media_type = original_media_type
+                session.commit()
+                for fmt in ("EPUB", "CBZ"):
+                    if db.new_api.has_format(book_id, fmt):
+                        db.remove_format(book_id, fmt, index_is_id=True)
 
 
 class TestBookToPDF(TestWithUserLogin):

@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="修复 Windows 原生镜像发布到 GHCR 时 unknown blob 导致 Actions 失败的方案。" />
+    <link rel="icon" href="data:," />
+    <title>修复 Windows 镜像 GHCR 推送的瞬时 unknown blob · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%); font-family: var(--sans); line-height: 1.68; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { margin-bottom: 18px; padding: 32px 34px; }
+      h1 { margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .card { margin-bottom: 18px; padding: 26px 28px; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; padding: 21px 19px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .grid { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+    <div class="page">
+      <header class="hero">
+        <h1>修复 Windows 镜像 GHCR 推送的瞬时 unknown blob</h1>
+        <p class="sub">为 Windows SPA/SSR 镜像发布步骤增加足够次数的柔性重试，避免 GHCR 逐层落盘期间的瞬时 unknown blob 让 master 与 PR 的镜像构建长期红灯。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-26</span>
+          <span class="chip">所属模块：project</span>
+          <span class="chip">影响范围：.github/workflows/build.yml 的 Windows 镜像发布与测试</span>
+          <span class="chip">需求来源：用户要求修复 talebook/talebook Actions 报错</span>
+        </div>
+      </header>
+      <main id="main-content">
+        <section id="request" class="card">
+          <h2>1. 原始诉求</h2>
+          <div class="callout warn">“修复一下 talebook/talebook：一个简单好用的个人书库 actions 报错的问题。”</div>
+          <p>仓库 master 最近一次 <code>Build and Push Docker Image</code> 运行（51045900710）中，<code>Windows (spa)</code> 和 <code>Windows (ssr)</code> 均在发布 GHCR 时以 <code>unknown blob</code> 退出。历史成功运行显示同一推送步骤在第二次或第三次尝试才完成，说明这不是代码或镜像内容错误，而是 GHCR 在逐层上传后的瞬时一致性问题。</p>
+        </section>
+
+        <section id="goals" class="card">
+          <h2>2. 目标与边界</h2>
+          <div class="grid">
+            <article class="choice recommended"><h3>目标</h3><ul>
+              <li>Windows 镜像推送遇到 GHCR <code>unknown blob</code> 时继续重试，覆盖逐层上传和后续 manifest 落地所需的多次尝试。</li>
+              <li>每次重试前等待递增时间，给 GHCR 完成已上传 blob 的可见性收敛留出窗口。</li>
+              <li>非 <code>unknown blob</code> 错误立即失败，保留真实的构建或仓库故障信号。</li>
+            </ul></article>
+            <article class="choice"><h3>非目标</h3><ul>
+              <li>不改变 Windows 镜像内容、标签规则或 GHCR 作为发布中间仓库的角色。</li>
+              <li>不重构 Linux Docker 构建、合并 manifest 或正式版本索引发布流程。</li>
+              <li>不修复旧分支上已被 master 修复的 Ubuntu 26.04 Playwright 兼容问题。</li>
+            </ul></article>
+          </div>
+        </section>
+
+        <section id="evidence" class="card">
+          <h2>3. 现状、根因与证据</h2>
+          <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+            <table>
+              <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+              <tbody>
+                <tr><td>master 运行 51045900710 的 Windows (spa)/(ssr) 均失败在 GHCR 推送</td><td><code>.github/workflows/build.yml</code> 的 Publish Windows image 步骤与运行日志</td><td>镜像构建、浏览器和后端回归已完成，失败点是 <code>docker push</code> 返回 <code>unknown blob</code>。</td></tr>
+                <tr><td>每次重试都会让更多层变为 <code>Layer already exists</code> 或 <code>Pushed</code></td><td>运行 51045900710 与成功运行 51038504073 的推送日志</td><td>GHCR 对逐层上传存在瞬时可见性延迟；最后一次重试通常能完成 manifest。</td></tr>
+                <tr><td>现有固定 3 次尝试在第三次仍可能失败</td><td><code>.github/workflows/build.yml:354</code> 附近的原重试循环</td><td>第三次尝试已把剩余大层上传完但 manifest 仍返回 unknown blob，需要至少一次额外尝试。</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout"><strong>事实与推断：</strong>日志证明重试会让已上传层逐步落盘；GHCR 内部一致性延迟是推断，无法在本地 Windows runner 复现，因此以 Workflow 结构测试和 GitHub Actions 的 PR 构建作为发布侧验证。</div>
+        </section>
+
+        <section id="design" class="card">
+          <h2>4. 方案</h2>
+          <div class="callout good"><strong>方案结论：</strong>保留现有 Windows 原生 <code>docker push</code> 路径，将 <code>Publish Windows image</code> 的 <code>unknown blob</code> 重试上限提高到 6 次，并使用 5/15/30/60/60 秒退避；只对包含 <code>unknown blob</code> 的输出重试，其他错误立即退出。</div>
+          <h3>关键决策</h3>
+          <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+            <table>
+              <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+              <tbody>
+                <tr><td>重试次数与间隔</td><td>6 次尝试，等待 5/15/30/60/60 秒</td><td>失败日志显示第 3 次已完成所有层上传，再给 3 次机会覆盖 registry 收敛窗口。</td><td>继续固定 3 次或无限重试；前者仍会红灯，后者可能吞掉持续故障。</td></tr>
+                <tr><td>可重试错误识别</td><td>仅匹配 <code>unknown blob</code></td><td>与已观察到的 GHCR 瞬时故障一一对应，避免掩盖鉴权、磁盘或网络错误。</td><td>对所有 push 失败重试。</td></tr>
+                <tr><td>镜像发布方式</td><td>继续由 Windows runner 原生 docker push</td><td>Windows 镜像层只能由 Windows Docker Engine 正确处理，改动最小。</td><td>改为导出 tar 后在 Linux 重新推送，增加大体积 artifact 与工具依赖。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="impact" class="card">
+          <h2>5. 影响范围、风险与回滚</h2>
+          <div class="grid">
+            <article class="choice recommended"><h3>影响范围</h3><p>仅修改 <code>.github/workflows/build.yml</code> 的 Windows 镜像发布步骤和 <code>tests/test_dev_container_workflow.py</code> 的工作流回归。不改变产品行为，不涉及 <code>spec/</code> 篇目。</p></article>
+            <article class="choice"><h3>保持不变</h3><p>镜像标签、GHCR 仓库地址、摘要提取、PR 预览标签、正式版本发布索引及 Linux 构建流程均不变。</p></article>
+          </div>
+          <div class="callout danger"><strong>主要风险：</strong>如果 GHCR 出现长时间持续性故障，6 次尝试仍会失败并让任务红灯；最坏情况下多次重传会延长 Windows 作业时间。通过保留非 <code>unknown blob</code> 立即失败、限制重试次数与等待上限缓解。</div>
+          <div class="callout"><strong>回滚：</strong>回滚该 commit 即可恢复原有 3 次尝试逻辑，无数据或配置迁移。</div>
+        </section>
+
+        <section id="tests" class="card">
+          <h2>6. 测试计划与结果</h2>
+          <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+            <table>
+              <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+              <tbody>
+                <tr><td>工作流结构测试</td><td><code>pytest -q tests/test_dev_container_workflow.py tests/test_ci_workflow.py</code></td><td>断言 Windows 发布步骤具备 6 次尝试、退避等待和 unknown blob 识别</td><td class="verified">已通过</td></tr>
+                <tr><td>工作流 YAML 校验</td><td><code>python -c "import yaml; yaml.safe_load(open('.github/workflows/build.yml', encoding='utf-8'))"</code></td><td>YAML 可解析且结构完整</td><td class="verified">已通过</td></tr>
+                <tr><td>Windows GHCR 实推</td><td>GitHub Actions PR 的 <code>Build and Push Docker Image</code> 运行</td><td>Windows (spa)/(ssr) 在 GHCR 返回 unknown blob 时可重试并发布成功</td><td class="pending">受限：本地无 Windows Docker Engine / GHCR 凭据，未在本地执行；由 PR 流水线验证</td></tr>
+                <tr><td>质量门禁</td><td><code>make check-design</code></td><td>方案路径、状态与单文件 HTML 约束通过</td><td class="verified">已通过</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout warn"><strong>环境限制说明：</strong>当前为 Windows 开发机，无原生 Windows 容器 Docker Engine 与 GHCR 写权限，无法本地复现真实 registry 推送。已用静态工作流测试覆盖重试参数、退避与失败分支；实际 GHCR 推送由 PR Actions 运行验证。</div>
+        </section>
+
+        <section id="decisions" class="card">
+          <h2>7. 决策记录</h2>
+          <ol>
+            <li><strong>2026-12-26：</strong>确认 master 当前唯一持续红灯是 Windows 镜像 GHCR 推送的 <code>unknown blob</code>；旧 probe 分支的 Ubuntu 26.04 失败已在 master 修复。</li>
+            <li><strong>2026-12-26：</strong>将重试从 3 次提高到 6 次并采用递增退避，不改变镜像发布路径。</li>
+          </ol>
+        </section>
+      </main>
+      <footer>Talebook internal design · project · ACTIVE · 2026-12-26</footer>
+    </div>
+  </body>
+</html>

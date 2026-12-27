@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>简繁通搜 · ACTIVE</title>
+  <style>
+    body { margin: 0; background: #f6f7fb; color: #1f2937; font: 1rem/1.65 system-ui, sans-serif; }
+    main { max-width: 52rem; margin: auto; padding: 1.5rem; }
+    section { margin-block: 1rem; padding: 1rem 1.25rem; background: #fff; border-radius: .75rem; }
+    h1, h2, p { margin-block: 0 .65rem; }
+    a { color: #315f91; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>简繁通搜</h1>
+      <p>2026-11-29 · webserver · ACTIVE · TB-564</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p>书库元数据存在简繁和分隔点混用，希望让不同写法命中同一本书或同一位作者。</p>
+      <p><a href="https://github.com/talebook/talebook/issues/1001">GitHub #1001</a></p>
+    </section>
+    <section>
+      <h2>目标</h2>
+      <p>书库普通关键词检索始终统一字形和分隔点，同时保留原有元数据、展示名称和书籍文件。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>复用仓库内的 OpenCC 单字字典并将 ‧ 统一为 ·。书库搜索在 Calibre 现有结果上补充书名、作者、标签、出版社和丛书的字形匹配，保留表达式的原有处理。分类关键词和已有别名使用同一套字形规则。</p>
+      <p>从 Calibre 字段快照构建简体字符索引，用关键词里候选最少的字符缩小匹配范围。搜索线程复用索引，按 Calibre 搜索缓存版本和书籍数量刷新。旧书、导入、元数据编辑和删除沿用同一检索路径。</p>
+      <p>搜索线程执行一次完整的 Calibre 原生查询。简繁索引额外命中的书才按缺失的词补查原生字段。搜索线程使用独立的 Calibre 查询缓存。</p>
+      <p>每个 Talebook 进程按业务数据库复用别名索引。首次查询或别名写入提交后的首次查询通过工作线程读取存量别名，热查询直接在索引中匹配并展开作者别名组。事务提交才使索引失效，回滚保留原索引。</p>
+      <p>编辑书名或作者后，由 Calibre 重新生成相应排序名，避免普通搜索继续匹配已替换的名称。</p>
+      <p>升级时加载器忽略旧配置中的关闭值。设置页和设置接口移除该字段，下一次保存会清除自动配置文件里的旧值。合并后的 OPDS 1 和 OPDS 2 都等待共享搜索方法完成再返回结果。</p>
+      <p>影响范围包括搜索、管理设置和 <code>spec/元数据.md</code>。</p>
+    </section>
+    <section id="verification">
+      <h2>测试结果</h2>
+      <ul>
+        <li>通过 Ruff 检查和格式检查、领域规格校验、前端测试脚本语法检查。</li>
+        <li>检索服务的本地冒烟测试使用模拟 Calibre 缓存，覆盖旧书、新增、编辑后旧词失效、五个字段、混合字形、分隔点、词汇保持及组合关键词。</li>
+        <li>初版 Windows 环境无法完成 Calibre 与 Nuxt 依赖安装。随后 PR CI 的前端检查通过。后端日志显示私藏测试夹具在新书缺少业务记录时传入了不支持的构造参数。修正了夹具，并在真实 HTTP 回归中增加索引复用断言。</li>
+        <li>复用索引的冒烟测试通过，覆盖不同查询共享同一字段快照，以及导入、编辑和删除后的刷新。真实书库回归以修复提交的 CI 为准。</li>
+        <li>复核性能评审时，60 词查询在已有热索引的情况下仍会在请求线程执行 60 次无候选限制的 Calibre 搜索。修复后的本地冒烟测试只观察到一次，并确认它在工作线程执行。混合查询的补查限于索引候选，编辑和删除后仍能正确刷新。</li>
+        <li>SQLite 别名回归 4 项通过，覆盖存量数据、并发首次加载、增删改、回滚与加载期间的并发提交。两万条别名的 SQL 计数中，初版三次未命中有六次全表读取，修复后预热只读取两张表各一次，后续 2,001 次查询没有执行 SQL。</li>
+        <li>使用含旧关闭值的实际 auto.py 验证加载、保留其他设置和重新保存，检索冒烟测试使用 Calibre 缓存替身。新增真实书库 HTTP 回归，用于验证升级后检索、设置接口和 OPDS 2 简繁结果。</li>
+        <li>按 <code>interface-review full</code> 复核相对当前 <code>origin/master</code> 的界面改动，覆盖管理设置、书库搜索和分类入口。清理随开关加入的通用说明绑定，保留验证码区域的独立说明。Chromium 验证了开关及说明已移除、设置保存不发旧字段、下载文件名与 Calibre 重连。书库分类、搜索和分页的 15 项前端单元测试通过。</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

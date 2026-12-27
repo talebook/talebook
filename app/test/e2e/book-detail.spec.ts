@@ -41,6 +41,7 @@ test.describe('Book Detail Page', () => {
                     },
                 } });
             });
+            // Navigate in the browser so Playwright can intercept the book-detail request.
             await page.locator(`a[href="/book/${bookId}"]`).first().click();
             await expect(page.getByTestId('online-reading-unsupported')).toBeDisabled({ timeout: 15_000 });
             await expect(page.getByTestId('open-online-reader')).toHaveCount(0);
@@ -55,6 +56,73 @@ test.describe('Book Detail Page', () => {
             await page.getByTestId('book-action-section').screenshot({ path: `test-results/scanned-${format}-mobile.png`, animations: 'disabled' });
         });
     }
+
+    test('manages and opens linked editions', async ({ page }, testInfo) => {
+        const second = books.find(book => book.id !== bookId);
+        const candidate = {
+            id: second.id, title: second.title, authors: second.authors || [], publisher: second.publisher || '',
+        };
+        let linked = false;
+        await page.route(`**/api/book/${bookId}/versions/candidates?*`, route => route.fulfill({
+            json: { err: 'ok', books: [candidate] },
+        }));
+        await page.route(`**/api/book/${bookId}/versions`, async (route) => {
+            if (route.request().method() === 'POST') {
+                expect(route.request().postDataJSON()).toEqual({
+                    book_id: candidate.id, source_type: 'original', version_type: 'translation',
+                });
+                linked = true;
+                await route.fulfill({ json: { err: 'ok' } });
+                return;
+            }
+            await route.fulfill({ json: {
+                err: 'ok', can_edit: true, version_type: linked ? 'original' : null,
+                versions: linked ? [{ ...candidate, can_edit: true, version_type: 'translation' }] : [],
+            } });
+        });
+        await page.route(`**/api/book/${bookId}/versions/${candidate.id}`, async (route) => {
+            expect(route.request().method()).toBe('DELETE');
+            linked = false;
+            await route.fulfill({ json: { err: 'ok' } });
+        });
+        await page.route(`**/api/book/${candidate.id}/versions`, route => route.fulfill({
+            json: { err: 'ok', can_edit: false, version_type: 'translation', versions: [] },
+        }));
+
+        await page.goto(`/book/${bookId}`);
+        const editions = page.getByTestId('book-versions');
+        const manageButton = editions.getByRole('button', { name: '管理版本' });
+        await manageButton.press('Enter');
+        const manager = page.getByRole('dialog', { name: '管理版本' });
+        await manager.getByLabel('搜索书名或作者').fill(candidate.title);
+        await manager.getByRole('button', { name: '搜索书库' }).click();
+        await manager.getByRole('radio', { name: new RegExp(candidate.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).check();
+        await manager.getByRole('combobox', { name: '当前书籍的版本类型' }).press('Enter');
+        await page.getByRole('listbox', { name: '当前书籍的版本类型' }).getByRole('option', { name: '原版', exact: true }).click();
+        await manager.getByRole('combobox', { name: '所选书籍的版本类型' }).press('Enter');
+        await page.getByRole('listbox', { name: '所选书籍的版本类型' }).getByRole('option', { name: '译本', exact: true }).click();
+        await manager.getByRole('button', { name: '关联书籍' }).click();
+        await expect(manager.getByRole('button', { name: `解除${candidate.title}的关联` })).toBeVisible();
+        await manager.screenshot({ path: testInfo.outputPath('editions-manager.png'), animations: 'disabled' });
+        await manager.getByRole('button', { name: '关闭', exact: true }).click();
+        await expect(manageButton).toBeFocused();
+        const version = editions.locator(`a[href="/book/${candidate.id}"]`);
+        await expect(version).toContainText('译本');
+        await page.setViewportSize({ width: 375, height: 812 });
+        await editions.screenshot({ path: testInfo.outputPath('editions-mobile.png'), animations: 'disabled' });
+        await version.click();
+        await expect(page).toHaveURL(new RegExp(`/book/${candidate.id}$`));
+        await expect(page.getByRole('heading', { level: 1, name: candidate.title })).toBeVisible();
+        await page.goBack();
+        await page.setViewportSize({ width: 320, height: 740 });
+        await manageButton.click();
+        await expect(manager).toBeVisible();
+        expect(await manager.locator('.v-card').evaluate(card => card.scrollWidth - card.clientWidth)).toBeLessThanOrEqual(1);
+        await manager.getByRole('button', { name: `解除${candidate.title}的关联` }).click();
+        await manager.getByRole('button', { name: '解除关联', exact: true }).click();
+        await manager.getByRole('button', { name: '关闭', exact: true }).click();
+        await expect(version).toHaveCount(0);
+    });
 
     test('displays book details', async ({ page }) => {
         await page.goto(`/book/${bookId}`);
@@ -641,6 +709,46 @@ test.describe('Book Detail Page', () => {
         await expect(page.getByText('AZW3')).toBeVisible();
         await expect(page.getByText('PDF')).toBeVisible();
     });
+
+    for (const outcome of ['queued', 'rejected'] as const) {
+        test(`shows feedback for a ${outcome} comic conversion request`, async ({ page }) => {
+            await page.goto('/');
+            const detailLink = page.locator(`a[href="/book/${bookId}"]`).first();
+            await expect(detailLink).toBeVisible();
+            await page.route(`**/api/book/${bookId}`, route => route.fulfill({ json: {
+                ...apiBook,
+                book: { ...apiBook.book, media_type: 'comic' },
+                conversion_options: [{
+                    source_format: 'epub',
+                    target_format: 'cbz',
+                    converter: 'epub-to-cbz',
+                    available: true,
+                    reason: null,
+                }],
+            } }));
+            await page.route(`**/api/book/${bookId}/convert`, route => outcome === 'queued'
+                ? route.fulfill({ json: { err: 'ok', status: 'running', task_id: 1, progress: 0 } })
+                : route.abort());
+            await detailLink.click();
+            await page.getByText('文件处理').click();
+            await page.getByText('转换格式').click();
+            await expect(page.getByRole('radio', { name: /EPUB.*CBZ/ })).toBeChecked();
+
+            const submitted = page.waitForRequest(request => request.method() === 'POST'
+                && new URL(request.url()).pathname === `/api/book/${bookId}/convert`);
+            const confirm = page.getByTestId('conversion-confirm');
+            await confirm.click();
+            expect(new URLSearchParams((await submitted).postData() || '').get('target_format')).toBe('cbz');
+
+            if (outcome === 'queued') {
+                await expect(page.getByText('已提交 EPUB 转 CBZ，请在站内通知查看结果')).toBeVisible();
+                await expect(confirm).toBeHidden();
+            } else {
+                await expect(page.getByText('提交转换失败，请稍后重试')).toBeVisible();
+                await expect(confirm).toBeEnabled();
+            }
+        });
+    }
 
     test('shows the empty state when every target format already exists', async ({ page }) => {
         await page.goto('/book/3');

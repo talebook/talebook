@@ -24,6 +24,7 @@
 	<script type="module">
 		import { Reader } from "./js/epubreader.min.js"
         const path = "{{RES}}{{epub_dir}}/";
+        // Talebook supplies the EPUB path. Disable EPUBReader's local file picker and annotation panel.
         window.onload = (e) => new Reader(path, { openbook: false, annotations: false, arrows: "content" });
 	</script>
 </head>

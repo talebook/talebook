@@ -46,6 +46,7 @@ class WatchFolderProvider(SourceBase):
             stat = resolved.stat()
             signature = "%d:%d" % (stat.st_mtime_ns, stat.st_size)
             files[str(resolved)] = signature
+            # Use the last scan's stat signature to skip rereading unchanged files for hashing.
             if old.get(str(resolved)) == signature:
                 continue
             digest = self._hash_file(resolved)

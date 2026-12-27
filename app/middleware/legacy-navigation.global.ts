@@ -12,6 +12,7 @@ const LEGACY_PATHS: Record<string, string> = {
 };
 
 export default defineNuxtRouteMiddleware((to) => {
+    // 旧链接的 tab 和 section 有时指向独立子页，需在通用路径映射前处理。
     if ((to.path === '/user/detail' || to.path === '/me/account') && 'tab' in to.query) {
         const query = { ...to.query };
         const path = to.query.tab === 'devices' ? '/me/devices' : '/me/account';

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>读者账号唯一约束 · ACTIVE</title>
+  <style>
+    body { margin: 0; color: #1f2937; background: #f6f7fb; font: 1rem/1.65 system-ui, sans-serif; }
+    main { max-width: 50rem; margin: auto; padding: 1.5rem; }
+    header, section { margin-bottom: 1rem; padding: 1rem 1.5rem; border: 1px solid #d7dfeb; border-radius: 1rem; background: #fff; }
+    h1, h2 { line-height: 1.3; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>读者账号唯一约束</h1>
+    <p>2026-12-06 · webserver · ACTIVE · TB-592</p>
+    <p><a href="https://github.com/talebook/talebook/issues/160">GitHub #160</a></p>
+  </header>
+  <section>
+    <h2>原始诉求与目标</h2>
+    <p>新建和升级后的 SQLite、MySQL 数据库分别约束读者用户名和邮箱。已有重复值时停止升级，给出受影响字段和人工处理办法，保留账号 ID 与关联数据。注册和管理员开户需提示字段冲突，并能处理保存时才出现的冲突。</p>
+  </section>
+  <section>
+    <h2>边界与方案</h2>
+    <ul>
+      <li>两个字段保留列排序规则和可空性。按原列分组检查非 NULL 值，再创建完整列唯一索引。使用账号 ID 定位冲突。</li>
+      <li>在常规迁移入口执行检测。先检测全部待补约束，MySQL 在同一条 ALTER TABLE 中补齐，SQLite 在一个显式写事务中补齐。</li>
+      <li>注册、管理员开户及首次安装返回字段冲突。权限和状态按账号 ID 更新。社交方未提供的邮箱存为 NULL，已绑定账号遇到用户名冲突时沿用已分配的用户名。</li>
+      <li>产品规格见 <code>spec/用户.md</code>。注册、安装和管理员开户页面通过现有错误组件展示服务端提示。</li>
+    </ul>
+  </section>
+  <section>
+    <h2>处理历史冲突</h2>
+    <p>先备份账号数据库。日志按字段列出冲突组的首尾账号 ID 和组内数量。以下查询列出全部重复用户名对应的账号 ID。把查询中的 <code>username</code> 换成 <code>email</code> 即可检查账号邮箱。</p>
+    <pre><code>SELECT r.id
+FROM readers AS r
+JOIN (
+  SELECT username FROM readers WHERE username IS NOT NULL
+  GROUP BY username HAVING COUNT(*) &gt; 1
+) AS duplicates ON r.username = duplicates.username
+ORDER BY r.id;</code></pre>
+    <p>按 ID 为冲突账号分配不同的值，缺失值可设为 NULL。保留账号 ID 和关联记录，然后重跑升级。</p>
+  </section>
+  <section>
+    <h2>测试结果</h2>
+    <ul>
+      <li><code>pytest -q -p no:cacheprovider tests/test_reader_identity.py tests/test_social_registration.py tests/test_demo_mode_policy.py tests/test_scan_performance.py tests/test_plugin_connection_role.py</code> 在 Windows Calibre CLI 容器和临时 MySQL 8.4.6 实例中通过 55 项。覆盖 SQLite 与 MySQL 新建及升级、重试、账号与关联数据保留、注册与管理员开户、保存冲突回滚和社交注册。MySQL 实测覆盖大小写、重音、PAD SPACE 和 NO PAD。</li>
+      <li><code>pytest -q -p no:cacheprovider tests/test_reader_identity.py -k syncdb</code> 通过 1 项，验证启动初始化遇到重复值退出，修复后可重跑。</li>
+      <li>Ruff、规格目录和启动脚本语法检查通过。以 <code>origin/master</code> 为基准进行 full 变更界面审查，核对注册、安装和后台开户页面接收的中英文错误提示，未发现本次变更引入的界面问题。浏览器渲染未验证。</li>
+      <li>本地 Calibre CLI 镜像缺少 Qt。依赖完整 Calibre 启动的注册、管理、演示与批注扩展用例未完成，相关写入行为由隔离的 HTTP 端点测试验证。</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

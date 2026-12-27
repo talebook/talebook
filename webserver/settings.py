@@ -5,6 +5,8 @@
 
 import os
 
+from social_core.pipeline import DEFAULT_AUTH_PIPELINE
+
 settings = {
     "LAN_DISCOVERY_ENABLED": False,
     "LAN_DISCOVERY_ENDPOINTS": [],
@@ -53,6 +55,7 @@ settings = {
     "opds_max_tags_shown"      : 10240,
     "opds_max_items"           : 50,
     "opds_max_ungrouped_items" : 100,
+    # Public prefix for feed links behind a proxy. An empty value uses the app's base path.
     "opds_url_prefix"          : "",
 
     "db_engine_args": {
@@ -69,6 +72,7 @@ settings = {
     # 允许上传的最大文件大小。分片关闭时限制单文件（整体上传）；
     # 分片开启时限制分片合并后的总文件大小（单分片大小由 UPLOAD_CHUNK_SIZE 控制）
     "MAX_UPLOAD_SIZE": "100MB",
+    "MAX_UPLOAD_BOOKS": 10,
 
     # 分片上传：允许的最大分片数量
     "MAX_CHUNK_COUNT": 4096,
@@ -86,6 +90,7 @@ settings = {
 
     "AUDIOBOOK_ENABLED": True,
     "AUDIOBOOK_PATH": "/data/books/audiobooks",
+    "ALLOW_AUDIOBOOK_STUDIO": True,
     "AUDIOBOOK_OWNER_GENERATE": False,
     "AUDIOBOOK_WORKERS": 1,
     "AUDIOBOOK_MIN_FREE_GB": 5,
@@ -100,12 +105,12 @@ settings = {
     "AUDIOBOOK_RUNNER_ENABLED": True,
     "VOICEBOOK_COMMAND": "voicebook-tool",
     "AUDIOBOOK_PROGRESS_STALE_SECONDS": 15,
-    "VOICEBOOK_EDGE_CONCURRENCY": 1,
+    "VOICEBOOK_EDGE_CONCURRENCY": 10,
     "VOICEBOOK_QWEN_CONCURRENCY": 2,
     # Empty means AUDIOBOOK_PATH/rate-limits/edge-budget.sqlite3, shared by every worker.
     "VOICEBOOK_EDGE_BUDGET_PATH": "",
-    "VOICEBOOK_EDGE_MAX_CONCURRENCY": 1,
-    "VOICEBOOK_EDGE_INTERVAL": 5,
+    "VOICEBOOK_EDGE_MAX_CONCURRENCY": 10,
+    "VOICEBOOK_EDGE_INTERVAL": 0,
     "VOICEBOOK_MAX_RETRIES": 2,
     "VOICEBOOK_RETRY_BACKOFF": 1,
     "VOICEBOOK_MAX_WAIT_SECONDS": 300,
@@ -122,6 +127,11 @@ settings = {
     "SOCIAL_AUTH_LOGIN_URL"          : '/',
     "SOCIAL_AUTH_LOGIN_REDIRECT_URL" : '/api/done/',
     "SOCIAL_AUTH_USER_MODEL"         : 'webserver.models.Reader',
+    "SOCIAL_AUTH_PIPELINE": tuple(
+        "webserver.social_routes.create_user_if_registration_allowed"
+        if step == "social_core.pipeline.user.create_user" else step
+        for step in DEFAULT_AUTH_PIPELINE
+    ),
     "SOCIAL_AUTH_AUTHENTICATION_BACKENDS" : (
         'social_core.backends.qq.QQOAuth2',
         'social_core.backends.weibo.WeiboOAuth2',
@@ -160,6 +170,7 @@ settings = {
     'avatar_service'    : "https://cravatar.cn",
 
     'BOOK_NAMES_FORMAT': 'en',
+    'DOWNLOAD_FILENAME_FORMAT': 'id-title',
     'BOOK_NAV'          : '''经管=经济学/管理/经济/金融/商业/投资/营销/理财/创业/广告/股票/企业史/策划
 文学=小说/外国文学/文学/随笔/中国文学/经典/散文/日本文学/村上春树/童话/诗歌/王小波/杂文/张爱玲/儿童文学/余华/古典文学/名著/钱钟书/当代文学/鲁迅/外国名著/诗词/茨威格/杜拉斯/米兰·昆德拉/港台
 流行=漫画/绘本/推理/青春/言情/科幻/韩寒/武侠/悬疑/耽美/亦舒/东野圭吾/日本漫画/奇幻/安妮宝贝/三毛/郭敬明/网络小说/穿越/金庸/几米/轻小说/推理小说/阿加莎·克里斯蒂/张小娴/幾米/魔幻/青春文学/高木直子/J.K.罗琳/沧月/落落/张悦然/古龙/科幻小说/蔡康永
@@ -186,6 +197,7 @@ settings = {
     'ENABLE_WEBDAV_SERVICE' : True,
     'WEBDAV_SYNC_FOLDER' : False,
     'WEBDAV_SYNC_FOLDER_NAME' : 'reader',
+    'WEBDAV_SYNC_ROOT' : '/data',
     'FEEDBACK_URL' : 'https://github.com/talebook/talebook/issues',
     'HEADER': '欢迎访问！如果你喜欢此项目，请前往 Github <a target="_blank" href="https://github.com/talebook/talebook"> 给 talebook 点击一个Star！</a>',
     'FOOTER': '本站基于Calibre构建，感谢开源界的力量。所有资源搜集于互联网，如有侵权请邮件联系。',
@@ -195,6 +207,7 @@ settings = {
     'SHOW_NETWORK_LIBRARY': True,
 
     # 首页设置
+    'MAIN_PAGE_REQUIRE_LOGIN': False,
     'MAIN_PAGE_RANDOM_COUNT': 12,
     'MAIN_PAGE_RECENT_COUNT': 12,
     'DEFAULT_PAGE_SIZE': 60,

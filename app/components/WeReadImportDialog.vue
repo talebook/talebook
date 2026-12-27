@@ -376,6 +376,7 @@ onBeforeUnmount(() => {
     activeRequests.clear();
     for (const [timer, resolve] of pendingDelays) {
         clearTimeout(timer);
+        // 清定时器不会结束 Promise，显式通知轮询停止等待。
         resolve(false);
     }
     pendingDelays.clear();

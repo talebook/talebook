@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows 容器有声书生成</title>
+<style>
+body { margin: 2rem auto; padding: 0 1rem; max-width: 52rem; font: 1rem/1.7 system-ui, sans-serif; color: #172033; }
+code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header><h1>Windows 容器有声书生成</h1><p>2026-12-04 · docker · ACTIVE · TB-569</p></header>
+<main>
+<section><h2>原始请求与目标</h2>
+<p>Windows 镜像缺少 <code>voicebook-tool</code>、FFmpeg 和 FFprobe。载入声音目录时，创建子进程就触发 WinError 2。修复镜像并通过隔离书库验证生成和播放。</p>
+</section>
+<section><h2>方案与影响范围</h2>
+<p>Windows SPA 和 SSR 镜像提供固定版本的 Voicebook、FFmpeg 和 FFprobe。Voicebook 复用官方 Calibre 的 Python，命令参数保留为列表。镜像运行时指纹包含这些构建输入。已有 SPA 部署需先重建镜像并重用数据卷，以安装镜像内的依赖。</p>
+<p>两处生成入口都解释所选引擎的联网要求。Voicebook 无法启动时，音色列表和生成页面显示可读错误，详细诊断留在日志。提供方网络失败时，任务页提示检查网络或切换引擎。影响 <code>spec/有声书.md</code>。</p>
+</section>
+<section><h2>验收与测试结果</h2>
+<ul>
+<li>在 Windows 10 Enterprise LTSC 2019 17763.8276 进程隔离容器复现缺少 Voicebook 的 WinError 2。验证官方 Calibre 启动 Voicebook 0.8.0，读取音色及试听。</li>
+<li>在独立数据卷用真实 Edge 服务从 TXT 合成并自动发布，宿主 Edge 播放章节，媒体请求返回 HTTP 206。Qwen 通过容器回环兼容服务完成同一流程。该主机到默认 Qwen 端点的 TLS 握手失败。</li>
+<li>Windows 有声书后端回归 123 项通过，包含真实编码、Edge SDK、跨进程共享速率以及两种错误提示。宿主浏览器也完成首次安装、重启和重建。</li>
+<li>界面审查覆盖创建页、单书有声书页的引擎提示及工具错误状态，并检查了直接使用它们的任务与播放入口。提示沿用现有带标签的控件及告警样式，宿主浏览器验证键盘选择引擎和播放。没有新增需阻塞交付的问题。</li>
+</ul>
+</section>
+</main>
+</body>
+</html>

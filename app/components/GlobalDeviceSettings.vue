@@ -169,6 +169,7 @@ function normalizeDevice(item) {
 
 function typeItemsFor(device) {
     if (!device.type || enabledTypeItems.value.some(item => item.value === device.type)) return enabledTypeItems.value;
+    // 停用插件后仍保留已保存设备的类型，管理员可以查看或删除这些设备。
     return [
         ...enabledTypeItems.value,
         { title: t('pluginManagement.disabledDeviceType', { type: device.type }), value: device.type, props: { disabled: true } },

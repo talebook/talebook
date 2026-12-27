@@ -2,7 +2,6 @@
 # -*- coding: UTF-8 -*-
 import logging
 from functools import cmp_to_key
-from urllib.parse import quote
 
 import tornado.escape
 
@@ -17,6 +16,7 @@ from webserver.services.aliases import (
     normalize_alias,
 )
 from webserver.services.external_index import rename_items_preserving_external_paths
+from webserver.services.metadata_search import simplified_search_key
 
 
 def get_author_book_ids(handler, names):
@@ -33,31 +33,6 @@ def get_visible_author_book_count(handler, names):
     return len(book_ids - handler._get_private_book_ids())
 
 
-class AuthorBooksUpdate(ListHandler):
-    def post(self, name):
-        category = "authors"
-        author_id = self.cache.get_item_id(category, name)
-        ids = self.db.get_books_for_category(category, author_id)
-        for book_id in list(ids)[:40]:
-            self.do_book_update(book_id)
-        self.redirect("/author/" + quote(name, safe=""), status=302)
-
-
-class PubBooksUpdate(ListHandler):
-    def post(self, name):
-        category = "publisher"
-        publisher_id = self.cache.get_item_id(category, name)
-        if publisher_id:
-            ids = self.db.get_books_for_category(category, publisher_id)
-        else:
-            ids = self.cache.search_for_books("")
-            books = self.db.get_data_as_dict(ids=ids)
-            ids = [b["id"] for b in books if not b["publisher"]]
-        for book_id in list(ids)[:40]:
-            self.do_book_update(book_id)
-        self.redirect("/publisher/" + quote(name, safe=""), status=302)
-
-
 class MetaList(ListHandler):
     @js
     def get(self, meta):
@@ -70,7 +45,7 @@ class MetaList(ListHandler):
                 raise ValueError
         except (TypeError, ValueError):
             return {"err": "params.pagination.invalid", "msg": _("分页参数无效")}
-        query = self.get_argument("q", "").strip().casefold()
+        query = self.get_argument("q", "").strip()
         titles = {
             "tag": _("全部标签"),
             "author": _("全部作者"),
@@ -112,7 +87,12 @@ class MetaList(ListHandler):
                 items = list(grouped.values())
         unfiltered_total = len(items)
         if query:
-            items = [item for item in items if query in str(item["name"]).casefold()]
+            # Match on normalized text while keeping the stored names for display.
+            search_key = str.casefold
+            if meta in {"author", "publisher", "series", "tag"} and self.use_simplified_keywords(query):
+                search_key = simplified_search_key
+            query = search_key(query)
+            items = [item for item in items if query in search_key(str(item["name"]))]
         # Include a deterministic tie-breaker so equal counts cannot move between
         # pages when Calibre returns its categories in a different order.
         items.sort(
@@ -264,6 +244,4 @@ def routes():
         (r"/api/author/(.*)/alias", AuthorAliases),
         (r"/api/(author|publisher|tag|rating|series|format)", MetaList),
         (r"/api/(author|publisher|tag|rating|series|format)/(.*)", MetaBooks),
-        (r"/api/author/(.*)/update", AuthorBooksUpdate),
-        (r"/api/publisher/(.*)/update", PubBooksUpdate),
     ]

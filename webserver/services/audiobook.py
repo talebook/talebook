@@ -11,17 +11,22 @@ import queue
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
+import sys
 import threading
 import time
 import uuid
+from contextlib import closing
 from pathlib import Path, PurePosixPath
 
 from sqlalchemy import func
 from sqlalchemy.orm import object_session
 
 from webserver import loader
-from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob
+from webserver.i18n import _
+from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob, studio_project_query
+from webserver.services import audiobook_studio
 from webserver.services.convert import ConvertService
 
 
@@ -154,24 +159,36 @@ def _reset_generation_progress(job):
 
 
 def audiobook_job_generation(job):
-    """Public generation state is independent of the scheduler's lease heartbeat."""
+    """Use worker liveness for inspection and producer progress for synthesis."""
     data = job.data or {}
     invocation = data.get("voicebook_invocation") or {}
     snapshot = data.get("generation")
     connection = "idle"
     if job.status in {"inspecting", "generating"}:
         connection = "unknown"
+        stale_after = max(3, float(CONF.get("AUDIOBOOK_PROGRESS_STALE_SECONDS", 15)))
         received = invocation.get("last_received_at") or invocation.get("started_at")
         if received:
             try:
                 age = (
                     datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(received)
                 ).total_seconds()
-                connection = "stale" if age > max(3, float(CONF.get("AUDIOBOOK_PROGRESS_STALE_SECONDS", 15))) else "live"
+                connection = "stale" if age > stale_after else "live"
             except (TypeError, ValueError):
                 pass
-        if job.lease_until and job.lease_until < utcnow():
+        now = utcnow()
+        if job.lease_until and job.lease_until <= now:
             connection = "interrupted"
+        elif (
+            job.status == "inspecting"
+            and invocation
+            and job.lease_owner
+            and job.lease_until
+            and job.update_time
+            and (now - job.update_time).total_seconds() <= stale_after
+        ):
+            # Voicebook inspection reports phase boundaries, with no intermediate progress events.
+            connection = "live"
     if data.get("generation_interrupted"):
         connection = "interrupted"
     return {
@@ -218,6 +235,13 @@ def _bounded_normalization_report(value):
 class AudiobookStorage:
     def __init__(self, root=None):
         self.root = Path(root or CONF["AUDIOBOOK_PATH"]).expanduser().resolve()
+
+    def studio_assets(self, book_id, config):
+        # Existing projects keep their book-scoped files. New projects have a private directory.
+        path = f"studios/{int(book_id)}"
+        if config.get("studio_owner"):
+            path += "/projects/" + (config.get("studio_project") or "default")
+        return self.resolve(path + "/assets")
 
     def ensure(self):
         for relative in ("editions", "jobs", "cache/segments", "cache/dynamic-previews", "audit"):
@@ -630,19 +654,52 @@ class VoicebookProcess:
 
     @property
     def command(self):
-        return shlex.split(str(CONF.get("VOICEBOOK_COMMAND", "voicebook-tool")))
+        command = CONF.get("VOICEBOOK_COMMAND", "voicebook-tool")
+        return list(command) if isinstance(command, (list, tuple)) else shlex.split(str(command))
+
+    def generation_command(self, engine):
+        if engine == "edgetts" and self.command == ["voicebook-tool"]:
+            return [sys.executable, str(Path(__file__).with_name("audiobook_voices.py"))]
+        return self.command
 
     def health(self):
         try:
-            result = subprocess.run(self.command + ["--version"], capture_output=True, text=True, timeout=8, check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
-            return {"ok": False, "reason": str(exc)}
-        return {"ok": result.returncode == 0, "version": result.stdout.strip(), "reason": result.stderr.strip()}
+            result = subprocess.run(
+                self.command + ["--version"], capture_output=True, encoding="utf-8", timeout=8, check=False
+            )
+        except (OSError, subprocess.SubprocessError, ValueError):
+            logging.warning("could not check Voicebook", exc_info=True)
+            return {"ok": False, "reason": "voicebook.unavailable"}
+        if result.returncode:
+            logging.warning("Voicebook check failed (%s): %s", result.returncode, result.stderr.strip())
+            return {"ok": False, "reason": "voicebook.unavailable"}
+        return {"ok": True, "version": result.stdout.strip(), "reason": ""}
 
     def progress_version(self):
         health = self.health()
         match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", health.get("version", ""))
         return 2 if health.get("ok") and match and tuple(map(int, match.groups())) >= (0, 8, 0) else 1
+
+    @staticmethod
+    def _upgrade_default_edge_budget(path):
+        """Voicebook 0.8 pins the configuration in SQLite. Keep leases and usage intact."""
+        if not path.is_file() or path.is_symlink():
+            return
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db, db:
+            # A concurrent first launch may still be creating the tables.
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {"state", "active", "queue"} <= tables:
+                return
+            if db.execute("SELECT interval,capacity FROM state WHERE id=1").fetchone() != (5, 1):
+                return
+            db.execute(
+                """UPDATE state SET interval=0, capacity=10
+                   WHERE id=1 AND interval=5 AND capacity=1 AND request_limit=0
+                     AND window_seconds=3600 AND failure_threshold=3 AND cooldown_seconds=30
+                     AND NOT EXISTS (SELECT 1 FROM active WHERE expires > :now)
+                     AND NOT EXISTS (SELECT 1 FROM queue WHERE expires > :now)""",
+                {"now": time.time()},
+            )
 
     def generation_options(self, engine):
         """Every worker uses the same persistent Edge budget, including retries."""
@@ -652,9 +709,9 @@ class VoicebookProcess:
             raise ValueError("VOICEBOOK_EDGE_BUDGET_PATH 必须是绝对路径")
         options = ["--edge-budget-path", str(budget.resolve())]
         settings = {
-            "--concurrency": ("VOICEBOOK_EDGE_CONCURRENCY", 1) if engine == "edgetts" else ("VOICEBOOK_QWEN_CONCURRENCY", 2),
-            "--edge-max-concurrency": ("VOICEBOOK_EDGE_MAX_CONCURRENCY", 1),
-            "--edge-interval": ("VOICEBOOK_EDGE_INTERVAL", 5),
+            "--concurrency": ("VOICEBOOK_EDGE_CONCURRENCY", 10) if engine == "edgetts" else ("VOICEBOOK_QWEN_CONCURRENCY", 2),
+            "--edge-max-concurrency": ("VOICEBOOK_EDGE_MAX_CONCURRENCY", 10),
+            "--edge-interval": ("VOICEBOOK_EDGE_INTERVAL", 0),
             "--max-retries": ("VOICEBOOK_MAX_RETRIES", 2),
             "--retry-backoff": ("VOICEBOOK_RETRY_BACKOFF", 1),
             "--max-wait-seconds": ("VOICEBOOK_MAX_WAIT_SECONDS", 300),
@@ -662,6 +719,19 @@ class VoicebookProcess:
             "--edge-request-limit": ("VOICEBOOK_EDGE_REQUEST_LIMIT", 0),
             "--edge-window-seconds": ("VOICEBOOK_EDGE_WINDOW_SECONDS", 3600),
         }
+        if (
+            engine == "edgetts"
+            and not configured
+            and all(
+                CONF.get(key, default) == default
+                for option, (key, default) in settings.items()
+                if option.startswith("--edge-")
+            )
+        ):
+            try:
+                self._upgrade_default_edge_budget(budget)
+            except sqlite3.Error as exc:
+                raise ValueError("无法访问 Edge 共享预算，请检查服务用户的目录权限和数据库锁定状态") from exc
         for option, (key, default) in settings.items():
             options.extend((option, str(CONF.get(key, default))))
         return options
@@ -680,9 +750,23 @@ class VoicebookProcess:
             )
             if arguments[0] == "generate":
                 engine = arguments[arguments.index("--engine") + 1] if "--engine" in arguments else "edgetts"
+                command[: len(self.command)] = self.generation_command(engine)
                 command.extend(self.generation_options(engine))
+            elif arguments[0] == "inspect" and (job.config or {}).get("studio") and self.command == ["voicebook-tool"]:
+                command = [
+                    sys.executable,
+                    str(Path(__file__).with_name("audiobook_inspect.py")),
+                    *arguments[1:],
+                    "--cancel-file",
+                    str(cancel_file),
+                    "--attempt",
+                    invocation["attempt_id"],
+                ]
         with log_file.open("a", encoding="utf-8") as errors, events_file.open("a", encoding="utf-8") as events:
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, text=True, bufsize=1)
+            try:
+                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, encoding="utf-8", bufsize=1)
+            except FileNotFoundError as exc:
+                raise RuntimeError("有声书生成工具不可用，请联系管理员检查 Voicebook 和 FFmpeg。") from exc
             output = queue.Queue()
             finished = object()
 
@@ -693,6 +777,7 @@ class VoicebookProcess:
                 finally:
                     output.put(finished)
 
+            # Read stdout separately so a silent producer cannot block lease and cancellation checks.
             reader = threading.Thread(target=read_output, name=f"voicebook-output-{job.id}", daemon=True)
             reader.start()
             heartbeat = max(0.05, float(CONF.get("AUDIOBOOK_HEARTBEAT_SECONDS", 3)))
@@ -704,6 +789,7 @@ class VoicebookProcess:
             output_finished = False
             control = {}
             last_control_at = 0.0
+            # Drain through the EOF marker so a final event can still be saved after the process exits.
             while process.poll() is None or not output_finished:
                 try:
                     line = output.get(timeout=heartbeat)
@@ -1088,6 +1174,7 @@ class AudiobookScheduler:
             if not (version_dir / Path(*relative.parts)).is_file():
                 raise ValueError("已提交的修订资产不完整")
 
+        # Publish the candidate manifest only after its referenced asset directory is complete.
         manifest_path = edition_dir / "manifests" / f"job-{job.id}.v2.json"
         _atomic_text(manifest_path, json.dumps(committed, ensure_ascii=False, indent=2) + "\n")
         return manifest_path
@@ -1166,7 +1253,6 @@ class AudiobookScheduler:
             job_dir.mkdir(parents=True, exist_ok=True)
             edition_dir.mkdir(parents=True, exist_ok=True)
             script = edition_dir / "book.script"
-            source = self._source_path(job, job_dir)
             process = VoicebookProcess(self.storage)
             version = process.progress_version()
 
@@ -1179,6 +1265,7 @@ class AudiobookScheduler:
             if not job.data.get("inspected"):
                 identity = self._begin_invocation(job_id, version, "INSPECTING", identity)
                 session.expire_all()
+                source = self._source_path(job, job_dir)
                 args = ["inspect", str(source), "-o", str(script)]
                 if job.chapter_selection:
                     args.extend(("--chapters", job.chapter_selection))
@@ -1190,9 +1277,23 @@ class AudiobookScheduler:
                 job = self._owned_job(session, job_id, identity)
                 conditions = self._worker_write_conditions(session, job)
                 edition = session.get(AudiobookEdition, job.edition_id)
+                project = (
+                    studio_project_query(session, job.book_id, job.config.get("studio_project")).first()
+                    if (job.config or {}).get("studio")
+                    else None
+                )
                 job.data = {**job.data, "inspected": True}
                 edition.script_path = self.storage.relative(script)
                 self._apply_generation_defaults(script, job, edition)
+                if project is not None:
+                    project.draft = audiobook_studio.import_script(script, self.book_db.cover(job.book_id, index_is_id=True))
+                    if job.config.get("studio_title"):
+                        project.draft["title"] = job.config["studio_title"]
+                    project.revision += 1
+                    project.title = project.draft["title"]
+                    if job.mode == "quick":
+                        script = audiobook_studio.write_snapshot(project.draft, edition_dir)
+                        edition.script_path = self.storage.relative(script)
                 workspace = read_script_workspace(script)
                 initialize_audiobook_job_plan(job, workspace)
                 job.progress = 0.0
@@ -1228,6 +1329,8 @@ class AudiobookScheduler:
             revision = (job.data or {}).get("revision") or {}
             output_dir = job_dir / "revision-output" if revision else edition_dir
             output_dir.mkdir(parents=True, exist_ok=True)
+            if (job.config or {}).get("studio"):
+                script = self.storage.resolve(edition.script_path, must_exist=True)
             args = ["generate", str(script), "-o", str(output_dir), "--engine", edition.engine]
             if revision:
                 if revision.get("scope") == "chapter":
@@ -1241,6 +1344,15 @@ class AudiobookScheduler:
                 return
             session.expire_all()
             job = self._owned_job(session, job_id, identity)
+            if (job.config or {}).get("studio"):
+                draft = json.loads((script.parent / "studio.json").read_text(encoding="utf-8"))
+
+                def check_mix():
+                    state = on_control()
+                    if not state["lease_owned"] or state["cancel_requested"]:
+                        raise AudiobookLeaseLost("混音已取消或租约已转移")
+
+                audiobook_studio.render_mix(draft, output_dir, self.storage.studio_assets(job.book_id, job.config), check_mix)
             if revision:
                 self._commit_revision_output(job, edition, output_dir)
             session.expire_all()
@@ -1367,6 +1479,7 @@ class AudiobookScheduler:
             write_conditions = self._worker_write_conditions(session, job)
             data = dict(job.data or {})
             invocation = data.get("voicebook_invocation") or {}
+            # A retry starts a new invocation. Accept v2 events only for its task and attempt before advancing sequence.
             if invocation.get("version") == 2:
                 if (
                     event.get("schema") != PROGRESS_SCHEMA
@@ -1506,7 +1619,10 @@ class AudiobookScheduler:
                 _mark_plan_phase(plan, "generate", "completed", timestamp)
             elif name == "failed":
                 job.error_code = str(event.get("code") or "VoicebookError")[:100]
-                job.error_message = str(event.get("message") or "语音生成失败")[:4000]
+                message = str(event.get("message") or _("语音生成失败"))
+                if event.get("reason") == "network_error":
+                    message = _("无法连接所选在线语音服务。请检查服务器网络，或切换语音引擎后重试。")
+                job.error_message = message[:4000]
                 data["generation_retryable"] = bool(event.get("retryable"))
             data["plan"] = plan
             job.data = data
@@ -1675,7 +1791,7 @@ class AudiobookScheduler:
                 .first()
             )
             complete = bool(revision) or not bool(job.chapter_selection)
-            if complete and not existing:
+            if complete and not existing and not (job.config or {}).get("studio"):
                 edition.status = "published"
                 edition.published_at = utcnow()
             else:

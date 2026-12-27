@@ -6,6 +6,7 @@ import os
 import re
 import signal
 import sys
+import threading
 
 import tornado.httpserver
 import tornado.ioloop
@@ -98,6 +99,13 @@ def truncate_utf8(value, byte_limit):
     return value.encode("utf-8")[:byte_limit].decode("utf-8", errors="ignore")
 
 
+def truncate_calibre_name(value, char_limit, byte_limit):
+    value = safe_filename(value)
+    if os.name == "nt":
+        value = value.encode("utf-16-le")[: 2 * char_limit].decode("utf-16-le", errors="ignore")
+    return truncate_utf8(value[:char_limit], byte_limit)
+
+
 # the codes is from calibre source code. just change 'ascii_filename' to 'safe_filename'
 def utf8_construct_path_name(book_id, title, author):
     from calibre.db.backend import DB, WINDOWS_RESERVED_NAMES
@@ -105,8 +113,8 @@ def utf8_construct_path_name(book_id, title, author):
     book_id = " (%d)" % book_id
     lm = DB.PATH_LIMIT - (len(book_id) // 2) - 2
     # Keep Calibre's character budget; separately enforce the filesystem byte limit.
-    author = truncate_utf8(safe_filename(author)[:lm], 255)
-    title = truncate_utf8(safe_filename(title.lstrip())[:lm], 255 - len(book_id)).rstrip()
+    author = truncate_calibre_name(author, lm, 255)
+    title = truncate_calibre_name(title.lstrip(), lm, 255 - len(book_id)).rstrip()
     if not title:
         title = "Unknown"[:lm]
     try:
@@ -130,8 +138,8 @@ def utf8_construct_file_name(book_id, title, author, extlen):
         raise ValueError("Extension length too long: %d" % extlen)
     # Reserve bytes for the extension, its dot, and the " - " separator.
     byte_limit = (255 - extlen - 4) // 2
-    author = truncate_utf8(safe_filename(author)[:lm], byte_limit)
-    title = truncate_utf8(safe_filename(title.lstrip())[:lm], byte_limit).rstrip()
+    author = truncate_calibre_name(author, lm, byte_limit)
+    title = truncate_calibre_name(title.lstrip(), lm, byte_limit).rstrip()
     if not title:
         title = "Unknown"[:lm]
     name = title + " - " + author
@@ -199,12 +207,18 @@ def make_app():
     init_social(models.Base, ScopedSession, CONF)
 
     if options.syncdb:
+        from webserver.migrate_db import ensure_reader_identity_indexes, ensure_scanfile_indexes
+
         models.user_syncdb(engine)
+        if not ensure_reader_identity_indexes(engine):
+            sys.exit(1)
+        ensure_scanfile_indexes(engine)
         logging.info("Create tables into DB")
         sys.exit(0)
 
     init_calibre()
 
+    from calibre import constants as calibre_constants
     from calibre.db.legacy import LibraryDatabase
     from calibre.utils.date import fromtimestamp
 
@@ -217,18 +231,19 @@ def make_app():
     else:
         bind_topdir_book_names(cache)
 
-    # hook 2: don't force GUI
-    from calibre import gui2
+    # The Windows CLI still ships gui2 source, but it cannot import that module without Qt.
+    if not getattr(calibre_constants, "cli_only", False):
+        from calibre import gui2
 
-    old_must_use_qt = gui2.must_use_qt
+        old_must_use_qt = gui2.must_use_qt
 
-    def new_must_use_qt(headless=True):
-        try:
-            old_must_use_qt(headless)
-        except:
-            pass
+        def new_must_use_qt(headless=True):
+            try:
+                old_must_use_qt(headless)
+            except:
+                pass
 
-    gui2.must_use_qt = new_must_use_qt
+        gui2.must_use_qt = new_must_use_qt
 
     path = CONF["resource_path"] + "/calibre/default_cover.jpg"
     with open(path, "rb") as cover_file:
@@ -358,6 +373,30 @@ def setup_logging():
         logger.addHandler(console_handler)
 
 
+def pull_email_books():
+    # IMAP 拉取、附件暂存和落库都是阻塞调用，放到独立线程里跑，避免卡住事件循环。
+    def worker():
+        try:
+            from webserver.services.email_import import EmailImportService
+
+            EmailImportService().pull()
+        except Exception:
+            logging.warning("Scheduled email import could not read or update its state")
+
+    # 用守护线程：拉取还没结束时进程也能正常退出，定时任务不会拖住重启或关停。
+    threading.Thread(target=worker, name="email-import-pull", daemon=True).start()
+
+
+def schedule_email_import(loop):
+    # PeriodicCallback 固定绑定 IOLoop.current()，调用方要传入正在运行的事件循环。
+    from webserver.services.email_import import PULL_INTERVAL_MS
+
+    email_poll = tornado.ioloop.PeriodicCallback(pull_email_books, PULL_INTERVAL_MS)
+    email_poll.start()
+    loop.add_callback(pull_email_books)
+    return email_poll
+
+
 def main():
     tornado.options.parse_command_line()
     setup_logging()
@@ -366,6 +405,7 @@ def main():
     http_server = tornado.httpserver.HTTPServer(app, xheaders=True, max_buffer_size=get_upload_size())
     http_server.listen(options.port, options.host)
     loop = tornado.ioloop.IOLoop.current()
+    schedule_email_import(loop)
     manager = app.settings["discovery_manager"]
     # HTTP 开始监听后，由同一个 IOLoop 管理发现服务的启动和关闭。
     loop.add_callback(manager.start)

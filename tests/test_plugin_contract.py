@@ -1,5 +1,6 @@
 """插件契约检查：注册期就能发现契约违反，而不是等到运行时报通用错误。"""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,8 @@ def test_all_book_source_plugins_use_the_source_namespace():
     ]
     actual = {provider.manifest["id"] for provider in source_providers}
 
+    if os.name == "nt":
+        expected.remove("talebook.source.venera")
     assert actual == expected
     for provider in source_providers:
         manifest = provider.manifest
@@ -275,6 +278,7 @@ def test_concrete_plugins_live_outside_the_platform_runtime():
         "talebook.tool.zh-converter": "webserver.plugins.tool.zh_converter.provider",
         "talebook.tool.txt-fixer": "webserver.plugins.tool.txt_fixer.provider",
         "talebook.tool.epub-beautify": "webserver.plugins.tool.epub_beautify.provider",
+        "talebook.tool.epub-merge": "webserver.plugins.tool.epub_merge_provider",
         "talebook.push.duokan": "webserver.plugins.push.duokan",
         "talebook.push.boox": "webserver.plugins.push.boox",
         "talebook.push.hanwang": "webserver.plugins.push.hanwang",
@@ -286,6 +290,8 @@ def test_concrete_plugins_live_outside_the_platform_runtime():
     providers = {provider.manifest["id"]: provider for provider in REGISTRY.providers()}
     register_source = (plugins_dir / "register.py").read_text(encoding="utf-8")
 
+    if os.name == "nt":
+        expected_modules.pop("talebook.source.venera")
     assert set(providers) == set(expected_modules)
     assert {plugin_id: provider.__class__.__module__ for plugin_id, provider in providers.items()} == expected_modules
     for module in expected_modules.values():

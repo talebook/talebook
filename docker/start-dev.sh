@@ -62,7 +62,6 @@ chown -R talebook:talebook \
   /run/talebook \
   /data/books/ssl \
   /data/log/ \
-  /var/lib/nginx \
   /var/log/nginx \
   /root/.config/calibre \
   /root/.npm \
@@ -70,6 +69,9 @@ chown -R talebook:talebook \
   /var/www/talebook/server.py \
   /usr/lib/calibre \
   /usr/share/calibre
+
+sh /var/www/talebook/docker/prepare-nginx-permissions.sh || exit 1
+sh /var/www/talebook/docker/prepare-nginx-capability.sh || exit 1
 
 if [ -f /data/books/ssl/ssl.crt ]; then
   chmod 0644 /data/books/ssl/ssl.crt
@@ -116,8 +118,8 @@ gosu talebook:talebook /var/www/talebook/server.py --syncdb
 
 echo
 echo "====== Migrate Database Schema ===="
-echo "Checking for missing columns and adding them..."
-gosu talebook:talebook python3 /var/www/talebook/webserver/migrate_db.py
+echo "Checking for missing columns and required constraints..."
+gosu talebook:talebook python3 /var/www/talebook/webserver/migrate_db.py || exit 1
 
 echo
 echo "====== Update Server Config ===="

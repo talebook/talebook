@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows SPA 应用内更新 · ACTIVE</title>
+<style>
+body { margin: 2rem auto; padding: 0 1rem; max-width: 52rem; font: 1rem/1.7 system-ui, sans-serif; color: #172033; }
+h1, h2 { line-height: 1.25; }
+code { background: #eef2f7; padding: 0.1rem 0.25rem; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header><h1>Windows SPA 应用内更新</h1><p>2026-12-01 · docker · ACTIVE · TB-569</p></header>
+<main>
+<section>
+<h2>原始诉求与目标</h2>
+<p>Windows SPA 管理员可以从系统设置安装兼容的签名应用包。更新和回退都沿用部署的账号和书库数据。</p>
+</section>
+<section>
+<h2>方案</h2>
+<p>Windows SPA 的发布包使用 <code>windows-amd64</code> 目标，沿用 Ed25519 清单、压缩包哈希、运行时与数据库指纹。发布流程在更新频道前校验 Linux 和 Windows 的完整产物。Windows 的运行时指纹包含基础镜像、官方 Calibre 和 Nginx 哈希、锁定依赖以及镜像启动程序。</p>
+<p>镜像内执行器管理专用更新卷，公钥配置由部署者以只读方式挂载。Windows 服务管理器以 <code>NetworkService</code> 启动应用，应用通过本地命名管道请求固定操作。ACL 保护升级配置、执行器和应用发布目录，应用对书库数据卷保有读写权限。</p>
+<p>执行器暂停请求后等待后台任务结束，再停止应用进程组并备份 SQLite。前端与后端随应用指针一起切换，独立回环健康检查决定是否完成升级。启动失败时恢复上一应用指针和前后端，数据库和书库仍保存在原数据卷。</p>
+</section>
+<section><h2>影响范围</h2><p>Windows SPA 镜像和启动入口、设置页应用更新、受保护的应用包发布流程、Docker 和系统设置文档。Windows SSR 提供镜像版本检查。</p></section>
+<section>
+<h2>测试结果</h2>
+<p><code>docker/windows/build.ps1 -Frontend spa -UpgradeExport</code> 在 Windows 17763.8276 进程隔离容器生成镜像和应用包输入。<code>tests/windows/upgrade-smoke.ps1</code> 使用宿主 Edge 从系统设置安装签名包，核对前后端版本及重启后的管理员登录和样书。第二个签名包的后端启动失败，执行器报告 <code>rolled_back</code> 并恢复第一个版本，账号、图书元数据和 TXT 保留。<code>NetworkService</code> 写入受保护文件和停止服务的尝试均被拒绝。Windows Server 2022 runner 的构建和浏览器升级验收也通过。<a href="https://github.com/talebook/talebook/actions/runs/46536957299/artifacts/15434558579">Windows 验收证据</a></p>
+<p>验收使用一次性 Ed25519 密钥和本地发布样本。正式签名发布由 Release 工作流执行。</p>
+<p>Linux <code>make lint-py</code> 与 <code>make pytest</code> 通过，全量 2228 项通过，112 项升级相关。签名、Unix socket 往返、备份、实际文件切换与失败恢复均通过。三个需要独立 Docker 升级夹具的用例由 CI 跳过。<a href="https://github.com/talebook/talebook/actions/runs/46536956995/job/142265321409">Linux 回归作业</a></p>
+<p>设置页全量审查覆盖当前分支相对 <code>origin/master</code> 的差异，包括首次安装流和应用更新入口。修复可用状态的错误加载器提示以及 320 像素视口里的按钮文字溢出。宿主 Edge 复验了更改后的加载、安装、恢复和窄屏状态，升级组件测试 9 项通过，未发现剩余中高等级问题。</p>
+</section>
+</main>
+</body>
+</html>

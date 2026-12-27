@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Windows SPA 宿主兼容性矩阵</title>
+  <style>
+    body { max-width: 48rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Windows SPA 宿主兼容性矩阵</h1>
+  <p>创建日期 2026-12-05 · 所属模块 project · 状态 ACTIVE · 需求来源 TB-569</p>
+  <h2>原始诉求与目标</h2>
+  <p>用相同的 Docker Hub 正式版本在 Windows 17763 和 20348 上启动 SPA，并实际验证书库读写。
+    在具备 Hyper-V 的 Windows 10 x64 宿主上验证 19044 和 19045。</p>
+  <h2>方案</h2>
+  <p>17763 使用按摘要固定的微软 Windows 2019 基础镜像。正式发布在配置受信任的 17763
+    runner 时才构建并验证该变体。发布作业以 Windows <code>os.version</code> 的构建号区分两个
+    <code>windows/amd64</code> 条目，同时校验三个 Linux 子清单摘要。</p>
+  <p>验收作业校验真实宿主构建号和 Docker 模式，从正式标签拉取，检查选中的 Windows 构建，
+    启动 Calibre 和 SPA，登录后上传文本文件。下载校验和用于比较内容，并在同一测试卷重建后复测。</p>
+  <p>Windows 10 的 19044 和 19045 使用 17763 镜像与 Hyper-V 隔离验证，不生成人造的 Windows
+    基础镜像标签。此改动涉及发布和部署流程。</p>
+  <h2>验证</h2>
+  <ul>
+    <li>Windows 10 Enterprise LTSC 2019（17763.8276）在进程隔离下构建并验收正式版 SPA。
+      镜像配置摘要为 <code>sha256:b4d0dfdabc44f9c8658e2153526fc6fe2bb80e0c8785604094b215ec2f964b92</code>，
+      镜像内为 <code>v26.12.04</code> 和提交 <code>d9ed7809</code>。启动 Calibre 8.5，
+      上传 TXT 并校验下载，重建容器后使用原测试卷读回同一本书。添加变体前，共享标签在该机
+      复现 <code>no matching manifest</code>。正式标签的公开索引和实拉结果回填 TB-569。</li>
+    <li>发布契约定向测试 24 项通过，6 项 Ubuntu 专用用例在 Windows 上跳过。工作流通过 actionlint。</li>
+    <li>act 0.2.99 用真实工作流及 17763 的调度输入执行 <code>prepare</code>。本机 Windows Docker
+      在 Ubuntu runner 容器初始化时拒绝 <code>/var/run/act</code> 挂载。</li>
+    <li>19044 / 19045 没有可用的验证宿主。GitHub 的仓库自托管 runner 查询返回 HTTP 403。
+      对应的共享标签选择、Hyper-V 启动和读写尚未验收。</li>
+  </ul>
+</main>
+</body>
+</html>

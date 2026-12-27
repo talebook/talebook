@@ -441,6 +441,7 @@
     <script>
       (() => {
         const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        // 同步宽屏和浮动目录，窗口跨越布局断点时可沿用当前章节。
         const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
         const floatingToc = document.querySelector(".toc-fab");
         if (!sections.length || !tocLinks.length) return;

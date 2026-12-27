@@ -60,6 +60,7 @@ class MockMultiTabProvider:
         if context["action"] == "test":
             return ProviderResult(health_message="mock connection healthy")
 
+        # Put the fake credential in both item types so tests can check redaction after persistence.
         all_items = [
             ProviderItem(
                 external_id="mock-book-1",

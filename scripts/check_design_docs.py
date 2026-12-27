@@ -106,7 +106,7 @@ class DesignHTMLParser(HTMLParser):
 
 def validate_path(repo_root, design_root, path):
     relative_path = path.relative_to(design_root)
-    if relative_path == TEMPLATE_PATH:
+    if relative_path.as_posix() == TEMPLATE_PATH.as_posix():
         return True
     if len(relative_path.parts) != 2:
         return False
@@ -154,15 +154,15 @@ def check_design_docs(repo_root):
     errors = []
     for path in files:
         if not validate_path(repo_root, design_root, path):
-            errors.append(f"invalid design document path: {path.relative_to(repo_root)}")
+            errors.append(f"invalid design document path: {path.relative_to(repo_root).as_posix()}")
             continue
         if path.name.endswith(".wip.html"):
-            errors.append(f"WIP design document cannot be merged: {path.relative_to(repo_root)}")
+            errors.append(f"WIP design document cannot be merged: {path.relative_to(repo_root).as_posix()}")
         valid_structure, resources_are_embedded = inspect_html(path)
         if not valid_structure:
-            errors.append(f"invalid HTML structure: {path.relative_to(repo_root)}")
+            errors.append(f"invalid HTML structure: {path.relative_to(repo_root).as_posix()}")
         if not resources_are_embedded:
-            errors.append(f"external resource is not allowed: {path.relative_to(repo_root)}")
+            errors.append(f"external resource is not allowed: {path.relative_to(repo_root).as_posix()}")
 
     return errors, len(files)
 

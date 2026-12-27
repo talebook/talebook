@@ -42,6 +42,7 @@ def run(command: list[str], cwd: Path, timeout: int) -> dict[str, Any]:
     except FileNotFoundError as error:
         result.update(ok=False, returncode=None, stdout="", stderr=str(error))
     except subprocess.TimeoutExpired as error:
+        # Keep partial evidence on timeout so callers can distinguish it from a successful empty query.
         stdout = error.stdout.decode("utf-8", "replace") if isinstance(error.stdout, bytes) else error.stdout or ""
         stderr = error.stderr.decode("utf-8", "replace") if isinstance(error.stderr, bytes) else error.stderr or ""
         result.update(ok=False, returncode=None, stdout=stdout.strip(), stderr=f"timeout: {stderr.strip()}")

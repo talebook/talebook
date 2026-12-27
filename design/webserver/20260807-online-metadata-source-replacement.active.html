@@ -417,6 +417,7 @@ provider_value = tornado.web.create_signed_value(cookie_secret, "booksource-meta
     <script>
       (() => {
         const sections = [...document.querySelectorAll("main > section[id]")];
+        // 高亮用于宽屏目录，窄屏浮动目录只提供跳转和收起。
         const links = [...document.querySelectorAll(".toc a[href^='#']")];
         const floating = document.querySelector(".toc-fab");
         const sync = () => {

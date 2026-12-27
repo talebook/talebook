@@ -345,6 +345,29 @@
                             </div>
                         </template>
 
+                        <template v-if="card.key === 'calibreLibrary'">
+                            <p class="text-body-2 text-medium-emphasis mb-3">
+                                {{ t('admin.settings.message.reconnectLibraryHelp') }}
+                            </p>
+                            <v-btn
+                                variant="outlined"
+                                :loading="libraryReconnecting"
+                                :disabled="libraryReconnecting"
+                                @click="reconnectLibrary"
+                            >
+                                {{ t('admin.settings.button.reconnectLibrary') }}
+                            </v-btn>
+                            <div role="status" aria-atomic="true">
+                                <p
+                                    v-if="libraryReconnectMessage"
+                                    class="text-body-2 mt-3 mb-0"
+                                    :class="{ 'text-error': libraryReconnectFailed }"
+                                >
+                                    {{ libraryReconnectMessage }}
+                                </p>
+                            </div>
+                        </template>
+
                         <template v-if="card.show_db">
                             <div class="pa-2">
                                 <p class="text-body-2 text-medium-emphasis mb-4">
@@ -546,6 +569,9 @@ const trashSizes = ref({ trash: 0, upload: 0 });
 const trashSizeTexts = ref({ trash: '', upload: '' });
 const trashLoading = ref(false);
 const trashConfirmDialog = ref(false);
+const libraryReconnecting = ref(false);
+const libraryReconnectMessage = ref('');
+const libraryReconnectFailed = ref(false);
 const updateInfo = ref({
     current_version: '',
     latest_version: '',
@@ -599,6 +625,7 @@ const cards = computed(() => [
             { icon: 'mdi-code-tags', key: 'FOOTER_EXTRA_HTML', label: t('admin.settings.label.footerExtraHtml'), type: 'textarea' },
             { icon: 'mdi-code-tags', key: 'SIDEBAR_EXTRA_HTML', label: t('admin.settings.label.sidebarExtraHtml'), type: 'textarea' },
             // 首页设置
+            { key: 'MAIN_PAGE_REQUIRE_LOGIN', label: t('admin.settings.label.mainPageRequireLogin'), type: 'checkbox' },
             { icon: 'mdi-shuffle', key: 'MAIN_PAGE_RANDOM_COUNT', label: t('admin.settings.label.mainPageRandomCount'), type: 'select',
                 items: [0, 12, 24, 48, 96, 192, 768].map((v) => ({ text: String(v), value: v }))
             },
@@ -632,6 +659,7 @@ const cards = computed(() => [
         key: 'userSettings',
         title: t('admin.settings.section.userSettings'),
         groups: [
+            { key: 'ALLOW_AUDIOBOOK_STUDIO', label: t('admin.settings.label.allowAudioStudio') },
             {
                 key: 'ALLOW_REGISTER',
                 label: t('admin.settings.label.allowRegister'),
@@ -770,11 +798,23 @@ const cards = computed(() => [
             { icon: 'mdi-information', key: 'BOOK_NAMES_FORMAT', label: t('admin.settings.label.bookNamesFormat'), type: 'select',
                 items: [{text: t('admin.settings.option.pinyinDir'), value: 'en'}, {text: t('admin.settings.option.chineseDir'), value: 'utf8'} ]
             },
+            {
+                icon: 'mdi-download',
+                key: 'DOWNLOAD_FILENAME_FORMAT',
+                label: t('admin.settings.label.downloadFilenameFormat'),
+                type: 'select',
+                items: [
+                    { text: t('admin.settings.option.downloadFilenameIdTitle'), value: 'id-title' },
+                    { text: t('admin.settings.option.downloadFilenameTitle'), value: 'title' },
+                    { text: t('admin.settings.option.downloadFilenameTitleAuthor'), value: 'title-author' },
+                ],
+            },
             { icon: 'mdi-information', key: 'EPUB_VIEWER', label: t('admin.settings.label.epubViewer'), type: 'select',
                 items: [{text: t('admin.settings.option.oldEpubReader'), value: 'epubjs.html'}, {text: t('admin.settings.option.candleReader'), value: 'creader.html'}, {text: t('admin.settings.option.readestReader'), value: 'readest'} ]
             },
             { icon: 'mdi-information', key: 'avatar_service', label: t('admin.settings.label.avatarService') },
             { icon: 'mdi-information', key: 'MAX_UPLOAD_SIZE', label: t('admin.settings.label.maxUploadSize') },
+            { icon: 'mdi-file-document-outline', key: 'MAX_UPLOAD_BOOKS', label: t('admin.settings.label.maxUploadBooks'), type: 'number' },
             { icon: '', key: 'UPLOAD_CHUNK_ENABLED', label: t('admin.settings.label.uploadChunkEnabled'), type: 'checkbox' },
             { icon: 'mdi-information', key: 'UPLOAD_CHUNK_THRESHOLD', label: t('admin.settings.label.uploadChunkThreshold'), show_when: () => settings.value.UPLOAD_CHUNK_ENABLED },
             { icon: 'mdi-information', key: 'UPLOAD_CHUNK_SIZE', label: t('admin.settings.label.uploadChunkSize'), show_when: () => settings.value.UPLOAD_CHUNK_ENABLED },
@@ -795,6 +835,11 @@ const cards = computed(() => [
     },
 
     { key: 'lanDiscovery', title: t('admin.discovery.title'), fields: [], show_discovery: true },
+    {
+        key: 'calibreLibrary',
+        title: t('admin.settings.section.calibreLibrary'),
+        fields: [],
+    },
     {
         key: 'databaseManagement',
         title: t('admin.settings.section.databaseManagement'),
@@ -826,7 +871,7 @@ const navGroupDefs = [
     { key: 'site', titleKey: 'admin.settings.group.site', keys: ['basicInfo', 'bookCategories', 'friendshipLinks'] },
     { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'socialLogin', 'captchaSettings'] },
     { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings', 'lanDiscovery'] },
-    { key: 'system', titleKey: 'admin.settings.group.system', keys: ['advancedSettings', 'databaseManagement', 'sslManagement', 'trashManagement', 'updateCheck'] },
+    { key: 'system', titleKey: 'admin.settings.group.system', keys: ['advancedSettings', 'calibreLibrary', 'databaseManagement', 'sslManagement', 'trashManagement', 'updateCheck'] },
 ];
 
 // section 渲染顺序（与导航顺序一致，供 scroll-spy 判定使用）
@@ -971,6 +1016,9 @@ const save_settings = () => {
             if ( rsp.err != 'ok' ) {
                 if ($alert) $alert('error', rsp.msg);
             } else {
+                if (!store.sys.demo_mode && Number.isSafeInteger(rsp.rsp?.MAX_UPLOAD_BOOKS) && store.sys.upload) {
+                    store.sys.upload.max_books = rsp.rsp.MAX_UPLOAD_BOOKS;
+                }
                 if ($alert) $alert('success', t('admin.settings.message.saveSuccess'));
             }
         });
@@ -1003,6 +1051,27 @@ const test_email = () => {
 
 const run = (func) => {
     if (func === 'test_email') test_email();
+};
+
+const reconnectLibrary = async () => {
+    if (libraryReconnecting.value) return;
+    libraryReconnecting.value = true;
+    libraryReconnectMessage.value = '';
+    const failureMessage = t('admin.settings.message.reconnectLibraryFailed');
+    try {
+        const rsp = await $backend('/admin/library/reconnect', { method: 'POST' });
+        libraryReconnectFailed.value = rsp.err !== 'ok';
+        if (rsp.err === 'ok') {
+            libraryReconnectMessage.value = t('admin.settings.message.reconnectLibrarySuccess');
+        } else {
+            libraryReconnectMessage.value = rsp.err === 'library.reconnect_failed' ? failureMessage : (rsp.msg || failureMessage);
+        }
+    } catch {
+        libraryReconnectFailed.value = true;
+        libraryReconnectMessage.value = failureMessage;
+    } finally {
+        libraryReconnecting.value = false;
+    }
 };
 
 const testDbConnection = () => {
@@ -1118,6 +1187,7 @@ useHead(() => ({
     position: sticky;
     top: 96px;
     z-index: 4;
+    background: rgb(var(--v-theme-background));
     border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
 }
 .settings-body {

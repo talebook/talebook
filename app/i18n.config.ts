@@ -61,6 +61,7 @@ const enUSNumberFormats = {
 export default defineI18nConfig(() => ({
   legacy: false,
   locale: 'zh-CN',
+  // Use the same Chinese catalog for missing locale keys in SSR and on the client.
   fallbackLocale: {
     zh: ['zh-CN'],
     default: ['zh-CN']
