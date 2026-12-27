@@ -675,6 +675,122 @@ class TestUser(TestWithUserLogin):
         self.assertEqual(d["err"], "ok")
 
 
+class TestUserDeviceValidation(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        session = get_db()
+        session.query(models.Device).filter(models.Device.reader_id == 1).delete()
+        session.commit()
+
+    def tearDown(self):
+        session = get_db()
+        session.query(models.Device).filter(models.Device.reader_id == 1).delete()
+        session.commit()
+        super().tearDown()
+
+    def post_devices(self, payload):
+        return self.json("/api/user/devices", method="POST", body=json.dumps(payload))
+
+    def personal_devices(self):
+        session = get_db()
+        devices = session.query(models.Device).filter(models.Device.reader_id == 1).order_by(models.Device.id).all()
+        return [device.to_dict() for device in devices]
+
+    def test_devices_post_rejects_invalid_items_without_modifying_existing(self):
+        existing = {
+            "name": "Existing",
+            "type": "boox",
+            "ip": "192.168.1.10",
+            "port": 8080,
+            "schema": "http",
+            "mailbox": "",
+        }
+        response = self.post_devices({"devices": [existing]})
+        self.assertEqual(response["err"], "ok")
+
+        invalid_payloads = [
+            {"devices": [{"port": "abc"}]},
+            {"devices": [{"port": 0}]},
+            {"devices": [{"type": "kindle", "port": -1}]},
+            {"devices": [{"type": "kindle", "port": 65536}]},
+            {"devices": [{"port": 65536}]},
+            {"devices": [{"port": None}]},
+            {"devices": [{"port": True}]},
+            {"devices": [1]},
+            {"devices": [{"name": 123}]},
+            {"devices": [{"name": "x" * 65}]},
+            {"devices": [{"type": "x" * 33}]},
+            {"devices": [{"ip": "x" * 129}]},
+            {"devices": [{"schema": "x" * 9}]},
+            {"devices": [{"mailbox": "x" * 257}]},
+            {"devices": [existing, {"port": "bad"}]},
+            {"devices": [{"name": "device-%d" % index} for index in range(51)]},
+            [existing],
+            None,
+        ]
+        for payload in invalid_payloads:
+            with self.subTest(payload=str(payload)[:80]):
+                response = self.post_devices(payload)
+                self.assertEqual(response["err"], "params.invalid")
+                self.assertEqual(self.personal_devices(), [existing])
+
+    def test_devices_post_accepts_zero_port_for_kindle_default_port(self):
+        response = self.post_devices(
+            {
+                "devices": [
+                    {
+                        "name": "Kindle",
+                        "type": "kindle",
+                        "port": 0,
+                        "schema": "http",
+                        "mailbox": "reader@kindle.com",
+                    },
+                    {"name": "Kindle string port", "type": "kindle", "port": "0"},
+                ]
+            }
+        )
+        self.assertEqual(response["err"], "ok")
+        saved = self.personal_devices()
+        self.assertEqual(saved[0]["type"], "kindle")
+        self.assertEqual(saved[0]["port"], 0)
+        self.assertEqual(saved[0]["mailbox"], "reader@kindle.com")
+        self.assertEqual(saved[1]["port"], 0)
+
+    def test_devices_post_accepts_defaults_boundaries_and_max_list(self):
+        max_lengths = {
+            "name": "n" * 64,
+            "type": "t" * 32,
+            "ip": "i" * 128,
+            "port": 1,
+            "schema": "s" * 8,
+            "mailbox": "m" * 256,
+        }
+        devices = [
+            {"name": "Defaults"},
+            {"name": "String port", "type": "kindle", "port": "65535"},
+            max_lengths,
+        ]
+        devices.extend({"name": "device-%d" % index, "port": 12121} for index in range(47))
+
+        response = self.post_devices({"devices": devices})
+        self.assertEqual(response["err"], "ok")
+        saved = self.personal_devices()
+        self.assertEqual(len(saved), 50)
+        self.assertEqual(
+            saved[0],
+            {
+                "name": "Defaults",
+                "type": "duokan",
+                "ip": "",
+                "port": 12121,
+                "schema": "http",
+                "mailbox": "",
+            },
+        )
+        self.assertEqual(saved[1]["port"], 65535)
+        self.assertEqual(saved[2], max_lengths)
+
+
 class TestFile(TestWithUserLogin):
     def test_get_cover(self):
         rsp = self.fetch("/get/cover/1.jpg", follow_redirects=False)
@@ -1683,6 +1799,19 @@ class TestBasicAuthLoginPermission(TestApp):
             session.get(models.Reader, user.id).permission = ""
             session.commit()
 
+    def test_revoked_cookie_does_not_authorize_private_books(self):
+        user = get_db().query(models.Reader).filter(models.Reader.username == "tb682_revoked").one()
+        fake = FakeHandler()
+        fake.admin_user = None
+        cookies = {"user_id": str(user.id).encode(), "lt": str(int(time.time())).encode()}
+        with (
+            mock.patch.object(fake, "get_secure_cookie", side_effect=cookies.get),
+            temporary_book_scope(BID_EPUB, "private", collector_id=user.id),
+        ):
+            self.assertIsNone(fake.user_id())
+            self.assertFalse(fake.can_view_book(BID_EPUB))
+            self.assertIn(BID_EPUB, fake._get_private_book_ids())
+
     def test_revoked_admin_identity_is_not_restored_from_existing_cookie(self):
         session = get_db()
         admin = session.query(models.Reader).filter(models.Reader.username == "tb682_admin").first()
@@ -1860,10 +1989,25 @@ class TestAdmin(TestWithAdminUser):
 
 
 class TestOpds(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        settings = mock.patch.dict(main.CONF, {"OPDS_ENABLED": True})
+        settings.start()
+        self.addCleanup(settings.stop)
+
     def parse_xml(self, text):
         from xml.parsers.expat import ParserCreate
 
         ParserCreate().Parse(text, True)
+
+    def opds_v1_urls(self):
+        return [
+            "/opds/",
+            "/opds/nav/%s" % b"Otitle".hex(),
+            "/opds/category/%s/%s" % (b"tags".hex(), b"I71:tags".hex()),
+            "/opds/categorygroup/%s/%s" % (b"tags".hex(), b"C".hex()),
+            "/opds/search/%s" % urllib.parse.quote("韩寒"),
+        ]
 
     def test_opds(self):
         rsp = self.fetch("/opds/")
@@ -1933,11 +2077,25 @@ class TestOpds(TestWithUserLogin):
         self.assertEqual(rsp.code, 404)
 
     def test_opds_without_login(self):
-        main.CONF["INVITE_MODE"] = True
-        main.CONF["OPDS_ENABLED"] = False
-        rsp = self.fetch("/opds/nav/%s" % b"Otitle".hex())
-        self.assertEqual(rsp.code, 401)
-        main.CONF["INVITE_MODE"] = False
+        with mock.patch.dict(main.CONF, {"INVITE_MODE": True, "OPDS_ENABLED": False}):
+            rsp = self.fetch("/opds/nav/%s" % b"Otitle".hex())
+            self.assertEqual(rsp.code, 401)
+
+    def test_opds_v1_routes_rejected_when_disabled(self):
+        with mock.patch.dict(main.CONF, {"OPDS_ENABLED": False, "INVITE_MODE": False}):
+            for url in self.opds_v1_urls():
+                with self.subTest(url=url):
+                    rsp = self.fetch(url, follow_redirects=False)
+                    self.assertEqual(rsp.code, 302)
+                    self.assertIn("err=opds_disabled", rsp.headers["Location"])
+
+    def test_opds_v1_routes_available_when_enabled(self):
+        with mock.patch.dict(main.CONF, {"OPDS_ENABLED": True, "INVITE_MODE": False}):
+            for url in self.opds_v1_urls():
+                with self.subTest(url=url):
+                    rsp = self.fetch(url)
+                    self.assertEqual(rsp.code, 200, rsp.body)
+                    self.parse_xml(rsp.body)
 
 
 class TestOpds2(TestWithUserLogin):
@@ -2042,7 +2200,15 @@ class TestOpds2(TestWithUserLogin):
             self.assertEqual(response.code, 401)
             self.assertEqual(response.headers["WWW-Authenticate"], "Basic")
         with mock.patch.dict(main.CONF, {"OPDS_ENABLED": False}):
-            self.assertEqual(self.fetch("/opds/v2/", follow_redirects=False).code, 404)
+            for url in (
+                "/opds/v2/",
+                "/opds/v2/nav/" + b"Otitle".hex(),
+                "/opds/v2/category/" + b"tags".hex() + "/" + b"I71:tags".hex(),
+                "/opds/v2/categorygroup/" + b"tags".hex() + "/" + b"C".hex(),
+                "/opds/v2/search?query=" + urllib.parse.quote("韩寒"),
+            ):
+                with self.subTest(url=url):
+                    self.assertEqual(self.fetch(url, follow_redirects=False).code, 404)
         self.assertEqual(self.fetch("/opds/v2/nav/f").code, 404)
 
     def test_v2_links_use_public_proxy_host(self):
@@ -2094,12 +2260,13 @@ class TestJsonResponse(TestApp):
 
 class TestInviteMode(TestApp):
     def setUp(self):
+        self._previous_opds_enabled = main.CONF.get("OPDS_ENABLED", True)
         main.CONF["INVITE_MODE"] = True
         main.CONF["OPDS_ENABLED"] = True
         TestApp.setUp(self)
 
     def tearDown(self):
-        main.CONF["OPDS_ENABLED"] = False
+        main.CONF["OPDS_ENABLED"] = self._previous_opds_enabled
         main.CONF["INVITE_MODE"] = False
         TestApp.tearDown(self)
 
