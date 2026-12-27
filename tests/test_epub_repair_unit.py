@@ -43,10 +43,17 @@ class FakeDb:
     def all_book_ids(self):
         return list(self.books)
 
+    def has_id(self, book_id):
+        try:
+            return int(book_id) in self.books
+        except (TypeError, ValueError):
+            return False
+
     def get_metadata(self, book_id, index_is_id=False):
+        # 与真实 Calibre 保持一致：未知 ID 返回空 Metadata，而不是 None。
         book = self.books.get(book_id)
         if not book:
-            return None
+            return FakeMetadata([])
         return FakeMetadata(book["formats"])
 
     def format_abspath(self, book_id, fmt, index_is_id=False):
@@ -444,25 +451,79 @@ class TestRepairLib(unittest.TestCase):
         self.assertIsNone(re.search(r"<spine\b[^>]*\btoc\s*=", opf_out, re.IGNORECASE))
         self.assertEqual(inspect_epub(out)["issues"], [])
 
+    def test_second_force_reconvert_preserves_reconvert_unavailable_code(self):
+        entries = _read_entries(self.src)
+        opf = entries["OEBPS/content.opf"].decode("gb18030")
+        # 初始检测时章节指向的 .DS_Store 尚存在；清理垃圾文件后 spine 才暴露缺失，进入第二段重转分支。
+        opf = opf.replace('href="ch1.xhtml"', 'href=".DS_Store"', 1)
+        entries["OEBPS/content.opf"] = opf.encode("gb18030")
+        fixture = os.path.join(self.dir, "needs-reconvert-after-cleanup.epub")
+        with zipfile.ZipFile(fixture, "w") as zf:
+            for name, data in entries.items():
+                zf.writestr(name, data)
+        report = inspect_epub(fixture)
+        self.assertFalse(report["rejected"])
+        self.assertFalse(report["needs_reconvert"])
+        self.assertTrue(report["can_repair"])
+        out = os.path.join(self.dir, "second-reconvert-out.epub")
+        with mock.patch("webserver.plugins.tool.epub_repair.repair_lib.shutil.which", return_value=None):
+            with self.assertRaises(EpubRepairError) as ctx:
+                repair_epub(fixture, out, force_reconvert=True)
+        self.assertEqual(ctx.exception.code, "reconvert_unavailable")
+        self.assertFalse(os.path.exists(out))
+
     def test_font_obfuscation_only_is_allowed_but_content_encryption_is_rejected(self):
-        algorithms = ("http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC")
-        for index, algorithm in enumerate(algorithms):
+        font_cases = (
+            ("http://www.idpf.org/2008/embedding", "OEBPS/fonts/body.ttf"),
+            ("http://ns.adobe.com/pdf/enc#RC", "OEBPS/fonts/body.otf"),
+            ("http://www.idpf.org/2008/embedding", "OEBPS/fonts/body.woff"),
+            ("http://ns.adobe.com/pdf/enc#RC", "OEBPS/fonts/body.woff2"),
+        )
+        for index, (algorithm, target) in enumerate(font_cases):
             encryption = (
                 '<?xml version="1.0" encoding="utf-8"?>'
-                '<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-                '<EncryptedData><EncryptionMethod Algorithm="%s"/></EncryptedData>'
-                "</encryption>"
-            ) % algorithm
+                '<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+                'xmlns:enc="http://www.w3.org/2001/04/xmlenc#">'
+                '<enc:EncryptedData><enc:EncryptionMethod Algorithm="%s"/>'
+                '<enc:CipherData><enc:CipherReference URI="%s"/></enc:CipherData>'
+                "</enc:EncryptedData></encryption>"
+            ) % (algorithm, target)
             font_fixture = os.path.join(self.dir, "font-obfuscated-%d.epub" % index)
             _replace_entries(self.src, font_fixture, {"META-INF/encryption.xml": encryption.encode("utf-8")})
             report = inspect_epub(font_fixture)
-            self.assertFalse(report["rejected"])
-            self.assertTrue(report["can_repair"])
+            self.assertFalse(report["rejected"], target)
+            self.assertTrue(report["can_repair"], target)
             if index == 0:
                 out = os.path.join(self.dir, "font-obfuscated-fixed.epub")
                 result = repair_epub(font_fixture, out)
                 self.assertTrue(result["repaired"])
                 self.assertEqual(inspect_epub(out)["issues"], [])
+
+        # manifest 声明 media-type 为 font/* 时，即使扩展名不是常见字体后缀也视为字体混淆。
+        entries = _read_entries(self.src)
+        opf = entries["OEBPS/content.opf"].decode("gb18030")
+        opf = opf.replace(
+            '<item id="missing" href="missing.xhtml" media-type="application/xhtml+xml"/>',
+            '<item id="missing" href="missing.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="font" href="fonts/body.fnt" media-type="font/ttf"/>',
+        )
+        entries["OEBPS/content.opf"] = opf.encode("gb18030")
+        entries["OEBPS/fonts/body.fnt"] = b"font-data"
+        encryption = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            b'<EncryptedData><EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>'
+            b'<CipherData><CipherReference URI="OEBPS/fonts/body.fnt"/></CipherData>'
+            b"</EncryptedData></encryption>"
+        )
+        entries["META-INF/encryption.xml"] = encryption
+        font_media_fixture = os.path.join(self.dir, "font-media-type.epub")
+        with zipfile.ZipFile(font_media_fixture, "w") as zf:
+            for name, data in entries.items():
+                zf.writestr(name, data)
+        report = inspect_epub(font_media_fixture)
+        self.assertFalse(report["rejected"])
+        self.assertTrue(report["can_repair"])
 
         content_encrypted = os.path.join(self.dir, "content-encrypted.epub")
         content_encryption = (
@@ -490,12 +551,37 @@ class TestRepairLib(unittest.TestCase):
                     b'<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><EncryptedData/></encryption>'
                 )
             },
+            "font-algorithm-without-cipher-reference": {
+                "META-INF/encryption.xml": (
+                    b'<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    b'<EncryptedData><EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>'
+                    b"</EncryptedData></encryption>"
+                )
+            },
+            "font-algorithm-targets-chapter": {
+                "META-INF/encryption.xml": (
+                    b'<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    b'<EncryptedData><EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>'
+                    b'<CipherData><CipherReference URI="OEBPS/ch1.xhtml"/></CipherData>'
+                    b"</EncryptedData></encryption>"
+                )
+            },
+            "font-algorithm-targets-external-uri": {
+                "META-INF/encryption.xml": (
+                    b'<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    b'<EncryptedData><EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>'
+                    b'<CipherData><CipherReference URI="https://example.com/body.ttf"/></CipherData>'
+                    b"</EncryptedData></encryption>"
+                )
+            },
             "mixed-font-and-content-encryption": {
                 "META-INF/encryption.xml": (
                     b'<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-                    b'<EncryptedData><EncryptionMethod Algorithm="http://ns.adobe.com/pdf/enc#RC"/></EncryptedData>'
+                    b'<EncryptedData><EncryptionMethod Algorithm="http://ns.adobe.com/pdf/enc#RC"/>'
+                    b'<CipherData><CipherReference URI="OEBPS/fonts/body.otf"/></CipherData></EncryptedData>'
                     b'<EncryptedData><EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/>'
-                    b"</EncryptedData></encryption>"
+                    b'<CipherData><CipherReference URI="OEBPS/ch1.xhtml"/></CipherData></EncryptedData>'
+                    b"</encryption>"
                 )
             },
         }
@@ -762,6 +848,18 @@ class TestBatchService(unittest.TestCase):
         messages = self._messages()
         self.assertEqual(messages[-1].status, "warning")
         self.assertIn("失败 1 本", messages[-1].data["message"])
+
+    def test_missing_book_id_is_recorded_as_failed(self):
+        self.service.start(1, "repair", [2, 999], "overwrite", False)
+        self._track_task()
+        status = self.service.status()
+        self.assertEqual(status["checked"], 2)
+        self.assertEqual(status["clean"], 1)
+        self.assertEqual(status["repaired"], 0)
+        self.assertEqual(status["failed"], 1)
+        self.assertEqual(status["skipped"], 0)
+        self.assertEqual(status["errors"][0]["book_id"], 999)
+        self.assertIn("书籍不存在", status["errors"][0]["error"])
 
     def test_repair_unrepairable_without_force_reconvert_fails_this_book_only(self):
         no_container = os.path.join(self.dir, "no-container.epub")

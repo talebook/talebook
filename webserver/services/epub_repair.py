@@ -253,6 +253,8 @@ class EpubRepairService(AsyncService):
 
     def _process_book(self, book_id, mode, save_mode, force_reconvert, user_id):
         try:
+            if not self.db.has_id(int(book_id)):
+                raise RuntimeError("书籍不存在")
             mi = self.db.get_metadata(book_id, index_is_id=True)
             if mi is None:
                 raise RuntimeError("书籍不存在")

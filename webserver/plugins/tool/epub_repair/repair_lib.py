@@ -64,6 +64,7 @@ FONT_OBFUSCATION_ALGORITHMS = {
     "http://www.idpf.org/2008/embedding",
     "http://ns.adobe.com/pdf/enc#RC",
 }
+FONT_FILE_EXTENSIONS = {".ttf", ".otf", ".woff", ".woff2"}
 JUNK_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
 JUNK_SUFFIXES = (".tmp", ".bak", ".orig", ".swp")
 EXTERNAL_SCHEME_RE = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
@@ -216,6 +217,59 @@ def _has_fixed_layout(opf_text):
     return any(re.search(pattern, opf_text, re.IGNORECASE | re.DOTALL) for pattern in patterns)
 
 
+def _font_manifest_paths(entries):
+    """返回 OPF 路径以及 manifest 中 media-type 为 font/* 的容器内资源路径集合。"""
+    ci_map = _ci_map(entries)
+    container_real = _find_entry(entries, ci_map, "META-INF/container.xml")
+    if not container_real:
+        return None, set()
+    try:
+        container_text, _ = decode_entry(entries[container_real])
+        opf_path = opf_path_from_container(container_text)
+        opf_real = _find_entry(entries, ci_map, opf_path)
+        if not opf_real:
+            return None, set()
+        opf_text, _ = decode_entry(entries[opf_real])
+    except Exception:
+        return None, set()
+    font_paths = set()
+    for item in _parse_manifest(opf_text):
+        if not str(item.get("media_type") or "").startswith("font/"):
+            continue
+        href = str(item.get("href") or "")
+        if not href or EXTERNAL_SCHEME_RE.match(href):
+            continue
+        resolved = _join_path(opf_real, href)
+        if resolved:
+            font_paths.add(_lower_path(resolved))
+    return opf_real, font_paths
+
+
+def _is_font_cipher_target(uri, opf_path=None, font_manifest_paths=None):
+    """CipherReference 目标必须明确是字体文件（字体扩展名或 manifest font/*）。"""
+    raw = str(uri or "").strip()
+    if not raw or EXTERNAL_SCHEME_RE.match(raw):
+        return False
+    target = raw.split("#", 1)[0].split("?", 1)[0]
+    target = urllib.parse.unquote(target).strip().replace("\\", "/")
+    if not target:
+        return False
+    normalized = posixpath.normpath(target.lstrip("/") if target.startswith("/") else target)
+    if normalized in (".", "..") or normalized.startswith("../"):
+        return False
+    candidates = {_lower_path(normalized)}
+    if opf_path:
+        joined = _join_path(opf_path, raw)
+        if joined:
+            candidates.add(_lower_path(joined))
+    for candidate in candidates:
+        if posixpath.splitext(candidate)[1].lower() in FONT_FILE_EXTENSIONS:
+            return True
+        if font_manifest_paths and candidate in font_manifest_paths:
+            return True
+    return False
+
+
 def _is_encrypted(entries):
     """区分内容加密/DRM 与仅做字体混淆（IDPF/Adobe）的 encryption.xml。"""
     encryption_real = None
@@ -232,15 +286,33 @@ def _is_encrypted(entries):
     except (ET.ParseError, ValueError, LookupError):
         # 无法解析时保守拒绝，避免把真正加密内容当作字体混淆处理。
         return True
-    algorithms = []
-    for node in root.iter():
-        if node.tag.split("}")[-1] != "EncryptionMethod":
-            continue
-        algorithm = node.attrib.get("Algorithm") or node.attrib.get("algorithm") or ""
-        algorithms.append(algorithm.strip())
-    if not algorithms:
+    encrypted_data = [node for node in root.iter() if node.tag.split("}")[-1] == "EncryptedData"]
+    if not encrypted_data:
         return True
-    return any(algorithm not in FONT_OBFUSCATION_ALGORITHMS for algorithm in algorithms)
+    opf_path, font_manifest_paths = _font_manifest_paths(entries)
+    all_methods = [node for node in root.iter() if node.tag.split("}")[-1] == "EncryptionMethod"]
+    seen_methods = 0
+    for data in encrypted_data:
+        methods = []
+        cipher_references = []
+        for node in data.iter():
+            tag_name = node.tag.split("}")[-1]
+            if tag_name == "EncryptionMethod":
+                algorithm = (node.attrib.get("Algorithm") or node.attrib.get("algorithm") or "").strip()
+                methods.append(algorithm)
+            elif tag_name == "CipherReference":
+                uri = (node.attrib.get("URI") or node.attrib.get("uri") or "").strip()
+                cipher_references.append(uri)
+        seen_methods += len(methods)
+        if not methods or not cipher_references:
+            return True
+        if any(not algorithm or algorithm not in FONT_OBFUSCATION_ALGORITHMS for algorithm in methods):
+            return True
+        if any(not _is_font_cipher_target(uri, opf_path, font_manifest_paths) for uri in cipher_references):
+            return True
+    if seen_methods != len(all_methods):
+        return True
+    return False
 
 
 def _is_text_path(path):
@@ -988,6 +1060,8 @@ def repair_epub(src, dst, force_reconvert=False, reconverter=None):
         converter = reconverter or _reconvert_with_calibre
         try:
             converter(src, dst)
+        except EpubRepairError:
+            raise
         except Exception as exc:
             raise EpubRepairError("强制重转失败：%s" % exc, code="reconvert_failed") from exc
         post_check = inspect_epub(dst)

@@ -84,13 +84,15 @@
       <li><span class="ok">已修复</span> OPF 缺少或空 manifest/spine 标记 <code>needs_reconvert</code>，保护正文文档不被当作未引用资源删除，补充检测、拒绝修复与强制重转测试。</li>
       <li><span class="ok">已修复</span> 扩展引用闭包（属性、<code>srcset</code>、内联/内嵌 CSS、JS 字符串字面量），并将 <code>.js</code> 纳入文本解析；含 <code>.js</code> 或内嵌脚本时保守跳过未引用清理，补充回归测试。</li>
       <li><span class="ok">已修复</span> 移除悬空 spine <code>toc</code> 属性并检测 <code>broken_spine_toc</code>；批量任务启动入队失败标记失败；最后一本书处理期间取消后仍标记任务已取消。</li>
-      <li><span class="ok">已修复</span> 仅字体混淆（IDPF / Adobe）的 <code>encryption.xml</code> 放行，内容加密、<code>rights.xml</code>、缺少算法或格式错误的 <code>encryption.xml</code> 拒绝；补充对应测试。</li>
+      <li><span class="ok">已修复</span> 批量服务先用 <code>db.has_id()</code> 判定书籍存在，不存在 ID 计入失败并写入错误明细；<code>FakeDb</code> 同步 <code>has_id()</code> 与真实 Calibre 未知 ID 返回空 Metadata 的行为。</li>
+      <li><span class="ok">已修复</span> 仅字体混淆（IDPF / Adobe）且加密目标确为字体文件（<code>.ttf/.otf/.woff/.woff2</code> 或 manifest 声明 <code>font/*</code>）的 <code>encryption.xml</code> 放行；内容加密、<code>rights.xml</code>、缺少算法或 <code>CipherReference</code>、目标非字体及格式错误的 <code>encryption.xml</code> 一律拒绝；补充对应测试。</li>
+      <li><span class="ok">已修复</span> 第二段强制重转异常处理保留 <code>EpubRepairError</code> 原始错误码（如 <code>reconvert_unavailable</code>），并补充二次分析触发重转的回归测试。</li>
       <li><span class="ok">已修复</span> 统一 zh-CN / en-US / ru-RU 文案、规格与设计中的备份路径和回滚表述，前端移除不可达的 <code>rsp.backup_path</code> 分支。</li>
     </ul>
 
     <h2>测试结果</h2>
     <ul>
-      <li><span class="ok">通过</span> <code>python -X utf8 -m pytest -q tests/test_epub_repair_unit.py tests/test_plugin_contract.py tests/test_swagger.py</code>：56 passed，覆盖检测/修复核心、引用闭包与脚本保守清理、缺失 manifest/spine 与强制重转兜底、悬空 spine toc、字体混淆与内容加密/DRM 拒绝、幂等修复、备份/回滚、另存新书、失败隔离、取消（含最后一本期间取消）、启动失败、线程本地 session、插件契约与 Swagger。</li>
+      <li><span class="ok">通过</span> <code>python -X utf8 -m pytest -q tests/test_epub_repair_unit.py tests/test_plugin_contract.py tests/test_swagger.py</code>：58 passed，覆盖检测/修复核心、引用闭包与脚本保守清理、缺失 manifest/spine 与强制重转兜底、悬空 spine toc、字体混淆目标校验与内容加密/DRM 拒绝、第二段重转保留错误码、不存在书籍 ID 失败记录、幂等修复、备份/回滚、另存新书、失败隔离、取消（含最后一本期间取消）、启动失败、线程本地 session、插件契约与 Swagger。</li>
       <li><span class="ok">通过</span> <code>python -X utf8 scripts/check_spec.py</code>：26 篇规格文档通过结构、实现对照与路由校验。</li>
       <li><span class="ok">通过</span> <code>python -X utf8 scripts/check_design_docs.py</code>：方案文档单文件离线结构校验通过。</li>
       <li><span class="ok">通过</span> <code>ruff check</code> 与 <code>ruff format</code>：新增/修改 Python 文件无 lint 错误且格式一致。</li>
