@@ -52,7 +52,16 @@ class FakeHandler:
 class ShareTestCase(unittest.TestCase):
     def setUp(self):
         engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
         self.session = scoped_session(sessionmaker(bind=engine, autoflush=True, autocommit=False))
+        self._old_bindings = [
+            (cls, name, vars(cls).get(name))
+            for cls, name in [
+                (models.Base, "_session"),
+                (models.SQLAlchemyMixin, "_session"),
+                (models.SQLAlchemyMixin, "_save_instance"),
+            ]
+        ]
         models.bind_session(self.session)
         models.Base.metadata.create_all(engine)
         reader = Reader()
@@ -71,6 +80,11 @@ class ShareTestCase(unittest.TestCase):
 
     def tearDown(self):
         self.session.remove()
+        for cls, name, old in self._old_bindings:
+            if old is None:
+                delattr(cls, name)
+            else:
+                setattr(cls, name, old)
 
     def make(self, book_id=10, **kwargs):
         params = dict(allow_read=True, allow_download=False, expire_days=0, max_views=0, password=None)
