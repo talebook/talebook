@@ -2,15 +2,15 @@
 
 import re
 import time
+from pathlib import Path
 from unittest import mock
-from urllib.parse import quote, unquote, urlencode, urlsplit
+from urllib.parse import urlencode
 
 import pytest
-from tornado.web import Application
 
 from tests import test_main
 from webserver import models
-from webserver.handlers.meta import AuthorBooksUpdate, PubBooksUpdate
+from webserver.handlers import meta as meta_module
 
 
 def setUpModule():
@@ -79,46 +79,35 @@ class TestSecurityEndpoints(test_main.TestWithUserLogin):
         save.assert_not_called()
 
 
-class TestMetadataUpdateRedirects(test_main.TestWithUserLogin):
-    def get_app(self):
-        # Exercise the legacy handlers directly, independently of catch-all routes.
-        app = super().get_app()
-        return Application(
-            [
-                (r"/api/author/(.*)/update", AuthorBooksUpdate),
-                (r"/api/publisher/(.*)/update", PubBooksUpdate),
-            ],
-            **app.settings,
-        )
+def test_legacy_metadata_update_routes_and_handlers_are_removed():
+    patterns = {pattern for pattern, _handler in meta_module.routes()}
+    assert r"/api/author/(.*)/update" not in patterns
+    assert r"/api/publisher/(.*)/update" not in patterns
+    assert not hasattr(meta_module, "AuthorBooksUpdate")
+    assert not hasattr(meta_module, "PubBooksUpdate")
+    source = Path(meta_module.__file__).read_text(encoding="utf-8")
+    assert "do_book_update" not in source
 
-    def test_metadata_update_redirect_encodes_name_as_one_path_segment(self):
-        db = self._app.settings["legacy"]
-        names = [
-            "中文名字",
-            "name/part?query#fragment",
-            "../..//evil.example",
-            "\\evil.example",
-            "//evil.example",
-            "%2f%2fevil.example",
+
+class TestLegacyMetadataUpdateRoutes(test_main.TestWithUserLogin):
+    def test_legacy_metadata_update_posts_are_rejected_with_existing_books(self):
+        authors = self.json("/api/author?page=1&page_size=100")["items"]
+        publishers = self.json("/api/publisher?page=1&page_size=100")["items"]
+        targets = [
+            ("author", next(item["name"] for item in authors if item["count"] > 0)),
+            ("publisher", next(item["name"] for item in publishers if item["count"] > 0)),
         ]
-        with mock.patch.object(db.new_api, "get_item_id", return_value=1):
-            with mock.patch.object(db, "get_books_for_category", return_value=[]):
-                for category in ("author", "publisher"):
-                    for name in names:
-                        with self.subTest(category=category, name=name):
+        for category, name in targets:
+            with self.subTest(category=category, name=name):
+                page = self.json("/api/%s/%s" % (category, test_main.Q(name)))
+                self.assertGreater(page["total"], 0)
+                for user_id in (None, 1, 2):
+                    with self.subTest(category=category, user_id=user_id):
+                        with mock.patch.object(test_main.BaseHandler, "user_id", return_value=user_id):
                             response = self.fetch(
-                                "/api/%s/%s/update" % (category, quote(name, safe="")),
+                                "/api/%s/%s/update" % (category, test_main.Q(name)),
                                 method="POST",
                                 body="",
                                 follow_redirects=False,
                             )
-                            self.assertEqual(response.code, 302)
-                            location = response.headers["Location"]
-                            parsed = urlsplit(location)
-                            self.assertEqual(parsed.netloc, "")
-                            self.assertEqual(parsed.query, "")
-                            self.assertEqual(parsed.fragment, "")
-                            self.assertTrue(location.startswith("/%s/" % category))
-                            segment = location[len(category) + 2 :]
-                            self.assertNotIn("/", segment)
-                            self.assertEqual(unquote(segment), name)
+                        self.assertEqual(response.code, 405)

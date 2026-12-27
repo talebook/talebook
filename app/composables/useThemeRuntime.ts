@@ -5,6 +5,7 @@ export interface ThemeRuntimeContext {
     ready: Readonly<Ref<boolean>>
     dynamicHeader: Readonly<Ref<Component>>
     dynamicFooter: Readonly<Ref<Component>>
+    externalFooter: Readonly<Ref<boolean>>
 }
 
 export const themeRuntimeKey: InjectionKey<ThemeRuntimeContext> = Symbol('talebook-theme-runtime');

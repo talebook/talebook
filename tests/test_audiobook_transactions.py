@@ -16,6 +16,7 @@ from tests.test_audiobook_progress_v2 import event
 from tests.test_audiobook_reliability import _revision_fixture, _scheduler, _write_chapter_files, _write_manifest
 from webserver import models
 from webserver.handlers.audiobook import AudiobookWorkspace
+from webserver.services import audiobook
 from webserver.services.audiobook import (
     AudiobookLeaseLost,
     AudiobookStorage,
@@ -37,6 +38,26 @@ def database(tmp_path):
     scheduler._begin_invocation(fixture.job_id, 2, "GENERATING")
     yield SimpleNamespace(engine=engine, maker=maker, storage=storage, scheduler=scheduler, **vars(fixture))
     engine.dispose()
+
+
+@pytest.fixture
+def expire_lease_at_write(database, monkeypatch):
+    clock = mock.Mock(return_value=datetime.datetime.now())
+    deadline = clock.return_value + datetime.timedelta(milliseconds=100)
+    monkeypatch.setattr(audiobook, "utcnow", clock)
+    with database.maker() as session:
+        session.get(models.AudiobookJob, database.job_id).lease_until = deadline
+        session.commit()
+
+    def expire():
+        # Keep the application clock before the deadline until the SQL write is reached.
+        # SQLite evaluates its own wall clock with millisecond precision.
+        sqlite_deadline = deadline + datetime.timedelta(milliseconds=1)
+        while (remaining := (sqlite_deadline - datetime.datetime.now()).total_seconds()) > 0:
+            time.sleep(remaining)
+        clock.return_value = datetime.datetime.now()
+
+    return expire
 
 
 @contextmanager
@@ -91,12 +112,8 @@ def assert_unpublished(database, status):
         assert edition.manifest_path == database.storage.relative(database.baseline_path)
 
 
-def test_old_event_cannot_overwrite_real_recovery_and_new_heartbeat(database):
-    with database.maker() as session:
-        job = session.get(models.AudiobookJob, database.job_id)
-        job.lease_until = datetime.datetime.now() + datetime.timedelta(milliseconds=100)
-        session.commit()
-        old = event(job, 7, completed=2)
+def test_old_event_cannot_overwrite_real_recovery_and_new_heartbeat(database, expire_lease_at_write):
+    old = read_event(database, 7)
     replacement = _scheduler(database.maker, database.storage)
     replacement.worker_id = "replacement-worker"
     new_attempts = []
@@ -108,7 +125,7 @@ def test_old_event_cannot_overwrite_real_recovery_and_new_heartbeat(database):
         replacement._consume_event(job_id, new)
 
     def recover():
-        time.sleep(0.12)
+        expire_lease_at_write()
         with mock.patch.object(replacement, "_process", side_effect=process):
             with mock.patch.object(replacement, "_has_capacity", return_value=True):
                 assert replacement.run_once()
@@ -284,11 +301,7 @@ def job_state(database):
         return {column.key: getattr(job, column.key) for column in models.AudiobookJob.__table__.columns}
 
 
-def test_attempt_registration_cannot_overwrite_real_recovery(database):
-    with database.maker() as session:
-        job = session.get(models.AudiobookJob, database.job_id)
-        job.lease_until = datetime.datetime.now() + datetime.timedelta(milliseconds=100)
-        session.commit()
+def test_attempt_registration_cannot_overwrite_real_recovery(database, expire_lease_at_write):
     replacement = _scheduler(database.maker, database.storage)
     replacement.worker_id = "replacement-worker"
     attempts = []
@@ -300,7 +313,7 @@ def test_attempt_registration_cannot_overwrite_real_recovery(database):
         replacement._consume_event(job_id, current)
 
     def recover():
-        time.sleep(0.12)
+        expire_lease_at_write()
         with mock.patch.object(replacement, "_process", side_effect=process):
             with mock.patch.object(replacement, "_has_capacity", return_value=True):
                 assert replacement.run_once()
@@ -364,13 +377,9 @@ def test_worker_writes_preserve_competing_transaction(database, operation, chang
     assert job_state(database) == expected[0]
 
 
-def test_lease_expiring_during_sql_pause_cannot_be_resurrected(database):
-    with database.maker() as session:
-        job = session.get(models.AudiobookJob, database.job_id)
-        job.lease_until = datetime.datetime.now() + datetime.timedelta(milliseconds=100)
-        session.commit()
+def test_lease_expiring_during_sql_pause_cannot_be_resurrected(database, expire_lease_at_write):
     before = job_state(database)
-    with before_job_update(database, lambda: time.sleep(0.12)):
+    with before_job_update(database, expire_lease_at_write):
         with pytest.raises(AudiobookLeaseLost):
             database.scheduler._begin_invocation(database.job_id, 2, "GENERATING")
     assert job_state(database) == before
