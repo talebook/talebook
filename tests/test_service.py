@@ -221,6 +221,8 @@ class TestAsyncServiceSession(TestWithUserLogin):
 
         mail = MailService()
         body = "https://example.invalid/api/active/reader/private-token"
+        # 账号邮件直接等待 SMTP 结果。另行包装同一方法，覆盖服务队列的日志脱敏。
+        queued_send = AsyncService.register_service(MailService.send_mail)
         queue = mock.Mock()
         with (
             self.assertLogs(level="INFO") as logs,
@@ -229,11 +231,13 @@ class TestAsyncServiceSession(TestWithUserLogin):
             mock.patch.object(AsyncService, "async_mode", side_effect=[False, True]),
         ):
             mail.send_mail("from", "to", "subject", body)
-            mail.send_mail("from", "to", "subject", body=body)
+            start.assert_not_called()
+            queued_send(mail, "from", "to", "subject", body)
+            queued_send(mail, "from", "to", "subject", body=body)
             queue.get.side_effect = [queue.put.call_args.args[0], StopIteration]
             with self.assertRaises(StopIteration):
                 mail.loop(start.call_args.args[0], queue)
-        self.assertEqual(send.call_count, 2)
+        self.assertEqual(send.call_count, 3)
         self.assertIn("send_mail", str(logs.output))
         self.assertNotIn("private-token", str(logs.output))
 
