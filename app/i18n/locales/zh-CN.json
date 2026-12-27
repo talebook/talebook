@@ -128,6 +128,33 @@
     "otherError": "其他错误",
     "pageNotFound": "页面未找到"
   },
+  "bookVersions": {
+    "title": "作品版本",
+    "current": "当前版本 · {type}",
+    "manage": "管理版本",
+    "retry": "重试",
+    "typeFor": "{title}的版本类型",
+    "saveTypeFor": "保存{title}的版本类型",
+    "removeFor": "解除{title}的关联",
+    "remove": "解除关联",
+    "confirmRemove": "将《{title}》从版本分组中移出？这本书仍会保留在书库中。",
+    "searchLabel": "搜索书名或作者",
+    "search": "搜索书库",
+    "noBooks": "没有可关联的书籍",
+    "results": "选择要关联的书籍",
+    "currentType": "当前书籍的版本类型",
+    "selectedType": "所选书籍的版本类型",
+    "add": "关联书籍",
+    "close": "关闭",
+    "loadError": "无法加载作品版本。",
+    "searchError": "无法搜索书库。",
+    "saveError": "无法保存版本关联。",
+    "types": {
+      "original": "原版",
+      "translation": "译本",
+      "reprint": "再版"
+    }
+  },
   "book": {
     "publisher": "出版社",
     "download": "下载",
