@@ -37,6 +37,7 @@ settings = {
     "login_url"     : "/login",
     "user_database" : 'sqlite:////data/books/calibre-webserver.db',
     "site_title"    : u"奇异书屋",
+    "site_default_locale": "",
     "ssl_crt_file"  : "/data/books/ssl/ssl.crt",
     "ssl_key_file"  : "/data/books/ssl/ssl.key",
 
@@ -70,6 +71,7 @@ settings = {
     # 允许上传的最大文件大小。分片关闭时限制单文件（整体上传）；
     # 分片开启时限制分片合并后的总文件大小（单分片大小由 UPLOAD_CHUNK_SIZE 控制）
     "MAX_UPLOAD_SIZE": "100MB",
+    "MAX_UPLOAD_BOOKS": 10,
 
     # 分片上传：允许的最大分片数量
     "MAX_CHUNK_COUNT": 4096,

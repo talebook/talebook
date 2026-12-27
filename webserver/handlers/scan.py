@@ -4,6 +4,7 @@
 import datetime
 import logging
 import os
+import re
 import traceback
 
 import sqlalchemy
@@ -13,6 +14,7 @@ from webserver import loader
 from webserver.handlers.base import BaseHandler, auth, is_admin, js
 from webserver.i18n import _
 from webserver.models import ScanFile
+from webserver.services.email_import import EmailImportError, EmailImportService
 from webserver.services.media_analysis import SUPPORTED_MEDIA_FORMATS
 from webserver.services.scan import IMPORT_MODE_MOVE, ScanService, normalize_import_mode
 
@@ -231,8 +233,12 @@ class Scanner:
         total = sum(counts.values())
         done = sum(counts.get(status, 0) for status in done_status)
         failed = sum(counts.get(status, 0) for status in [ScanFile.FAILED, ScanFile.DELETE_FAILED])
-        todo = total - done - failed
-        return {"total": total, "done": done, "todo": todo, "failed": failed}
+        rejected = counts.get(ScanFile.EMAIL_REJECTED, 0)
+        todo = total - done - failed - rejected
+        summary = {"total": total, "done": done, "todo": todo, "failed": failed}
+        if rejected:
+            summary["rejected"] = rejected
+        return summary
 
     def run_scan(self, path_dir, limit=None):
         # 直接调用异步服务进行扫描
@@ -241,7 +247,9 @@ class Scanner:
         return 1
 
     def delete(self, hashlist):
-        query = self.session.query(ScanFile)
+        query = self.session.query(ScanFile).filter(
+            sqlalchemy.or_(ScanFile.hash.is_(None), ~ScanFile.hash.startswith(ScanFile.EMAIL_HASH_PREFIX))
+        )
         if isinstance(hashlist, (list, tuple)):
             query = query.filter(ScanFile.hash.in_(hashlist))
         elif isinstance(hashlist, str):
@@ -340,11 +348,13 @@ class ScanList(BaseHandler):
         done_status = [ScanFile.EXIST, ScanFile.IMPORTED, ScanFile.INDEXED]
         failed_status = [ScanFile.FAILED, ScanFile.DELETE_FAILED]
         if filter == "todo":
-            query = query.filter(ScanFile.status.not_in(done_status + failed_status))
+            query = query.filter(ScanFile.status.not_in(done_status + failed_status + [ScanFile.EMAIL_REJECTED]))
         elif filter == "done":
             query = query.filter(ScanFile.status.in_(done_status))
         elif filter == "failed":
             query = query.filter(ScanFile.status.in_(failed_status))
+        elif filter == "rejected":
+            query = query.filter(ScanFile.status == ScanFile.EMAIL_REJECTED)
         total = query.count()
 
         # 当 num 为 None 时，显示全部数据，不分页
@@ -457,6 +467,82 @@ class ImportSettings(BaseHandler):
             "msg": msg,
             "settings": self._settings_payload(directory_check=directory_check),
         }
+
+
+def _email_payload(handler):
+    handler.set_header("Cache-Control", "no-store")
+    try:
+        return {"err": "ok", "settings": EmailImportService.settings(handler.session)}
+    except sqlalchemy.exc.SQLAlchemyError:
+        return {"err": "email_import.storage"}
+
+
+class EmailImportSettings(BaseHandler):
+    @js
+    @is_admin
+    def get(self):
+        return _email_payload(self)
+
+    @js
+    @is_admin
+    def post(self):
+        try:
+            values = _json_body(self.request)
+            if not isinstance(values, dict):
+                raise ValueError
+            EmailImportService.configure(self.session, values)
+        except ValueError:
+            return {"err": "email_import.invalid_settings"}
+        except EmailImportError as exc:
+            return {"err": f"email_import.{exc.code}"}
+        except sqlalchemy.exc.SQLAlchemyError:
+            self.session.rollback()
+            return {"err": "email_import.storage"}
+        return _email_payload(self)
+
+
+class EmailImportPull(BaseHandler):
+    @js
+    @is_admin
+    async def post(self):
+        try:
+            await tornado.ioloop.IOLoop.current().run_in_executor(None, EmailImportService().pull)
+        except sqlalchemy.exc.SQLAlchemyError:
+            return {"err": "email_import.storage"}
+        return _email_payload(self)
+
+
+class EmailImportReview(BaseHandler):
+    @js
+    @is_admin
+    async def post(self):
+        try:
+            values = _json_body(self.request)
+        except ValueError:
+            values = None
+        if not isinstance(values, dict):
+            return {"err": "email_import.invalid_review"}
+        identity, action = values.get("hash"), values.get("action")
+        if (
+            not isinstance(identity, str)
+            or not re.fullmatch(ScanFile.EMAIL_HASH_PREFIX + "[0-9a-f]{64}", identity)
+            or action not in ("approve", "reject")
+        ):
+            return {"err": "email_import.invalid_review"}
+        try:
+            status = await tornado.ioloop.IOLoop.current().run_in_executor(
+                None, ScanService().review_email_attachment, identity, self.user_id(), action == "approve"
+            )
+        except EmailImportError as exc:
+            return {"err": f"email_import.{exc.code}", "status": ScanFile.FAILED}
+        except Exception:
+            logging.warning("Email attachment review failed")
+            return {"err": "email_import.import_failed"}
+        if status in (ScanFile.FAILED, ScanFile.EMAIL_PENDING):
+            return {"err": "email_import.import_failed", "status": status}
+        if status is None:
+            return {"err": "email_import.conflict"}
+        return {"err": "ok", "status": status}
 
 
 class ImportDirectoryCheck(BaseHandler):
@@ -616,6 +702,9 @@ def routes():
         (r"/api/admin/scan/delete", ScanDelete),
         (r"/api/admin/scan/mark", ScanMark),
         (r"/api/admin/import/settings", ImportSettings),
+        (r"/api/admin/import/email/settings", EmailImportSettings),
+        (r"/api/admin/import/email/pull", EmailImportPull),
+        (r"/api/admin/import/email/review", EmailImportReview),
         (r"/api/admin/import/directory/check", ImportDirectoryCheck),
         (r"/api/admin/import/directory/list", ImportDirectoryList),
         (r"/api/admin/import/watch/status", ImportWatchStatus),
