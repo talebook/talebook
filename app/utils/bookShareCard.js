@@ -51,6 +51,22 @@ function wrapLines(ctx, text, maxW, maxLines) {
   return lines;
 }
 
+function textWithoutMarkup(value) {
+  const source = String(value || '');
+  let text = '';
+  let inTag = false;
+  for (const char of source) {
+    if (char === '<') {
+      inTag = true;
+    } else if (char === '>') {
+      inTag = false;
+    } else if (!inTag) {
+      text += char;
+    }
+  }
+  return text.trim();
+}
+
 function roundedRectPath(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -166,10 +182,10 @@ export async function renderBookShareCard({ title, author = '', comments, coverU
   measureCtx.font = `bold 32px ${FONT}`;
   const titleLines = wrapLines(measureCtx, title || '', TEXT_W, MAX_TITLE_LINES);
   const titleLineCount = Math.max(titleLines.length, 1);
-  const authorText = (author || '').replace(/<[^>]*>/g, '').trim();
+  const authorText = textWithoutMarkup(author);
   const hasAuthor = !!authorText;
 
-  const commentText = (comments || '').replace(/<[^>]*>/g, '').trim();
+  const commentText = textWithoutMarkup(comments);
   const hasComments = !!(commentText && commentText !== '暂无简介');
   measureCtx.font = DESC_MEASURE_FONT;
   const descLineCount = hasComments ? wrapLines(measureCtx, commentText, TEXT_W, MAX_DESC_LINES).length : 0;

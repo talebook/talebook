@@ -55,7 +55,14 @@ class BookShareService:
 
     @staticmethod
     def fingerprint(share: BookShare) -> str:
-        return hashlib.sha256(("%s:%s" % (share.token, share.password)).encode("utf-8")).hexdigest()[:16]
+        # This is a short revocation marker, not a password verifier.  Key it
+        # with the unguessable share token so the password never becomes the
+        # direct input to a fast, unkeyed digest.
+        return hmac.new(
+            str(share.token or "").encode("utf-8"),
+            str(share.password or "").encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()[:16]
 
     @classmethod
     def invalidate_cache(cls) -> None:
