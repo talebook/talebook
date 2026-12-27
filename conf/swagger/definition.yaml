@@ -4980,14 +4980,14 @@ paths:
   /api/admin/testmail:
     post:
       summary: 发送 SMTP 测试邮件
-      description: 需要登录。 发送到 smtp_username 对应的邮箱。
+      description: 需要站点管理员权限。 发送到 smtp_username 对应的邮箱。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 email.server_error、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、email.server_error、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:

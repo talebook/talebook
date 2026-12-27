@@ -268,12 +268,15 @@ class AdminUsersBatch(BaseHandler):
 
 class AdminTestMail(BaseHandler):
     @js
-    @auth
+    @is_admin
     def post(self):
-        mail_enc = self.get_argument("smtp_encryption")
-        mail_server = self.get_argument("smtp_server")
-        mail_username = self.get_argument("smtp_username")
-        mail_password = self.get_argument("smtp_password")
+        mail_enc = self.get_argument("smtp_encryption", "")
+        mail_server = self.get_argument("smtp_server", "")
+        mail_username = self.get_argument("smtp_username", "")
+        mail_password = self.get_argument("smtp_password", "")
+
+        if not mail_server or not mail_username:
+            return {"err": "params.invalid", "msg": _("请填写 SMTP 服务器和发件邮箱")}
 
         mail_from = mail_username
         mail_to = mail_username
@@ -292,9 +295,9 @@ class AdminTestMail(BaseHandler):
                 encryption=mail_enc,
             )
             return {"err": "ok", "msg": _("发送成功")}
-        except Exception as e:
-            logging.error(traceback.format_exc())
-            return {"err": "email.server_error", "msg": str(e)}
+        except Exception:
+            logging.exception("Failed to send SMTP test mail")
+            return {"err": "email.server_error", "msg": _("邮件发送失败，请检查 SMTP 配置后重试")}
 
 
 class AdminOwnerMode(BaseHandler):
