@@ -1,0 +1,10 @@
+{
+  "version": "9.20.0",
+  "source": "https://github.com/hehetoshang/calibre",
+  "commit": "a2b17b1646979d45621a68e00b96226e1a7914ae",
+  "sha256": "c80499219ba78d52a4eb794278ddade315d852a79812de4eaba420a8b0242e49",
+  "weasyprint": {
+    "url": "https://github.com/Kozea/WeasyPrint/releases/download/v70.0/weasyprint-windows-onedir.zip",
+    "sha256": "ab1151f210b4e6bb7aa7a79e91a67e8ddb760094c107bfda55241b6aaefe7d53"
+  }
+}

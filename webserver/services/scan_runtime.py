@@ -14,11 +14,42 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 
-def file_signature(path):
+if os.name == "nt":
+    import msvcrt
+    from ctypes import wintypes
+
+    class FileBasicInfo(ctypes.Structure):
+        _fields_ = [
+            ("creation_time", ctypes.c_longlong),
+            ("last_access_time", ctypes.c_longlong),
+            ("last_write_time", ctypes.c_longlong),
+            ("change_time", ctypes.c_longlong),
+            ("attributes", wintypes.DWORD),
+        ]
+
+    get_file_info = ctypes.WinDLL("kernel32", use_last_error=True).GetFileInformationByHandleEx
+    get_file_info.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.POINTER(FileBasicInfo), wintypes.DWORD]
+    get_file_info.restype = wintypes.BOOL
+
+    def windows_change_time(path):
+        info = FileBasicInfo()
+        with open(path, "rb") as stream:
+            if not get_file_info(msvcrt.get_osfhandle(stream.fileno()), 0, ctypes.byref(info), ctypes.sizeof(info)):
+                raise ctypes.WinError(ctypes.get_last_error())
+        return info.change_time
+
+
+def file_signature(path, cancelled=lambda: False):
     stat = os.stat(path, follow_symlinks=False)
     if os.path.islink(path):
         raise OSError("symbolic links are not scan candidates")
-    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+    # Python 3.11 exposes creation time as st_ctime on Windows.
+    change_time = windows_change_time(path) if os.name == "nt" else stat.st_ctime_ns
+    signature = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, change_time]
+    if os.name == "nt":
+        # Windows file attributes can stay identical across a same-size rewrite.
+        signature.append(full_hash(path, cancelled))
+    return signature
 
 
 def clone_prepared(value):
@@ -47,6 +78,7 @@ class MetadataCache:
                 self._remove(path)
                 return None
             self.entries.move_to_end(path)
+            # 下游可以修改元数据，返回副本以免污染后续扫描的缓存结果。
             return clone_prepared(entry[1])
 
     def _remove(self, path):
@@ -80,6 +112,16 @@ def full_hash(path, cancelled=lambda: False):
     return "sha256:" + digest.hexdigest()
 
 
+def hash_for_signature(path, signature, saved, cancelled):
+    if os.name == "nt":
+        return signature[-1]
+    saved = saved or {}
+    digest = saved.get("content_hash") if saved.get("file_signature") == signature else None
+    if isinstance(digest, str) and digest.startswith("sha256:"):
+        return digest
+    return full_hash(path, cancelled)
+
+
 def prepared_files(paths, prepare, cancelled, capacity=8):
     """One producer, bounded queue, and deterministic shutdown on early consumer exit."""
     pending = queue.Queue(maxsize=capacity)
@@ -103,6 +145,7 @@ def prepared_files(paths, prepare, cancelled, capacity=8):
                 try:
                     result = prepare(path)
                 except Exception as err:
+                    # 把错误连同路径交给导入线程记录，其余文件仍可继续预处理。
                     result = err
                 if not put((path, result)):
                     break
@@ -141,6 +184,9 @@ class FolderEvents:
         self.watches = {}
         self.pending = {}
         self.rescan = False
+        # Leave the event source disabled so the watcher uses its periodic scan on Windows.
+        if os.name == "nt":
+            return
         try:
             self.libc = ctypes.CDLL(None, use_errno=True)
             self.fd = self.libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)

@@ -11,14 +11,18 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import time
 import urllib
 from collections.abc import Mapping
+from contextlib import contextmanager
+from pathlib import Path
 
 import tornado.escape
 from tornado import web
 
 from webserver import demo_mode, loader, utils
+from webserver.base_path import BASE_PATH, public_url
 from webserver.constants import (
     CALIBRE_ERROR_FLAG,
     MEDIA_TYPE_COMIC,
@@ -26,7 +30,7 @@ from webserver.constants import (
 )
 from webserver.handlers.base import BaseHandler, ListHandler, auth, js
 from webserver.handlers.captcha import book_captcha_enabled, require_book_captcha
-from webserver.i18n import _
+from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import (
     AudiobookEdition,
     Item,
@@ -42,9 +46,10 @@ from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.plugins.runtime.domains import MetadataQuery
 from webserver.plugins.runtime.protocol import UpstreamError
 from webserver.plugins.runtime.triggers import TRIGGER_AUTO, trigger_of
-from webserver.services.aliases import AliasService, clean_aliases
+from webserver.services.aliases import AliasService, clean_aliases, find_simplified_alias_matches
 from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
+from webserver.services.background_service import BackgroundService
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
@@ -62,7 +67,12 @@ from webserver.services.external_index import (
     set_metadata_preserving_external_paths,
 )
 from webserver.services.extract import ExtractService
-from webserver.services.import_metadata import filename_metadata, matching_import_books
+from webserver.services.import_metadata import (
+    add_book_format,
+    filename_metadata,
+    matching_import_books,
+    read_pdf_upload_metadata,
+)
 from webserver.services.mail import MailService
 from webserver.services.media_analysis import (
     COMIC_CONTAINER_FORMATS,
@@ -72,6 +82,7 @@ from webserver.services.media_analysis import (
     has_mixed_media_formats,
     merge_media_type,
 )
+from webserver.services.metadata_search import SUGGESTION_FIELDS, search_suggestions, simplified_search_key
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
 from webserver.services.shelf_folders import shelf_folder_contents
@@ -86,11 +97,26 @@ CONF = loader.get_settings()
 # 元数据来源可能发生不可取消的阻塞 I/O；全进程共享固定容量，避免每个
 # 请求各建线程池而让超时任务无限累积线程。
 _METADATA_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="metadata-lookup")
+_PDF_UPLOAD_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdf-upload")
 
 
 def reader_resource_revision(path):
+    # 启动描述和正文请求共用这个标识。两次请求之间文件发生变化时，正文接口会拒绝旧版本。
     stat = os.stat(path)
     return "%x-%x" % (stat.st_mtime_ns, stat.st_size)
+
+
+def readest_resource_url(book_id, revision):
+    return "/read/resource/%d.epub?revision=%s" % (book_id, revision)
+
+
+def readest_export_html():
+    app = Path(__file__).resolve().parents[2] / "app"
+    for public_root in (app / "public", app / "dist", app / ".output" / "public"):
+        path = public_root / "readest" / "reader.html"
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    raise web.HTTPError(503, reason=_("暂时无法使用 Readest"))
 
 
 def require_online_read_permission(handler, structured=False):
@@ -124,6 +150,9 @@ class Index(BaseHandler):
 
     @js
     def get(self):
+        if CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False) and not self.current_user:
+            return {"err": "user.need_login", "msg": _("请先登录")}
+
         # 从配置中获取首页设置，如果未设置则使用默认值
         setting_random_count = CONF.get("MAIN_PAGE_RANDOM_COUNT", 12)
         setting_recent_count = CONF.get("MAIN_PAGE_RECENT_COUNT", 12)
@@ -176,6 +205,11 @@ class BookDetail(BaseHandler):
             return {"err": "book.not_found", "msg": _("书籍不存在")}
         book = self.get_book(book_id)
         book_info = utils.BookFormatter(self, book).format(with_files=True, with_perms=True)
+        from webserver.handlers.audiobook import _supports_audiobook_source, can_produce_audiobook
+
+        book_info["can_create_audiobook"] = bool(
+            CONF.get("AUDIOBOOK_ENABLED", True) and _supports_audiobook_source(book) and can_produce_audiobook(self, book_id)
+        )
         book_info["aliases"] = AliasService(self.session).get_book_aliases(book_id)
         reading_state = None
         user_id = self.user_id()
@@ -201,6 +235,32 @@ class BookDetail(BaseHandler):
 
 
 class BookConverter(BaseHandler):
+    @staticmethod
+    def comic_task_result(task):
+        return {
+            "err": "ok",
+            "task_id": task["id"],
+            "status": task["status"],
+            "progress": task["progress"],
+            "error_message": task["error_message"],
+        }
+
+    @js
+    @auth
+    def get(self, id):
+        self.set_header("Cache-Control", "no-store")
+        book_id = int(id)
+        if not self.get_book(book_id, raise_exception=False):
+            return {"err": "params.book.invalid", "msg": _("书籍不存在")}
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
+            return {"err": "user.no_permission", "msg": _("无权限查看转换任务")}
+
+        task_id = self.get_argument("task_id", "")
+        task = BackgroundService().get_task(int(task_id)) if re.fullmatch(r"[1-9][0-9]{0,15}", task_id) else None
+        if not task or task["tag"] != ConvertService.comic_task_tag(book_id):
+            return {"err": "params.convert.task_missing", "msg": _("转换任务已失效，请返回书籍详情重新打开")}
+        return self.comic_task_result(task)
+
     @js
     @auth
     def post(self, id):
@@ -209,7 +269,7 @@ class BookConverter(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍不存在")}
 
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限")}
 
         source_format = self.get_argument("source_format", "").strip().lower()
@@ -241,6 +301,14 @@ class BookConverter(BaseHandler):
                 "msg": _("本书没有 %s 格式") % source_format.upper(),
             }
 
+        if target_format == "cbz":
+            if book.get("media_type") != MEDIA_TYPE_COMIC:
+                return {"err": "params.convert.media_type", "msg": _("只有漫画型 EPUB 可以转换为 CBZ")}
+            task = ConvertService().submit_comic_conversion(self.user_id(), book_id, book["fmt_epub"], book.get("title"))
+            if task is None:
+                return {"err": "params.convert.target_exists", "msg": _("本书已有 CBZ 格式，无需重复转换")}
+            return {**self.comic_task_result(task), "content": _("已提交 EPUB 转 CBZ，请在站内通知查看结果")}
+
         fpath = book[f"fmt_{source_format}"]
 
         service = ConvertService()
@@ -259,7 +327,7 @@ class BookToPDF(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍不存在")}
 
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限")}
 
         fmts = []
@@ -499,8 +567,8 @@ class BookRefer(BaseHandler):
                     task_name = "%s#%s" % (task_name, unit["key"])
                 self._plugin_task_keys[task_name] = unit["key"]
 
-                def _plugin_lookup(_unit=unit):
-                    return _unit["call"]("search_books", query) or []
+                def _plugin_lookup(_call=unit["call"]):
+                    return _call("search_books", query) or []
 
                 tasks[task_name] = _plugin_lookup
 
@@ -817,7 +885,7 @@ class BookRefer(BaseHandler):
         mi = self.db.get_metadata(book_id, index_is_id=True)
         if not mi:
             return {"err": "params.book.invalid", "msg": _("书籍不存在")}
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限")}
 
         original_cover_data = mi.cover_data
@@ -825,6 +893,10 @@ class BookRefer(BaseHandler):
             refer_mi = self.plugin_get_book_meta(provider_key, provider_value, mi)
         except RuntimeError as e:
             return e.args[0] if e.args else {"err": "unknown.error", "msg": str(e)}
+
+        # 旧版豆瓣入口在重搜失败时会回退返回本地书库记录，不能把它当作候选写入。
+        if provider_key == douban_v2.KEY and refer_mi is mi and only_cover != "yes":
+            return {"err": "metadata.not_found", "msg": _("未获取到所选记录，请重新搜索")}
 
         cover_fallback = False
         if only_cover == "yes":
@@ -848,10 +920,16 @@ class BookRefer(BaseHandler):
                     refer_mi.cover_data = None
             if len(refer_mi.tags) == 0 and len(mi.tags) == 0:
                 ts = []
+                # 信息源可能缺少简介或作者（例如豆瓣详情页抓取失败），不能直接参与成员判断。
+                # 只在这里归一化，不要改写 refer_mi：comments 为 None 时后续 smart_update
+                # 会保留书库原有简介，改成空字符串反而会清空原简介。
+                refer_title = refer_mi.title or ""
+                refer_comments = refer_mi.comments or ""
+                refer_authors = refer_mi.authors or []
                 for tag in CONF["BOOK_NAV"].replace("=", "/").replace("\n", "/").split("/"):
-                    if tag in refer_mi.title or tag in refer_mi.comments:
+                    if tag in refer_title or tag in refer_comments:
                         ts.append(tag)
-                    elif tag in refer_mi.authors:
+                    elif tag in refer_authors:
                         ts.append(tag)
                 if len(ts) > 0:
                     mi.tags += ts[:8]
@@ -890,6 +968,8 @@ class BookEdit(BaseHandler):
             except ValueError:
                 return {"err": "params.aliases.invalid", "msg": _("别名参数无效")}
         mi = self.db.get_metadata(bid, index_is_id=True)
+        original_title = mi.title
+        original_authors = tuple(mi.authors or ())
         KEYS = [
             "authors",
             "title",
@@ -901,6 +981,7 @@ class BookEdit(BaseHandler):
             "rating",
             "language",
         ]
+        clear_tags = False
         for key, val in data.items():
             if key in KEYS:
                 # 处理DELETE魔术字符串
@@ -915,14 +996,25 @@ class BookEdit(BaseHandler):
                 if is_delete:
                     # 设置为空值，不同字段类型使用不同的空值
                     if key in ["authors", "tags"]:
-                        # 列表类型使用空列表
-                        # mi.set(key, [" "])
-                        pass
+                        # 列表类型使用空列表。Calibre 的 set_metadata 把空 tags 视为 null 而跳过，
+                        # 空 authors 会被规范化为 Unknown，所以 tags 还要单独调用 set_tags 清空。
+                        mi.set(key, [])
+                        if key == "tags":
+                            clear_tags = True
                     else:
                         # 其他类型使用空字符串
                         mi.set(key, " ")
                 else:
+                    if key == "comments":
+                        val = utils.sanitize_book_comments(val)
                     mi.set(key, val)
+
+        # Let Calibre regenerate sort values for changed names. A sort value
+        # copied from the old metadata can otherwise still match searches.
+        if mi.title != original_title:
+            mi.title_sort = None
+        if tuple(mi.authors or ()) != original_authors:
+            mi.author_sort = None
 
         if data.get("pubdate", None):
             # 处理DELETE魔术字符串
@@ -937,7 +1029,7 @@ class BookEdit(BaseHandler):
                     }
                 mi.set("pubdate", content)
 
-        if "tags" in data and not data["tags"]:
+        if clear_tags or ("tags" in data and not data["tags"]):
             self.db.set_tags(bid, [])
 
         set_metadata_preserving_external_paths(self.db, self.session, bid, mi)
@@ -1067,6 +1159,19 @@ class BookDelete(BaseHandler):
         return {"err": "ok", "msg": _("删除成功")}
 
 
+def book_download_denial(handler):
+    user = handler.current_user
+    # 演示账号遵循访客下载权限。
+    if not user or demo_mode.is_demo_restricted(CONF, user):
+        if not CONF["ALLOW_GUEST_DOWNLOAD"]:
+            return "not_login", _("请先登录")
+    elif not user.can_save():
+        return "permission", _("无权操作")
+    elif not user.is_active():
+        return "inactive", _("无权操作，请先登录注册邮箱激活账号。")
+    return None
+
+
 class BookDownload(BaseHandler, web.StaticFileHandler):
     def set_extra_headers(self, path):
         scene = "read" if self.is_inline and not self.is_opds else "download"
@@ -1088,26 +1193,20 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         BaseHandler.prepare(self)
         if self.is_inline and not self.is_opds and not require_online_read_permission(self):
             return
-        # 演示模式下，未登录访客与演示账号的下载权限统一遵循“访客权限”配置，
-        # 忽略演示账号自身的权限位（该账号默认拥有完整权限，用于伪装管理员体验）。
-        guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
-        if guest_like:
-            if not CONF["ALLOW_GUEST_DOWNLOAD"]:
+        denial = book_download_denial(self)
+        if denial:
+            code, reason = denial
+            if code == "not_login":
                 if self.is_opds:
                     return self.send_error_of_not_invited()
-                else:
-                    return self.redirect("/login")
-            return
-
-        if self.current_user.can_save():
-            if not self.current_user.is_active():
-                raise web.HTTPError(403, reason=_("无权操作，请先登录注册邮箱激活账号。"))
-        else:
-            raise web.HTTPError(403, reason=_("无权操作"))
+                return self.redirect("/login")
+            raise web.HTTPError(403, reason=reason)
 
     def parse_url_path(self, url_path: str) -> str:
         filename = url_path.split("/")[-1]
-        bid, fmt = filename.split(".")
+        bid, dot, fmt = filename.rpartition(".")
+        if not dot or not (bid.isascii() and bid.isdigit()) or not fmt:
+            raise web.HTTPError(404, reason=_("书籍不存在"))
         fmt = fmt.lower()
         logging.error("download %s bid=%s, fmt=%s" % (filename, bid, fmt))
         book = self.get_book_or_404(bid)
@@ -1123,24 +1222,32 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         path = book["fmt_%s" % fmt]
         if not os.path.exists(path):
             raise web.HTTPError(404, reason=_("格式文件不存在: %s") % path)
-        book["fmt"] = fmt
-        book["title"] = urllib.parse.quote_plus(book["title"])
-        fname = "%(id)d-%(title)s.%(fmt)s" % book
-        att = "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (fname, fname)
-        if self.is_opds:
-            att = 'attachment; filename="%(id)d.%(fmt)s"' % book
-
         # PDF 保留正确的媒体类型；只有在线阅读入口显式要求时才内联展示。
         # 普通下载和 OPDS 都必须返回 attachment，避免下载按钮退化为浏览器预览。
-        if fmt == "pdf":
-            self.set_header("Content-Type", "application/pdf")
-            if self.is_inline and not self.is_opds:
-                self.set_header("Content-Disposition", f'inline; filename="{fname}"'.encode("UTF-8"))
-            else:
-                self.set_header("Content-Disposition", att.encode("UTF-8"))
+        if self.is_opds:
+            disposition = f'attachment; filename="{book_id}.{fmt}"'
+        elif fmt == "pdf" and self.is_inline:
+            filename = urllib.parse.quote_plus(f"{book_id}-{book['title']}.{fmt}")
+            disposition = f'inline; filename="{filename}"'
         else:
-            self.set_header("Content-Disposition", att.encode("UTF-8"))
-            self.set_header("Content-Type", "application/octet-stream")
+            title = book["title"]
+            naming = CONF.get("DOWNLOAD_FILENAME_FORMAT")
+            if naming == "title-author":
+                authors = (name.strip() for name in (book.get("authors") or ()))
+                author = " & ".join(name for name in authors if name not in ("", "Unknown", "未知", "未知作者", "佚名"))
+                stem = f"{title}-{author}" if author else title
+            elif naming == "title":
+                stem = title
+            else:
+                stem = f"{book_id}-{title}"
+            filename = f"{stem}.{fmt}"
+            # filename 保留旧客户端使用的编码，filename* 用百分号编码表示 UTF-8 文件名。
+            fallback = urllib.parse.quote_plus(filename)
+            encoded = urllib.parse.quote(filename, safe="")
+            disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
+
+        self.set_header("Content-Disposition", disposition)
+        self.set_header("Content-Type", "application/pdf" if fmt == "pdf" else "application/octet-stream")
         return path
 
     def get_content_type(self):
@@ -1222,34 +1329,62 @@ class LibraryBook(ListHandler):
         return self.render_book_list([], ids=ids, title=title, sort_by_id=True)
 
 
+class SearchSuggestions(BaseHandler):
+    @js
+    async def get(self):
+        self.set_header("Cache-Control", "private, no-store")
+        keyword = self.get_argument("name", "").strip()
+        scope = self.get_argument("field", "all")
+        if not keyword or (scope != "all" and scope not in SUGGESTION_FIELDS):
+            return {"err": "ok", "items": []}
+
+        private_book_ids = self._get_private_book_ids()
+        items = await search_suggestions(self.cache, keyword, scope, private_book_ids)
+        if items and private_book_ids != self._get_private_book_ids():
+            # A scope or ownership change while scanning may invalidate a candidate.
+            items = []
+        return {"err": "ok", "items": items}
+
+
 class SearchBook(ListHandler):
     @js
-    def get(self):
+    async def get(self):
         name = self.get_argument("name", "")
         if not name.strip():
             return {"err": "params.invalid", "msg": _("请输入搜索关键字")}
 
         title = _("搜索：%(name)s") % {"name": name}
-        alias_service = AliasService(self.session)
-        ids = set(self.cache.search(name))
-        title_alias_ids = alias_service.find_book_ids(name)
+        ids = await self.find_ids(name)
+        return self.render_book_list([], ids=ids, title=title)
+
+    async def find_ids(self, name):
+        simplified = self.use_simplified_keywords(name)
+        ids = set(await self.search_library(name))
+        if simplified:
+            title_alias_ids, author_names = await asyncio.to_thread(
+                find_simplified_alias_matches, self.settings["SessionMaker"], name
+            )
+        else:
+            alias_service = AliasService(self.session)
+            title_alias_ids = alias_service.find_book_ids(name)
+            author_names = alias_service.matching_author_names(name)
         ids.update(title_alias_ids)
-        for author_name in alias_service.matching_author_names(name):
+        for author_name in author_names:
             author_id = self.cache.get_item_id("authors", author_name)
             if author_id:
                 ids.update(self.db.get_books_for_category("authors", author_id))
-        ids = self.sort_ids_by_title_relevance(ids, name, title_alias_ids=title_alias_ids)
-        return self.render_book_list([], ids=ids, title=title)
+        return self.sort_ids_by_title_relevance(ids, name, title_alias_ids=title_alias_ids, simplified=simplified)
 
-    def sort_ids_by_title_relevance(self, ids, keyword, title_alias_ids=None):
+    def sort_ids_by_title_relevance(self, ids, keyword, title_alias_ids=None, *, simplified=False):
         """calibre 的 cache.search() 返回的是未排序的匹配集合，书名命中和简介、标签等其他字段
         命中的结果混杂在一起。这里把书名命中的结果排到前面，同一优先级内按 id 从大到小排列。
         """
-        keyword = (keyword or "").strip().lower()
+        search_key = simplified_search_key if simplified else str.lower
+        keyword = search_key((keyword or "").strip())
         title_alias_ids = title_alias_ids or set()
 
         def sort_key(book_id):
-            book_title = (self.cache.field_for("title", book_id) or "").lower()
+            book_title = search_key(self.cache.field_for("title", book_id) or "")
             title_matched = (bool(keyword) and keyword in book_title) or book_id in title_alias_ids
             return (0 if title_matched else 1, -book_id)
 
@@ -1422,9 +1557,35 @@ class BookUploadBase(BaseHandler):
         item.save()
         return item
 
-    def import_uploaded_book(self, fpath, fmt):
-        from calibre.ebooks.metadata.meta import get_metadata
+    @contextmanager
+    def _upload_staging_path(self, fpath, fmt):
+        if fmt != "pdf":
+            yield fpath
+            return
+        # A concurrent upload of the same filename can arrive while PDF metadata is being read.
+        with tempfile.TemporaryDirectory(prefix="pdf-upload-", dir=os.path.dirname(fpath)) as directory:
+            yield os.path.join(directory, os.path.basename(fpath))
 
+    def resolve_upload_target(self):
+        """解析并校验“上传新格式”指定的目标书籍 bid。"""
+        raw_bid = self.get_argument("bid", "")
+        if not raw_bid:
+            return None, None
+        if not re.fullmatch(r"[1-9][0-9]{0,17}", raw_bid):
+            return None, {"err": "params.book.invalid", "msg": _("书籍不存在")}
+        bid = int(raw_bid)
+        books = self.db.get_data_as_dict(ids=[bid])
+        if not books:
+            return None, {"err": "params.book.invalid", "msg": _("书籍不存在")}
+        if (
+            not self.current_user
+            or not self.current_user.can_edit()
+            or not (self.is_admin() or self.is_book_owner(bid, self.user_id()))
+        ):
+            return None, {"err": "permission", "msg": _("无权操作")}
+        return books[0], None
+
+    async def import_uploaded_book(self, fpath, fmt, target_book=None):
         try:
             analysis = analyze_media_file(fpath, fmt)
         except InvalidMediaError as err:
@@ -1439,7 +1600,12 @@ class BookUploadBase(BaseHandler):
             from calibre.ebooks.metadata.book.base import Metadata
 
             mi = Metadata(os.path.splitext(os.path.basename(fpath))[0], [_("佚名")])
+        elif fmt == "pdf":
+            loop = asyncio.get_running_loop()
+            mi = await loop.run_in_executor(_PDF_UPLOAD_EXECUTOR, read_pdf_upload_metadata, fpath)
         else:
+            from calibre.ebooks.metadata.meta import get_metadata
+
             with open(fpath, "rb") as stream:
                 mi = get_metadata(stream, stream_type=fmt, use_libprs_metadata=True)
                 mi.title = utils.super_strip(mi.title)
@@ -1455,8 +1621,22 @@ class BookUploadBase(BaseHandler):
             # 确保author_sort也被设置，与批量导入逻辑保持一致
             mi.author_sort = mi.authors[0] if mi.authors else ""
 
+        mi.comments = utils.sanitize_book_comments(mi.comments)
         logging.info("upload mi.title = " + repr(mi.title))
-        books = self.db.books_with_same_title(mi)
+        target_book_id = int(target_book["id"]) if target_book is not None else None
+        if target_book_id is not None:
+            target_formats = target_book.get("available_formats") or ()
+            if isinstance(target_formats, str):
+                target_formats = target_formats.replace(",", " ").split()
+            if any(str(value).upper() == fmt.upper() for value in target_formats):
+                self._save_media_type(target_book_id, analysis.media_type)
+                return {
+                    "err": "samebook",
+                    "msg": _("书籍《%s》已存在这一图书格式 %s") % (target_book.get("title") or mi.title, fmt),
+                    "book_id": target_book_id,
+                }
+
+        books = [] if target_book_id is not None else self.db.books_with_same_title(mi)
         same_author_book_id = None
 
         if books:
@@ -1486,15 +1666,34 @@ class BookUploadBase(BaseHandler):
                             "book_id": same_author_book_id,
                         }
 
+        if target_book_id is not None:
+            logging.info(
+                "import [%s] to target book %d from %s with format %s",
+                repr(mi.title),
+                target_book_id,
+                fpath,
+                fmt,
+            )
+            added = add_book_format(self.db, target_book_id, mi, fpath, fmt, replace=False)
+            if not added:
+                if self.cache.has_format(target_book_id, fmt.upper()):
+                    self._save_media_type(target_book_id, analysis.media_type)
+                    return {
+                        "err": "samebook",
+                        "msg": _("书籍《%s》已存在这一图书格式 %s") % (target_book.get("title") or mi.title, fmt),
+                        "book_id": target_book_id,
+                    }
+                return {"err": "upload.error", "msg": _("上传失败，请稍后再试")}
+            book_id = target_book_id
+            self._save_media_type(book_id, analysis.media_type)
         # 如果存在同名同作者书籍，添加格式到该书籍
-        if same_author_book_id:
+        elif same_author_book_id:
             logging.info("import [%s] from %s with format %s", repr(mi.title), fpath, fmt)
-            self.db.add_format(same_author_book_id, fmt.upper(), fpath, True)
+            add_book_format(self.db, same_author_book_id, mi, fpath, fmt)
             book_id = same_author_book_id
             self._save_media_type(book_id, analysis.media_type)
         else:
-            fpaths = [fpath]
-            book_id = self.db.import_book(mi, fpaths)
+            book_id = self.db.import_book(mi, [fpath])
             self.user_history("upload_history", {"id": book_id, "title": mi.title})
             item = Item()
             item.book_id = book_id
@@ -1547,8 +1746,11 @@ class BookUpload(BookUploadBase):
         return (filename, p["body"])
 
     @js
-    def post(self):
+    async def post(self):
         err = self.check_upload_permission()
+        if err:
+            return err
+        target_book, err = self.resolve_upload_target()
         if err:
             return err
         name, data = self.get_upload_file()
@@ -1581,11 +1783,12 @@ class BookUpload(BookUploadBase):
         fpath = os.path.realpath(fpath)
         if not fpath.startswith(upload_dir + os.sep):
             return {"err": "params.filename", "msg": _("文件名不合法")}
-        with open(fpath, "wb") as f:
-            f.write(data)
-        logging.debug("save upload file into [%s]", fpath)
+        with self._upload_staging_path(fpath, fmt) as staged_path:
+            with open(staged_path, "wb") as f:
+                f.write(data)
+            logging.debug("save upload file into [%s]", staged_path)
 
-        return self.import_uploaded_book(fpath, fmt)
+            return await self.import_uploaded_book(staged_path, fmt, target_book=target_book)
 
 
 class BookUploadChunk(BookUploadBase):
@@ -1597,6 +1800,9 @@ class BookUploadChunk(BookUploadBase):
             return {"err": "params.chunk_disabled", "msg": _("分片上传功能已禁用")}
 
         err = self.check_upload_permission()
+        if err:
+            return err
+        err = self.resolve_upload_target()[1]
         if err:
             return err
 
@@ -1655,11 +1861,14 @@ class BookUploadComplete(BookUploadBase):
     """合并所有分片为完整文件，并复用普通上传的入库逻辑"""
 
     @js
-    def post(self):
+    async def post(self):
         if not CONF.get("UPLOAD_CHUNK_ENABLED", True):
             return {"err": "params.chunk_disabled", "msg": _("分片上传功能已禁用")}
 
         err = self.check_upload_permission()
+        if err:
+            return err
+        target_book, err = self.resolve_upload_target()
         if err:
             return err
 
@@ -1723,21 +1932,22 @@ class BookUploadComplete(BookUploadBase):
             shutil.rmtree(chunk_dir, ignore_errors=True)
             return {"err": "params.filename", "msg": _("文件名不合法")}
 
-        try:
-            with open(fpath, "wb") as out:
-                for p in chunk_paths:
-                    with open(p, "rb") as part:
-                        shutil.copyfileobj(part, out, length=1024 * 1024)
-        except OSError:
-            self._remove_rejected_upload(fpath)
-            raise
+        with self._upload_staging_path(fpath, fmt) as staged_path:
+            try:
+                with open(staged_path, "wb") as out:
+                    for p in chunk_paths:
+                        with open(p, "rb") as part:
+                            shutil.copyfileobj(part, out, length=1024 * 1024)
+            except OSError:
+                self._remove_rejected_upload(staged_path)
+                raise
 
-        # 合并成功后才清理分片目录；若合并过程中出现非预期异常（如磁盘写满），
-        # 分片会保留在磁盘上以便用户重新调用/complete重试，而不是被静默丢弃
-        shutil.rmtree(chunk_dir, ignore_errors=True)
+            # 合并成功后才清理分片目录；若合并过程中出现非预期异常（如磁盘写满），
+            # 分片会保留在磁盘上以便用户重新调用/complete重试，而不是被静默丢弃
+            shutil.rmtree(chunk_dir, ignore_errors=True)
 
-        logging.debug("save chunked upload file into [%s]", fpath)
-        return self.import_uploaded_book(fpath, fmt)
+            logging.debug("save chunked upload file into [%s]", staged_path)
+            return await self.import_uploaded_book(staged_path, fmt, target_book=target_book)
 
 
 @functools.lru_cache(maxsize=1)
@@ -1783,6 +1993,43 @@ class BookRead(BaseHandler):
             },
         )
 
+    def render_readest(self, book):
+        book_id = book["id"]
+        revision = reader_resource_revision(book["fmt_epub"])
+        launch_params = {
+            "file": public_url(readest_resource_url(book_id, revision)),
+            "moke": "1",
+            "mokeBookId": str(book_id),
+            "mokeReturnTo": "/library",
+            "mokeKOSync": "1" if self.current_user else "0",
+        }
+        ui_language = self.get_cookie("i18n_redirected", "")
+        if ui_language in UI_LANGUAGES:
+            launch_params["mokeSystemLanguage"] = ui_language
+        launch = urllib.parse.urlencode(launch_params)
+        launch_tag = '<meta name="talebook-reader-launch" content="%s">' % html.escape(launch, quote=True)
+        page = readest_export_html().replace("<head>", "<head>" + launch_tag, 1)
+        # The host URL is outside Next.js's /readest base path. Its launch data
+        # is already complete, so Next's static-export query rewrite must not
+        # run on this document (e.g. when ?reader=readest is present).
+        page = page.replace('"nextExport":true,"autoExport":true', '"autoExport":true', 1)
+        if BASE_PATH:
+            page = page.replace('"/readest/', f'"{BASE_PATH}/readest/')
+            page = page.replace('"assetPrefix":"/readest"', f'"assetPrefix":"{BASE_PATH}/readest"', 1)
+        self.set_header("Content-Type", "text/html; charset=UTF-8")
+        self.set_header("Cache-Control", "private, no-store")
+        self.set_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.set_header("Cross-Origin-Embedder-Policy", "require-corp")
+        self.set_header("X-Content-Type-Options", "nosniff")
+        self.set_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' data:; "
+            "img-src 'self' blob: data:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' data:; "
+            "object-src 'none'; frame-src blob:; worker-src 'self' blob:; base-uri 'none'; "
+            "form-action 'none'; frame-ancestors 'self'",
+        )
+        self.finish(page)
+
     def get(self, id):
         guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
         if not require_online_read_permission(self):
@@ -1814,8 +2061,7 @@ class BookRead(BaseHandler):
 
         if book.get("fmt_epub"):
             if use_readest:
-                launch_query = urllib.parse.urlencode({"bookId": str(book_id)})
-                return self.redirect("/readest/talebook-launch.html?%s" % launch_query)
+                return self.render_readest(book)
             if requested_reader == "candle":
                 return self.render_epub(
                     book,
@@ -1904,7 +2150,7 @@ class BookReaderBootstrap(BaseHandler):
             },
             "resource": {
                 "kind": "authorized-epub-url",
-                "url": "/read/resource/%d.epub?revision=%s" % (book["id"], revision),
+                "url": readest_resource_url(book["id"], revision),
                 "mime": "application/epub+zip",
                 "range": True,
             },
@@ -2071,6 +2317,24 @@ class BookTxtInit(BaseHandler):
         }
 
 
+def _check_push_permission(handler, permission_msg, inactive_msg):
+    """校验推送权限。
+
+    未登录访客是否允许推送仅由 ALLOW_GUEST_PUSH 控制；已登录用户无论开关取值如何，
+    都必须通过 push 能力权限与账号激活状态校验。
+    """
+    user = handler.current_user
+    if not user:
+        if not CONF["ALLOW_GUEST_PUSH"]:
+            return {"err": "user.need_login", "msg": _("请先登录")}
+        return None
+    if not user.can_push():
+        return {"err": "permission", "msg": permission_msg}
+    if not user.is_active():
+        return {"err": "permission", "msg": inactive_msg}
+    return None
+
+
 class BookSendToDevice(BaseHandler):
     @js
     def post(self, bid):
@@ -2081,14 +2345,13 @@ class BookSendToDevice(BaseHandler):
             return {"err": "book.not_found", "msg": _("书籍已不存在")}
 
         # 检查用户权限
-        if not CONF["ALLOW_GUEST_PUSH"]:
-            if not self.current_user:
-                return {"err": "user.need_login", "msg": _("请先登录")}
-            else:
-                if not self.current_user.can_push():
-                    return {"err": "permission", "msg": _("无权操作")}
-                elif not self.current_user.is_active():
-                    return {"err": "permission", "msg": _("无权操作，请先激活账号。")}
+        error = _check_push_permission(
+            self,
+            _("无权操作"),
+            _("无权操作，请先激活账号。"),
+        )
+        if error:
+            return error
 
         # 解析请求参数
         try:
@@ -2287,14 +2550,13 @@ class BookSendToMail(BaseHandler):
         if not book:
             return {"err": "book.not_found", "msg": _("书籍已不存在")}
 
-        if not CONF["ALLOW_GUEST_PUSH"]:
-            if not self.current_user:
-                return {"err": "user.need_login", "msg": _("请先登录")}
-            else:
-                if not self.current_user.can_push():
-                    return {"err": "permission", "msg": _("无权限进行推送，请联系管理员检查权限")}
-                elif not self.current_user.is_active():
-                    return {"err": "permission", "msg": _("无权限进行操作，请先激活账号。")}
+        error = _check_push_permission(
+            self,
+            _("无权限进行推送，请联系管理员检查权限"),
+            _("无权限进行操作，请先激活账号。"),
+        )
+        if error:
+            return error
 
         # 解析请求参数
         try:
@@ -2587,7 +2849,7 @@ class BookSaveMeta(BaseHandler):
     @auth
     def post(self, bid):
         book_id = int(bid)
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限，非管理员或书籍所有者无法操作")}
 
         fmt = self.get_argument("fmt", None)
@@ -2956,6 +3218,7 @@ def routes():
     return [
         (r"/api/index", Index),
         (r"/api/search", SearchBook),
+        (r"/api/search/suggestions", SearchSuggestions),
         (r"/api/recent", RecentBook),
         (r"/api/library", LibraryBook),
         (r"/api/hot", HotBook),

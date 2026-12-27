@@ -2,6 +2,7 @@
 # -*- coding: UTF-8 -*-
 
 import datetime
+from contextlib import closing
 import json
 import os
 import tempfile
@@ -71,8 +72,7 @@ class TestTrashManager:
         from calibre.ebooks.metadata.book.base import Metadata
 
         fixture = os.path.join(os.path.dirname(__file__), "cases", "new.epub")
-        with tempfile.TemporaryDirectory() as library:
-            db = LibraryDatabase(library)
+        with tempfile.TemporaryDirectory() as library, closing(LibraryDatabase(library)) as db:
             book_id = db.import_book(Metadata("Restorable", ["Tester"]), [fixture])
             db.delete_book(book_id)
 

@@ -1,13 +1,125 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
-from collections import OrderedDict
+from array import array
+from collections import OrderedDict, defaultdict
+from itertools import chain
+from threading import Lock
+from weakref import WeakKeyDictionary
+
+from sqlalchemy import event
+from sqlalchemy.orm import Session
 
 from webserver.models import AuthorAlias, BookAlias
+from webserver.services.metadata_search import simplified_search_key
 
 
 MAX_ALIAS_LENGTH = 500
 MAX_ALIASES_PER_ITEM = 50
+_ALIAS_MODELS = (BookAlias, AuthorAlias)
+_ALIAS_WRITE = "talebook.alias_search_write"
+_alias_indexes = WeakKeyDictionary()
+_alias_indexes_lock = Lock()
+
+
+class _AliasPostings:
+    def __init__(self, entries):
+        self.records = []
+        self.postings = defaultdict(lambda: array("I"))
+        for name, value in entries:
+            name = simplified_search_key(name)
+            position = len(self.records)
+            self.records.append((name, value))
+            for char in set(name):
+                self.postings[char].append(position)
+
+    def match(self, keyword):
+        candidates = min((self.postings.get(char, ()) for char in set(keyword)), key=len)
+        return {self.records[pos][1] for pos in candidates if keyword in self.records[pos][0]}
+
+
+class _AliasSnapshot:
+    def __init__(self, session):
+        book_aliases = session.query(BookAlias.normalized_name, BookAlias.book_id).yield_per(500)
+        self.books = _AliasPostings(book_aliases)
+
+        self.author_groups = defaultdict(list)
+        author_aliases = session.query(AuthorAlias.normalized_name, AuthorAlias.canonical_normalized_name, AuthorAlias.name)
+        self.authors = _AliasPostings(self._group_authors(author_aliases.yield_per(500)))
+
+    def _group_authors(self, rows):
+        for name, canonical, display_name in rows:
+            self.author_groups[canonical].append(display_name)
+            yield name, canonical
+
+    def match(self, keyword):
+        authors = [name for canonical in self.authors.match(keyword) for name in self.author_groups[canonical]]
+        return self.books.match(keyword), authors
+
+
+class _AliasSearchCache:
+    def __init__(self):
+        self._load_lock = Lock()
+        self.generation = object()
+        self._entry = None
+
+    def snapshot(self, session):
+        with self._load_lock:
+            while True:
+                generation = self.generation
+                if self._entry is not None and self._entry[0] is generation:
+                    return self._entry[1]
+                snapshot = _AliasSnapshot(session)
+                if self.generation is generation:
+                    self._entry = generation, snapshot
+                    return snapshot
+                # A concurrent commit may have changed the rows while loading.
+                # Restart the worker's read transaction to see the new version.
+                session.rollback()
+
+
+def find_simplified_alias_matches(session_factory, keyword):
+    keyword = simplified_search_key(normalize_alias(keyword))
+    with session_factory() as session:
+        with _alias_indexes_lock:
+            engine = session.get_bind().engine
+            cache = _alias_indexes.get(engine)
+            # 同一数据库的工作线程共用索引，切换数据库时从独立快照开始。
+            if cache is None:
+                cache = _alias_indexes[engine] = _AliasSearchCache()
+        snapshot = cache.snapshot(session)
+    return snapshot.match(keyword)
+
+
+@event.listens_for(Session, "after_flush")
+def _track_flushed_aliases(session, _flush_context):
+    if any(isinstance(row, _ALIAS_MODELS) for row in chain(session.new, session.dirty, session.deleted)):
+        session.info[_ALIAS_WRITE] = True
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _track_bulk_alias_writes(state):
+    # Bulk ORM writes bypass the flush hook, so flag them here for commit-time invalidation.
+    if state.is_insert or state.is_update or state.is_delete:
+        mapper = state.bind_mapper
+        if mapper is not None and mapper.class_ in _ALIAS_MODELS:
+            state.session.info[_ALIAS_WRITE] = True
+
+
+@event.listens_for(Session, "after_commit")
+def _invalidate_committed_aliases(session):
+    if not session.in_nested_transaction() and session.info.get(_ALIAS_WRITE):
+        with _alias_indexes_lock:
+            cache = _alias_indexes.get(session.get_bind().engine)
+            if cache is not None:
+                # Publishing a fresh token does not wait for a worker's rebuild.
+                cache.generation = object()
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _clear_alias_write_flag(session, transaction):
+    if transaction.parent is None:
+        session.info.pop(_ALIAS_WRITE, None)
 
 
 class AliasConflictError(ValueError):

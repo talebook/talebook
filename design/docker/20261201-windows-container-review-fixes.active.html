@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows 容器评审修复</title>
+<style>
+body { margin: 2rem auto; padding: 0 1rem; max-width: 52rem; font: 1rem/1.7 system-ui, sans-serif; color: #172033; }
+h1, h2 { line-height: 1.25; }
+code { background: #eef2f7; padding: 0.1rem 0.25rem; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header><h1>Windows 容器评审修复</h1><p>2026-12-01 · docker · ACTIVE · TB-569</p></header>
+<main>
+<section><h2>原始诉求与目标</h2>
+<p>修复 PR #1121 七条评审问题，优先处理升级确认、Linux 发布依赖和已存在的 WebDAV 数据迁移，并用原数据卷验证容器重建。</p>
+</section>
+<section><h2>方案</h2>
+<ul>
+<li>使用 Nginx 同一监听端口上的回环探针检查当前前端版本。维护期只允许该本地探针绕过 Nginx 门闩。旧的后端检查、签名校验及回滚仍由执行器调用。</li>
+<li>Linux 与 Windows 各验证各自的完整包集。发布作业分别依赖对应打包任务，对共享 GitHub Release 的修改串行化。Windows 镜像与签名包构建读取同一基础镜像摘要。</li>
+<li>WebDAV 使用数据卷中的独立目录。部署者在移除旧容器前暂停同步写入并运行迁移脚本。复制不覆盖不同内容，保留文件源，支持重试。</li>
+<li>Windows 日志及自定义图标进入原数据卷，内置 Venera 在 Windows 书源目录中隐藏。</li>
+<li>Windows 运行原有后端测试目录，应用代码使用镜像内的 Calibre。依赖宿主系统的测试在原平台运行，并在报告内记录跳过原因。</li>
+</ul>
+</section>
+<section><h2>验收</h2>
+<ul>
+<li>签名升级以设置页、前端版本标记、账号和样书为准。Nginx 端口被占用时，执行器恢复上一个可服务的应用版本。</li>
+<li>使用旧版 WebDAV 写入同步文件，在旧容器中运行两次迁移，并用原数据卷重建。检查原同步文件、新写入、账号、样书、日志和自定义图标。</li>
+<li>用发布用例模拟 Windows 产物缺失，检查 Linux 渠道可推进。以独立构建结果和镜像记录的运行时指纹检查原生镜像与升级包兼容性。</li>
+</ul>
+</section>
+</main>
+</body>
+</html>

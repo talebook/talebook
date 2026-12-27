@@ -26,6 +26,7 @@ const route = useRoute();
 const ready = ref(false);
 const dynamicHeader = shallowRef<Component>(markRaw(AppHeader));
 const dynamicFooter = shallowRef<Component>(markRaw(AppFooter));
+const externalFooter = ref(false);
 
 let applyGeneration = 0;
 let appliedRuntimeKey = '';
@@ -35,6 +36,7 @@ provide(themeRuntimeKey, {
     ready: readonly(ready),
     dynamicHeader: readonly(dynamicHeader),
     dynamicFooter: readonly(dynamicFooter),
+    externalFooter: readonly(externalFooter),
 });
 
 function runtimeEnabled() {
@@ -48,6 +50,7 @@ async function loadThemeModule(url: string) {
 async function stageTheme(theme: Theme | null) {
     let header: Component = markRaw(AppHeader);
     let footer: Component = markRaw(AppFooter);
+    let usesExternalFooter = false;
 
     if (isBuiltinTheme(theme)) {
         const [loadedHeader, loadedFooter] = await Promise.all([
@@ -70,12 +73,13 @@ async function stageTheme(theme: Theme | null) {
         ]);
         header = loadedHeader ? markRaw(loadedHeader.default || loadedHeader) : markRaw(AppHeader);
         footer = loadedFooter ? markRaw(loadedFooter.default || loadedFooter) : markRaw(AppFooter);
+        usesExternalFooter = Boolean(loadedFooter);
     }
 
     const descriptor = isBuiltinTheme(theme)
         ? buildBuiltinThemeRuntimeDescriptor(theme!.name, mainStore.theme === 'dark' ? 'dark' : 'light')
         : null;
-    return { descriptor, footer, header };
+    return { descriptor, footer, header, usesExternalFooter };
 }
 
 function getRuntimeKey(theme: Theme | null) {
@@ -100,6 +104,7 @@ async function applyTheme(theme: Theme | null) {
         clearRuntimeDom();
         dynamicHeader.value = markRaw(AppHeader);
         dynamicFooter.value = markRaw(AppFooter);
+        externalFooter.value = false;
         appliedRuntimeKey = runtimeKey;
         ready.value = true;
         return;
@@ -107,10 +112,12 @@ async function applyTheme(theme: Theme | null) {
 
     try {
         const staged = await stageTheme(theme);
+        // 路由或主题可能在组件加载期间变化，只应用最近一次请求的结果。
         if (generation !== applyGeneration || !mounted) return;
 
         dynamicHeader.value = staged.header;
         dynamicFooter.value = staged.footer;
+        externalFooter.value = staged.usesExternalFooter;
         clearRuntimeDom();
         if (staged.descriptor) {
             applyBuiltinThemeRuntimeDescriptor(document, staged.descriptor);
@@ -121,6 +128,7 @@ async function applyTheme(theme: Theme | null) {
         console.warn('主题运行时加载失败，已完整回退到默认主题', error);
         dynamicHeader.value = markRaw(AppHeader);
         dynamicFooter.value = markRaw(AppFooter);
+        externalFooter.value = false;
         clearRuntimeDom();
         appliedRuntimeKey = runtimeKey;
     } finally {
@@ -141,6 +149,7 @@ onMounted(async () => {
     }
 
     if (cachedTheme) {
+        // 先用缓存主题显示页面，再用服务端的当前设置校准。
         await applyTheme(cachedTheme);
         await themeStore.fetchActiveTheme();
         await applyTheme(themeStore.activeTheme);

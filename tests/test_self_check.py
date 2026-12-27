@@ -127,6 +127,7 @@ class TestSelfCheckSteps(unittest.TestCase):
         self.assertIn("mv", command[4])
         self.assertEqual(command[-1], directory)
 
+    @unittest.skipIf(os.name == "nt", "Linux startup probes write access with POSIX sh, mktemp and mv")
     def test_atomic_write_probe_creates_renames_and_cleans_up(self):
         directory = os.path.join(self.data_dir, "books", "settings")
 

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { builtinThemeNames } from '../../utils/builtin-theme-overlay';
 
 const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
 
@@ -26,6 +27,33 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         }, { timeout: 3000 }).toBeLessThanOrEqual(104);
     });
 
+    for (const theme of ['default', ...builtinThemeNames]) {
+        for (const mode of ['light', 'dark']) {
+            test(`系统设置说明栏使用页签背景（${theme}/${mode}）`, async ({ baseURL, context, page, request }) => {
+                if (theme !== 'default') {
+                    const response = await request.post(`${mockApi}/api/themes/activate`, { data: { name: theme } });
+                    expect(await response.json()).toMatchObject({ err: 'ok' });
+                }
+                await context.addCookies([{ name: 'theme', value: mode, url: baseURL }]);
+
+                await page.goto('/admin/settings/general');
+                const bar = page.locator('.settings-titlebar');
+                await expect(bar.getByText('管理当前 Talebook 实例的全局设置。', { exact: true })).toBeVisible({ timeout: 20_000 });
+                if (theme === 'default') {
+                    await expect(page.locator('.v-application')).toHaveClass(new RegExp(`v-theme--${mode}\\b`));
+                } else {
+                    await expect(page.locator('body')).toHaveClass(new RegExp(`tb-current-builtin-theme-${theme}\\b`));
+                    await expect(page.locator('body')).toHaveClass(new RegExp(`tb-current-builtin-theme-mode-${mode}\\b`));
+                }
+
+                const tabs = page.locator('.route-tab-shell__nav');
+                const background = await tabs.evaluate(el => getComputedStyle(el).backgroundColor);
+                expect(background).toMatch(/^rgb\(/);
+                await expect(bar).toHaveCSS('background-color', background);
+            });
+        }
+    }
+
     test('左侧分组导航与全部分类渲染', async ({ page }) => {
         await page.goto('/admin/settings');
         await expect(page.locator('.loading-page')).toBeHidden();
@@ -35,13 +63,31 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
             await expect(page.locator('.settings-nav-group', { hasText: g })).toBeVisible();
         }
 
-        // 元数据来源和全局设备已迁入插件中心，系统设置保留 14 个分类。
-        await expect(page.locator('.settings-section')).toHaveCount(14);
+        // 系统设置包含重连所用的 Calibre 书库分类。
+        await expect(page.locator('.settings-section')).toHaveCount(15);
+        await expect(page.getByRole('button', { name: 'Calibre 书库', exact: true })).toBeVisible();
         await expect(page.locator('.settings-nav-item', { hasText: '互联网书籍信息源' })).toHaveCount(0);
         await expect(page.locator('.settings-nav-item', { hasText: '全局设备管理' })).toHaveCount(0);
 
         // 首个导航项默认高亮
         await expect(page.locator('.settings-nav-item.active')).toHaveText('基础信息');
+    });
+
+    test('保存书库主页登录限制', async ({ page }) => {
+        await page.goto('/admin/settings/general');
+        await expect(page.locator('.loading-page')).toBeHidden();
+
+        const restriction = page.getByRole('checkbox', { name: '书库主页仅限登录后访问' });
+        await expect(restriction).not.toBeChecked();
+        await restriction.check();
+        const saved = page.waitForResponse(response =>
+            response.url().endsWith('/api/admin/settings') && response.request().method() === 'POST'
+        );
+        await page.getByRole('button', { name: '保存配置' }).click();
+        expect(await (await saved).json()).toMatchObject({ err: 'ok' });
+
+        await page.reload();
+        await expect(restriction).toBeChecked();
     });
 
     test('有声书版本设置展示默认备份保留数', async ({ page }) => {
@@ -50,6 +96,36 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
 
         await page.locator('.settings-nav-item', { hasText: '有声书版本设置' }).click();
         await expect(page.getByLabel('每本有声书保留的历史版本数')).toHaveValue('3');
+    });
+
+    test('下载文件名可选择三种预设并提交', async ({ page }) => {
+        await page.route('**/api/admin/upgrade', route =>
+            route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
+        );
+        await page.goto('/admin/settings/general');
+        const section = page.locator('#sec-advancedSettings');
+        const format = section.getByRole('combobox', { name: '下载文件名' });
+        await expect(format).toBeVisible({ timeout: 30_000 });
+        const defaultSelection = section.getByText('书籍 ID-书名', { exact: true });
+        await expect(defaultSelection).toBeVisible();
+        await defaultSelection.scrollIntoViewIfNeeded();
+
+        await format.press('Enter');
+        for (const name of ['书籍 ID-书名', '书名', '书名-作者']) {
+            await expect(page.getByRole('option', { name, exact: true })).toBeVisible();
+        }
+        await page.getByRole('option', { name: '书名-作者', exact: true }).click();
+        await expect(section.getByText('书名-作者', { exact: true })).toBeVisible();
+
+        const saved = page.waitForResponse(response =>
+            response.url().endsWith('/api/admin/settings') && response.request().method() === 'POST'
+        );
+        await page.getByRole('button', { name: '保存配置' }).click();
+        const response = await saved;
+        expect(response.ok()).toBe(true);
+        expect(await response.json()).toMatchObject({ err: 'ok' });
+        expect(response.request().postDataJSON()).toMatchObject({ DOWNLOAD_FILENAME_FORMAT: 'title-author' });
+        expect(response.request().postDataJSON()).not.toHaveProperty('SIMPLIFIED_METADATA_SEARCH');
     });
 
     test('下载验证开关旁说明 OPDS 客户端的下载限制', async ({ page }) => {
@@ -84,6 +160,20 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await page.goto('/');
         await expect(page.locator('nav').getByRole('link', { name: '书库浏览' })).toBeVisible();
         await expect(page.locator('nav').getByRole('link', { name: '网络书库' })).toHaveCount(0);
+    });
+
+    test('系统设置已移除简繁通搜开关和说明', async ({ page }) => {
+        // Keep the upgrade panel idle while checking the unrelated settings controls.
+        await page.route('**/api/admin/upgrade', route =>
+            route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
+        );
+        await page.goto('/admin/settings/general');
+        await expect(page.locator('.loading-page')).toBeHidden();
+        await page.locator('.settings-nav-item', { hasText: '高级配置项' }).click();
+
+        await expect(page.locator('#sec-advancedSettings').getByRole('combobox', { name: '下载文件名' })).toBeVisible();
+        await expect(page.getByText('简繁通搜', { exact: true })).toHaveCount(0);
+        await expect(page.getByText('搜索时将元数据统一为简体字形，保留原有元数据和书籍正文。')).toHaveCount(0);
     });
 
     test('点击导航项跳转到对应分类并高亮', async ({ page }) => {

@@ -31,6 +31,8 @@ class AudiobookFixture:
             models.AudiobookProgress,
             models.AudiobookDailyStat,
             models.AudiobookChapter,
+            models.AudiobookStudioProject,
+            models.AudiobookStudio,
             models.AudiobookJob,
             models.AudiobookEdition,
         ):
@@ -402,6 +404,25 @@ class TestAudiobookAPI(AudiobookFixture, test_main.TestWithAdminUser):
         self.assertIn("`${API}/audio/${AUDIOBOOK_EDITION_ID}`", page)
         self.assertIn("`${API}/audio-session/${session_id}`", page)
 
+    def test_complete_edge_catalog_preserves_samples_and_legacy_view(self):
+        voices = [
+            {"engine": "edgetts", "voice_id": "zh-CN-YunxiNeural", "preview_path": "sample.mp3"},
+            {"engine": "qwen3tts", "voice_id": "Ryan"},
+        ]
+        result = mock.Mock(stdout=json.dumps({"voices": voices}))
+        with mock.patch("webserver.handlers.audiobook.subprocess.run", return_value=result), mock.patch.dict(
+            "webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "voicebook-tool"}
+        ):
+            self.assertEqual(len(self.json("/api/audio-voices")["catalog"]["voices"]), 2)
+            items = self.json("/api/audio-voices?all_languages=1")["catalog"]["voices"]
+        edge = [v for v in items if v["engine"] == "edgetts"]
+        self.assertEqual(len(edge), 315)
+        self.assertEqual(len({v["voice_id"] for v in edge}), len(edge))
+        self.assertEqual(len({v["locale"].split("-")[0] for v in edge}), 75)
+        self.assertEqual(sum(v["locale"].startswith("zh-") for v in edge), 14)
+        self.assertTrue(items[0]["preview_url"].endswith("/zh-CN-YunxiNeural.mp3"))
+        self.assertEqual(items[1], voices[1])
+
     def test_voice_preview_accepts_qwen_voice_id_with_spaces(self):
         preview = AudiobookStorage().root / "qwen-preview.mp3"
         preview.write_bytes(b"ID3" + bytes(range(64)))
@@ -420,6 +441,29 @@ class TestAudiobookAPI(AudiobookFixture, test_main.TestWithAdminUser):
         self.assertEqual(response.code, 200)
         self.assertEqual(response.headers["Content-Type"], "audio/mpeg")
         self.assertEqual(response.body, preview.read_bytes())
+
+    def test_missing_voicebook_returns_friendly_catalog_and_generation_status(self):
+        command = [
+            r"C:\Program Files\Calibre\calibre-debug.exe",
+            "-e",
+            r"C:\Talebook App\voicebook.py",
+            "--",
+        ]
+        missing = FileNotFoundError("[WinError 2] C:/private/runtime/voicebook.exe")
+        with (
+            mock.patch.dict(main.CONF, {"VOICEBOOK_COMMAND": command}),
+            mock.patch("webserver.handlers.audiobook.subprocess.run", side_effect=missing) as run,
+        ):
+            response = self.json("/api/audio-voices")
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], command + ["voices", "--format", "json", "--include-paths"])
+            detail = self.json(f"/api/book/{test_main.BID_EPUB}/audios")
+
+        self.assertEqual(response["err"], "voicebook.unavailable")
+        self.assertEqual(response["catalog"]["voices"], [])
+        self.assertNotIn("WinError", response["msg"])
+        self.assertNotIn("C:/private/runtime", response["msg"])
+        self.assertEqual(detail["generation"]["health"], {"ok": False, "reason": "voicebook.unavailable"})
 
     def test_create_deduplicate_cancel_and_retry_job(self):
         body = json.dumps({"mode": "quick", "engine": "edgetts", "speed": "x1.0"})

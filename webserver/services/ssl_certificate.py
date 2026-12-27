@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
-import fcntl
 import os
 import ssl
 import stat
@@ -9,6 +8,12 @@ import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 
 class SSLCertificateError(Exception):
@@ -51,6 +56,8 @@ class SSLCertificateManager:
         self.run_command = run_command
 
     def install(self, crt_body, key_body):
+        if fcntl is None:
+            raise CertificateSaveError("Nginx certificate installation is unavailable on this platform")
         self._validate_uploaded_pair(crt_body, key_body)
 
         try:

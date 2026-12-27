@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -221,7 +222,7 @@ def test_catalog_declares_real_capabilities_and_keeps_excluded_servers_out():
         if provider.manifest["runtime_kind"] != "builtin"
     }
 
-    assert set(manifests) == {
+    expected = {
         "talebook.source.kavita",
         "talebook.source.komga",
         "talebook.source.booklore",
@@ -233,6 +234,9 @@ def test_catalog_declares_real_capabilities_and_keeps_excluded_servers_out():
         "talebook.source.tomato-downloader",
         "talebook.source.venera",
     }
+    if os.name == "nt":
+        expected.remove("talebook.source.venera")
+    assert set(manifests) == expected
     assert manifests["talebook.source.webdav"]["capabilities"] == [
         "sources.browse",
         "sources.acquire",

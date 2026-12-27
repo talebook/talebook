@@ -60,6 +60,7 @@ chown -R talebook:talebook \
   /var/www/talebook/status
 
 sh /var/www/talebook/docker/prepare-nginx-permissions.sh || exit 1
+sh /var/www/talebook/docker/prepare-nginx-capability.sh || exit 1
 
 if [ -f /data/books/ssl/ssl.crt ]; then
   chmod 0644 /data/books/ssl/ssl.crt

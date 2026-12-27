@@ -5,15 +5,20 @@ import io
 import json
 import os
 import tempfile
-import threading
 import time
 import urllib.parse
 import zipfile
+from pathlib import Path
 from unittest import mock
+
+from PIL import Image
+from sqlalchemy import event
 
 from tests.test_main import TestWithUserLogin, testdir
 from tests.test_main import setUpModule as init
+from tests.test_pdf_import_cover import assert_pdf_cover, minimal_pdf
 from webserver import handlers, loader, main
+from webserver.migrate_db import ensure_scanfile_indexes
 from webserver.models import Item, ScanFile
 from webserver.services.external_index import delete_external_index_book_record
 from webserver.services.scan import SCAN_EXT, ScanService
@@ -83,18 +88,16 @@ class TestScan(TestWithUserLogin):
     def test_scan_background(self):
         self.async_service.return_value = True
 
-        n = threading.active_count() + 1
         d = self.json("/api/admin/scan/run", method="POST", body="")
         self.assertEqual(d["err"], "ok")
-        self.assertEqual(n + 1, threading.active_count())
 
-        # wait job done
-        time.sleep(2)
         q = ScanService().get_queue("do_scan")
-        n = q.qsize()
-        while n:
-            n = q.qsize()
-            time.sleep(0.1)
+        self.assertIsNotNone(q)
+        deadline = time.monotonic() + 10
+        while q.unfinished_tasks and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(q.unfinished_tasks, 0)
+        self.session.expire_all()
 
         row = self.session.query(ScanFile).filter(ScanFile.id == self.NEW_ROW_ID).one()
         self.assertEqual(row.status, ScanFile.READY)
@@ -330,7 +333,10 @@ class TestImport(TestWithUserLogin):
                             if mode == "index":
                                 self.assertEqual(stored, source)
                             else:
-                                self.assertTrue(os.path.basename(stored).startswith(main.safe_filename(expected) + " - "))
+                                self.assertEqual(
+                                    os.path.basename(stored),
+                                    main.utf8_construct_file_name(book_id, expected, row.author, len(fmt)) + "." + fmt,
+                                )
                             self.assertEqual(os.path.exists(source), mode != "move")
                         finally:
                             if book_id:
@@ -344,6 +350,86 @@ class TestImport(TestWithUserLogin):
                             session.commit()
                             if os.path.exists(source):
                                 os.unlink(source)
+
+    @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
+    def test_pdf_scan_import_generates_cover(self, auto_fill):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        with tempfile.TemporaryDirectory() as directory:
+            for mode in ("copy", "move"):
+                with self.subTest(mode=mode):
+                    source = os.path.join(directory, f"PDF cover scan {mode}.pdf")
+                    with open(source, "wb") as stream:
+                        stream.write(minimal_pdf() + f"% {mode}\n".encode("ascii"))
+                    row = None
+                    book_id = None
+                    try:
+                        with mock.patch(
+                            "calibre.ebooks.metadata.meta.get_metadata", return_value=Metadata("PDF", ["Unknown"])
+                        ):
+                            ScanService().do_scan(directory)
+                            session.rollback()
+                            row = session.query(ScanFile).filter(ScanFile.path == source).one()
+                            self.assertEqual(row.status, ScanFile.READY)
+                            ScanService().do_import([row.hash], 1, import_mode=mode)
+                        session.rollback()
+                        session.refresh(row)
+                        book_id = row.book_id
+                        self.assertEqual(row.status, ScanFile.IMPORTED)
+                        assert_pdf_cover(legacy.cover(book_id, index_is_id=True))
+                        self.assertEqual(os.path.exists(source), mode == "copy")
+                    finally:
+                        if book_id:
+                            legacy.delete_book(book_id)
+                            session.query(Item).filter(Item.book_id == book_id).delete()
+                        if row is not None:
+                            session.delete(row)
+                        session.commit()
+                        if os.path.exists(source):
+                            os.unlink(source)
+
+    @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
+    def test_scan_appending_pdf_adds_cover_to_existing_book(self, auto_fill):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        from webserver.i18n import _
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        session.rollback()
+        with tempfile.TemporaryDirectory() as directory:
+            title = "PDF cover append scan"
+            txt = os.path.join(directory, title + ".txt")
+            with open(txt, "wb") as stream:
+                stream.write(b"existing book")
+            book_id = legacy.import_book(Metadata(title, [_("佚名")]), [txt])
+            os.unlink(txt)
+            source = os.path.join(directory, title + ".pdf")
+            with open(source, "wb") as stream:
+                stream.write(minimal_pdf())
+            row = None
+            try:
+                self.assertFalse(legacy.new_api.field_for("cover", book_id))
+                with mock.patch("calibre.ebooks.metadata.meta.get_metadata", return_value=Metadata("PDF", ["Unknown"])):
+                    ScanService().do_scan(directory)
+                    session.rollback()
+                    row = session.query(ScanFile).filter(ScanFile.path == source).one()
+                    self.assertEqual(row.status, ScanFile.READY)
+                    ScanService().do_import([row.hash], 1, import_mode="copy")
+                session.rollback()
+                session.refresh(row)
+                self.assertEqual(row.status, ScanFile.IMPORTED)
+                self.assertEqual(row.book_id, book_id)
+                self.assertTrue(legacy.new_api.has_format(book_id, "PDF"))
+                assert_pdf_cover(legacy.cover(book_id, index_is_id=True))
+            finally:
+                legacy.delete_book(book_id)
+                session.query(Item).filter(Item.book_id == book_id).delete()
+                if row is not None:
+                    session.delete(row)
+                session.commit()
 
     def _cleanup_external_books(self, book_ids):
         legacy = self.get_app().settings["legacy"]
@@ -422,6 +508,77 @@ class TestImport(TestWithUserLogin):
             self.assertEqual(item.src_path, source_path)
         finally:
             self._cleanup_external_books([book_id])
+
+    @mock.patch("calibre.ebooks.metadata.meta.get_metadata")
+    def test_indexed_book_serves_saved_cover_after_metadata_edit(self, get_metadata):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        metadata = Metadata("Indexed book with a saved cover", ["Index Cover Author"])
+        with io.BytesIO() as image:
+            Image.new("RGB", (120, 180), "red").save(image, "PNG")
+            metadata.cover_data = ("png", image.getvalue())
+        get_metadata.return_value = metadata
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        # The HTTP fixture opens an existing database without running startup sync.
+        engine = session.get_bind()
+        ensure_scanfile_indexes(engine)
+        book_id = None
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, "indexed-cover.epub").resolve()
+            write_supported_media(source, "epub")
+            sidecar = source.with_name("cover.jpg")
+            sidecar.write_bytes(b"unrelated cover in the source directory")
+            row = ScanFile(str(source), "sha256:index-mode-cover", 10100)
+            row.status = ScanFile.READY
+            session.add(row)
+            session.commit()
+            try:
+                req = {"hashlist": [row.hash], "import_mode": "index"}
+                self.assertEqual(self.json("/api/admin/import/run", method="POST", body=json.dumps(req))["err"], "ok")
+                session.rollback()
+                session.refresh(row)
+                self.assertEqual(row.status, ScanFile.INDEXED)
+                book_id = row.book_id
+                cache = legacy.new_api
+                self.assertEqual(cache.field_for("path", book_id), str(source.parent))
+                library_path = cache.backend.construct_path_name(book_id, metadata.title, metadata.authors[0])
+                stored_cover = Path(cache.backend.library_path, library_path, "cover.jpg").read_bytes()
+
+                cover_url = f"/get/cover/{book_id}.jpg"
+                queries = []
+
+                def record_scan_query(_conn, _cursor, statement, parameters, _context, _executemany):
+                    if "FROM scanfiles" in statement and statement.lstrip().startswith("SELECT"):
+                        queries.append((statement, parameters))
+
+                event.listen(engine, "before_cursor_execute", record_scan_query)
+                try:
+                    self.assertEqual(self.fetch(cover_url).body, stored_cover)
+                    thumbnail = self.fetch(f"/get/thumb_60_80/{book_id}.jpg")
+                finally:
+                    event.remove(engine, "before_cursor_execute", record_scan_query)
+                self.assertEqual(len(queries), 2)
+                with engine.connect() as connection:
+                    for statement, parameters in queries:
+                        plan = connection.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters).all()
+                        details = "\n".join(row[-1] for row in plan)
+                        self.assertIn("SEARCH scanfiles USING INDEX ix_scanfiles_book_id", details)
+                self.assertEqual(thumbnail.code, 200)
+                with Image.open(io.BytesIO(thumbnail.body)) as image:
+                    red, green, blue = image.convert("RGB").getpixel((0, 0))
+                    self.assertGreater(red, max(green, blue))
+
+                changes = {"title": "Renamed indexed book", "authors": ["Renamed index author"]}
+                edit = self.json(f"/api/book/{book_id}/edit", method="POST", body=json.dumps(changes))
+                self.assertEqual(edit["err"], "ok")
+                self.assertEqual(self.fetch(cover_url).body, stored_cover)
+                self.assertEqual(legacy.format_abspath(book_id, "EPUB", index_is_id=True), str(source))
+                self.assertEqual(sidecar.read_bytes(), b"unrelated cover in the source directory")
+            finally:
+                self._cleanup_external_books([book_id])
+                session.delete(row)
+                session.commit()
 
     @mock.patch("calibre.ebooks.metadata.meta.get_metadata")
     def test_import_index_mode_supports_all_supported_formats(self, get_metadata):

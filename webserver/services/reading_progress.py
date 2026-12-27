@@ -1,4 +1,4 @@
-"""Storage and file checks for conditional EPUB progress."""
+"""Storage for reading progress and file checks for conditional EPUB progress."""
 
 import hashlib
 import json
@@ -9,11 +9,12 @@ from dataclasses import dataclass
 
 from sqlalchemy import text
 
-from webserver.models import ProgressIdentity, ProgressReceipt, ReadingState
+from webserver.models import ProgressIdentity, ProgressReceipt, Reader, ReadingState
 
 
 PROTOCOL = "talebook.reading-progress.v1"
 POSITION_KIND = "epub_cfi"
+MAX_SAFE_REVISION = 2**53 - 1
 
 
 def supports_conditional_progress(session):
@@ -33,6 +34,8 @@ def digest(value):
 
 
 def instance_id(session, library_id):
+    # 同一个 Talebook 数据库可以切换 Calibre 书库。实例标识同时绑定两者，
+    # 避免不同书库里相同的书籍 ID 被客户端当成同一本书。
     identity = session.get(ProgressIdentity, 1)
     if identity is None:
         identity = ProgressIdentity(id=1, value=uuid.uuid4().hex)
@@ -55,11 +58,27 @@ def progress_version(state):
     return digest([updated.isoformat() if updated else None, progress])
 
 
+def valid_txt_progress(progress):
+    start = progress.get("chapter_start")
+    revision = progress.get("revision")
+    return type(start) is int and start >= 0 and type(revision) is int and 0 < revision <= MAX_SAFE_REVISION
+
+
 def save_progress(session, book_id, reader_id, progress):
-    state = session.get(ReadingState, (book_id, reader_id))
+    ordered_txt = progress.get("kind") == "txt"
+    if ordered_txt and not supports_conditional_progress(session):
+        # Lock even when the reading state row does not exist yet. SQLite already holds the write lock.
+        session.query(Reader.id).filter(Reader.id == reader_id).with_for_update().scalar()
+    state = session.get(ReadingState, (book_id, reader_id), with_for_update=ordered_txt)
     if state is None:
         state = ReadingState(book_id, reader_id)
         session.add(state)
+    elif ordered_txt:
+        current = state.get_progress()
+        if current and current.get("kind") != "txt":
+            return state
+        if valid_txt_progress(current) and current["revision"] >= progress["revision"]:
+            return state
     state.set_progress(progress)
     return state
 
@@ -82,6 +101,8 @@ def progress_snapshot(session, state, scope):
         .filter(ProgressReceipt.file_version.is_not(None))
         .scalar()
     )
+    # EPUB 定位依赖文件版本。只有回执能确认进度来自当前文件时才允许直接恢复，
+    # 旧客户端或旧文件留下的进度只供预览。
     if written_file == scope["file_version"]:
         current.update(source="conditional", position={"kind": POSITION_KIND, **progress})
     else:
@@ -116,6 +137,7 @@ class BookFingerprint:
         return cls(path, path_stamp, version)
 
     def matches(self, path):
+        # 事务内只校验路径和文件属性。完整内容的散列已在事务开始前计算。
         try:
             return self.path == path and self.stamp == file_stamp(os.stat(path))
         except OSError:

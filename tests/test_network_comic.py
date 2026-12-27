@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import unittest
 from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import urlencode
@@ -18,6 +20,7 @@ def setUpModule():
     init()
 
 
+@unittest.skipIf(os.name == "nt", "The Venera-backed reader uses the POSIX worker, which is disabled on Windows")
 class TestNetworkComic(TestWithUserLogin):
     def setUp(self):
         super().setUp()

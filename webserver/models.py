@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import secrets
+import time
 
 import bcrypt
 from social_sqlalchemy.storage import JSONType, SQLAlchemyMixin
@@ -24,6 +25,8 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.mysql import LONGTEXT
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.mutable import Mutable
 from sqlalchemy.orm import declarative_base, object_session, relationship
 
@@ -34,6 +37,15 @@ from webserver.i18n import _
 READ_STATE_UNREAD = 0
 READ_STATE_READING = 1
 READ_STATE_FINISHED = 2
+READER_IDENTITY_FIELDS = ("username", "email")
+
+
+def is_duplicate_key_error(error):
+    if not isinstance(error, IntegrityError):
+        return False
+    details = error.orig.args
+    # PyMySQL reports ER_DUP_ENTRY. SQLite reports the failed UNIQUE columns.
+    return bool(details) and (details[0] == 1062 or str(details[0]).startswith("UNIQUE constraint failed: "))
 
 
 def mksalt():
@@ -127,6 +139,8 @@ class Reader(Base, SQLAlchemyMixin):
     RE_PASSWORD = r'[-a-zA-Z0-9!@#$%^&*()_+=[\]{};\':",./<>?\|]*'
 
     __tablename__ = "readers"
+    __table_args__ = tuple(Index(f"uq_readers_{field}", field, unique=True) for field in READER_IDENTITY_FIELDS)
+
     id = Column(Integer, primary_key=True)
     username = Column(String(200))
     password = Column(String(200), default="")
@@ -149,6 +163,16 @@ class Reader(Base, SQLAlchemyMixin):
             return False
         labels = domain.split(".")
         return len(labels) >= 2 and all(labels)
+
+    @classmethod
+    def identity_conflict(cls, session, *, username=None, email=None, exclude_id=None):
+        query = session.query(cls.id)
+        if exclude_id is not None:
+            query = query.filter(cls.id != exclude_id)
+        for field, value in (("username", username), ("email", email)):
+            if value is not None and query.filter(getattr(cls, field) == value).first() is not None:
+                return field
+        return None
 
     def __str__(self):
         return "<id=%d, username=%s, email=%s>" % (self.id, self.username, self.email)
@@ -177,8 +201,9 @@ class Reader(Base, SQLAlchemyMixin):
 
         self.init(DefaultUserInfo())
 
-    def init(self, social_user):
-        self.username = self.get_social_username(social_user)
+    def init(self, social_user, *, set_username=True):
+        if set_username:
+            self.username = self.get_social_username(social_user)
         self.create_time = datetime.datetime.now()
         self.update_time = datetime.datetime.now()
         self.access_time = datetime.datetime.now()
@@ -238,14 +263,51 @@ class Reader(Base, SQLAlchemyMixin):
         if social_user.provider == "github":
             self.avatar = "https://avatars.githubusercontent.com/u/%s" % social_user.extra_data["id"]
 
-    def get_active_code(self):
-        # 激活码始终使用原有的SHA256方法，与密码哈希方法无关
-        # 这样可以确保激活码功能在任何情况下都能正常工作
-        p1 = hashlib.sha256(self.create_time.strftime("%Y-%m-%d %H:%M:%S").encode("UTF-8")).hexdigest()
-        # 如果有salt，使用原有的salt，如果没有（bcrypt情况），还是用一个固定的或者空字符串
-        salt_to_use = self.salt if self.salt != "__bcrypt__" else ""
-        p2 = hashlib.sha256((salt_to_use + p1).encode("UTF-8")).hexdigest()
-        return p2
+    def public_extra(self):
+        return {k: v for k, v in (self.extra or {}).items() if k != "email_activation"}
+
+    def editable_extra(self):
+        # Serialize pending account edits so a stale profile cannot restore a superseded code.
+        if not self.active:
+            session = object_session(self)
+            if session.get_bind().dialect.name == "sqlite":
+                session.query(Reader).filter_by(id=self.id).update({"active": Reader.active}, synchronize_session=False)
+            session.refresh(self, ["extra", "active", "email"], with_for_update=True)
+        if self.extra is None:
+            self.extra = {}
+        return self.extra
+
+    def activation_digest(self, code):
+        return hashlib.sha256(f"{self.id}\0{self.email}\0{code}".encode()).hexdigest()
+
+    def issue_activation_code(self):
+        extra = self.editable_extra()
+        if self.active:
+            return None
+        code = secrets.token_hex(32)
+        extra["email_activation"] = {"digest": self.activation_digest(code), "expires_at": int(time.time()) + 86400}
+        self.shrink_column_extra()
+        return code
+
+    @classmethod
+    def activate(cls, session, username, code):
+        user = session.query(cls).filter_by(username=username, active=False).first()
+        if not user or not user.email:
+            return False
+        token = (user.extra or {}).get("email_activation")
+        if not isinstance(token, dict) or not isinstance(token.get("expires_at"), int) or token["expires_at"] <= time.time():
+            return False
+        digest = token.get("digest")
+        if not isinstance(digest, str) or not secrets.compare_digest(digest.encode(), user.activation_digest(code).encode()):
+            return False
+        # Invalid guesses never acquire a write lock. Recheck after any concurrent resend.
+        email = user.email
+        extra = user.editable_extra()
+        if user.active or user.email != email or extra.get("email_activation") != token or token["expires_at"] <= time.time():
+            return False
+        del extra["email_activation"]
+        user.active = True
+        return True
 
     def get_social_username(self, si):
         for k in ["username", "login"]:
@@ -255,9 +317,15 @@ class Reader(Base, SQLAlchemyMixin):
 
     def check_and_update(self, social_user):
         name = self.get_social_username(social_user)
-        if self.username != name:
-            logging.info("userid[%s] username needs update to [%s]" % (self.id, name))
+        session = object_session(self)
+        if self.username != name and not self.identity_conflict(session, username=name, exclude_id=self.id):
             self.username = name
+            try:
+                session.flush()
+            except IntegrityError as error:
+                if not is_duplicate_key_error(error):
+                    raise
+                session.rollback()
 
     def set_permission(self, operations):
         ALL = "delprsuv"
@@ -367,6 +435,16 @@ class Item(Base, SQLAlchemyMixin):
         self.src_path = ""
 
 
+class BookVersionMember(Base):
+    __tablename__ = "book_version_members"
+
+    # Calibre owns book IDs and may restore or switch libraries independently.
+    book_uuid = Column(String(36), primary_key=True)
+    book_id = Column(Integer, nullable=False)
+    work_id = Column(String(32), nullable=False, index=True)
+    version_type = Column(String(16), nullable=False)
+
+
 class BookAlias(Base, SQLAlchemyMixin):
     """Talebook-owned alternate titles for a Calibre book."""
 
@@ -390,10 +468,18 @@ class AuthorAlias(Base, SQLAlchemyMixin):
     canonical_normalized_name = Column(String(500), nullable=False, index=True)
 
 
+class EmailImportMailbox(Base, SQLAlchemyMixin):
+    __tablename__ = "email_import_mailbox"
+
+    id = Column(Integer, primary_key=True)
+    data = Column(MutableDict.as_mutable(JSONType), nullable=False)
+
+
 class ScanFile(Base, SQLAlchemyMixin):
     __tablename__ = "scanfiles"
     __table_args__ = (
         Index("ix_scanfiles_path", "path", mysql_length=191),
+        Index("ix_scanfiles_book_id", "book_id"),
         Index("ix_scanfiles_scan_id_status", "scan_id", "status"),
         Index("ix_scanfiles_import_id_status", "import_id", "status"),
         Index("ix_scanfiles_status_id", "status", "id"),
@@ -429,6 +515,9 @@ class ScanFile(Base, SQLAlchemyMixin):
     DELETE_FAILED = "delete_failed"
     DOWNLOADING = "downloading"
     FAILED = "failed"
+    EMAIL_PENDING = "email_pending"
+    EMAIL_REJECTED = "email_rejected"
+    EMAIL_HASH_PREFIX = "email:sha256:"
 
     def __init__(self, path, hash_value, scan_id):
         super(ScanFile, self).__init__()
@@ -602,6 +691,7 @@ class ReadingState(Base, SQLAlchemyMixin):
     def set_progress(self, progress):
         self.progress = progress or {}
         now = datetime.datetime.now()
+        # The version includes this timestamp, so identical writes still advance it.
         if self.progress_update_time is not None and now <= self.progress_update_time:
             now = self.progress_update_time + datetime.timedelta(microseconds=1)
         self.progress_update_time = now
@@ -870,6 +960,30 @@ class OnlineBookMeta(Base, SQLAlchemyMixin):
             "status_manual": bool(self.status_manual),
             "last_chapter": self.last_chapter or "",
         }
+
+
+class StudioDraftFields:
+    revision = Column(Integer, nullable=False, default=0)
+    draft = Column(JSONType(impl=Text().with_variant(LONGTEXT(), "mysql", "mariadb")))
+    latest_job_id = Column(Integer, nullable=False)
+    title = Column(String(512), nullable=False)
+
+
+class AudiobookStudio(StudioDraftFields, Base, SQLAlchemyMixin):
+    __tablename__ = "audiobook_studios"
+    book_id = Column(Integer, primary_key=True, autoincrement=False)
+
+
+class AudiobookStudioProject(StudioDraftFields, Base, SQLAlchemyMixin):
+    __tablename__ = "audiobook_studio_projects"
+    project_key = Column(String(32), primary_key=True)
+    book_id = Column(Integer, nullable=False, index=True)
+
+
+def studio_project_query(session, book_id, project_key=None):
+    if project_key:
+        return session.query(AudiobookStudioProject).filter_by(book_id=int(book_id), project_key=project_key)
+    return session.query(AudiobookStudio).filter_by(book_id=int(book_id))
 
 
 class AudiobookEdition(Base, SQLAlchemyMixin):
@@ -1267,6 +1381,9 @@ class PluginRun(Base, SQLAlchemyMixin):
     finished_at = Column(DateTime)
 
     def to_public_dict(self):
+        cursor_after = dict(self.cursor_after or {})
+        if self.trigger == "capability" and self.action == "write":
+            cursor_after.pop("backup_path", None)
         return {
             "id": self.id,
             "connection_id": self.connection_id,
@@ -1277,7 +1394,7 @@ class PluginRun(Base, SQLAlchemyMixin):
             "requested_by": self.requested_by,
             "counts": dict(self.counts or {}),
             "cursor_before": dict(self.cursor_before or {}),
-            "cursor_after": dict(self.cursor_after or {}),
+            "cursor_after": cursor_after,
             "error_code": self.error_code or "",
             "error_message": self.error_message or "",
             "attempt": self.attempt,
@@ -1375,4 +1492,7 @@ class PluginPermission(Base, SQLAlchemyMixin):
 
 
 def user_syncdb(engine):
+    from webserver.migrate_db import ensure_studio_draft_capacity
+
     Base.metadata.create_all(engine)
+    ensure_studio_draft_capacity(engine)

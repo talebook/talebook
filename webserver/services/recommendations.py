@@ -63,6 +63,7 @@ def rank_book_ids(books, states=(), count=12, now=None):
         for bid, book in book_map.items()
         if not ((state := state_map.get(bid)) and (state.read_state in (1, 2) or state.progress))
     }
+    # Keep reading history as a preference signal even when those books are excluded from the results.
     seeds = sorted(
         (state for state in state_map.values() if _signal_weight(state)),
         key=lambda state: (_state_time(state), state.book_id),

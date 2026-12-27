@@ -40,6 +40,7 @@ const props = defineProps<{
 }>();
 
 const route = useRoute();
+// 按完整路径段匹配，让详情等子路由沿用所属页签的选中态。
 const activeTab = computed(() => props.tabs.find(tab => route.path === tab.to || route.path.startsWith(`${tab.to}/`)));
 const activePath = computed(() => activeTab.value?.to);
 </script>

@@ -1,5 +1,6 @@
 # Keep the root build context limited to files consumed by Dockerfile.
 **
+# The upgrade image copies the Dockerfile into its byte-hashed runtime contract.
 !Dockerfile
 !requirements.txt
 !requirements-test.txt

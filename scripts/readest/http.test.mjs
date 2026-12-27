@@ -24,6 +24,8 @@ test('SPA and SSR scope compression to public Reader build assets', () => {
     const resource = config.match(/location \^~ \/read\/resource\/ \{([^}]+)\}/)[1];
     assert.doesNotMatch(resource, /gzip_types/);
     assert.match(resource, /expires off/);
+    const document = config.match(/location ~ \^\/read\/\[0-9\]\+\$ \{([^}]+)\}/)[1];
+    assert.match(document, /expires off/);
   }
 });
 

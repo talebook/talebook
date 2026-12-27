@@ -4,7 +4,12 @@
 
 import datetime
 import logging
+import math
 import re
+import warnings
+from urllib.parse import urlsplit
+
+from bs4 import BeautifulSoup, Comment
 
 from webserver.constants import MEDIA_TYPE_UNKNOWN
 from webserver.i18n import _
@@ -63,11 +68,154 @@ def _book_resource_url(book, cdn_url, api_url):
     return api_url if book.get("scope") == "private" else cdn_url
 
 
+_ALLOWED_COMMENT_TAGS = frozenset(
+    {
+        "p",
+        "br",
+        "strong",
+        "em",
+        "b",
+        "i",
+        "u",
+        "s",
+        "small",
+        "sub",
+        "sup",
+        "blockquote",
+        "ul",
+        "ol",
+        "li",
+        "dl",
+        "dt",
+        "dd",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "div",
+        "span",
+        "hr",
+        "pre",
+        "code",
+        "a",
+        "table",
+        "thead",
+        "tbody",
+        "tfoot",
+        "tr",
+        "th",
+        "td",
+        "caption",
+        "colgroup",
+        "col",
+    }
+)
+
+# 这些标签整体移除（包含子节点），避免 svg/math/script 等危险内容残留。
+_DROP_COMMENT_TAGS = frozenset(
+    {
+        "script",
+        "style",
+        "iframe",
+        "object",
+        "embed",
+        "applet",
+        "svg",
+        "math",
+        "template",
+        "noscript",
+        "form",
+        "input",
+        "button",
+        "select",
+        "textarea",
+        "option",
+        "optgroup",
+        "link",
+        "meta",
+        "base",
+        "title",
+        "head",
+        "frame",
+        "frameset",
+        "video",
+        "audio",
+        "source",
+        "track",
+        "canvas",
+        "img",
+        "picture",
+        "portal",
+        "marquee",
+    }
+)
+
+
+def _is_safe_comment_href(value):
+    if not isinstance(value, str):
+        return False
+    href = value.strip()
+    if not href or any(ord(ch) < 32 or ord(ch) == 127 for ch in href):
+        return False
+    try:
+        parsed = urlsplit(href)
+    except ValueError:
+        return False
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
+def sanitize_book_comments(value):
+    """白名单清洗书籍简介 HTML，保留 Calibre 常见排版并移除脚本与事件属性。"""
+    if not isinstance(value, str) or not value:
+        return ""
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        soup = BeautifulSoup(value, "html.parser")
+
+    def clean_node(node):
+        for child in list(node.children):
+            if isinstance(child, Comment):
+                child.extract()
+                continue
+            name = getattr(child, "name", None)
+            if not name:
+                continue
+            tag = name.lower()
+            if tag in _DROP_COMMENT_TAGS:
+                child.decompose()
+                continue
+            if tag not in _ALLOWED_COMMENT_TAGS:
+                clean_node(child)
+                child.unwrap()
+                continue
+            clean_node(child)
+            for attr in list(child.attrs.keys()):
+                if tag != "a" or attr.lower() != "href":
+                    del child.attrs[attr]
+            if tag == "a":
+                href = child.get("href")
+                href = href if isinstance(href, str) else ""
+                if _is_safe_comment_href(href):
+                    child.attrs["href"] = href.strip()
+                    child.attrs["rel"] = "noopener noreferrer nofollow"
+                else:
+                    child.attrs.pop("href", None)
+                if "href" not in child.attrs:
+                    child.unwrap()
+
+    clean_node(soup)
+    return str(soup)
+
+
 class SimpleBookFormatter:
     """格式化calibre book的字段"""
 
-    def __init__(self, calibre_book_item, cdn_url, api_url):
+    def __init__(self, calibre_book_item, cdn_url, api_url, db=None):
         self.book = calibre_book_item
+        self.db = db
         self.resource_url = _book_resource_url(calibre_book_item, cdn_url, api_url)
 
     def get_collector(self):
@@ -86,9 +234,27 @@ class SimpleBookFormatter:
             return f"{v.year:04}-{v.month:02}-{v.day:02}"
         return v
 
+    def cover_version(self):
+        """封面地址的版本键。
+
+        优先取封面文件自身的修改时间：直接覆盖书库里的 cover.jpg 也会改变它，
+        不必先经过应用写入刷新书籍 timestamp。没有书库句柄或读取失败时退回书籍时间戳。
+        """
+        if self.db is not None:
+            try:
+                updated = self.db.cover_last_modified(self.book["id"], index_is_id=True)
+            except Exception:
+                logging.warning(
+                    "读取封面修改时间失败，封面版本键退回书籍时间戳: book_id=%s", self.book.get("id"), exc_info=True
+                )
+                updated = None
+            if updated is not None:
+                return str(int(updated.timestamp() * 1000000))
+        return str(math.floor(self.book["timestamp"].timestamp()))
+
     def format(self):
         b = self.book
-        b["ts"] = b["timestamp"].strftime("%s")
+        b["ts"] = self.cover_version()
         return {
             "id": b["id"],
             "title": b["title"],
@@ -101,7 +267,7 @@ class SimpleBookFormatter:
             "tag": " / ".join(b["tags"]),
             "tags": b["tags"],
             "publisher": self.val("publisher"),
-            "comments": self.val("comments", _("暂无简介")),
+            "comments": sanitize_book_comments(self.val("comments", _("暂无简介"))),
             "series": self.val("series", None),
             "language": self.val("language", None),
             "isbn": self.val("isbn", None),
@@ -153,7 +319,7 @@ class BookFormatter:
         }
 
     def format(self, with_files=False, with_perms=False):
-        f = SimpleBookFormatter(self.book, self.cdn_url, self.api_url)
+        f = SimpleBookFormatter(self.book, self.cdn_url, self.api_url, self.db)
         data = f.format()
         data.update(
             {

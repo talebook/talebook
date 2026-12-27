@@ -53,7 +53,7 @@ def get_captcha_provider(settings: Dict[str, Any]) -> Optional[BaseCaptchaProvid
         _current_provider_name = None
         return None
 
-    # 如果提供商未改变，返回缓存的实例
+    # 实例持有配置对象。重新加载配置时，即使提供商名相同，也要按新对象创建实例。
     if _current_provider_name == provider_name and _current_provider is not None and _current_provider.settings is settings:
         return _current_provider
 

@@ -34,12 +34,12 @@ def canonical(value):
 
 def stamp_frontend(directory, version):
     index = Path(directory) / "index.html"
-    text = index.read_text()
+    text = index.read_text(encoding="utf-8")
     text = re.sub(r' data-talebook-version="[^"]*"', "", text)
     text, count = re.subn(r"<html\b", '<html data-talebook-version="' + html.escape(version, quote=True) + '"', text, count=1)
     if count != 1:
         raise UpgradeError("archive")
-    index.write_text(text)
+    index.write_text(text, encoding="utf-8")
 
 
 def digest(path):
@@ -57,16 +57,30 @@ def atomic_json(path, value):
         stream.write(canonical(value))
         stream.flush()
         os.fsync(stream.fileno())
-    os.replace(tmp, path)
+    replace(tmp, path)
     fsync_dir(path.parent)
 
 
 def fsync_dir(path):
+    if os.name == "nt":
+        return  # Windows replacements use write-through instead of opening a directory with O_DIRECTORY.
     fd = os.open(path, os.O_DIRECTORY)
     try:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def replace(source, target):
+    if os.name != "nt":
+        os.replace(source, target)
+        return
+    import ctypes
+
+    move = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+    move.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
+    if not move(os.fspath(source), os.fspath(target), 0x1 | 0x8):
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def verify(raw, keys):
@@ -85,7 +99,7 @@ def verify(raw, keys):
             raise UpgradeError("manifest")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", str(manifest.get("version", ""))):
         raise UpgradeError("manifest")
-    if manifest.get("arch") not in ("amd64", "arm64", "armv7") or manifest.get("mode") != "spa":
+    if manifest.get("arch") not in ("amd64", "arm64", "armv7", "windows-amd64") or manifest.get("mode") != "spa":
         raise UpgradeError("runtime")
     for field, maximum in (("sequence", 2**53 - 1), ("size", MAX_PACKAGE), ("expanded_size", MAX_EXPANDED)):
         if type(manifest.get(field)) is not int or not 0 < manifest[field] <= maximum:
@@ -206,7 +220,7 @@ def _copy_response(response, output, limit, start, timeout):
 
 def extract(archive, target, expanded_size):
     """Accept only regular application files, with no tar metadata-driven extraction."""
-    total, seen = 0, set()
+    total, seen, windows_names = 0, set(), set()
     with tarfile.open(archive, "r:gz") as tar:
         for entry in tar:
             name = entry.name
@@ -228,6 +242,16 @@ def extract(archive, target, expanded_size):
                 raise UpgradeError("archive")
             if any(p.startswith(".") or p == "__pycache__" for p in path.parts):
                 raise UpgradeError("archive")
+            if os.name == "nt":
+                # NTFS folds case and interprets device basenames and alternate data streams.
+                if any(
+                    p.endswith((" ", "."))
+                    or re.search(r'[<>:"|?*]', p)
+                    or re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:\..*)?", p, re.I)
+                    for p in path.parts
+                ) or name.casefold() in windows_names:
+                    raise UpgradeError("archive")
+                windows_names.add(name.casefold())
             total += entry.size
             if total > min(MAX_EXPANDED, expanded_size):
                 raise UpgradeError("size")

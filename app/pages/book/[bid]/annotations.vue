@@ -21,6 +21,7 @@ const { $alert } = useNuxtApp();
 const bookId = computed(() => route.params.bid);
 
 const locateAnnotation = (annotation) => {
+    // 独立打开时用 URL 跳转，从阅读器内打开时让父窗口在当前书中定位。
     if (window.parent === window) {
         const query = new URLSearchParams();
         if (annotation.cfi) query.set('cfi', annotation.cfi);

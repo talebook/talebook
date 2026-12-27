@@ -371,7 +371,6 @@ def save_connection(
     if requested_scopes - approved:
         raise PluginRuntimeError("plugin.scope_not_approved", "Connection requests permissions that were not approved")
 
-    cipher = SecretCipher(settings) if credentials else None
     now = datetime.datetime.now()
     if connection is None:
         connection = PluginConnection(
@@ -387,27 +386,8 @@ def save_connection(
     else:
         # name 是展示文案，允许随时更新；连接由 role 定位，不会因改名而失联。
         connection.name = name
-    secret = session.get(PluginSecret, connection.secret_id) if connection.secret_id else None
-    if credentials and secret is None:
-        secret = PluginSecret(
-            owner_type=owner_type,
-            owner_id=owner_id,
-            kind="credentials",
-            ciphertext="pending",
-            key_id=cipher.key_id,
-            create_time=now,
-            last_rotated_at=now,
-        )
-        session.add(secret)
-        session.flush()
-        connection.secret_id = secret.id
-    elif credentials and secret is not None:
-        secret.version = int(secret.version or 0) + 1
-        secret.last_rotated_at = now
     if credentials:
-        secret.ciphertext = cipher.encrypt(credentials)
-        secret.key_id = cipher.key_id
-        secret.mask_hint = secret_mask_hint(credentials)
+        _store_connection_secret(session, connection, credentials, SecretCipher(settings), now)
     connection.config = dict(config or {})
     connection.scopes = sorted(requested_scopes)
     connection.schedule = schedule or ""
@@ -417,6 +397,32 @@ def save_connection(
     return connection
 
 
+def _store_connection_secret(session, connection, credentials, cipher, now):
+    encrypted = cipher.encrypt(credentials)
+    secret = session.get(PluginSecret, connection.secret_id) if connection.secret_id else None
+    if secret is None:
+        secret = PluginSecret(
+            owner_type=connection.owner_type,
+            owner_id=connection.owner_id,
+            kind="credentials",
+            ciphertext=encrypted,
+            key_id=cipher.key_id,
+            create_time=now,
+            last_rotated_at=now,
+            mask_hint=secret_mask_hint(credentials),
+        )
+        session.add(secret)
+        session.flush()
+        connection.secret_id = secret.id
+    else:
+        secret.ciphertext = encrypted
+        secret.key_id = cipher.key_id
+        secret.mask_hint = secret_mask_hint(credentials)
+        secret.version = int(secret.version or 0) + 1
+        secret.last_rotated_at = now
+    return secret
+
+
 def rotate_connection_secret(session, settings, connection_id, credentials):
     connection = session.get(PluginConnection, connection_id)
     if connection is None:
@@ -424,13 +430,9 @@ def rotate_connection_secret(session, settings, connection_id, credentials):
     installation = session.get(PluginInstallation, connection.installation_id)
     definition = session.get(PluginDefinition, installation.definition_id)
     _validate_credentials(definition, credentials)
-    secret = session.get(PluginSecret, connection.secret_id)
-    cipher = SecretCipher(settings)
-    secret.ciphertext = cipher.encrypt(credentials)
-    secret.key_id = cipher.key_id
-    secret.mask_hint = secret_mask_hint(credentials)
-    secret.version = int(secret.version or 0) + 1
-    secret.last_rotated_at = datetime.datetime.now()
+    now = datetime.datetime.now()
+    secret = _store_connection_secret(session, connection, credentials, SecretCipher(settings), now)
+    connection.update_time = now
     session.commit()
     return secret
 
@@ -800,6 +802,7 @@ class PluginRuntime:
         retry=False,
         requested_by=None,
         provider_method=None,
+        credentials_override=None,
     ):
         """在调用线程内解密凭据并构造上下文，返回可安全并发执行的调用单元。
 
@@ -822,7 +825,11 @@ class PluginRuntime:
             secrets = {}
             try:
                 self.require_scopes(connection, *required_scopes)
-                secrets = self._load_secrets(connection)
+                if credentials_override is None:
+                    secrets = self._load_secrets(connection)
+                else:
+                    _validate_credentials(self._definition_of(connection), credentials_override)
+                    secrets = dict(credentials_override)
             except (PluginRuntimeError, SecretCipherError) as exc:
                 failures[connection.id] = exc
                 if run is not None:
@@ -838,12 +845,13 @@ class PluginRuntime:
                     if callable(prepare_context)
                     else {}
                 )
+                connection_config = dict(connection.config or {})
                 context = PluginContext(
                     action=action,
                     attempt=1,
                     config={
                         **dict(installation.config or {}),
-                        **dict(connection.config or {}),
+                        **connection_config,
                         **dict(override.get("config") or {}),
                     },
                     cursor=dict(override.get("cursor") or connection.cursor or {}),
@@ -860,17 +868,19 @@ class PluginRuntime:
                 continue
             attempt_state = {"value": 0, "deadline": time.monotonic() + effective_timeout}
             if audit or retry:
+                # 只跨线程传连接级策略快照；ORM 对象留给 finish_read。
+                retry_options = (connection_config.get("max_retries", 2), connection_config.get("backoff_seconds", 0.05))
 
                 def call(
                     method,
                     *args,
                     _p=provider,
                     _c=context,
-                    _conn=connection,
+                    _retry_options=retry_options,
                     _state=attempt_state,
                     _plugin_key=plugin_key,
                 ):
-                    return self._invoke_prepared_with_retry(_p, _c, _conn, _state, _plugin_key, method, args)
+                    return self._invoke_prepared_with_retry(_p, _c, _retry_options, _state, _plugin_key, method, args)
 
             else:
 
@@ -896,15 +906,16 @@ class PluginRuntime:
             )
         return prepared, failures
 
-    def _invoke_prepared_with_retry(self, provider, context, connection, attempt_state, plugin_key, method, args):
+    def _invoke_prepared_with_retry(self, provider, context, retry_options, attempt_state, plugin_key, method, args):
         """外部线程池内的纯 I/O 重试器；不得访问 SQLAlchemy session。
 
         调用本身交给运行时的有界池，因此书源自己卡住时不会永久占用
         SearchTask worker。已经开始运行的 future 无法安全取消；这种超时必须
         立即终止整个调用，不能再提交一个与它并发的重试。
         """
-        max_retries = max(0, min(5, int((connection.config or {}).get("max_retries", 2))))
-        base_backoff = max(0.0, min(60.0, float((connection.config or {}).get("backoff_seconds", 0.05))))
+        configured_retries, configured_backoff = retry_options
+        max_retries = max(0, min(5, int(configured_retries)))
+        base_backoff = max(0.0, min(60.0, float(configured_backoff)))
         for attempt in range(1, max_retries + 2):
             remaining = attempt_state["deadline"] - time.monotonic()
             if remaining <= 0:
@@ -1001,7 +1012,7 @@ class PluginRuntime:
             raise PluginRuntimeError("plugin.concurrent_run", "Another run is active for this connection")
         return run, token
 
-    def _finish_capability_run(self, run, connection, token, mode, outcome, rolled_back=False, secrets=()):
+    def _finish_capability_run(self, run, connection, token, mode, outcome, rolled_back=False, secrets=(), update_health=True):
         now = datetime.datetime.now()
         failed = isinstance(outcome, Exception)
         if failed:
@@ -1035,12 +1046,13 @@ class PluginRuntime:
             run.counts = {**DEFAULT_COUNTS, count_key: value}
         run.finished_at = now
         run.duration_ms = int(max(0, (now - run.started_at).total_seconds() * 1000)) if run.started_at else 0
-        if isinstance(outcome, UpstreamAuthError):
-            connection.health = "unauthorized"
-        else:
-            connection.health = "degraded" if failed else "healthy"
-        connection.health_message = str(redact(str(outcome), secrets))[:500] if failed else ""
-        connection.update_time = now
+        if update_health:
+            if isinstance(outcome, UpstreamAuthError):
+                connection.health = "unauthorized"
+            else:
+                connection.health = "degraded" if failed else "healthy"
+            connection.health_message = str(redact(str(outcome), secrets))[:500] if failed else ""
+            connection.update_time = now
         if getattr(outcome, "code", "") != "plugin.timeout":
             self.session.query(PluginConnection).filter(
                 PluginConnection.id == connection.id, PluginConnection.lease_token == token
@@ -1095,6 +1107,8 @@ class PluginRuntime:
         finalize=None,
         rollback=None,
         audit_data=None,
+        credentials_override=None,
+        return_run_id=False,
     ):
         """执行 typed capability：统一 lease、重试、审计、凭据与 health。"""
         timeout = self._effective_timeout(connection, timeout)
@@ -1112,6 +1126,7 @@ class PluginRuntime:
                 required_scopes=required_scopes,
                 action=mode,
                 provider_method=method,
+                credentials_override=credentials_override,
             )
             if failures:
                 raise failures[connection.id]
@@ -1120,7 +1135,8 @@ class PluginRuntime:
             outcome = self._invoke_typed(unit, connection, run, method, args, timeout)
             if finalize is not None:
                 outcome = finalize(outcome)
-            return redact(outcome, secrets)
+            public_result = redact(outcome, secrets)
+            return (run_id, public_result) if return_run_id else public_result
         except Exception as exc:
             outcome = _redacted_exception(exc, secrets)
             # finalizer 可能让 SQLAlchemy transaction 进入 failed 状态；先回滚
@@ -1149,10 +1165,21 @@ class PluginRuntime:
                 outcome,
                 rolled_back=rolled_back,
                 secrets=secrets,
+                update_health=credentials_override is None or not isinstance(outcome, Exception),
             )
 
-    def read(self, connection, method, *args, timeout=None, context_overrides=None, required_scopes=(), requested_by=None):
-        """调用一条连接的 read 能力。"""
+    def read(
+        self,
+        connection,
+        method,
+        *args,
+        timeout=None,
+        context_overrides=None,
+        required_scopes=(),
+        requested_by=None,
+        credentials_override=None,
+    ):
+        """调用连接的 read 能力，可在本次调用内验证尚未保存的凭据。"""
         return self._call_one(
             connection,
             "read",
@@ -1162,6 +1189,7 @@ class PluginRuntime:
             context_overrides=context_overrides,
             required_scopes=required_scopes,
             requested_by=requested_by,
+            credentials_override=credentials_override,
         )
 
     def write(
@@ -1176,6 +1204,7 @@ class PluginRuntime:
         finalize=None,
         rollback=None,
         audit_data=None,
+        return_run_id=False,
     ):
         """调用 write 能力，并把平台写回/回滚钩子纳入同一 run。"""
         return self._call_one(
@@ -1190,6 +1219,7 @@ class PluginRuntime:
             finalize=finalize,
             rollback=rollback,
             audit_data=audit_data,
+            return_run_id=return_run_id,
         )
 
     def sync(

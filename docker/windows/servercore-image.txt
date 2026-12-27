@@ -1,0 +1,1 @@
+mcr.microsoft.com/windows/servercore@sha256:6784f793119d6ca80a12c236fc74c6d5550fac3e7845a4eaf3d53a7162ea2252

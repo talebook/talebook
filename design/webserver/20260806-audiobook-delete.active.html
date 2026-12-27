@@ -410,6 +410,7 @@
         const schedule = () => {
           if (ticking) return;
           ticking = true;
+          // 滚动和缩放可能在同一帧触发，合并后再测量章节位置。
           requestAnimationFrame(sync);
         };
         floatingToc?.addEventListener("click", (event) => {

@@ -29,7 +29,10 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         pass
 
 
-@pytest.mark.skipif(not shutil.which("nginx") or os.geteuid() != 0, reason="requires isolated root Nginx container")
+@pytest.mark.skipif(
+    os.name != "posix" or not shutil.which("nginx") or os.geteuid() != 0,
+    reason="requires the Linux Nginx layouts and the Venera integration",
+)
 @pytest.mark.parametrize("variant", ["talebook.conf", "server-side-render.conf", "dev.conf"])
 @pytest.mark.parametrize("prefix", ["", "/team/books"])
 def test_exact_reader_proxy_forwards_query_cookie_and_preserves_no_store(variant, prefix):

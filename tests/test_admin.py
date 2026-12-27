@@ -4,8 +4,10 @@
 import datetime
 import json
 import os
+import subprocess
 import tempfile
 import urllib.parse
+from pathlib import Path
 from unittest import mock
 
 from tests.test_main import (
@@ -18,6 +20,8 @@ from tests.test_main import (
 )
 from tests.test_main import setUpModule as init
 from webserver import loader
+from webserver.handlers.base import BaseHandler
+from webserver.models import Reader
 
 
 def setUpModule():
@@ -44,6 +48,64 @@ class TestAdminPrivateBookResources(TestWithAdminUser):
             self.assertEqual(urllib.parse.urlsplit(book["thumb"]).netloc, "books.example")
 
 
+class TestAdminLibraryReconnect(TestWithAdminUser):
+    endpoint = "/api/admin/library/reconnect"
+
+    def test_reconnect_loads_books_added_by_calibredb(self):
+        from calibre.db.legacy import LibraryDatabase
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            library = root / "library"
+            library.mkdir()
+            db = LibraryDatabase(str(library), is_second_db=True)
+            self.addCleanup(db.break_cycles)
+            title = "Reconnect Regression Book"
+            book = root / "book.txt"
+            book.write_text("Written by an external Calibre process.", encoding="utf-8")
+            settings = self.get_app().settings
+            search_url = "/api/search?" + urllib.parse.urlencode({"name": title})
+            try:
+                with mock.patch.dict(settings, {"legacy": db, "cache": db.new_api}):
+                    subprocess.run(
+                        ["calibredb", "add", "--library-path", str(library), "--title", title, str(book)],
+                        check=True,
+                        capture_output=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(self.json(search_url)["books"], [])
+                    self.assertEqual(db.count(), 0)
+
+                    response = self.json(self.endpoint, method="POST", body="")
+
+                    self.assertEqual(response["err"], "ok")
+                    self.assertEqual([book["title"] for book in self.json(search_url)["books"]], [title])
+                    self.assertEqual(db.count(), 1)
+                    self.assertIs(settings["legacy"], db)
+            finally:
+                db.close()
+
+    def test_unavailable_library_returns_an_error_and_can_retry(self):
+        db = self.get_app().settings["legacy"]
+        with mock.patch.object(db.backend, "dbpath", os.path.join(db.library_path, "missing-metadata.db")):
+            with mock.patch.object(db.backend, "reopen") as reopen:
+                response = self.json(self.endpoint, method="POST", body="")
+                reopen.assert_not_called()
+        self.assertEqual(response["err"], "library.reconnect_failed")
+        self.assertTrue(response["msg"])
+        self.assertEqual(self.json(self.endpoint, method="POST", body="")["err"], "ok")
+
+    def test_regular_user_cannot_reconnect_library(self):
+        with mock.patch.object(Reader, "is_admin", return_value=False):
+            response = self.json(self.endpoint, method="POST", body="")
+        self.assertEqual(response["err"], "permission.not_admin")
+
+    def test_visitor_cannot_reconnect_library(self):
+        with mock.patch.object(BaseHandler, "user_id", return_value=None):
+            response = self.json(self.endpoint, method="POST", body="")
+        self.assertEqual(response["err"], "user.need_login")
+
+
 class TestAdminSettingsSecurity(TestWithAdminUser):
     """AdminSettings 权限控制的安全测试"""
 
@@ -65,6 +127,48 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
                 self.assertFalse(d["rsp"]["SHOW_NETWORK_LIBRARY"])
         finally:
             conf["SHOW_NETWORK_LIBRARY"] = previous_show_network_library
+
+    def test_settings_save_homepage_login_requirement(self):
+        conf = loader.get_settings()
+        key = "MAIN_PAGE_REQUIRE_LOGIN"
+        self.assertFalse(self.json("/api/admin/settings")["settings"][key])
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value=tmpdir),
+            mock.patch.dict(conf, nuxt_env_path=os.path.join(tmpdir, ".env")),
+        ):
+            for enabled in (True, False):
+                response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: enabled}))
+                self.assertEqual(response["err"], "ok")
+                self.assertIs(self.json("/api/admin/settings")["settings"][key], enabled)
+                saved = {}
+                with open(os.path.join(tmpdir, "auto.py"), encoding="utf-8") as file:
+                    exec(compile(file.read(), file.name, "exec"), saved)
+                self.assertIs(saved["settings"][key], enabled)
+
+    def test_settings_save_download_filename_format(self):
+        conf = loader.get_settings()
+        key = "DOWNLOAD_FILENAME_FORMAT"
+        self.assertEqual(self.json("/api/admin/settings")["settings"][key], "id-title")
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value=tmpdir),
+            mock.patch.dict(conf, nuxt_env_path=os.path.join(tmpdir, ".env")),
+        ):
+            response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: "title-author"}))
+            self.assertEqual(response["err"], "ok")
+            self.assertEqual(self.json("/api/admin/settings")["settings"][key], "title-author")
+            saved = {}
+            path = os.path.join(tmpdir, "auto.py")
+            with open(path, encoding="utf-8") as file:
+                exec(compile(file.read(), path, "exec"), saved)
+            self.assertEqual(saved["settings"][key], "title-author")
+
+            for invalid in ("{title}-{author}", None, ["title"]):
+                with self.subTest(invalid=invalid):
+                    response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: invalid}))
+                    self.assertEqual(response["err"], "params.download_filename_format")
+            self.assertEqual(self.json("/api/admin/settings")["settings"][key], "title-author")
 
     def test_settings_update_preserves_internal_settings(self):
         """页面保存只覆盖白名单字段，数据库、主题和其它内部配置应保留"""
@@ -138,6 +242,18 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
             conf["UPLOAD_CHUNK_ENABLED"] = prev_enabled
             conf["UPLOAD_CHUNK_THRESHOLD"] = prev_threshold
             conf["UPLOAD_CHUNK_SIZE"] = prev_size
+
+    def test_settings_studio_access_is_boolean_and_can_be_revoked(self):
+        conf = loader.get_settings()
+        key = "ALLOW_AUDIOBOOK_STUDIO"
+        with mock.patch.dict(conf), mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value="/tmp/"):
+            assert self.json("/api/admin/settings")["settings"][key] is True
+            for value in (False, True):
+                result = self.json("/api/admin/settings", method="POST", body=json.dumps({key: value}))
+                assert result["err"] == "ok" and result["rsp"][key] is value
+                assert self.json("/api/admin/settings")["settings"][key] is value
+            invalid = self.json("/api/admin/settings", method="POST", body=json.dumps({key: "false"}))
+            assert invalid["err"] == "params.audio_studio"
 
     def test_settings_update_validates_audiobook_backup_retention(self):
         """有声书备份数只能保存 0 到 20 的整数。"""
@@ -240,6 +356,80 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
             exec(compile(code, path, "exec"), namespace)
 
         self.assertEqual(namespace["settings"][key], "value")
+
+
+class TestAdminTestMail(TestWithAdminUser):
+    """AdminTestMail 权限与错误处理测试"""
+
+    endpoint = "/api/admin/testmail"
+
+    def _body(self, **overrides):
+        data = {
+            "smtp_server": "smtp.example.com",
+            "smtp_username": "sender@example.com",
+            "smtp_password": "secret",
+            "smtp_encryption": "SSL",
+        }
+        data.update(overrides)
+        return urllib.parse.urlencode(data)
+
+    def test_admin_can_send_test_mail(self):
+        """管理员可以调用发信测试并传递 SMTP 参数"""
+        with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+            body = self._body(smtp_server="smtp.example.com:2525")
+            d = self.json(self.endpoint, method="POST", body=body)
+        self.assertEqual(d["err"], "ok")
+        send.assert_called_once()
+        args, kwargs = send.call_args
+        self.assertEqual(args[:2], ("sender@example.com", "sender@example.com"))
+        self.assertEqual(kwargs["relay"], "smtp.example.com:2525")
+        self.assertEqual(kwargs["username"], "sender@example.com")
+        self.assertEqual(kwargs["password"], "secret")
+        self.assertEqual(kwargs["encryption"], "SSL")
+
+    def test_regular_user_cannot_send_test_mail(self):
+        """普通登录用户调用返回管理员权限错误且不触发 SMTP 连接"""
+        from webserver import models
+
+        session = get_db()
+        user = session.query(models.Reader).filter(models.Reader.id == 1).first()
+        original_admin = user.admin
+        user.admin = False
+        session.commit()
+        try:
+            with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+                d = self.json(self.endpoint, method="POST", body=self._body())
+            self.assertEqual(d["err"], "permission.not_admin")
+            send.assert_not_called()
+        finally:
+            user.admin = original_admin
+            session.commit()
+
+    def test_visitor_cannot_send_test_mail(self):
+        """匿名用户被拒绝且不触发 SMTP 连接"""
+        with mock.patch.object(BaseHandler, "user_id", return_value=None):
+            with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+                d = self.json(self.endpoint, method="POST", body=self._body())
+        self.assertEqual(d["err"], "user.need_login")
+        send.assert_not_called()
+
+    def test_missing_params_rejected(self):
+        """缺少 SMTP 服务器或发件邮箱时返回参数错误且不触发 SMTP 连接"""
+        with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+            d = self.json(self.endpoint, method="POST", body=urllib.parse.urlencode({"smtp_server": "smtp.example.com"}))
+        self.assertEqual(d["err"], "params.invalid")
+        send.assert_not_called()
+
+    def test_send_failure_does_not_leak_internal_details(self):
+        """发信异常只返回通用提示，不泄露主机、端口或异常堆栈"""
+        failure = OSError("connect to 127.0.0.1:25 refused: internal-token")
+        with mock.patch("webserver.handlers.admin.MailService.do_send_mail", side_effect=failure):
+            d = self.json(self.endpoint, method="POST", body=self._body())
+        self.assertEqual(d["err"], "email.server_error")
+        self.assertTrue(d["msg"])
+        self.assertNotIn("127.0.0.1", d["msg"])
+        self.assertNotIn("internal-token", d["msg"])
+        self.assertNotIn("Traceback", d["msg"])
 
 
 class TestAdminTestDB(TestWithAdminUser):

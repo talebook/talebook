@@ -28,6 +28,7 @@ class KOSyncProxy(BaseHandler):
         except kosync.KOSyncError as exc:
             return reply({"err": "kosync.upstream", "msg": str(exc)})
         finally:
+            # A request that times out waiting has no permit to return.
             if acquired:
                 kosync.SLOTS.release()
 

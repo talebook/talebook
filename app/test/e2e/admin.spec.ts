@@ -11,9 +11,33 @@ test.describe('Admin Pages', () => {
         });
     });
 
+    test('opens system settings on the first click of the header admin entry', async ({ page }) => {
+        await page.goto('/');
+
+        const accountMenu = page.locator('header button[aria-haspopup="menu"]').filter({ has: page.locator('.v-avatar') });
+        await accountMenu.click();
+        await page.getByRole('link', { name: '管理员入口', exact: true }).click();
+
+        await expect(page).toHaveURL('/admin/settings/general');
+        await expect(page.getByRole('tab', { name: '系统设置' })).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByRole('button', { name: '保存配置' })).toBeVisible();
+    });
+
+    test('opens system settings from the sidebar before visiting any admin page', async ({ page }) => {
+        await page.goto('/');
+
+        const sidebar = page.locator('.v-navigation-drawer');
+        await sidebar.getByText('管理', { exact: true }).click();
+        await sidebar.getByRole('link', { name: '系统设置', exact: true }).click();
+
+        await expect(page).toHaveURL('/admin/settings/general');
+        await expect(page.getByRole('button', { name: '保存配置' })).toBeVisible();
+    });
+
     test('Admin pages access', async ({ page }) => {
     // 1. Settings
-        await page.goto('/admin/settings');
+        await page.goto('/admin/settings?from=bookmark#sec-basicInfo');
+        await expect(page).toHaveURL('/admin/settings/general?from=bookmark#sec-basicInfo');
         await expect(page.locator('.loading-page')).toBeHidden();
         await expect(page.getByText('基础信息').first()).toBeVisible();
     
@@ -107,6 +131,43 @@ test.describe('Admin Pages', () => {
         const bounds = await label.boundingBox();
         expect(bounds?.x).toBeGreaterThanOrEqual(0);
         expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(320);
+    });
+
+    test('Reconnecting the Calibre library shows failure and allows retry', async ({ page }) => {
+        await page.route('**/api/admin/upgrade', route =>
+            route.fulfill({ json: { err: 'ok', status: { phase: 'idle' } } })
+        );
+        let completeFirstRequest!: () => void;
+        const firstRequest = new Promise<void>(resolve => { completeFirstRequest = resolve; });
+        let attempts = 0;
+        await page.route('**/api/admin/library/reconnect', async route => {
+            expect(route.request().method()).toBe('POST');
+            attempts += 1;
+            if (attempts === 1) {
+                await firstRequest;
+                await route.fulfill({ json: { err: 'library.reconnect_failed' } });
+            } else {
+                await route.fulfill({ json: { err: 'ok' } });
+            }
+        });
+
+        await page.goto('/admin/settings/general');
+        await page.getByRole('button', { name: 'Calibre 书库', exact: true }).click();
+        const section = page.locator('#sec-calibreLibrary');
+        const reconnect = section.getByRole('button', { name: '重新连接到 Calibre 书库' });
+        const status = section.getByRole('status');
+        await reconnect.click();
+        try {
+            await expect(reconnect).toBeDisabled();
+        } finally {
+            completeFirstRequest();
+        }
+        await expect(status).toHaveText('重连 Calibre 书库失败。请检查书库目录是否可访问，再重试。');
+        await expect(reconnect).toBeEnabled();
+
+        await reconnect.click();
+        await expect(status).toHaveText('已重新连接 Calibre 书库。可以在书库中查看最新内容。');
+        expect(attempts).toBe(2);
     });
 
     test('Books page interactions', async ({ page }) => {

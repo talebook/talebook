@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Talebook OPDS 2.0 目录</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    code { overflow-wrap: anywhere; }
+    li + li { margin-top: .35rem; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Talebook OPDS 2.0 目录</h1>
+  <p>创建日期 2026-12-02 · webserver · ACTIVE · <a href="https://github.com/talebook/talebook/issues/1111">原始需求 #1111</a></p>
+  <h2>原始诉求和目标</h2>
+  <p>读者希望从 OPDS 目录在客户端中打开 EPUB，并在客户端支持的情况下边读边获取书籍内容。Talebook 提供标准 JSON 目录，兼容现有 Atom 客户端，并实测客户端如何使用 EPUB 获取链接。</p>
+  <h2>方案与影响范围</h2>
+  <ul>
+    <li><code>/opds/v2/</code> 提供 OPDS 2.0 导航、分类、分页和搜索。<code>/opds/</code> 保持现有 Atom 入口。</li>
+    <li>使用 OPDS 2.0 标准链接和媒体类型。EPUB 获取链接沿用已有下载接口与权限，并允许客户端发出 HTTP Range 请求。</li>
+    <li>公开链接使用现有反代主机和子路径配置。</li>
+    <li>更新 <code>spec/外部访问.md</code>。服务端目录变更由客户端现有界面消费，Talebook 站内页面无需界面改动。</li>
+  </ul>
+  <h2>测试结果</h2>
+  <ul>
+    <li>后端运行 <code>tests/test_main.py</code> 和 <code>tests/test_readest_embed.py</code> 中的 OPDS 与 Readest 回归，33 项通过、1 项既有跳过。覆盖 Atom、JSON 分页与搜索、权限、代理链接和 EPUB 的 HEAD、206 响应。</li>
+    <li>本地 <code>/qa/books</code> 经 Readium OPDS Browser 1.0.51 和 Edge 158.0.4370.45 浏览。EPUB 3 完整下载 12,588,148 字节，SHA-256 与原文件一致。</li>
+    <li>把书目中的 EPUB 获取链接交给同版本的 Readium 远程 EPUB 参考组件，在本地限速代理中渲染首章。首章可读时已写出 787,814 字节书籍响应体，其中 67,358 字节来自 9 个 206 响应，另一个 200 响应仍在传输。这是参考工具的分段读取验证。</li>
+    <li>前一轮独立 QA 的 Thorium Desktop 3.5.1 Windows 原生实测识别 EPUB 获取项，走整本导入，完整接收当时的 12,591,524 字节样书。墨客源码的原生在线阅读走 Talebook 的专用 API。通用 OPDS 2.0 原生客户端的 EPUB 直读仍待验证。</li>
+  </ul>
+</main>
+</body>
+</html>

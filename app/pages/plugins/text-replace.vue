@@ -39,6 +39,11 @@
                 <v-btn color="primary" variant="tonal" :loading="busy === 'preview'" :disabled="!bookId || !pattern" @click="doPreview">{{ t('bookTools.common.preview') }}</v-btn>
                 <span v-if="previewResult" class="text-body-2 align-self-center">{{ t('bookTools.textReplace.matched', { count: previewResult.matches, truncated: previewResult.truncated ? t('bookTools.textReplace.truncated') : '' }) }}</span>
             </div>
+            <BookToolCaptchaPrompt
+                v-if="verificationUrl"
+                :href="verificationUrl"
+                class="mt-3"
+            />
             <v-alert v-if="previewResult && previewResult.regex_error" type="error" variant="tonal" density="compact" class="mt-3">{{ previewResult.regex_error }}</v-alert>
             <div v-if="previewResult && previewResult.samples && previewResult.samples.length" class="mt-3">
                 <div class="text-subtitle-2 mb-2">{{ t('bookTools.textReplace.samples') }}</div>
@@ -74,8 +79,9 @@
 import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
-import { confirmDestructiveBookWrite } from '@/utils/book-tools';
+import { bookToolUrl, confirmDestructiveBookWrite } from '@/utils/book-tools';
 import { useBookToolSelection } from '@/composables/useBookToolSelection';
+import { useBookToolPreview } from '@/composables/useBookToolPreview';
 
 const { t } = useI18n();
 const { $backend } = useNuxtApp();
@@ -87,6 +93,8 @@ const pattern = ref('');
 const replacement = ref('');
 const useRegex = ref(false);
 const outputMode = ref('new');
+const PLUGIN_KEY = 'talebook.tool.text-replace';
+const { requestPreview, resetVerification, verificationUrl } = useBookToolPreview(PLUGIN_KEY, bookId);
 const suffix = ref('');
 const busy = ref('');
 const error = ref('');
@@ -95,10 +103,16 @@ const previewResult = ref(null);
 const ruleError = ref('');
 
 watch(bookId, () => {
+    resetVerification();
     previewResult.value = null;
     error.value = '';
     success.value = '';
 });
+
+// 预览和写回使用同一组替换规则，让预览结果对应实际保存的内容。
+function ruleParams() {
+    return { pattern: pattern.value, replacement: replacement.value, use_regex: useRegex.value };
+}
 
 async function doPreview() {
     error.value = '';
@@ -106,15 +120,12 @@ async function doPreview() {
     previewResult.value = null;
     busy.value = 'preview';
     try {
-        const rsp = await $backend('/plugins/tools/text-replace/preview', {
-            method: 'POST',
-            body: JSON.stringify({ book_id: bookId.value, pattern: pattern.value, replacement: replacement.value, use_regex: useRegex.value }),
-        });
+        const rsp = await requestPreview(ruleParams());
         if (rsp.err === 'ok') {
             previewResult.value = rsp;
         } else if (rsp.err === 'booktools.rule_invalid') {
             ruleError.value = rsp.msg;
-        } else {
+        } else if (rsp.err !== 'captcha.required') {
             error.value = rsp.msg || rsp.err;
         }
     } catch (e) {
@@ -128,19 +139,18 @@ async function doRun() {
         outputMode.value === 'overwrite',
         t('bookTools.common.overwriteConfirm', { title: selectedBook.value?.title || '' }),
     )) return;
+    resetVerification();
     error.value = '';
     success.value = '';
     busy.value = 'run';
     try {
-        const rsp = await $backend('/plugins/tools/text-replace/run', {
+        const rsp = await $backend(bookToolUrl(PLUGIN_KEY, 'run'), {
             method: 'POST',
             body: JSON.stringify({
                 book_id: bookId.value,
-                pattern: pattern.value,
-                replacement: replacement.value,
-                use_regex: useRegex.value,
                 output_mode: outputMode.value,
                 suffix: suffix.value,
+                params: ruleParams(),
             }),
         });
         if (rsp.err === 'ok') {

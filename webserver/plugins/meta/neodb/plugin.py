@@ -104,6 +104,7 @@ class NeodbProvider(MetaSourceMixin, NeodbMetaPlugin):
         if query.is_empty() or not url:
             return None
         record = self.get_metadata_by_provider(url, query)
+        # The legacy lookup returns the query object when it cannot find the selected record.
         if record is not query and record is not None:
             record.provider_value = external_id
             return record

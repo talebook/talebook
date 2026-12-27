@@ -22,6 +22,7 @@ assert(base && process.env.READEST_PASSWORD, 'Set READEST_BASE_URL and READEST_P
     page.on('console', m => { if (m.type() === 'warning' && /Optional navigation|fragment CFIs/.test(m.text())) errors.push(m.text()); });
     await page.goto(base + '/read/10?reader=readest');
     await page.waitForFunction(() => /\d+\s*\/\s*\d+/.test(document.body.innerText), null, { timeout: 60000 });
+    assert.equal(page.url(), base + '/read/10?reader=readest');
     const view = page.locator('foliate-view').first();
     const initial = await view.evaluate(el => {
       const items = xs => xs.flatMap(x => [x, ...items(x.subitems || [])]);

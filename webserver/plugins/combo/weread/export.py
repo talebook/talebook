@@ -27,6 +27,7 @@ def _timestamp(value):
 def _stable_id(kind, book_id, raw):
     source_id = _first(raw.get("bookmarkId"), raw.get("reviewId"), raw.get("id"))
     if not source_id:
+        # An ID-less entry keeps its fallback ID across exports with different object key ordering.
         fingerprint = json.dumps(raw, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         source_id = hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:24]
     return "weread:%s:%s:%s" % (book_id or "unknown", kind, source_id)

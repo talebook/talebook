@@ -113,6 +113,7 @@ def fix_encoding_for_book(session, calibre_db, book_id, requested_by, connection
             )
             return {**value, "book_id": book_id, "backup_path": rollback_state.get("backup_path") or ""}
 
+        # PluginRuntime calls this if applying the change fails after the Calibre copy has been replaced.
         def rollback_write():
             restored = _restore_backup(calibre_db, book_id, rollback_state)
             return {"backup_path": rollback_state.get("backup_path") or "", "restored": restored}

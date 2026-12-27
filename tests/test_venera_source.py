@@ -1,4 +1,5 @@
 import json
+import os
 from types import SimpleNamespace
 from unittest import mock
 
@@ -9,6 +10,9 @@ from webserver.plugins.runtime.domains import SourceChapter
 from webserver.plugins.runtime.protocol import UpstreamAuthError, UpstreamError, UpstreamRateLimitError
 from webserver.plugins.runtime.safe_http import EndpointPolicyError, EndpointResponseTooLarge
 from webserver.plugins.source import venera
+
+
+requires_venera_worker = pytest.mark.skipif(os.name == "nt", reason="Venera worker uses POSIX resource limits and pipes")
 
 
 BOOK_ID = "00000000-0000-0000-0000-000000000001"
@@ -55,6 +59,7 @@ def provider():
         yield venera.VeneraProvider()
 
 
+@requires_venera_worker
 def test_async_source_runs_with_pagination_and_nested_map_order(provider):
     page = provider.browse("recent", {"page": 1}, {})
     assert page.items[0].extra["media_type"] == "comic"
@@ -67,6 +72,7 @@ def test_async_source_runs_with_pagination_and_nested_map_order(provider):
     assert [image["url"] for image in content.extra["images"]] == [IMAGE, IMAGE.replace("01", "02")]
 
 
+@requires_venera_worker
 def test_worker_does_not_expose_environment_or_native_host():
     script = SCRIPT.replace(
         "key = 'manga_dex';",
@@ -76,12 +82,14 @@ def test_worker_does_not_expose_environment_or_native_host():
     assert result["comics"][0]["id"] == BOOK_ID
 
 
+@requires_venera_worker
 def test_cpu_loop_is_interrupted_and_worker_collected():
     script = SCRIPT.replace("key = 'manga_dex';", "key = 'manga_dex'; init() { while (true) {} }")
     with pytest.raises(venera.VeneraUnsupported):
         venera.run_source(script, "browse", {"category": "recent", "page": 1}, {}, Http())
 
 
+@requires_venera_worker
 def test_memory_exhaustion_is_bounded():
     script = SCRIPT.replace(
         "key = 'manga_dex';",
@@ -108,6 +116,7 @@ def test_revoked_runtime_scope_prevents_network_calls(provider):
         "https://api.mangadex.org:8080/manga",
     ],
 )
+@requires_venera_worker
 def test_network_policy_is_applied_before_host_request(url):
     http = Http()
     script = SCRIPT.replace("https://api.mangadex.org/manga?page=", url + "?page=")
@@ -152,6 +161,7 @@ def test_malformed_or_empty_chapters_fail_explicitly(provider):
             provider.get_chapter(SourceChapter(venera.chapter_id(BOOK_ID, EP_ID), ""), {})
 
 
+@requires_venera_worker
 def test_unsettled_promise_is_rejected_without_hanging():
     script = SCRIPT.replace("this.api.getRecent(page)", "new Promise(() => {})")
     with pytest.raises(venera.VeneraUnsupported):
@@ -183,6 +193,7 @@ def test_http_size_limit_is_enforced_during_streaming():
     session.close()
 
 
+@requires_venera_worker
 def test_source_request_count_is_bounded():
     script = SCRIPT.replace(
         "key = 'manga_dex';",
@@ -213,6 +224,7 @@ class MangaDex extends ComicSource {
     "failure",
     [UpstreamError("private HTTP 503 body"), requests.ConnectionError("private URL"), requests.ReadTimeout()],
 )
+@requires_venera_worker
 def test_optional_request_failure_is_catchable_without_exposing_exception_text(failure):
     http = Http()
     original = http.request
@@ -243,6 +255,7 @@ def test_optional_request_failure_is_catchable_without_exposing_exception_text(f
         (requests.ReadTimeout(), venera.VeneraTimeout),
     ],
 )
+@requires_venera_worker
 def test_uncaught_required_request_failure_preserves_explicit_error_type(failure, expected):
     with (
         mock.patch.object(venera, "source_script", return_value=OPTIONAL_SCRIPT),
@@ -254,6 +267,7 @@ def test_uncaught_required_request_failure_preserves_explicit_error_type(failure
 
 
 @pytest.mark.parametrize("failure", [EndpointPolicyError(), EndpointResponseTooLarge()])
+@requires_venera_worker
 def test_source_catch_cannot_bypass_host_network_or_size_limits(failure):
     http = Http()
     http.request = mock.Mock(side_effect=failure)

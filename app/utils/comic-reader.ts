@@ -11,6 +11,7 @@ function bookFormats(book: any): string[] {
 export function readerPathForBook(book: any): string | null {
     if (!Number.isInteger(Number(book?.id)) || Number(book.id) <= 0) return null;
     const formats = bookFormats(book);
+    // 漫画容器优先，避免同时含 PDF 或 EPUB 的漫画进入普通阅读器。
     if (book.media_type === 'comic' && formats.some(format => COMIC_CONTAINERS.has(format))) {
         return `/read-comic/${book.id}`;
     }

@@ -85,6 +85,7 @@ export function applyBuiltinThemeRuntimeDescriptor(
     style.setAttribute('data-talebook-theme-runtime', descriptor.themeName);
     style.textContent = descriptor.css;
 
+    // 清掉前一套主题的选择器条件和注入样式，再启用新主题。
     clearBuiltinThemeRuntime(doc);
     doc.head.appendChild(style);
     doc.body.classList.add(...descriptor.bodyClasses);

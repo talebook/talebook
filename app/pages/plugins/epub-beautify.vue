@@ -9,6 +9,15 @@
         </v-card-title>
         <v-card-text>
             <v-alert type="info" variant="tonal" density="compact" class="mb-4">{{ t('bookTools.epubBeautify.readOnly') }}</v-alert>
+            <v-alert
+                v-if="optionsError"
+                type="error"
+                variant="tonal"
+                density="compact"
+                class="mb-4"
+            >
+                {{ optionsError }}
+            </v-alert>
 
             <v-autocomplete
                 v-model="bookId"
@@ -86,6 +95,11 @@
             <div class="d-flex ga-3 mt-3">
                 <v-btn color="primary" variant="tonal" :loading="busy === 'preview'" :disabled="!bookId" @click="doPreview">{{ t('bookTools.common.analyze') }}</v-btn>
             </div>
+            <BookToolCaptchaPrompt
+                v-if="verificationUrl"
+                :href="verificationUrl"
+                class="mt-3"
+            />
 
             <div v-if="analysis" class="booktool-analysis mt-3 pa-3 rounded border text-body-2">
                 <div class="d-flex flex-wrap ga-4">
@@ -120,6 +134,8 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
 import { useBookToolSelection } from '@/composables/useBookToolSelection';
+import { useBookToolPreview } from '@/composables/useBookToolPreview';
+import { bookToolUrl } from '@/utils/book-tools';
 
 const { t, locale } = useI18n();
 const { $backend } = useNuxtApp();
@@ -128,6 +144,8 @@ useMainStore().setNavbar(true);
 
 const { bookId, bookOptions, bookQuery, booksLoading, selectedBook, onBookSearch } = useBookToolSelection({ formats: ['EPUB'] });
 
+const PLUGIN_KEY = 'talebook.tool.epub-beautify';
+const { requestPreview, resetVerification, verificationUrl } = useBookToolPreview(PLUGIN_KEY, bookId);
 const presets = ref([]);
 const tocStyles = ref([]);
 const textures = ref([]);
@@ -150,6 +168,7 @@ const cleanupMeta = ref(true);
 const cleanupTocBlank = ref(true);
 const suffix = ref('');
 const busy = ref('');
+const optionsError = ref('');
 const error = ref('');
 const success = ref('');
 const previewResult = ref(null);
@@ -210,6 +229,7 @@ function noteMarkItems() {
 }
 
 watch(bookId, () => {
+    resetVerification();
     previewResult.value = null;
     error.value = '';
     success.value = '';
@@ -250,17 +270,20 @@ function buildPayload() {
 
 async function loadOptions() {
     try {
-        const rsp = await $backend('/plugins/tools/epub-beautify/presets');
+        const rsp = await $backend(bookToolUrl(PLUGIN_KEY, 'describe'), { method: 'POST', body: '{}' });
         if (rsp.err === 'ok') {
-            presets.value = rsp.presets || [];
-            tocStyles.value = rsp.toc_styles || [];
-            textures.value = rsp.textures || [];
+            const options = rsp.options || {};
+            presets.value = options.presets || [];
+            tocStyles.value = options.toc_styles || [];
+            textures.value = options.textures || [];
             if (!presets.value.some(item => item.id === preset.value) && presets.value.length) {
                 preset.value = presets.value[0].id;
             }
+        } else {
+            optionsError.value = rsp.msg || rsp.err;
         }
     } catch (e) {
-        error.value = String(e);
+        optionsError.value = String(e);
     }
 }
 
@@ -270,12 +293,9 @@ async function doPreview() {
     previewResult.value = null;
     busy.value = 'preview';
     try {
-        const rsp = await $backend('/plugins/tools/epub-beautify/preview', {
-            method: 'POST',
-            body: JSON.stringify({ book_id: bookId.value }),
-        });
+        const rsp = await requestPreview();
         if (rsp.err === 'ok') previewResult.value = rsp;
-        else error.value = rsp.msg || rsp.err;
+        else if (rsp.err !== 'captcha.required') error.value = rsp.msg || rsp.err;
     } catch (e) {
         error.value = String(e);
     } finally {
@@ -284,13 +304,14 @@ async function doPreview() {
 }
 
 async function doRun() {
+    resetVerification();
     error.value = '';
     success.value = '';
     busy.value = 'run';
     try {
-        const rsp = await $backend('/plugins/tools/epub-beautify/run', {
+        const rsp = await $backend(bookToolUrl(PLUGIN_KEY, 'run'), {
             method: 'POST',
-            body: JSON.stringify({ book_id: bookId.value, suffix: suffix.value, ...buildPayload() }),
+            body: JSON.stringify({ book_id: bookId.value, suffix: suffix.value, params: buildPayload() }),
         });
         if (rsp.err === 'ok') {
             success.value = t('bookTools.epubBeautify.successNew', {

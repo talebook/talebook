@@ -69,6 +69,7 @@ class GenericOPDSProvider(OPDSProvider):
         return super().execute(context)
 
     def self_check(self, context):
+        # The generic adapter can be available before an individual OPDS catalog is selected.
         if not (context.get("config") or {}).get("endpoint"):
             return CheckReport(healthy=True, message=self.manifest["ui"]["healthy_message"])
         return super().self_check(context)

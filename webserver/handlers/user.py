@@ -3,18 +3,23 @@
 
 import datetime
 import hashlib
+import json
 import logging
 import re
+import time
+from collections import deque
+from functools import lru_cache
 
 import tornado.escape
+from sqlalchemy.exc import IntegrityError
 from tornado import web
 
 from webserver import demo_mode, loader, utils
 from webserver.base_path import public_url
-from webserver.handlers.base import BaseHandler, auth, js
+from webserver.handlers.base import BaseHandler, auth, js, reader_identity_error
 from webserver.handlers.captcha import check_captcha
 from webserver.i18n import _
-from webserver.models import Device, Message, Reader
+from webserver.models import Device, Message, Reader, is_duplicate_key_error
 from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.services.mail import MailService
 from webserver.services.plugin_runtime import PluginRuntime, ensure_runtime_installations
@@ -40,17 +45,18 @@ class Done(BaseHandler):
             return
 
         si = socials[0]
-        if not user.extra:
-            logging.info("init new user %s, info=%s" % (user.username, si))
-            user.init(si)
-
         user.check_and_update(si)
+        if not user.extra:
+            logging.info("init new user %s", user.id)
+            user.init(si, set_username=False)
         return user
 
     def get(self):
         user = self.update_userinfo()
         if not demo_mode.can_login(CONF, user):
             raise web.HTTPError(403, reason=_("演示模式仅允许指定账号登录"))
+        if not user:
+            raise web.HTTPError(403, reason=_("请先登录"))
         if not user.can_login():
             raise web.HTTPError(403, reason=_("无权登录"))
         self.login_user(user)
@@ -88,10 +94,7 @@ class UserUpdate(BaseHandler):
         if len(ke) > 0:
             if not Reader.is_valid_email(ke):
                 return {"err": "params.email.invalid", "msg": _("Kindle地址无效")}
-            if user.extra is None:
-                user.extra = {"kindle_email": ke}
-            else:
-                user.extra["kindle_email"] = ke
+            user.editable_extra()["kindle_email"] = ke
 
         try:
             user.save()
@@ -102,16 +105,10 @@ class UserUpdate(BaseHandler):
 
 
 class SignUp(BaseHandler):
-    def check_active_code(self, username, code):
-        user = self.session.query(Reader).filter(Reader.username == username).first()
-        if not user or code != user.get_active_code():
-            raise web.HTTPError(403, reason=_("激活码无效"))
-        user.active = True
-        user.save()
-        return self.redirect("/active/success")
-
     def send_active_email(self, user):
-        code = user.get_active_code()
+        code = user.issue_activation_code()
+        if not code:
+            return
         link = "%s/api/active/%s/%s" % (self.site_url, user.username, code)
         args = {
             "site_title": CONF["site_title"],
@@ -122,6 +119,7 @@ class SignUp(BaseHandler):
         mail_to = user.email
         mail_from = CONF["smtp_username"]
         mail_body = CONF["SIGNUP_MAIL_CONTENT"] % args
+        self.session.commit()
         MailService().send_mail(mail_from, mail_to, mail_subject, mail_body)
 
     @js
@@ -149,9 +147,10 @@ class SignUp(BaseHandler):
         if len(password) < 8 or len(password) > 20 or not re.match(Reader.RE_PASSWORD, password):
             return {"err": "params.password.invalid", "msg": _("密码无效")}
 
-        user = self.session.query(Reader).filter(Reader.username == username).first()
-        if user:
-            return {"err": "params.username.exist", "msg": _("用户名已被使用")}
+        identity = {"username": username, "email": email}
+        field = Reader.identity_conflict(self.session, **identity)
+        if field:
+            return reader_identity_error(field)
         user = Reader()
         user.username = username
         user.name = nickname
@@ -167,11 +166,15 @@ class SignUp(BaseHandler):
         if default_perm:
             user.set_permission(default_perm)
         try:
+            self.session.add(user)
             user.save()
-        except:
-            import traceback
-
-            logging.error(traceback.format_exc())
+        except Exception as error:
+            self.session.rollback()
+            if is_duplicate_key_error(error):
+                field = Reader.identity_conflict(self.session, **identity)
+                if field:
+                    return reader_identity_error(field)
+            logging.exception("Unable to save registered reader")
             return {"err": "db.error", "msg": _("系统异常，请重试或更换注册信息")}
         self.send_active_email(user)
         return {"err": "ok"}
@@ -188,17 +191,40 @@ class UserSendActive(SignUp):
         return self.get()
 
 
-class UserActive(SignUp):
-    def get(self, username, code):
-        return self.check_active_code(username, code)
+@lru_cache(maxsize=4096)
+def activation_attempts(ip):
+    # shortcut: per-process quota, use a shared limiter for multi-worker deployments.
+    return deque()
 
-    def post(self, username, code):
-        return self.check_active_code(username, code)
+
+class UserActive(BaseHandler):
+    def _request_summary(self):
+        return f"{self.request.method} /api/active/[redacted] ({self.request.remote_ip})"
+
+    def get(self, username, code):
+        attempts = activation_attempts(self.request.remote_ip)
+        now = time.monotonic()
+        while attempts and attempts[0] <= now - 60:
+            attempts.popleft()
+        if len(attempts) >= 10:
+            raise web.HTTPError(429)
+        attempts.append(now)
+
+        if not Reader.activate(self.session, username, code):
+            self.session.rollback()
+            raise web.HTTPError(403, reason=_("激活码无效"))
+        self.session.commit()
+        self.redirect("/active/success")
+
+    post = get
 
 
 class SignIn(BaseHandler):
     @js
     def post(self):
+        return self.sign_in()
+
+    def sign_in(self):
         # 检查人机验证
         passed, msg = check_captcha(self, "login")
         if not passed:
@@ -210,7 +236,12 @@ class SignIn(BaseHandler):
             return {"err": "params.invalid", "msg": _("用户名或密码错误")}
         user = self.session.query(Reader).filter(Reader.username == username).first()
         if not user and demo_mode.is_demo_mode(CONF) and username == demo_mode.demo_username(CONF):
-            user = demo_mode.ensure_demo_account(CONF, self.session)
+            try:
+                user = demo_mode.ensure_demo_account(CONF, self.session)
+            except IntegrityError as error:
+                if not is_duplicate_key_error(error):
+                    raise
+                return reader_identity_error("email")
         if not user:
             return {"err": "params.no_user", "msg": _("无此用户")}
         if not demo_mode.can_login(CONF, user):
@@ -287,10 +318,13 @@ class SignOut(BaseHandler):
     @js
     @auth
     def get(self):
+        self.sign_out()
+        return {"err": "ok", "msg": _("你已成功退出登录。")}
+
+    def sign_out(self):
         self.clear_cookie("user_id")
         self.clear_cookie("admin_id")
         self.clear_cookie("lt")
-        return {"err": "ok", "msg": _("你已成功退出登录。")}
 
 
 class UserMessages(BaseHandler):
@@ -322,7 +356,7 @@ class UserMessages(BaseHandler):
         data = tornado.escape.json_decode(self.request.body)
         if "id" not in data:
             return {"err": "params.invalid", "msg": _("ID错误")}
-        msg = self.session.query(Message).filter(Message.id == data["id"]).first()
+        msg = self.session.query(Message).filter(Message.id == data["id"], Message.reader_id == self.user_id()).first()
         if not msg:
             return {"err": "params.not_found", "msg": _("查无此ID")}
 
@@ -340,16 +374,37 @@ class UserInfo(BaseHandler):
         last_week = datetime.datetime.now() - datetime.timedelta(days=7)
         count_all_users = self.session.query(func.count(Reader.id)).scalar()
         count_hot_users = self.session.query(func.count(Reader.id)).filter(Reader.access_time > last_week).scalar()
-        # 获取格式数量
-        sql = "SELECT COUNT(DISTINCT format) FROM data"
+        private_book_ids = self._get_private_book_ids()
         # 使用BaseHandler的锁来保护数据库连接的访问
         with self._db_lock:
-            formats_count = self.cache.backend.conn.get(sql)[0][0]
-            books_count = db.count()
-            tags_count = len(db.all_tags())
-            authors_count = len(db.all_authors())
-            publishers_count = len(db.all_publishers())
-            series_count = len(db.all_series())
+            books_count = len(self.cache.all_book_ids() - private_book_ids)
+            if private_book_ids:
+                # 与分类列表一致：只统计当前访问者可见书籍关联的分类与格式。
+                where = " WHERE book NOT IN (SELECT value FROM json_each(?))"
+                params = (json.dumps(sorted(private_book_ids)),)
+                counts = {}
+                for key, table, column in (
+                    ("tags", "books_tags_link", "tag"),
+                    ("authors", "books_authors_link", "author"),
+                    ("publishers", "books_publishers_link", "publisher"),
+                    ("series", "books_series_link", "series"),
+                    ("formats", "data", "format"),
+                ):
+                    sql = "SELECT COUNT(DISTINCT %s) FROM %s%s" % (column, table, where)
+                    counts[key] = self.cache.backend.conn.get(sql, params)[0][0]
+                formats_count = counts["formats"]
+                tags_count = counts["tags"]
+                authors_count = counts["authors"]
+                publishers_count = counts["publishers"]
+                series_count = counts["series"]
+            else:
+                # 获取格式数量
+                sql = "SELECT COUNT(DISTINCT format) FROM data"
+                formats_count = self.cache.backend.conn.get(sql)[0][0]
+                tags_count = len(db.all_tags())
+                authors_count = len(db.all_authors())
+                publishers_count = len(db.all_publishers())
+                series_count = len(db.all_series())
             last_modified = db.last_modified().strftime("%Y-%m-%d")
 
         sidebar_html = CONF["SIDEBAR_EXTRA_HTML"]
@@ -377,6 +432,7 @@ class UserInfo(BaseHandler):
             "header": CONF["HEADER"],
             "show_sidebar_sys": CONF.get("SHOW_SIDEBAR_SYS", True),
             "show_network_library": CONF.get("SHOW_NETWORK_LIBRARY", True),
+            "main_page_require_login": CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False),
             "opds_enabled": CONF.get("OPDS_ENABLED", True),
             "webdav_enabled": CONF.get("ENABLE_WEBDAV_SERVICE", True),
             "FEEDBACK_URL": CONF["FEEDBACK_URL"],
@@ -388,6 +444,7 @@ class UserInfo(BaseHandler):
                 "FEEDBACK": CONF["ALLOW_FEEDBACK"],
             },
             "upload": {
+                "max_books": CONF["MAX_UPLOAD_BOOKS"],
                 "chunk_enabled": CONF.get("UPLOAD_CHUNK_ENABLED", True),
                 "chunk_threshold": utils.parse_size_safe(CONF.get("UPLOAD_CHUNK_THRESHOLD", "8MB"), "8MB"),
                 "chunk_size": utils.parse_size_safe(CONF.get("UPLOAD_CHUNK_SIZE", "4MB"), "4MB"),
@@ -400,6 +457,7 @@ class UserInfo(BaseHandler):
         d = {
             "avatar": "https://tva1.sinaimg.cn/default/images/default_avatar_male_50.gif",
             "is_login": False,
+            "can_use_audio_studio": False,
             "is_admin": False,
             "nickname": "",
             "email": "",
@@ -423,6 +481,7 @@ class UserInfo(BaseHandler):
                 "is_login": True,
                 "id": hashlib.sha256(account_key.encode("utf-8")).hexdigest(),
                 "is_admin": user.is_admin() or is_demo_fake_admin,
+                "can_use_audio_studio": self.can_use_audio_studio(),
                 "is_active": user.is_active(),
                 "nickname": user.name or "",
                 "username": user.username,
@@ -437,7 +496,7 @@ class UserInfo(BaseHandler):
         if user and user.extra:
             d["kindle_email"] = user.extra.get("kindle_email", "")
             if detail:
-                for k, v in user.extra.items():
+                for k, v in user.public_extra().items():
                     if k.endswith("_history"):
                         ids = [b["id"] for b in v][:24]
                         books = self.get_books(ids=ids)
@@ -485,6 +544,9 @@ class Welcome(BaseHandler):
 
     @js
     def post(self):
+        return self.submit_invite_code()
+
+    def submit_invite_code(self):
         # 检查人机验证
         passed, msg = check_captcha(self, "welcome")
         if not passed:

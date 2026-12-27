@@ -42,6 +42,8 @@ def main():
                 "requirements.txt",
                 "docker/start.sh",
                 "docker/prepare-nginx-permissions.sh",
+                "docker/prepare-nginx-capability.sh",
+                "docker/nginx.sh",
                 "conf/supervisor/talebook.conf",
                 "conf/nginx/talebook.conf",
                 "webserver/self_check.py",

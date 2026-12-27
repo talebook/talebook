@@ -4,6 +4,7 @@
 
 import asyncio
 import base64
+import binascii
 import datetime
 import logging
 import os
@@ -22,10 +23,19 @@ from webserver.i18n import _, set_language
 # import social_tornado.handlers
 from webserver.models import Item, Message, Reader, ReadingState
 from webserver.services.external_index import is_external_index_format
+from webserver.services.metadata_search import search_books, supports_simplified_keywords
 
 
 messages = defaultdict(list)
 CONF = loader.get_settings()
+
+
+def reader_identity_error(field, *, admin=False):
+    if field == "username":
+        if admin:
+            return {"err": "params.user.exist", "msg": _("用户名已存在")}
+        return {"err": "params.username.exist", "msg": _("用户名已被使用")}
+    return {"err": "params.email.exist", "msg": _("邮箱已被使用")}
 
 
 def day_format(value, format="%Y-%m-%d"):
@@ -188,8 +198,13 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         auth_header = self.request.headers.get("Authorization", "")
         if not auth_header.startswith("Basic "):
             return False
-        auth_decoded = base64.decodebytes(auth_header[6:].encode("ascii")).decode("UTF-8")
-        username, password = auth_decoded.split(":", 2)
+        try:
+            auth_decoded = base64.decodebytes(auth_header[6:].encode("ascii")).decode("UTF-8")
+        except (binascii.Error, UnicodeError):
+            return False
+        username, sep, password = auth_decoded.partition(":")
+        if not sep:
+            return False
         user = self.session.query(Reader).filter(Reader.username == username).first()
         if not user:
             return False
@@ -332,7 +347,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if demo_mode.is_demo_restricted(CONF, user):
             return
         user.access_time = datetime.datetime.now()
-        user.extra["login_ip"] = self.request.remote_ip
+        user.editable_extra()["login_ip"] = self.request.remote_ip
         user.save()
 
     def add_msg(self, status, msg):
@@ -355,11 +370,10 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         return messages
 
     def user_history(self, action, book):
-        if demo_mode.is_demo_restricted(CONF, self.current_user):
+        user = self.current_user
+        if user is None or demo_mode.is_demo_restricted(CONF, user):
             return
-        if not self.user_id():
-            return
-        extra = self.current_user.extra
+        extra = user.editable_extra()
         history = extra.get(action, [])
         for val in history[:12]:
             if val["id"] == book["id"]:
@@ -374,7 +388,6 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         # we have five type of history, so make a average limit of max history
         ITEM_COUNT_LIMIT = 60  # = 32KB/100B/5
         extra[action] = history[:ITEM_COUNT_LIMIT]
-        user = self.current_user
         user.extra.update(extra)
         user.save()
 
@@ -458,7 +471,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         request.user_extra = {}
         request.admin_user = self.admin_user
         if request.user:
-            request.user_extra = self.current_user.extra
+            request.user_extra = self.current_user.public_extra()
             if not request.user.avatar:
                 request.user.avatar = "//tva1.sinaimg.cn/default/images/default_avatar_male_50.gif"
             else:
@@ -520,9 +533,19 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if user_id:
             return set(
                 item.book_id
-                for item in self.session.query(Item).filter(Item.scope == "private", Item.collector_id != user_id).all()
+                for item in self.session.query(Item)
+                .filter(Item.scope == "private", Item.collector_id.is_distinct_from(user_id))
+                .all()
             )
         return set(item.book_id for item in self.session.query(Item).filter(Item.scope == "private").all())
+
+    def can_use_audio_studio(self):
+        return self.is_admin() or bool(
+            self.current_user
+            and self.current_user.can_read()
+            and CONF.get("ALLOW_AUDIOBOOK_STUDIO", True) is True
+            and CONF.get("AUDIOBOOK_ENABLED", True)
+        )
 
     def is_book_owner(self, book_id, user_id):
         auto = int(CONF.get("auto_login", 0))
@@ -666,6 +689,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         item.count_visit += kwargs.get("count_visit", 0)
         item.count_download += kwargs.get("count_download", 0)
         item.save()
+
+    def use_simplified_keywords(self, query):
+        return supports_simplified_keywords(query)
+
+    async def search_library(self, query):
+        return await search_books(self.cache, query)
 
     def search_for_books(self, query):
         self.search_restriction = ""
