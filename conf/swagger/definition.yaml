@@ -3068,7 +3068,7 @@ paths:
                   format: binary
               required:
               - cover
-        description: 提交元数据 JSON，或用 multipart 独立上传封面。
+        description: 提交元数据 JSON，或用 multipart 独立上传 JPEG、PNG、GIF 或 WebP 封面，文件最大 5 MB。
       tags:
       - user - book_detail | 书籍详情与操作
   /api/book/{book_id}/favorite:
@@ -4782,7 +4782,7 @@ paths:
       security: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 installed、params.invalid、params.email.invalid、params.username.invalid、params.password.invalid、db.connect_failed、db.error、file.permission。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 installed、params.invalid、params.email.invalid、params.username.invalid、params.password.invalid、params.site_default_locale、db.connect_failed、db.error、file.permission。
           content:
             application/json:
               schema:
@@ -4799,6 +4799,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -4871,6 +4873,8 @@ paths:
                   format: password
                 title:
                   type: string
+                site_default_locale:
+                  $ref: '#/components/schemas/SiteDefaultLocale'
                 username:
                   type: string
                 password:
@@ -4917,6 +4921,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -4983,7 +4989,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.download_filename_format、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.download_filename_format、params.site_default_locale、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -5000,6 +5006,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -5049,6 +5057,8 @@ paths:
               properties:
                 site_title:
                   type: string
+                site_default_locale:
+                  $ref: '#/components/schemas/SiteDefaultLocale'
                 INVITE_MODE:
                   type: boolean
                 INVITE_CODE:
@@ -9974,6 +9984,26 @@ paths:
               - endpoint
       tags:
       - user - book_reading | 书籍阅读
+  /api/site/locale:
+    get:
+      summary: 读取站点默认语言
+      description: 访客可访问，包括未安装状态和私人书库的访问码页。
+      security: []
+      responses:
+        '200':
+          description: 站点的显示语言设置。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  site_default_locale:
+                    $ref: '#/components/schemas/SiteDefaultLocale'
+      tags:
+      - user - account | 账户
   /api/welcome:
     get:
       summary: 查询站点访问码状态
@@ -10542,7 +10572,7 @@ paths:
       - user - account | 账户
     post:
       summary: 替换当前账号的推送设备
-      description: 需要登录。 省略 devices 或传入空数组会清空个人设备。
+      description: 需要登录。 省略 devices 或传入空数组会清空个人设备。最多 50 条；name 最长 64 字符、type 最长 32 字符、ip 最长 128 字符、schema 最长 8 字符、mailbox 最长 256 字符。port 通常为 1..65535，默认端口为 0 的设备类型（如 kindle）允许 0。
       security:
       - userCookie: []
         sessionTime: []
@@ -10573,21 +10603,30 @@ paths:
               properties:
                 devices:
                   type: array
+                  maxItems: 50
                   items:
                     type: object
                     properties:
                       name:
                         type: string
+                        maxLength: 64
                       type:
                         type: string
+                        maxLength: 32
                       ip:
                         type: string
+                        maxLength: 128
                       port:
                         type: integer
+                        minimum: 0
+                        maximum: 65535
+                        description: 默认端口为 0 的设备类型（如 kindle）允许 0，其余类型为 1..65535。
                       schema:
                         type: string
+                        maxLength: 8
                       mailbox:
                         type: string
+                        maxLength: 256
                         format: email
                         example: reader@example.invalid
       tags:
@@ -22414,6 +22453,10 @@ components:
           type: boolean
         active:
           type: boolean
+    SiteDefaultLocale:
+      type: string
+      description: 站点默认语言。空字符串表示跟随浏览器。
+      enum: ['', zh-CN, en-US, ru-RU]
   securitySchemes:
     basicAuth:
       type: http
