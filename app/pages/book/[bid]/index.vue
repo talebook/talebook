@@ -859,9 +859,9 @@
                     </h2>
                     <div class="book-introduction__body">
                         <div
-                            v-if="book.id > 0 && book.comments && book.comments !== '暂无简介'"
+                            v-if="book.id > 0 && safeBookComments && safeBookComments !== '暂无简介'"
                             class="book-comments"
-                            v-html="book.comments"
+                            v-html="safeBookComments"
                         />
                         <p v-else-if="book.id > 0">
                             {{ t('book.viewDetails') }}
@@ -894,6 +894,7 @@ import BookDetailActions from '~/components/BookDetailActions.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
 import { READING_STATE, useBookReadingState } from '~/composables/useBookReadingState';
 import { readerPathForBook } from '~/utils/comic-reader';
+import { sanitizeBookComments } from '~/utils/safe-html';
 
 const route = useRoute();
 const router = useRouter();
@@ -933,6 +934,7 @@ const book = ref({
     media_type_locked: false,
     online_readable: null
 });
+const safeBookComments = computed(() => sanitizeBookComments(book.value.comments));
 const hasBookLabels = computed(() => (
     book.value.tags?.some(Boolean)
     || (book.value.media_type && book.value.media_type !== 'unknown')

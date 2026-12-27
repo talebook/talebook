@@ -21,6 +21,7 @@ from webserver.services.background_service import BackgroundService
 from webserver.services.booksource.engine import FINISHED_KEYWORDS, SERIAL_KEYWORDS
 from webserver.services.convert import ConvertService
 from webserver.services.source_catalog import SourceCatalogService
+from webserver.utils import sanitize_book_comments
 
 
 CONF = loader.get_settings()
@@ -49,7 +50,7 @@ def _build_metadata(detail):
     author = (detail.authors[0] if detail.authors else "").strip() or _("佚名")
     mi.authors = [author]
     mi.author_sort = author
-    mi.comments = detail.description or ""
+    mi.comments = sanitize_book_comments(detail.description or "")
     if detail.categories:
         mi.tags = list(detail.categories)
     mi.pubdate = utcnow()
