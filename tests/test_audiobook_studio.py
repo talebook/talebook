@@ -18,7 +18,6 @@ from book2audio.script import (
 from tests import test_main
 from tests.test_audiobook import AudiobookFixture
 from tests.test_audiobook import setUpModule as setup_audio
-from tests.test_reader_identity import mysql_engine  # noqa: F401 - shared isolated database fixture
 from webserver import models
 from webserver.migrate_db import ensure_studio_draft_capacity
 from webserver.services import audiobook_studio as studio
@@ -112,9 +111,34 @@ def test_mix_uses_actual_time_and_is_identical_on_retry(tmp_path):
 
     first = mix()
     assert mix() == first
-    pcm = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(output / first["audio"]), "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"]
+    # Output to a file and redirect all standard handles to DEVNULL: on Windows CI
+    # the pytest process can have invalid inherited stdin/stderr handles, and
+    # _get_handles() would fail with OSError [WinError 6] when duplicating them.
+    pcm_path = tmp_path / "chapter-0001.pcm"
+    subprocess.run(
+        [
+            studio._ffmpeg_command(),
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(output / first["audio"]),
+            "-ac",
+            "1",
+            "-ar",
+            "8000",
+            "-f",
+            "s16le",
+            str(pcm_path),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=True,
+        timeout=120,
     )
+    pcm = pcm_path.read_bytes()
     samples = [n[0] for n in struct.iter_unpack("<h", pcm)]
     assert max(abs(n) for n in samples[3200:4000]) < 20
     assert max(abs(n) for n in samples[8080:8720]) > 1000
@@ -134,7 +158,7 @@ def test_invalid_source_and_missing_assets_leave_previous_snapshot(tmp_path):
         studio.asset_path(tmp_path, "../other-book")
 
 
-def test_studio_draft_column_preserves_large_json_on_upgrade(mysql_engine):  # noqa: F811 - pytest fixture
+def test_studio_draft_column_preserves_large_json_on_upgrade(mysql_engine):
     from sqlalchemy import inspect, select
     from sqlalchemy.dialects.mysql import LONGTEXT
 
