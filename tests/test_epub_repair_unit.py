@@ -658,8 +658,8 @@ class TestBatchService(unittest.TestCase):
         self.dir = tempfile.mkdtemp(prefix="talebook-epub-repair-batch-")
         # AsyncService 的线程本地 session 为类级共享：先清理前序测试模块残留的 session，避免通知写入旧 session。
         AsyncService().close_session()
-        self._previous_async_db = AsyncService.db
-        self._previous_async_session_maker = AsyncService.session_maker
+        self._previous_async_db = AsyncService().db
+        self._previous_async_session_maker = AsyncService().session_maker
         self.service = EpubRepairService()
         self.service.is_running = False
         self.service.task_id = None
