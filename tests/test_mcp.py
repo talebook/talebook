@@ -650,6 +650,15 @@ class TestMcpTools(McpTestBase):
             session.query(Annotation).filter(Annotation.id.in_(ids)).delete(synchronize_session=False)
             session.commit()
 
+    def test_progress_requires_active_reader_with_read_permission(self):
+        with mock.patch.dict(loader.get_settings(), {"AI_ENABLED": True}):
+            for method, error in (("is_active", "user.activation_required"), ("can_read", "user.no_permission")):
+                with self.subTest(method=method), mock.patch.object(Reader, method, return_value=False):
+                    self.assert_tool_error(self.reader_token, "get_reading_progress", {"book_id": BID_EPUB}, error)
+                    self.assert_tool_error(
+                        self.reader_token, "set_reading_progress", {"book_id": BID_EPUB, "progress": {}}, error
+                    )
+
     def test_reading_progress_and_payload_limit(self):
         with mock.patch.dict(loader.get_settings(), {"AI_ENABLED": True}):
             saved = self.assert_tool_ok(

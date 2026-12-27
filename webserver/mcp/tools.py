@@ -958,11 +958,17 @@ def tool_edit_book(handler, args):
     return {"err": "ok", "msg": _("更新成功")}
 
 
-def tool_get_reading_progress(handler, args):
-    from webserver.services import reading_progress as progress_service  # noqa: F401
+def _require_reading_access(handler, book_id):
+    from webserver.handlers.reading_progress import ACCESS_ERROR_MESSAGES, reading_access_error
 
+    error = reading_access_error(handler, book_id)
+    if error:
+        raise ToolError(error, _(ACCESS_ERROR_MESSAGES[error]))
+
+
+def tool_get_reading_progress(handler, args):
     book_id = _parse_book_id(args)
-    _require_visible_book(handler, book_id)
+    _require_reading_access(handler, book_id)
     user_id = handler.user_id()
     state = (
         handler.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()
@@ -977,7 +983,7 @@ def tool_set_reading_progress(handler, args):
     from webserver.services import reading_progress as progress_service
 
     book_id = _parse_book_id(args)
-    _require_visible_book(handler, book_id)
+    _require_reading_access(handler, book_id)
     progress = args.get("progress")
     if not isinstance(progress, dict):
         raise ToolError("params.invalid", _("阅读进度参数错误"))
