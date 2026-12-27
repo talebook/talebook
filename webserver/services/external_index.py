@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
+import io
 import logging
 import os
 
@@ -44,6 +45,30 @@ def is_external_index_book(session, book_id):
 
 def is_external_index_format(session, book_id, fmt):
     return (fmt or "").upper() in external_index_format_paths(session, book_id)
+
+
+def _managed_book_path(cache, book_id):
+    title = cache.field_for("title", book_id)
+    author = cache.field_for("authors", book_id)[0]
+    return cache.backend.construct_path_name(book_id, title, author)
+
+
+def read_book_cover(db, session, book_id):
+    """Read the cover and its modification time from the book's library directory."""
+    cache = db.new_api
+    path = cache.field_for("path", book_id) or ""
+    if not os.path.isabs(path) or not external_index_scanfiles(session, book_id):
+        cover = db.cover(book_id, index_is_id=True)
+        updated = db.cover_last_modified(book_id, index_is_id=True) if cover else None
+        return cover, updated
+
+    # Calibre writes cover.jpg before the import redirects books.path to the source directory.
+    with cache.read_lock:
+        path = _managed_book_path(cache, book_id)
+        buffer = io.BytesIO()
+        if not cache.backend.copy_cover_to(path, buffer):
+            return None, None
+        return buffer.getvalue(), cache.backend.cover_last_modified(path)
 
 
 def _refresh_calibre_caches(db, book_id=None, added=False):
@@ -113,15 +138,18 @@ def add_external_index_record(db, session, mi, fpath, fmt, existing_book_id=None
     return create_external_index_book(db, mi, fpath, fmt), True
 
 
-def clear_book_path(db, book_id):
+def _set_book_path_for_library_operation(db, book_id, *, keep_cover):
     cache = db.new_api
+    book_id = int(book_id)
     with cache.write_lock:
-        cache.backend.execute("UPDATE books SET path='' WHERE id=?", (int(book_id),))
+        # With the library path in place, Calibre can move the cover along with a metadata edit.
+        path = _managed_book_path(cache, book_id) if keep_cover else ""
+        cache.backend.execute("UPDATE books SET path=? WHERE id=?", (path, book_id))
     _refresh_calibre_caches(db, book_id)
 
 
 def delete_external_index_book_record(db, book_id):
-    clear_book_path(db, book_id)
+    _set_book_path_for_library_operation(db, book_id, keep_cover=False)
     db.delete_book(int(book_id))
 
 
@@ -130,7 +158,7 @@ def set_metadata_preserving_external_paths(db, session, book_id, mi, **kwargs):
     if not paths:
         return db.set_metadata(book_id, mi, **kwargs)
 
-    clear_book_path(db, book_id)
+    _set_book_path_for_library_operation(db, book_id, keep_cover=True)
     try:
         return db.set_metadata(book_id, mi, **kwargs)
     finally:
@@ -143,7 +171,7 @@ def rename_items_preserving_external_paths(db, session, field, rename_map, book_
     """Use Calibre's category rename/merge API without moving externally indexed files."""
     paths_by_book = {int(book_id): paths for book_id in book_ids if (paths := external_index_format_paths(session, book_id))}
     for book_id in paths_by_book:
-        clear_book_path(db, book_id)
+        _set_book_path_for_library_operation(db, book_id, keep_cover=True)
     try:
         return db.new_api.rename_items(field, rename_map)
     finally:

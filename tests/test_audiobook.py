@@ -306,6 +306,11 @@ class TestAudiobookAPI(AudiobookFixture, test_main.TestWithAdminUser):
             json.dumps({"chapter_id": True}),
             json.dumps({"chapter_id": chapter.id, "position_ms": "bad"}),
             json.dumps({"chapter_id": chapter.id, "position_ms": True}),
+            json.dumps({"chapter_id": chapter.id, "position_ms": 1.9}),
+            json.dumps({"chapter_id": chapter.id, "position_ms": 2**63}),
+            '{"chapter_id": %d, "position_ms": 1e400}' % chapter.id,
+            json.dumps({"chapter_id": 2**63, "position_ms": 0}),
+            json.dumps({"chapter_id": 1.5, "position_ms": 0}),
             json.dumps({"chapter_id": chapter.id + 9999}),
             json.dumps({}),
         ]

@@ -744,7 +744,7 @@ class AudiobookJobs(BaseHandler):
         book_ids = {job.book_id for job in jobs}
         books = {}
         for source in self.db.get_data_as_dict(ids=list(book_ids)) if book_ids else []:
-            value = utils.SimpleBookFormatter(source, self.cdn_url, self.api_url).format()
+            value = utils.SimpleBookFormatter(source, self.cdn_url, self.api_url, self.db).format()
             books[value["id"]] = {
                 "id": value["id"],
                 "title": value["title"],
@@ -1406,18 +1406,23 @@ class AudiobookBookmarks(BaseHandler):
             return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         raw_chapter_id = body.get("chapter_id", 0)
         try:
-            if isinstance(raw_chapter_id, bool):
+            if type(raw_chapter_id) not in (int, str):
                 raise ValueError
-            chapter = self.session.get(AudiobookChapter, int(raw_chapter_id))
+            chapter_id = int(raw_chapter_id)
+            if not 0 < chapter_id < 2**63:
+                raise ValueError
+            chapter = self.session.get(AudiobookChapter, chapter_id)
         except (TypeError, ValueError):
             chapter = None
         if not chapter or chapter.edition_id != edition.id:
             return {"err": "params.invalid", "msg": _("章节无效")}
         raw_position_ms = body.get("position_ms", 0)
         try:
-            if isinstance(raw_position_ms, bool):
+            if type(raw_position_ms) not in (int, str):
                 raise ValueError
             position_ms = max(0, int(raw_position_ms))
+            if position_ms >= 2**63:
+                raise ValueError
         except (TypeError, ValueError):
             return {"err": "params.invalid", "msg": _("播放位置无效")}
         row = AudiobookBookmark(

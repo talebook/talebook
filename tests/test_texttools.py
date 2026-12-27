@@ -5,6 +5,7 @@ import zipfile
 from unittest import mock
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from tests.test_main import BID_EPUB, BID_TXT, TestApp, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init_main
@@ -34,6 +35,7 @@ def setUpModule():
 def test_private_import_does_not_write_book_data_when_scope_cannot_be_saved():
     db, session, metadata = mock.Mock(), mock.Mock(), mock.Mock()
     db.create_book_entry.return_value = 9000
+    session.get.return_value = None
     session.commit.side_effect = RuntimeError("cannot save scope")
     with pytest.raises(RuntimeError, match="cannot save scope"):
         _import_private_book(db, session, metadata, "transformed.txt", 2)
@@ -41,6 +43,21 @@ def test_private_import_does_not_write_book_data_when_scope_cannot_be_saved():
     db.set_metadata.assert_not_called()
     db.add_format_with_hooks.assert_not_called()
     db.delete_book.assert_called_once_with(9000, permanent=True)
+
+
+def test_private_import_retries_if_another_session_claims_the_id():
+    db, session, metadata = mock.Mock(), mock.Mock(), mock.Mock()
+    db.create_book_entry.side_effect = [9000, 9001]
+    db.add_format_with_hooks.return_value = True
+    existing_item = Item()
+    session.get.side_effect = [None, existing_item, None]
+    session.commit.side_effect = [IntegrityError("INSERT INTO items", {}, ValueError("duplicate id")), None]
+
+    assert _import_private_book(db, session, metadata, "combined.epub", 2) == 9001
+    db.delete_book.assert_called_once_with(9000, permanent=True)
+    session.delete.assert_not_called()
+    db.set_metadata.assert_called_once_with(9001, metadata, force_changes=True)
+    db.add_format_with_hooks.assert_called_once_with(9001, "EPUB", "combined.epub", index_is_id=True)
 
 
 def _tmp_epub(text_map):
@@ -272,6 +289,7 @@ class TestBookToolActions(TestApp):
             "talebook.tool.text-replace",
             "talebook.tool.zh-converter",
             "talebook.tool.txt-fixer",
+            "talebook.tool.epub-merge",
         ):
             self._set_tool_enabled(plugin_key, True)
 
@@ -286,6 +304,7 @@ class TestBookToolActions(TestApp):
                 "talebook.tool.text-replace",
                 "talebook.tool.zh-converter",
                 "talebook.tool.epub-beautify",
+                "talebook.tool.epub-merge",
             },
         )
         self.assertEqual(
