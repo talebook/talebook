@@ -78,6 +78,8 @@ class TestFormatPruningService(unittest.TestCase):
                 4: ["EPUB", "AZW3", "MOBI"],
             }
         )
+        self._previous_async_db = AsyncService.db
+        self._previous_async_session_maker = AsyncService.session_maker
         AsyncService().setup(self.fake_db, lambda: self.session)
         self.async_patch = mock.patch.object(AsyncService, "async_mode", return_value=False)
         self.async_patch.start()
@@ -95,7 +97,8 @@ class TestFormatPruningService(unittest.TestCase):
             self.background._tasks.pop(task_id, None)
         self.service.task_id = None
         self.service.close_session()
-        AsyncService().setup(None, None)
+        # 恢复其他测试模块依赖的全局 Calibre 书库配置，避免单测把 AsyncService.db 置空。
+        AsyncService().setup(self._previous_async_db, self._previous_async_session_maker)
 
     def _remove_formats(self, db, session, book_id, formats):
         self.removed_calls.append((book_id, list(formats)))
