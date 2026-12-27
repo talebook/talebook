@@ -41,6 +41,7 @@ export const useMainStore = defineStore('main', () => {
     show_network_library: true,
     main_page_require_login: false,
     upload: {
+      max_books: 10,
       chunk_enabled: true,
       chunk_threshold: 8 * 1024 * 1024,
       chunk_size: 4 * 1024 * 1024,
