@@ -151,7 +151,7 @@ KOReader 原生同步是 **Talebook 直接作为 KOReader 设备书库与阅读�
 |---|---|---|
 | 阅读位置 | `koreader_positions`，`KoreaderPosition` 模型 | 复合主键 `(reader_id, book_id, format)`，保存 `xpointer`、`percent`、`client_updated_at`、设备标识与名称 |
 | 阅读时长 | `reading_duration_entries`，`ReadingDurationEntry` 模型 | 唯一指纹 `fingerprint` 保证幂等，记录 `reader_id`、`book_id`、`format`、`day`、`seconds`、`seq` |
-| 删除墓碑 | `koreader_note_tombstones`，`KoreaderNoteTombstone` 模型 | 唯一约束 `(reader_id, book_id, note_id)`，保存 `deleted_at` |
+| 删除墓碑 | `koreader_note_tombstones`，`KoreaderNoteTombstone` 模型 | 唯一约束 `(reader_id, book_id, format, note_id)`，保存 `deleted_at` |
 | 阅读状态 | `reading_state`，`ReadingState` 模型 | 收藏、书架、已读状态、进度桥接与下载标记共用现有表 |
 | 权威批注 | `annotations`，`Annotation` 模型 | KOReader 批注写入现有批注表，`client_id` 由书、格式与批注标识哈希得到 |
 | 外部副本 | `annotation_sources`，`AnnotationSource` 模型 | `source_name = koreader`，`source_connection_id = <book_id>:<format>`，`source_annotation_id = <note_id>`；`source_position` 只保存定位键 |

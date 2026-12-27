@@ -1014,6 +1014,7 @@ def _upsert_annotation(session, handler, reader_id, book_id, fmt, note, now):
         .filter(
             KoreaderNoteTombstone.reader_id == reader_id,
             KoreaderNoteTombstone.book_id == book_id,
+            KoreaderNoteTombstone.format == fmt,
             KoreaderNoteTombstone.note_id == note_id,
         )
         .first()
@@ -1025,6 +1026,7 @@ def _upsert_annotation(session, handler, reader_id, book_id, fmt, note, now):
             tombstone = KoreaderNoteTombstone(
                 reader_id=reader_id,
                 book_id=book_id,
+                format=fmt,
                 note_id=note_id,
                 deleted_at=deleted_at,
                 update_time=now,
@@ -1150,7 +1152,11 @@ def _book_note_records(session, reader_id, book_id, fmt):
 
     for tombstone in (
         session.query(KoreaderNoteTombstone)
-        .filter(KoreaderNoteTombstone.reader_id == reader_id, KoreaderNoteTombstone.book_id == book_id)
+        .filter(
+            KoreaderNoteTombstone.reader_id == reader_id,
+            KoreaderNoteTombstone.book_id == book_id,
+            KoreaderNoteTombstone.format == fmt,
+        )
         .all()
     ):
         note_id = tombstone.note_id

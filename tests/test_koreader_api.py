@@ -416,6 +416,38 @@ class TestKoreaderMatchAndAnnotationsApi(KoreaderApiMixin, TestWithUserLogin):
         self.assertEqual(d["err"], "ok")
         self.assertEqual(d["notes"], [])
 
+    def test_annotation_tombstones_are_isolated_per_format(self):
+        note = {"id": "shared-note", "text": "同一标识", "xpointer0": "/x", "updatedAt": 1760900000000}
+        for fmt in ("epub", "pdf"):
+            d = self.post_json(
+                "/api/koreader/annotations",
+                {"book_id": BID_EPUB, "format": fmt, "notes": [note]},
+            )
+            self.assertEqual(d["err"], "ok")
+
+        d = self.post_json(
+            "/api/koreader/annotations",
+            {
+                "book_id": BID_EPUB,
+                "format": "epub",
+                "notes": [{"id": "shared-note", "deletedAt": 1760900001000, "updatedAt": 1760900001000}],
+            },
+        )
+        self.assertEqual(d["err"], "ok")
+        self.assertTrue(d["notes"][0]["deleted_at"])
+
+        pdf = self.post_json(
+            "/api/koreader/annotations",
+            {"book_id": BID_EPUB, "format": "pdf", "notes": [], "ack": "1970-01-01T00:00:00Z"},
+        )
+        self.assertEqual(pdf["err"], "ok")
+        self.assertEqual([item["id"] for item in pdf["notes"]], ["shared-note"])
+        self.assertNotIn("deleted_at", pdf["notes"][0])
+
+        session = get_db()
+        tombstone = session.query(KoreaderNoteTombstone).one()
+        self.assertEqual(tombstone.format, "epub")
+
     def test_annotation_limits_request_body_and_count(self):
         too_many = [{"id": f"n{i}", "text": "x", "xpointer0": "/x"} for i in range(koreader_service.NOTES_LIMIT + 1)]
         d = self.post_json("/api/koreader/annotations", {"book_id": BID_EPUB, "format": "epub", "notes": too_many})

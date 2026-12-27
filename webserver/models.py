@@ -1498,11 +1498,14 @@ class KoreaderNoteTombstone(Base, SQLAlchemyMixin):
     """KOReader 批注删除墓碑，保证删除在重启与多端之间可同步。"""
 
     __tablename__ = "koreader_note_tombstones"
-    __table_args__ = (UniqueConstraint("reader_id", "book_id", "note_id", name="uq_koreader_tombstone_note"),)
+    __table_args__ = (
+        UniqueConstraint("reader_id", "book_id", "format", "note_id", name="uq_koreader_tombstone_note"),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
     book_id = Column(Integer, nullable=False, index=True)
+    format = Column(String(16), default="epub", nullable=False)
     note_id = Column(String(128), nullable=False)
     deleted_at = Column(BigInteger, nullable=False)
     update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
