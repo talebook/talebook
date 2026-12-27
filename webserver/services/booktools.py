@@ -13,6 +13,8 @@ import os
 import time
 from typing import Callable, List, Optional
 
+from sqlalchemy.exc import IntegrityError
+
 from webserver import utils
 
 
@@ -54,8 +56,8 @@ def get_format_path(db, book_id: int, fmt: str) -> str:
         # 提前验证可读性（权限 / 独占锁定 / 已删除句柄等），转成友好错误
         with open(path, "rb") as f:
             f.read(1)
-    except (PermissionError, OSError) as err:
-        raise RuntimeError("无法读取 %s 文件：%s" % (fmt, err)) from err
+    except OSError as err:
+        raise RuntimeError("无法读取 %s 文件" % fmt) from err
     return path
 
 
@@ -92,42 +94,65 @@ def overwrite_format(
     return backup_path
 
 
-def _import_private_book(db, session, metadata, out_path, collector_id):
+def _import_private_book(db, session, metadata, out_path, collector_id, *, publish=False):
     """先建立私有权限，再把正文和元数据写入 Calibre。"""
     from calibre.ebooks.metadata.book.base import Metadata
 
     from webserver.models import Item
 
-    # Item 和 Calibre 分属两个数据库。权限提交前，只创建不含原书数据的空记录。
-    book_id = db.create_book_entry(Metadata(None))
-    if not book_id:
-        raise RuntimeError("导入文件失败，Calibre未返回书籍ID")
-    acl_saved = False
-    try:
-        item = Item()
-        item.book_id = book_id
-        item.scope = "private"
-        item.collector_id = collector_id
-        session.add(item)
-        session.commit()
-        acl_saved = True
-        db.set_metadata(book_id, metadata, force_changes=True)
-        fmt = os.path.splitext(out_path)[1][1:].upper()
-        if not db.add_format_with_hooks(book_id, fmt, out_path, index_is_id=True):
-            raise RuntimeError("导入文件失败，Calibre未写入书籍格式")
-    except Exception:
-        session.rollback()
+    while True:
+        # 权限提交前，Calibre 只分配一条不含原书数据的空记录。
+        book_id = db.create_book_entry(Metadata(None))
+        if not book_id:
+            raise RuntimeError("导入文件失败，Calibre未返回书籍ID")
+        acl_saved = False
         try:
-            # 如果书库清理失败，保留已保存的私有权限。
-            db.delete_book(book_id, permanent=True)
-            if acl_saved:
-                session.delete(item)
+            # 两个数据库的编号进度可能不同。清理刚分配的空记录，留下同号历史权限。
+            if session.get(Item, book_id) is not None:
+                db.delete_book(book_id, permanent=True)
+                continue
+            item = Item()
+            item.book_id = book_id
+            item.scope = "private"
+            item.collector_id = collector_id
+            session.add(item)
+            session.commit()
+            acl_saved = True
+            db.set_metadata(book_id, metadata, force_changes=True)
+            fmt = os.path.splitext(out_path)[1][1:].upper()
+            if not db.add_format_with_hooks(book_id, fmt, out_path, index_is_id=True):
+                raise RuntimeError("导入文件失败，Calibre未写入书籍格式")
+            if publish:
+                item.scope = "public"
                 session.commit()
-        except Exception:
+        except Exception as exc:
             session.rollback()
-            logging.exception("[booktools] Failed to clean up book_id=%d", book_id)
-        raise
-    return book_id
+            try:
+                # 如果书库清理失败，保留已保存的私有权限。
+                db.delete_book(book_id, permanent=True)
+                if acl_saved:
+                    session.delete(item)
+                    session.commit()
+                elif isinstance(exc, IntegrityError) and session.get(Item, book_id) is not None:
+                    # 另一个会话可能在检查 ID 后抢先写入。保留该记录，重新分配 ID。
+                    continue
+            except Exception:
+                session.rollback()
+                logging.exception("[booktools] Failed to clean up book_id=%d", book_id)
+            raise
+        return book_id
+
+
+def discard_new_book(db, session, book_id):
+    """Remove an imported book if another step of the same operation fails."""
+    from webserver.models import Item
+
+    session.rollback()
+    db.delete_book(book_id, permanent=True)
+    item = session.get(Item, book_id)
+    if item is not None:
+        session.delete(item)
+        session.commit()
 
 
 def import_as_new_book(
@@ -141,6 +166,7 @@ def import_as_new_book(
     title_override: Optional[str] = None,
     authors_override: Optional[List[str]] = None,
     collector_id: Optional[int] = None,
+    source_book_ids: Optional[List[int]] = None,
 ) -> int:
     """以新书身份入库：复用原书完整元数据 + 封面，标题追加后缀。
 
@@ -152,6 +178,7 @@ def import_as_new_book(
     :param language:      可选，覆盖语言字段（如 ``"zh"`` / ``"zht"``）。
     :param convert_text:  可选，标题 / 作者文本转换函数（繁简转换使用）。
     :param collector_id:  公开书另存时的收藏者 ID。私有书继承源书收藏者。
+    :param source_book_ids: 多本书的输入。任一本为私有时，新书归发起人私有。
     :return: 新书 Calibre book_id。
     """
     from webserver.models import Item
@@ -181,8 +208,13 @@ def import_as_new_book(
         mi.languages = ["zho"]
     mi.uuid = None  # 新书应使用独立 UUID，避免与原书冲突
 
-    source_item = session.get(Item, src_book_id)
     logging.info("[booktools] Importing as new book: book_id=%d", src_book_id)
+    if source_book_ids:
+        source_items = [session.get(Item, book_id) for book_id in source_book_ids]
+        public = all(item is None or item.scope != "private" for item in source_items)
+        return _import_private_book(db, session, mi, out_path, collector_id, publish=public)
+
+    source_item = session.get(Item, src_book_id)
     if source_item is not None and source_item.scope == "private":
         return _import_private_book(db, session, mi, out_path, source_item.collector_id)
 

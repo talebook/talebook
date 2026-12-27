@@ -25,7 +25,7 @@ class TestUserMailFailure(TestWithUserLogin):
             session.query(models.Reader).filter(models.Reader.id.in_(user_ids)).delete(synchronize_session=False)
         session.commit()
 
-    def create_user(self, user_id, username, email, password="OldPass123"):
+    def create_user(self, user_id, username, email, password="OldPass123", active=True):
         self.delete_user(username)
         session = get_db()
         user = models.Reader(
@@ -33,7 +33,7 @@ class TestUserMailFailure(TestWithUserLogin):
             username=username,
             email=email,
             name="Mail Test",
-            active=True,
+            active=active,
             create_time=datetime.datetime(2026, 1, 2, 3, 4, 5),
         )
         user.set_secure_password(password)
@@ -92,7 +92,7 @@ class TestUserMailFailure(TestWithUserLogin):
 
     def test_resend_activation_returns_friendly_error_when_mail_fails(self):
         username = "tb668_active_fail"
-        self.create_user(668003, username, "tb668_active_fail@example.com")
+        self.create_user(668003, username, "tb668_active_fail@example.com", active=False)
         try:
             with (
                 mock.patch.object(BaseHandler, "user_id", return_value=668003),
@@ -108,7 +108,7 @@ class TestUserMailFailure(TestWithUserLogin):
 
     def test_resend_activation_succeeds_when_mail_works(self):
         username = "tb668_active_ok"
-        self.create_user(668004, username, "tb668_active_ok@example.com")
+        self.create_user(668004, username, "tb668_active_ok@example.com", active=False)
         try:
             with (
                 mock.patch.object(BaseHandler, "user_id", return_value=668004),
@@ -212,7 +212,7 @@ class TestUserMailFailure(TestWithUserLogin):
 
     def test_resend_activation_real_async_mode_returns_friendly_error_when_send_fails(self):
         username = "tb668_async_active"
-        self.create_user(668006, username, "tb668_async_active@example.com")
+        self.create_user(668006, username, "tb668_async_active@example.com", active=False)
         try:
             with (
                 mock.patch.object(BaseHandler, "user_id", return_value=668006),
