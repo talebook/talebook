@@ -16,7 +16,7 @@ from unittest import mock
 from PIL import Image
 from tornado.testing import gen_test
 
-from tests.test_main import TestApp, TestWithUserLogin, testdir
+from tests.test_main import BID_EPUB, TestApp, TestWithUserLogin, temporary_book_scope, testdir
 from tests.test_main import setUpModule as init
 from tests.test_pdf_import_cover import assert_pdf_cover, minimal_pdf
 
@@ -288,6 +288,111 @@ class TestUploadFormatSecurity(TestWithUserLogin):
                     session.rollback()
                     session.query(Item).filter(Item.book_id == book_id).delete()
                     session.commit()
+
+
+class TestUploadTargetBook(TestWithUserLogin):
+    """书籍详情“上传新格式”携带 bid 时的目标书籍校验与追加写入测试"""
+
+    @mock.patch("webserver.handlers.book.BookUpload.get_upload_file")
+    def test_upload_with_bid_appends_format_despite_different_metadata(self, get_file):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        from webserver import loader
+        from webserver.services.external_index import remove_formats_preserving_external_files
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        self.assertFalse(legacy.new_api.has_format(BID_EPUB, "PDF"))
+        get_file.return_value = ("completely-different.pdf", minimal_pdf())
+        before_ids = set(legacy.new_api.all_book_ids())
+        original_title = legacy.new_api.field_for("title", BID_EPUB)
+        original_authors = list(legacy.new_api.field_for("authors", BID_EPUB))
+        try:
+            with (
+                tempfile.TemporaryDirectory() as upload_dir,
+                mock.patch.dict(loader.get_settings(), {"upload_path": upload_dir, "auto_fill_meta": False}),
+                mock.patch(
+                    "webserver.handlers.book.read_pdf_upload_metadata",
+                    return_value=Metadata("另一本书", ["另一位作者"]),
+                ),
+                mock.patch("webserver.services.autofill.AutoFillService.auto_fill"),
+            ):
+                result = self.json(f"/api/book/upload?bid={BID_EPUB}", method="POST", body="")
+
+            self.assertEqual(result["err"], "ok")
+            self.assertEqual(result["book_id"], BID_EPUB)
+            self.assertTrue(legacy.new_api.has_format(BID_EPUB, "PDF"))
+            self.assertEqual(set(legacy.new_api.all_book_ids()), before_ids)
+            self.assertEqual(legacy.new_api.field_for("title", BID_EPUB), original_title)
+            self.assertEqual(list(legacy.new_api.field_for("authors", BID_EPUB)), original_authors)
+        finally:
+            if legacy.new_api.has_format(BID_EPUB, "PDF"):
+                session.rollback()
+                remove_formats_preserving_external_files(legacy, session, BID_EPUB, ["PDF"])
+
+    @mock.patch("webserver.handlers.book.BookUpload.get_upload_file")
+    def test_upload_with_bid_existing_format_is_samebook(self, get_file):
+        from webserver import loader
+
+        legacy = self.get_app().settings["legacy"]
+        path = testdir + "/cases/old.epub"
+        with open(path, "rb") as f:
+            data = f.read()
+        get_file.return_value = ("different-title.epub", data)
+        with (
+            tempfile.TemporaryDirectory() as upload_dir,
+            mock.patch.dict(loader.get_settings(), {"upload_path": upload_dir}),
+            mock.patch.object(legacy, "add_format") as add_format,
+            mock.patch.object(legacy, "import_book") as import_book,
+            mock.patch("webserver.handlers.book.BookUploadBase._save_media_type"),
+        ):
+            result = self.json(f"/api/book/upload?bid={BID_EPUB}", method="POST", body="")
+
+        self.assertEqual(result["err"], "samebook")
+        self.assertEqual(result["book_id"], BID_EPUB)
+        add_format.assert_not_called()
+        import_book.assert_not_called()
+
+    @mock.patch("webserver.handlers.book.BookUpload.get_upload_file")
+    def test_upload_with_bid_rejects_non_owner(self, get_file):
+        from webserver.handlers.base import BaseHandler
+
+        legacy = self.get_app().settings["legacy"]
+        get_file.return_value = ("other.pdf", minimal_pdf())
+        with (
+            temporary_book_scope(BID_EPUB, "public", collector_id=1),
+            mock.patch.object(BaseHandler, "user_id", return_value=2),
+            mock.patch.object(legacy, "add_format") as add_format,
+            mock.patch.object(legacy, "import_book") as import_book,
+        ):
+            result = self.json(f"/api/book/upload?bid={BID_EPUB}", method="POST", body="")
+
+        self.assertEqual(result["err"], "permission")
+        get_file.assert_not_called()
+        add_format.assert_not_called()
+        import_book.assert_not_called()
+
+    @mock.patch("webserver.handlers.book.BookUpload.get_upload_file")
+    def test_upload_with_bid_requires_edit_permission(self, get_file):
+        from webserver.models import Reader
+
+        get_file.return_value = ("other.pdf", minimal_pdf())
+        with (
+            temporary_book_scope(BID_EPUB, "public", collector_id=1),
+            mock.patch.object(Reader, "can_edit", return_value=False),
+        ):
+            result = self.json(f"/api/book/upload?bid={BID_EPUB}", method="POST", body="")
+
+        self.assertEqual(result["err"], "permission")
+        get_file.assert_not_called()
+
+    @mock.patch("webserver.handlers.book.BookUpload.get_upload_file")
+    def test_upload_with_invalid_bid_rejected(self, get_file):
+        for bid in ("0", "-1", "abc", "999999999"):
+            with self.subTest(bid=bid):
+                result = self.json(f"/api/book/upload?bid={bid}", method="POST", body="")
+                self.assertEqual(result["err"], "params.book.invalid")
+        get_file.assert_not_called()
 
 
 class TestUploadChunk(TestWithUserLogin):
@@ -602,6 +707,41 @@ class TestUploadChunk(TestWithUserLogin):
         d = json.loads(rsp.body)
         self.assertEqual(d["err"], "exception")
         self.assertTrue(os.path.isdir(chunk_dir))
+
+    @mock.patch("webserver.handlers.book.read_pdf_upload_metadata")
+    @mock.patch("webserver.services.autofill.AutoFillService.auto_fill")
+    def test_complete_with_bid_appends_format_to_target_book(self, _auto_fill, read_metadata):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        from webserver import loader
+        from webserver.services.external_index import remove_formats_preserving_external_files
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        self.assertFalse(legacy.new_api.has_format(BID_EPUB, "PDF"))
+        read_metadata.return_value = Metadata("另一本书", ["另一位作者"])
+        data = minimal_pdf()
+        mid = len(data) // 2
+        try:
+            with (
+                tempfile.TemporaryDirectory() as upload_dir,
+                mock.patch.dict(loader.get_settings(), {"upload_path": upload_dir, "auto_fill_meta": False}),
+            ):
+                upload_id = "target-complete"
+                for index, part in enumerate((data[:mid], data[mid:])):
+                    self.assertEqual(self._upload_chunk(upload_id, index, 2, part)["err"], "ok")
+                body = urllib.parse.urlencode(
+                    {"upload_id": upload_id, "filename": "completely-different.pdf", "total_chunks": 2}
+                )
+                result = self.json(f"/api/book/upload/complete?bid={BID_EPUB}", method="POST", body=body)
+
+            self.assertEqual(result["err"], "ok")
+            self.assertEqual(result["book_id"], BID_EPUB)
+            self.assertTrue(legacy.new_api.has_format(BID_EPUB, "PDF"))
+        finally:
+            if legacy.new_api.has_format(BID_EPUB, "PDF"):
+                session.rollback()
+                remove_formats_preserving_external_files(legacy, session, BID_EPUB, ["PDF"])
 
     def test_stale_chunk_dir_cleaned_up(self):
         """超过TTL未完成的分片目录，应在后续分片请求时被自动清理"""
