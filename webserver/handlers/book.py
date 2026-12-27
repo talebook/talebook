@@ -291,7 +291,7 @@ class BookConverter(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍不存在")}
 
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限")}
 
         source_format = self.get_argument("source_format", "").strip().lower()
@@ -324,8 +324,6 @@ class BookConverter(BaseHandler):
             }
 
         if target_format == "cbz":
-            if not self.current_user.can_edit():
-                return {"err": "user.no_permission", "msg": _("无权限")}
             if book.get("media_type") != MEDIA_TYPE_COMIC:
                 return {"err": "params.convert.media_type", "msg": _("只有漫画型 EPUB 可以转换为 CBZ")}
             task = ConvertService().submit_comic_conversion(self.user_id(), book_id, book["fmt_epub"], book.get("title"))
@@ -351,7 +349,7 @@ class BookToPDF(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍不存在")}
 
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限")}
 
         fmts = []
@@ -909,7 +907,7 @@ class BookRefer(BaseHandler):
         mi = self.db.get_metadata(book_id, index_is_id=True)
         if not mi:
             return {"err": "params.book.invalid", "msg": _("书籍不存在")}
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限")}
 
         original_cover_data = mi.cover_data
@@ -1029,6 +1027,8 @@ class BookEdit(BaseHandler):
                         # 其他类型使用空字符串
                         mi.set(key, " ")
                 else:
+                    if key == "comments":
+                        val = utils.sanitize_book_comments(val)
                     mi.set(key, val)
 
         # Let Calibre regenerate sort values for changed names. A sort value
@@ -1588,7 +1588,26 @@ class BookUploadBase(BaseHandler):
         with tempfile.TemporaryDirectory(prefix="pdf-upload-", dir=os.path.dirname(fpath)) as directory:
             yield os.path.join(directory, os.path.basename(fpath))
 
-    async def import_uploaded_book(self, fpath, fmt):
+    def resolve_upload_target(self):
+        """解析并校验“上传新格式”指定的目标书籍 bid。"""
+        raw_bid = self.get_argument("bid", "")
+        if not raw_bid:
+            return None, None
+        if not re.fullmatch(r"[1-9][0-9]{0,17}", raw_bid):
+            return None, {"err": "params.book.invalid", "msg": _("书籍不存在")}
+        bid = int(raw_bid)
+        books = self.db.get_data_as_dict(ids=[bid])
+        if not books:
+            return None, {"err": "params.book.invalid", "msg": _("书籍不存在")}
+        if (
+            not self.current_user
+            or not self.current_user.can_edit()
+            or not (self.is_admin() or self.is_book_owner(bid, self.user_id()))
+        ):
+            return None, {"err": "permission", "msg": _("无权操作")}
+        return books[0], None
+
+    async def import_uploaded_book(self, fpath, fmt, target_book=None):
         try:
             analysis = analyze_media_file(fpath, fmt)
         except InvalidMediaError as err:
@@ -1624,8 +1643,22 @@ class BookUploadBase(BaseHandler):
             # 确保author_sort也被设置，与批量导入逻辑保持一致
             mi.author_sort = mi.authors[0] if mi.authors else ""
 
+        mi.comments = utils.sanitize_book_comments(mi.comments)
         logging.info("upload mi.title = " + repr(mi.title))
-        books = self.db.books_with_same_title(mi)
+        target_book_id = int(target_book["id"]) if target_book is not None else None
+        if target_book_id is not None:
+            target_formats = target_book.get("available_formats") or ()
+            if isinstance(target_formats, str):
+                target_formats = target_formats.replace(",", " ").split()
+            if any(str(value).upper() == fmt.upper() for value in target_formats):
+                self._save_media_type(target_book_id, analysis.media_type)
+                return {
+                    "err": "samebook",
+                    "msg": _("书籍《%s》已存在这一图书格式 %s") % (target_book.get("title") or mi.title, fmt),
+                    "book_id": target_book_id,
+                }
+
+        books = [] if target_book_id is not None else self.db.books_with_same_title(mi)
         same_author_book_id = None
 
         if books:
@@ -1655,8 +1688,28 @@ class BookUploadBase(BaseHandler):
                             "book_id": same_author_book_id,
                         }
 
+        if target_book_id is not None:
+            logging.info(
+                "import [%s] to target book %d from %s with format %s",
+                repr(mi.title),
+                target_book_id,
+                fpath,
+                fmt,
+            )
+            added = add_book_format(self.db, target_book_id, mi, fpath, fmt, replace=False)
+            if not added:
+                if self.cache.has_format(target_book_id, fmt.upper()):
+                    self._save_media_type(target_book_id, analysis.media_type)
+                    return {
+                        "err": "samebook",
+                        "msg": _("书籍《%s》已存在这一图书格式 %s") % (target_book.get("title") or mi.title, fmt),
+                        "book_id": target_book_id,
+                    }
+                return {"err": "upload.error", "msg": _("上传失败，请稍后再试")}
+            book_id = target_book_id
+            self._save_media_type(book_id, analysis.media_type)
         # 如果存在同名同作者书籍，添加格式到该书籍
-        if same_author_book_id:
+        elif same_author_book_id:
             logging.info("import [%s] from %s with format %s", repr(mi.title), fpath, fmt)
             add_book_format(self.db, same_author_book_id, mi, fpath, fmt)
             book_id = same_author_book_id
@@ -1719,6 +1772,9 @@ class BookUpload(BookUploadBase):
         err = self.check_upload_permission()
         if err:
             return err
+        target_book, err = self.resolve_upload_target()
+        if err:
+            return err
         name, data = self.get_upload_file()
         if not name or data is None:
             return {"err": "params.ebook", "msg": _("请选择要上传的文件")}
@@ -1754,7 +1810,7 @@ class BookUpload(BookUploadBase):
                 f.write(data)
             logging.debug("save upload file into [%s]", staged_path)
 
-            return await self.import_uploaded_book(staged_path, fmt)
+            return await self.import_uploaded_book(staged_path, fmt, target_book=target_book)
 
 
 class BookUploadChunk(BookUploadBase):
@@ -1766,6 +1822,9 @@ class BookUploadChunk(BookUploadBase):
             return {"err": "params.chunk_disabled", "msg": _("分片上传功能已禁用")}
 
         err = self.check_upload_permission()
+        if err:
+            return err
+        err = self.resolve_upload_target()[1]
         if err:
             return err
 
@@ -1829,6 +1888,9 @@ class BookUploadComplete(BookUploadBase):
             return {"err": "params.chunk_disabled", "msg": _("分片上传功能已禁用")}
 
         err = self.check_upload_permission()
+        if err:
+            return err
+        target_book, err = self.resolve_upload_target()
         if err:
             return err
 
@@ -1907,7 +1969,7 @@ class BookUploadComplete(BookUploadBase):
             shutil.rmtree(chunk_dir, ignore_errors=True)
 
             logging.debug("save chunked upload file into [%s]", staged_path)
-            return await self.import_uploaded_book(staged_path, fmt)
+            return await self.import_uploaded_book(staged_path, fmt, target_book=target_book)
 
 
 @functools.lru_cache(maxsize=1)
@@ -2277,6 +2339,24 @@ class BookTxtInit(BaseHandler):
         }
 
 
+def _check_push_permission(handler, permission_msg, inactive_msg):
+    """校验推送权限。
+
+    未登录访客是否允许推送仅由 ALLOW_GUEST_PUSH 控制；已登录用户无论开关取值如何，
+    都必须通过 push 能力权限与账号激活状态校验。
+    """
+    user = handler.current_user
+    if not user:
+        if not CONF["ALLOW_GUEST_PUSH"]:
+            return {"err": "user.need_login", "msg": _("请先登录")}
+        return None
+    if not user.can_push():
+        return {"err": "permission", "msg": permission_msg}
+    if not user.is_active():
+        return {"err": "permission", "msg": inactive_msg}
+    return None
+
+
 class BookSendToDevice(BaseHandler):
     @js
     def post(self, bid):
@@ -2287,14 +2367,13 @@ class BookSendToDevice(BaseHandler):
             return {"err": "book.not_found", "msg": _("书籍已不存在")}
 
         # 检查用户权限
-        if not CONF["ALLOW_GUEST_PUSH"]:
-            if not self.current_user:
-                return {"err": "user.need_login", "msg": _("请先登录")}
-            else:
-                if not self.current_user.can_push():
-                    return {"err": "permission", "msg": _("无权操作")}
-                elif not self.current_user.is_active():
-                    return {"err": "permission", "msg": _("无权操作，请先激活账号。")}
+        error = _check_push_permission(
+            self,
+            _("无权操作"),
+            _("无权操作，请先激活账号。"),
+        )
+        if error:
+            return error
 
         # 解析请求参数
         try:
@@ -2493,14 +2572,13 @@ class BookSendToMail(BaseHandler):
         if not book:
             return {"err": "book.not_found", "msg": _("书籍已不存在")}
 
-        if not CONF["ALLOW_GUEST_PUSH"]:
-            if not self.current_user:
-                return {"err": "user.need_login", "msg": _("请先登录")}
-            else:
-                if not self.current_user.can_push():
-                    return {"err": "permission", "msg": _("无权限进行推送，请联系管理员检查权限")}
-                elif not self.current_user.is_active():
-                    return {"err": "permission", "msg": _("无权限进行操作，请先激活账号。")}
+        error = _check_push_permission(
+            self,
+            _("无权限进行推送，请联系管理员检查权限"),
+            _("无权限进行操作，请先激活账号。"),
+        )
+        if error:
+            return error
 
         # 解析请求参数
         try:
@@ -2793,7 +2871,7 @@ class BookSaveMeta(BaseHandler):
     @auth
     def post(self, bid):
         book_id = int(bid)
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限，非管理员或书籍所有者无法操作")}
 
         fmt = self.get_argument("fmt", None)
