@@ -5,6 +5,9 @@ import datetime
 import hashlib
 import logging
 import re
+import time
+from collections import deque
+from functools import lru_cache
 
 import tornado.escape
 from sqlalchemy.exc import IntegrityError
@@ -90,10 +93,7 @@ class UserUpdate(BaseHandler):
         if len(ke) > 0:
             if not Reader.is_valid_email(ke):
                 return {"err": "params.email.invalid", "msg": _("Kindle地址无效")}
-            if user.extra is None:
-                user.extra = {"kindle_email": ke}
-            else:
-                user.extra["kindle_email"] = ke
+            user.editable_extra()["kindle_email"] = ke
 
         try:
             user.save()
@@ -104,16 +104,10 @@ class UserUpdate(BaseHandler):
 
 
 class SignUp(BaseHandler):
-    def check_active_code(self, username, code):
-        user = self.session.query(Reader).filter(Reader.username == username).first()
-        if not user or code != user.get_active_code():
-            raise web.HTTPError(403, reason=_("激活码无效"))
-        user.active = True
-        user.save()
-        return self.redirect("/active/success")
-
     def send_active_email(self, user):
-        code = user.get_active_code()
+        code = user.issue_activation_code()
+        if not code:
+            return
         link = "%s/api/active/%s/%s" % (self.site_url, user.username, code)
         args = {
             "site_title": CONF["site_title"],
@@ -124,6 +118,7 @@ class SignUp(BaseHandler):
         mail_to = user.email
         mail_from = CONF["smtp_username"]
         mail_body = CONF["SIGNUP_MAIL_CONTENT"] % args
+        self.session.commit()
         MailService().send_mail(mail_from, mail_to, mail_subject, mail_body)
 
     @js
@@ -195,12 +190,32 @@ class UserSendActive(SignUp):
         return self.get()
 
 
-class UserActive(SignUp):
-    def get(self, username, code):
-        return self.check_active_code(username, code)
+@lru_cache(maxsize=4096)
+def activation_attempts(ip):
+    # shortcut: per-process quota, use a shared limiter for multi-worker deployments.
+    return deque()
 
-    def post(self, username, code):
-        return self.check_active_code(username, code)
+
+class UserActive(BaseHandler):
+    def _request_summary(self):
+        return f"{self.request.method} /api/active/[redacted] ({self.request.remote_ip})"
+
+    def get(self, username, code):
+        attempts = activation_attempts(self.request.remote_ip)
+        now = time.monotonic()
+        while attempts and attempts[0] <= now - 60:
+            attempts.popleft()
+        if len(attempts) >= 10:
+            raise web.HTTPError(429)
+        attempts.append(now)
+
+        if not Reader.activate(self.session, username, code):
+            self.session.rollback()
+            raise web.HTTPError(403, reason=_("激活码无效"))
+        self.session.commit()
+        self.redirect("/active/success")
+
+    post = get
 
 
 class SignIn(BaseHandler):
@@ -459,7 +474,7 @@ class UserInfo(BaseHandler):
         if user and user.extra:
             d["kindle_email"] = user.extra.get("kindle_email", "")
             if detail:
-                for k, v in user.extra.items():
+                for k, v in user.public_extra().items():
                     if k.endswith("_history"):
                         ids = [b["id"] for b in v][:24]
                         books = self.get_books(ids=ids)

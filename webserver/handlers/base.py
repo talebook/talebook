@@ -341,7 +341,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if demo_mode.is_demo_restricted(CONF, user):
             return
         user.access_time = datetime.datetime.now()
-        user.extra["login_ip"] = self.request.remote_ip
+        user.editable_extra()["login_ip"] = self.request.remote_ip
         user.save()
 
     def add_msg(self, status, msg):
@@ -367,7 +367,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         user = self.current_user
         if user is None or demo_mode.is_demo_restricted(CONF, user):
             return
-        extra = user.extra
+        extra = user.editable_extra()
         history = extra.get(action, [])
         for val in history[:12]:
             if val["id"] == book["id"]:
@@ -465,7 +465,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         request.user_extra = {}
         request.admin_user = self.admin_user
         if request.user:
-            request.user_extra = self.current_user.extra
+            request.user_extra = self.current_user.public_extra()
             if not request.user.avatar:
                 request.user.avatar = "//tva1.sinaimg.cn/default/images/default_avatar_male_50.gif"
             else:
