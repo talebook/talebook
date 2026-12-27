@@ -888,8 +888,9 @@ class TestBook(TestWithUserLogin):
                                             self.assertEqual(mock_send.call_count, 1)
                                             mock_boox.assert_called_once()
                                         else:
-                                            self.assertEqual(mail_result["err"], "permission")
-                                            self.assertEqual(device_result["err"], "permission")
+                                            expected = "permission" if active else "user.activation_required"
+                                            self.assertEqual(mail_result["err"], expected)
+                                            self.assertEqual(device_result["err"], expected)
                                             mock_send.assert_not_called()
                                             mock_boox.assert_not_called()
 
