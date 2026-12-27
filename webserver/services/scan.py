@@ -852,7 +852,9 @@ class ScanService(AsyncService):
             add_book_format(self.db, book_id, mi, path, fmt, replace=False)
         return book_id
 
-    def _import_row(self, row, user_id, import_mode, import_id, imported, prepared=None, series_from_folder=False, email_marker=None):
+    def _import_row(
+        self, row, user_id, import_mode, import_id, imported, prepared=None, series_from_folder=False, email_marker=None
+    ):
         fpath = row.path
         fmt = fpath.rsplit(".", 1)[-1].lower()
         try:
