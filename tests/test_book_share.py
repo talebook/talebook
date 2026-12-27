@@ -179,20 +179,32 @@ class TestBookShareAPI(TestWithUserLogin):
         self.assertIn("HttpOnly", ok.headers.get("Set-Cookie", ""))
 
         with self.as_guest():
-            # Once the share is exhausted, even the grant issued for this browser is immediately invalid.
-            again = self.verify(token, "s3cret", headers={"Cookie": cookie})
-            self.assertEqual(self.json_response(again)["err"], "share.invalid")
-            self.assertEqual(self.share_cookie(again), "")
+            # The browser that consumed the only slot keeps its grant for info, read and download.
             info_same = self.json(f"/api/share/{token}", headers={"Cookie": cookie})
-            self.assertEqual(info_same["err"], "share.invalid")
+            self.assertEqual(info_same["err"], "ok")
+            self.assertTrue(info_same["granted"])
+            self.assertEqual(info_same["book_id"], BID_EPUB)
+            self.assertIn("files", info_same)
+            reused = self.verify(token, "s3cret", headers={"Cookie": cookie})
+            self.assertEqual(self.json_response(reused)["err"], "ok")
+            self.assertTrue(self.json_response(reused)["granted"])
+            self.assertEqual(self.share_cookie(reused), "")
+            self.assertEqual(self.fetch(f"/read/{BID_EPUB}", follow_redirects=False, headers={"Cookie": cookie}).code, 200)
+            download = self.fetch(f"/api/book/{BID_EPUB}.epub", follow_redirects=False, headers={"Cookie": cookie})
+            self.assertEqual(download.code, 200)
+            self.assertIn("attachment", download.headers.get("Content-Disposition", ""))
 
-            # A different browser without the cookie is rejected for the same reason.
+            # A different browser without the cookie is rejected without consuming or issuing anything.
             other = self.fetch(f"/api/share/{token}")
             self.assertEqual(self.json_response(other)["err"], "share.invalid")
             other_verify = self.verify(token, "s3cret")
             self.assertEqual(self.json_response(other_verify)["err"], "share.invalid")
             self.assertEqual(self.share_cookie(other_verify), "")
-        self.assertEqual(self.json(f"/api/admin/share/book/{BID_EPUB}")["share"]["view_count"], 1)
+            self.assertEqual(self.fetch(f"/read/{BID_EPUB}", follow_redirects=False).code, 302)
+            self.assertEqual(self.fetch(f"/api/book/{BID_EPUB}.epub", follow_redirects=False).code, 302)
+        detail = self.json(f"/api/admin/share/book/{BID_EPUB}")["share"]
+        self.assertEqual(detail["view_count"], 1)
+        self.assertEqual(detail["state"], "exhausted")
 
     def test_active_browser_grant_is_reused_without_extra_count(self):
         share = self.create_share(max_views=2, password="pw")["share"]
@@ -212,9 +224,16 @@ class TestBookShareAPI(TestWithUserLogin):
             second = self.verify(token, "pw")
             self.assertEqual(self.json_response(second)["err"], "ok")
             self.assertEqual(get_db().get(BookShare, share["id"]).view_count, 2)
-            exhausted = self.json(f"/api/share/{token}", headers={"Cookie": cookie})
-            self.assertEqual(exhausted["err"], "share.invalid")
-            self.assertEqual(self.fetch(f"/read/{BID_EPUB}", follow_redirects=False, headers={"Cookie": cookie}).code, 302)
+            second_cookie = self.share_cookie(second)
+            self.assertTrue(second_cookie)
+            for grant_cookie in (cookie, second_cookie):
+                existing = self.json(f"/api/share/{token}", headers={"Cookie": grant_cookie})
+                self.assertEqual(existing["err"], "ok")
+                self.assertTrue(existing["granted"])
+                self.assertEqual(
+                    self.fetch(f"/read/{BID_EPUB}", follow_redirects=False, headers={"Cookie": grant_cookie}).code,
+                    200,
+                )
 
     def test_password_lockout_after_five_failures(self):
         token = self.create_share(password="s3cret")["share"]["token"]
@@ -295,23 +314,29 @@ class TestBookShareAPI(TestWithUserLogin):
             self.assertIn("/login", download_pdf.headers["Location"])
 
     def test_cancel_and_expiry_revoke_grant_immediately(self):
-        share = self.create_share(allow_read=True, allow_download=True)["share"]
-        with self.as_guest():
-            cookie = self.share_cookie(self.verify(share["token"]))
-            self.assertEqual(self.fetch(f"/read/{BID_EPUB}", follow_redirects=False, headers={"Cookie": cookie}).code, 200)
-
-            session = get_db()
-            row = session.get(BookShare, share["id"])
-            row.expire_time = datetime.datetime.now() - datetime.timedelta(seconds=5)
-            session.commit()
-            expired = self.fetch(f"/api/share/{share['token']}", headers={"Cookie": cookie})
-            self.assertEqual(self.json_response(expired)["err"], "share.invalid")
-            self.assertEqual(self.fetch(f"/read/{BID_EPUB}", follow_redirects=False, headers={"Cookie": cookie}).code, 302)
-
-            self.create_share(expire_days=0)
-            self.json(f"/api/admin/share/{share['id']}/cancel", method="POST", body="")
-            self.assertEqual(self.json(f"/api/share/{share['token']}", headers={"Cookie": cookie})["err"], "share.invalid")
-            self.assertEqual(self.fetch(f"/read/{BID_EPUB}", follow_redirects=False, headers={"Cookie": cookie}).code, 302)
+        for action in ("cancel", "expire"):
+            share = self.create_share(allow_read=True, allow_download=True, max_views=1)["share"]
+            token = share["token"]
+            with self.as_guest():
+                cookie = self.share_cookie(self.verify(token))
+                self.assertTrue(cookie)
+                self.assertEqual(self.fetch(f"/read/{BID_EPUB}", follow_redirects=False, headers={"Cookie": cookie}).code, 200)
+            if action == "cancel":
+                cancelled = self.json(f"/api/admin/share/{share['id']}/cancel", method="POST", body="")
+                self.assertEqual(cancelled["err"], "ok")
+            else:
+                session = get_db()
+                row = session.get(BookShare, share["id"])
+                row.expire_time = datetime.datetime.now() - datetime.timedelta(seconds=5)
+                session.commit()
+            with self.as_guest():
+                revoked_info = self.fetch(f"/api/share/{token}", headers={"Cookie": cookie})
+                self.assertEqual(self.json_response(revoked_info)["err"], "share.invalid")
+                self.assertEqual(self.fetch(f"/read/{BID_EPUB}", follow_redirects=False, headers={"Cookie": cookie}).code, 302)
+                self.assertEqual(
+                    self.fetch(f"/api/book/{BID_EPUB}.epub", follow_redirects=False, headers={"Cookie": cookie}).code,
+                    302,
+                )
 
     def test_private_book_share_is_not_visible_to_anonymous(self):
         share = self.create_share(max_views=5, password="pw")["share"]
@@ -392,20 +417,75 @@ class TestBookShareAPI(TestWithUserLogin):
             self.assertTrue(self.share_cookie(ok))
         self.assertEqual(get_db().get(BookShare, share["id"]).view_count, 1)
 
-    def test_exhausted_share_revokes_existing_grant_on_read_and_download(self):
+    def test_max_views_one_sole_browser_stays_usable_after_verification(self):
         share = self.create_share(allow_read=True, allow_download=True, max_views=1)["share"]
+        token = share["token"]
         with self.as_guest():
-            verify_rsp = self.verify(share["token"])
-            self.assertEqual(self.json_response(verify_rsp)["err"], "ok")
+            verify_rsp = self.verify(token)
+            verify_data = self.json_response(verify_rsp)
+            self.assertEqual(verify_data["err"], "ok")
+            self.assertEqual(verify_data["book_id"], BID_EPUB)
             cookie = self.share_cookie(verify_rsp)
             self.assertTrue(cookie)
             self.assertEqual(get_db().get(BookShare, share["id"]).view_count, 1)
-            self.assertEqual(self.fetch(f"/read/{BID_EPUB}", headers={"Cookie": cookie}, follow_redirects=False).code, 302)
-            self.assertEqual(
-                self.fetch(f"/api/book/{BID_EPUB}.epub", headers={"Cookie": cookie}, follow_redirects=False).code,
-                302,
-            )
-            self.assertEqual(self.json(f"/api/share/{share['token']}", headers={"Cookie": cookie})["err"], "share.invalid")
+
+            info = self.json(f"/api/share/{token}", headers={"Cookie": cookie})
+            self.assertEqual(info["err"], "ok")
+            self.assertTrue(info["granted"])
+            self.assertEqual(info["book_id"], BID_EPUB)
+            self.assertTrue(info["files"])
+            read_rsp = self.fetch(f"/read/{BID_EPUB}", headers={"Cookie": cookie}, follow_redirects=False)
+            self.assertEqual(read_rsp.code, 200)
+            download_rsp = self.fetch(f"/api/book/{BID_EPUB}.epub", headers={"Cookie": cookie}, follow_redirects=False)
+            self.assertEqual(download_rsp.code, 200)
+            self.assertIn("attachment", download_rsp.headers.get("Content-Disposition", ""))
+
+            new_visitor_info = self.fetch(f"/api/share/{token}")
+            self.assertEqual(self.json_response(new_visitor_info)["err"], "share.invalid")
+            rejected = self.verify(token)
+            self.assertEqual(self.json_response(rejected)["err"], "share.invalid")
+            self.assertEqual(self.share_cookie(rejected), "")
+            self.assertEqual(self.fetch(f"/read/{BID_EPUB}", follow_redirects=False).code, 302)
+            self.assertEqual(self.fetch(f"/api/book/{BID_EPUB}.epub", follow_redirects=False).code, 302)
+        self.assertEqual(get_db().get(BookShare, share["id"]).view_count, 1)
+        self.assertEqual(self.json(f"/api/admin/share/book/{BID_EPUB}")["share"]["state"], "exhausted")
+
+    def test_max_views_two_browsers_stay_usable_and_third_browser_rejected(self):
+        share = self.create_share(allow_read=True, allow_download=True, max_views=2, password="pw")["share"]
+        token = share["token"]
+        with self.as_guest():
+            first = self.verify(token, "pw")
+            self.assertEqual(self.json_response(first)["err"], "ok")
+            first_cookie = self.share_cookie(first)
+            self.assertTrue(first_cookie)
+            self.assertEqual(get_db().get(BookShare, share["id"]).view_count, 1)
+
+            second = self.verify(token, "pw")
+            self.assertEqual(self.json_response(second)["err"], "ok")
+            second_cookie = self.share_cookie(second)
+            self.assertTrue(second_cookie)
+            self.assertEqual(get_db().get(BookShare, share["id"]).view_count, 2)
+
+            for cookie in (first_cookie, second_cookie):
+                info = self.json(f"/api/share/{token}", headers={"Cookie": cookie})
+                self.assertEqual(info["err"], "ok")
+                self.assertTrue(info["granted"])
+                self.assertEqual(info["book_id"], BID_EPUB)
+                self.assertTrue(info["files"])
+                read_rsp = self.fetch(f"/read/{BID_EPUB}", headers={"Cookie": cookie}, follow_redirects=False)
+                self.assertEqual(read_rsp.code, 200)
+                download_rsp = self.fetch(f"/api/book/{BID_EPUB}.epub", headers={"Cookie": cookie}, follow_redirects=False)
+                self.assertEqual(download_rsp.code, 200)
+                self.assertIn("attachment", download_rsp.headers.get("Content-Disposition", ""))
+
+            third = self.verify(token, "pw")
+            self.assertEqual(self.json_response(third)["err"], "share.invalid")
+            self.assertEqual(self.share_cookie(third), "")
+            self.assertEqual(self.json_response(self.fetch(f"/api/share/{token}"))["err"], "share.invalid")
+            self.assertEqual(self.fetch(f"/read/{BID_EPUB}", follow_redirects=False).code, 302)
+            self.assertEqual(self.fetch(f"/api/book/{BID_EPUB}.epub", follow_redirects=False).code, 302)
+        self.assertEqual(get_db().get(BookShare, share["id"]).view_count, 2)
+        self.assertEqual(self.json(f"/api/admin/share/book/{BID_EPUB}")["share"]["state"], "exhausted")
 
     def test_deleting_book_removes_shares(self):
         share = self.create_share()["share"]

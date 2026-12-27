@@ -171,17 +171,20 @@ class ShareInfoHandler(BaseHandler, ShareHandlerMixin):
             data["files"] = info["files"] if share.allow_download else []
         return data
 
-    def _usable(self, share):
-        return share is not None and share.is_valid()
+    def _usable(self, share, granted=False):
+        if share is None:
+            return False
+        # 次数用尽拒绝新验证，但已签发的浏览器授权在分享未取消、未过期时仍可用。
+        return share.is_valid() or (granted and share.allows_grants())
 
     @js
     def get(self, token):
         if not BookAccessService.share_link_enabled():
             return _invalid()
         share = BookShareService.get_by_token(token, db=self.session)
-        if not self._usable(share):
+        granted = BookShareService.has_grant(self, share) if share is not None else False
+        if not self._usable(share, granted):
             return _invalid()
-        granted = BookShareService.has_grant(self, share)
         return self._payload(share, granted) or _invalid()
 
 
@@ -191,14 +194,14 @@ class ShareVerifyHandler(ShareInfoHandler):
         if not BookAccessService.share_link_enabled():
             return _invalid()
         share = BookShareService.get_by_token(token, db=self.session)
-        if not self._usable(share):
+        granted = BookShareService.has_grant(self, share) if share is not None else False
+        if not self._usable(share, granted):
             return _invalid()
         # 书籍不可见（私有）或已删除、参数不合法时，必须在计数与签发授权之前拒绝，避免任何副作用。
         if BookShareService.is_private_book(share.book_id, db=self.session):
             return _invalid()
         if not self.get_book(share.book_id, raise_exception=False):
             return _invalid()
-        granted = BookShareService.has_grant(self, share)
         if not granted:
             data = self._json_body()
             if data is None:

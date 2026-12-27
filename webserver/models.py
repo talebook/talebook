@@ -1473,6 +1473,9 @@ class BookShare(Base, SQLAlchemyMixin):
     def is_valid(self, now=None):
         return self.status == self.STATUS_ACTIVE and not self.is_expired(now) and not self.is_exhausted()
 
+    def allows_grants(self, now=None):
+        return self.status == self.STATUS_ACTIVE and not self.is_expired(now)
+
 
 def user_syncdb(engine):
     from webserver.migrate_db import ensure_studio_draft_capacity

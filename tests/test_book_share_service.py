@@ -401,19 +401,71 @@ class TestGrantsAndAccess(ShareTestCase):
         self.session.commit()
         self.assertFalse(BookAccessService.guest_read_allowed(handler, 10))
 
-    def test_exhausted_share_revokes_existing_grant(self):
-        share = self.make(10, max_views=2, allow_download=True)
-        handler = self.grant(share)
-        self.assertTrue(BookAccessService.guest_read_allowed(handler, 10))
-        self.assertTrue(BookAccessService.guest_download_allowed(handler, 10))
-        self.assertEqual(BookShareService.verify(share, "", "ip-a"), RESULT_OK)
-        self.assertTrue(BookAccessService.guest_read_allowed(handler, 10))
-        self.assertEqual(BookShareService.verify(share, "", "ip-b"), RESULT_OK)
+    def test_max_views_one_grant_stays_usable_and_second_browser_rejected(self):
+        share = self.make(10, max_views=1, allow_download=True)
+        first = FakeHandler()
+        self.assertEqual(BookShareService.verify(share, "", "ip-1"), RESULT_OK)
+        BookShareService.issue_grant(first, share)
+        self.assertEqual(share.view_count, 1)
         self.assertTrue(share.is_exhausted())
-        self.assertFalse(BookShareService.has_grant(handler, share))
-        self.assertFalse(BookAccessService.guest_read_allowed(handler, 10))
-        self.assertFalse(BookAccessService.guest_download_allowed(handler, 10))
-        self.assertFalse(BookAccessService.guest_read_allowed(handler))
+        self.assertFalse(share.is_valid())
+        self.assertTrue(share.allows_grants())
+        self.assertTrue(BookShareService.has_grant(first, share))
+        self.assertIsNotNone(BookShareService.granted_share(first, 10))
+        self.assertTrue(BookAccessService.guest_read_allowed(first, 10))
+        self.assertTrue(BookAccessService.guest_download_allowed(first, 10))
+        self.assertTrue(BookAccessService.guest_read_allowed(first))
+
+        second = FakeHandler()
+        self.assertEqual(BookShareService.verify(share, "", "ip-2"), RESULT_INVALID)
+        self.assertEqual(share.view_count, 1)
+        self.assertFalse(BookShareService.has_grant(second, share))
+        self.assertFalse(BookAccessService.guest_read_allowed(second, 10))
+        self.assertFalse(BookAccessService.guest_download_allowed(second, 10))
+
+    def test_max_views_two_grants_stay_usable_and_third_browser_rejected(self):
+        share = self.make(10, max_views=2, allow_download=True)
+        first = FakeHandler()
+        self.assertEqual(BookShareService.verify(share, "", "ip-1"), RESULT_OK)
+        BookShareService.issue_grant(first, share)
+        self.assertFalse(share.is_exhausted())
+        self.assertTrue(share.is_valid())
+
+        second = FakeHandler()
+        self.assertEqual(BookShareService.verify(share, "", "ip-2"), RESULT_OK)
+        BookShareService.issue_grant(second, share)
+        self.assertEqual(share.view_count, 2)
+        self.assertTrue(share.is_exhausted())
+        self.assertFalse(share.is_valid())
+        self.assertTrue(share.allows_grants())
+        for handler in (first, second):
+            self.assertTrue(BookShareService.has_grant(handler, share))
+            self.assertTrue(BookAccessService.guest_read_allowed(handler, 10))
+            self.assertTrue(BookAccessService.guest_download_allowed(handler, 10))
+
+        third = FakeHandler()
+        self.assertEqual(BookShareService.verify(share, "", "ip-3"), RESULT_INVALID)
+        self.assertEqual(share.view_count, 2)
+        self.assertFalse(BookShareService.has_grant(third, share))
+        self.assertFalse(BookAccessService.guest_read_allowed(third, 10))
+        self.assertFalse(BookAccessService.guest_download_allowed(third, 10))
+
+    def test_exhausted_grant_revoked_by_cancel_and_expiry(self):
+        for action in ("cancel", "expire"):
+            share = self.make(10, max_views=1, allow_download=True)
+            handler = FakeHandler()
+            self.assertEqual(BookShareService.verify(share, "", "ip-" + action), RESULT_OK)
+            BookShareService.issue_grant(handler, share)
+            self.assertTrue(BookAccessService.guest_read_allowed(handler, 10))
+            self.assertTrue(BookAccessService.guest_download_allowed(handler, 10))
+            if action == "cancel":
+                BookShareService.cancel(share.id)
+            else:
+                share.expire_time = datetime.datetime.now() - datetime.timedelta(seconds=1)
+                self.session.commit()
+            self.assertFalse(BookShareService.has_grant(handler, share))
+            self.assertFalse(BookAccessService.guest_read_allowed(handler, 10))
+            self.assertFalse(BookAccessService.guest_download_allowed(handler, 10))
 
     def test_password_change_invalidates_grant(self):
         share = self.make(10, password="one")
@@ -522,6 +574,8 @@ class TestConcurrentVerify(unittest.TestCase):
             share = session.query(BookShare).filter_by(book_id=10).one()
             self.assertEqual(share.view_count, 1)
             self.assertTrue(share.is_exhausted())
+            self.assertFalse(share.is_valid())
+            self.assertTrue(share.allows_grants())
         finally:
             session.close()
 

@@ -190,7 +190,7 @@
         <main id="main-content" class="main-column">
           <section id="request" class="card">
             <h2>1. 原始诉求</h2>
-            <div class="callout warn">“管理员需要为单本书创建外部分享链接：可设置允许在线阅读、允许下载、有效期、最大访问次数与访问密码；匿名访客打开链接后按权限在线阅读或下载；同一浏览器 24 小时内重复访问只计 1 次；取消、过期或次数用完后立即失效；管理后台提供统一分享管理页与可下载的分享卡片。”</div>
+            <div class="callout warn">“管理员需要为单本书创建外部分享链接：可设置允许在线阅读、允许下载、有效期、最大访问次数与访问密码；匿名访客打开链接后按权限在线阅读或下载；同一浏览器 24 小时内重复访问只计 1 次；取消或过期后链接立即失效，次数用完后拒绝新访客验证、已占用名额的浏览器授权保持可用；管理后台提供统一分享管理页与可下载的分享卡片。”</div>
             <p>TB-706 要求实现完整闭环：书籍详情页管理入口、分享设置弹窗、匿名分享落地页、分享管理页、分享卡片、后端服务/接口测试，并同步 Swagger 定义与领域规格。外部参考实现仅作为交互与文案参考；Talebook 的权限模型、Calibre 书库可见范围、Nuxt 4 + Vue 3 前端架构与模块门控体系不同，因此按 Talebook 现有架构重新适配，不引入无关的 BookList 共享阅读或模块门控。</p>
           </section>
 
@@ -202,7 +202,7 @@
                 <ul>
                   <li>管理员可在书籍详情页创建/修改/取消分享，并在管理后台统一查看、复制、取消、删除分享。</li>
                   <li>匿名访客只能看到书名、作者、简介、有效期与已授权操作；密码错误 5 次锁定 10 分钟；浏览器授权 24 小时且同浏览器重复访问不重复计数。</li>
-                  <li>取消、过期、次数用尽、删除书籍或已取消后重新创建都会让旧链接与旧授权按规则立即失效；次数用尽后已签发的浏览器授权也立即失效。</li>
+                  <li>取消、过期、删除书籍或已取消/过期/次数用尽后重新创建会生成新令牌，使旧链接与旧授权立即失效；次数用尽只拒绝未授权新访客验证，已占用名额的浏览器授权在 24 小时有效期内且分享未取消、未过期时仍可正常访问。</li>
                   <li>分享授权不绕过书籍可见范围，不改变站点游客全局权限；私有书籍不能创建或重新激活分享，已有分享在书籍设为私有后对匿名访客不可见。</li>
                   <li>日志与匿名响应不泄露明文密码、内部路径或未授权文件列表。</li>
                   <li>分享卡片为可下载 PNG，包含封面、书名、作者、站点名、简介与二维码。</li>
@@ -240,7 +240,7 @@
                     <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
                     <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
                     <td class="matrix-cell"><span class="matrix-state matrix-yes">管理接口</span></td>
-                    <td>公开书籍至少开启阅读或下载之一；同一本书只有一条记录；取消后旧授权立即失效；有效期最长 3650 天；私有书籍拒绝创建或重新激活</td>
+                    <td>公开书籍至少开启阅读或下载之一；同一本书只有一条记录；取消或过期后旧授权立即失效；有效期最长 3650 天；私有书籍拒绝创建或重新激活；max_views 限制浏览器会话数，达到上限仅拒绝新访客验证，已占用名额的授权保持可用</td>
                   </tr>
                   <tr>
                     <th scope="row">匿名访问</th>
@@ -250,13 +250,13 @@
                     <td class="matrix-cell"><span class="matrix-state matrix-yes">免重复验证</span></td>
                     <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
                     <td class="matrix-cell"><span class="matrix-state matrix-yes">公开接口</span></td>
-                    <td>5 次错误锁定 10 分钟；失效、私有书、已删除或参数不合法时在计数与签发授权前拒绝；不返回未授权文件</td>
+                    <td>5 次错误锁定 10 分钟；次数用尽仅拒绝未授权新访客，已授权浏览器仍可查询、阅读与下载；失效、私有书、已删除或参数不合法时在计数与签发授权前拒绝；不返回未授权文件</td>
                   </tr>
                   <tr>
                     <th scope="row">权限边界</th>
                     <td><strong>在线阅读或下载被分享的书籍</strong><br /><span class="matrix-note">沿用现有阅读器与下载安全头</span></td>
                     <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
-                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">需有效授权且分享生效</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">需有效授权且分享未取消、未过期</span></td>
                     <td class="matrix-cell"><span class="matrix-state matrix-yes">按分享权限</span></td>
                     <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
                     <td class="matrix-cell"><span class="matrix-state matrix-yes">阅读/下载链路</span></td>
@@ -300,7 +300,7 @@
                 </tbody>
               </table>
             </div>
-            <div class="callout"><strong>事实与推断：</strong>评审确认“次数用尽后已有授权仍可访问 24 小时”会突破最大访问次数上限，已改为分享过期、取消或次数用尽后已签发的浏览器授权立即失效（统一以 <code>share.is_valid()</code> 判断）；私有书籍不能创建或重新激活分享；匿名验证在计数与签发授权前完成分享状态、书籍可见性与参数校验。相关行为由服务层、并发测试与 HTTP 集成测试覆盖。</div>
+            <div class="callout"><strong>事实与推断：</strong>评审修订 <code>max_views</code> 语义为限制浏览器会话数：每个无有效授权的浏览器首次成功验证占用 1 个名额，占用最后一个名额的验证必须成功可用；达到上限后仅拒绝未授权新访客的验证与信息请求，已签发授权在 24 小时有效期内且分享未取消、未过期、未删除时仍可打开落地页、在线阅读与下载；取消、过期或删除立即吊销授权。私有书籍不能创建或重新激活分享；匿名验证在计数与签发授权前完成分享状态、书籍可见性与参数校验。相关行为由服务层、并发测试与 HTTP 集成测试覆盖。</div>
           </section>
 
           <section id="design" class="card">
@@ -309,9 +309,9 @@
 
             <div class="flow" aria-label="匿名访客验证流程">
               <article class="step"><span class="label">Input</span><b>打开分享链接</b><p>匿名访客访问落地页，前端请求分享公开信息；不携带任何内部路径。</p></article>
-              <article class="step"><span class="label">Guard</span><b>校验状态、可见性与授权</b><p>检查功能开关、取消/过期/次数状态、书籍是否为私有或已删除，以及当前浏览器授权 Cookie；无效时在任何计数或 Cookie 之前拒绝。</p></article>
-              <article class="step"><span class="label">Core</span><b>参数校验、密码验证与原子计数</b><p>无有效授权时先校验请求参数；合法后校验密码，失败累计 5 次锁定 10 分钟；成功且首次则以带状态与次数余量条件的 UPDATE 原子递增访问次数（不超过 max_views）并签发 24 小时授权。</p></article>
-              <article class="step"><span class="label">Output</span><b>按权限展示</b><p>仅返回书名、作者、有效期与已授权操作；阅读与下载请求在真实资源处理器再次校验。</p></article>
+              <article class="step"><span class="label">Guard</span><b>校验状态、可见性与授权</b><p>检查功能开关、取消/过期状态、书籍是否私有或已删除，以及当前浏览器授权 Cookie；次数用尽时无有效授权的新访客直接拒绝，且拒绝发生在任何计数或 Cookie 之前。</p></article>
+              <article class="step"><span class="label">Core</span><b>参数校验、密码验证与原子计数</b><p>无有效授权时先校验请求参数；合法后校验密码，失败累计 5 次锁定 10 分钟；成功且无有效授权时以带状态、有效期与次数余量条件的 UPDATE 原子递增访问次数（不超过 max_views）并签发 24 小时授权；占用最后名额的验证同样成功且授权保持可用。</p></article>
+              <article class="step"><span class="label">Output</span><b>按权限展示</b><p>仅返回书名、作者、有效期与已授权操作；持有有效授权的浏览器可查询书籍编号与允许下载格式；阅读与下载请求在真实资源处理器再次校验。</p></article>
             </div>
 
             <h3>关键设计决策</h3>
@@ -320,8 +320,8 @@
                 <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
                 <tbody>
                   <tr><td>数据结构</td><td>每本书一条 <code>BookShare</code>，以 <code>status</code> 标记取消，重新创建时重置令牌与计数</td><td>满足“同一本书只有一条生效分享”，并保留取消记录供管理页审计</td><td>多行历史分享表、仅内存状态</td></tr>
-                  <tr><td>浏览器授权</td><td>签名 Cookie <code>share_grants</code> 保存各分享授权指纹与到期时间，HttpOnly、SameSite=Lax、HTTPS 下 Secure；授权命中后仍需分享通过 <code>is_valid()</code></td><td>无需额外服务端会话表；指纹包含令牌与密码，修改密码、重置令牌、取消、过期或次数用尽自动失效</td><td>服务端 Session 表、localStorage 授权</td></tr>
-                  <tr><td>次数上限原子性</td><td><code>verify</code> 用带 <code>status</code>、有效期与次数余量条件的单条 UPDATE 原子递增 <code>view_count</code>，受影响行数为 0 时不修改并返回失效</td><td>并发验证不会超过 <code>max_views</code>；次数用尽后旧授权按无效处理</td><td>Python 读-改-写、仅前端限制</td></tr>
+                  <tr><td>浏览器授权</td><td>签名 Cookie <code>share_grants</code> 保存各分享授权指纹与到期时间，HttpOnly、SameSite=Lax、HTTPS 下 Secure；授权命中后要求分享通过 <code>allows_grants()</code>（生效且未过期，不因次数用尽失效）</td><td>无需额外服务端会话表；指纹包含令牌与密码，修改密码、重置令牌、取消、过期或删除自动失效；次数用尽只阻止新验证，<code>is_valid()</code> 专门判断分享能否接受新访客</td><td>服务端 Session 表、localStorage 授权、将次数用尽并入 is_valid()（只阻止新访客验证）</td></tr>
+                  <tr><td>次数上限原子性</td><td><code>verify</code> 用带 <code>status</code>、有效期与次数余量条件的单条 UPDATE 原子递增 <code>view_count</code>；无有效授权的浏览器首次成功验证占用 1 个名额，达到 <code>max_views</code> 后拒绝新访客，受影响行数为 0 时返回失效</td><td>并发验证不会超过 <code>max_views</code>；占用最后一个名额的验证成功且授权保持可用，避免 <code>max_views=N</code> 只有 N-1 个可用名额；已签发授权不因次数用尽吊销</td><td>Python 条件 UPDATE、仅前端限制、次数用尽只阻止新验证</td></tr>
                   <tr><td>有效期与参数</td><td><code>expire_days</code> 仅接受 0（永久）、1–3650 天，以及更新生效中分享时的 -1；创建或重新创建分享拒绝 -1，超范围或非法数值返回 <code>params.invalid</code></td><td>避免巨大天数触发溢出或隐式永久；重新创建语义明确，前端失效状态默认正数有效期</td><td>无上限整数、重置时用 -1 沿用旧有效期</td></tr>
                   <tr><td>私有书边界</td><td><code>BookShareService.create_or_update</code> 检测 <code>Item.scope=private</code> 并抛出专用错误；匿名 info/verify 在计数前检查私有与书籍存在性</td><td>管理员需先将书设为公开；避免私有书通过分享外泄及无效验证产生计数/Cookie 副作用</td><td>只在返回 payload 时过滤、依赖前端隐藏</td></tr>
                   <tr><td>失败锁定</td><td>进程内按（来源 IP、分享令牌）计数，5 次失败锁定 600 秒</td><td>实现简单且满足单实例部署的密码爆破防护；不写日志避免泄露尝试内容</td><td>持久化失败表、按账号锁定</td></tr>
@@ -341,7 +341,7 @@
                   <tr><td>修改（保持有效期）</td><td>令牌不变；修改密码会改变授权指纹</td><td>未改密码时保留；改密码后失效</td><td>按新权限与密码验证</td></tr>
                   <tr><td>取消</td><td><code>status=0</code></td><td>立即失效</td><td>返回链接失效</td></tr>
                   <tr><td>过期</td><td>保留记录，状态派生为已过期</td><td>立即失效</td><td>返回链接失效</td></tr>
-                  <tr><td>次数用尽</td><td>保留记录，状态派生为次数已用完</td><td>立即失效</td><td>返回链接失效</td></tr>
+                  <tr><td>次数用尽</td><td>保留记录，状态派生为次数已用完</td><td>保留（分享未取消/过期且授权未超 24 小时时仍可用）</td><td>拒绝未授权新访客（share.invalid，不计数）</td></tr>
                   <tr><td>书籍变为私有</td><td>保留记录，匿名访问不可见</td><td>立即失效</td><td>返回链接失效；不能保存修改或重新激活</td></tr>
                   <tr><td>取消/过期/用尽后重新保存</td><td>生成新令牌、次数归零、恢复生效；私有书拒绝</td><td>指纹变化，旧授权失效</td><td>按新分享验证</td></tr>
                   <tr><td>删除分享或删除书籍</td><td>记录物理删除</td><td>立即失效</td><td>返回链接失效</td></tr>
@@ -354,7 +354,7 @@
                                               allow_read/allow_download/readable/need_password/granted/expire_time
 POST /api/share/&lt;token&gt;/verify       请求体 {"password": "..."}；无效/私有/已删除/参数不合法时不计数、不写 Cookie；
                                               成功后原子计数（不超过 max_views）并写 share_grants Cookie，返回
-                                              book_id 与 files（仅 allow_download 时）；次数用尽后旧授权失效
+                                              book_id 与 files（仅 allow_download 时）；次数用尽仅拒绝未授权新访客，已签发授权在分享未取消/过期时仍可用
 GET  /api/admin/share/book/&lt;book_id&gt; 管理员读取或创建/修改：allow_read、allow_download、
                                               expire_days（-1 仅更新生效中保持 / 0 永久 / 1–3650）、max_views、password；
                                               私有书返回 share.private_book
@@ -379,7 +379,7 @@ POST /api/admin/share/&lt;share_id&gt;/cancel | /delete   管理员取消或删�
                 <p>现有登录/会话 Cookie、全局游客权限（<code>ALLOW_GUEST_READ</code>、<code>ALLOW_GUEST_DOWNLOAD</code>）、私有书可见性规则、阅读器与下载响应安全头、Calibre 书目存储、现有书籍删除流程和其他外部访问协议均不改变。分享授权只对当前分享令牌指向的单本书生效。</p>
               </article>
             </div>
-            <div class="callout danger"><strong>主要风险：</strong>① 失败锁定保存在进程内存，多实例部署时各实例独立计数，重启后清零；缓解：单实例默认部署已满足需求，锁定不影响已授权浏览器，后续如需多实例可迁移到共享存储。② 分享授权接入现有阅读/下载链路，若遗漏某个分支可能导致已授权访客无法阅读下载或越权；缓解：服务层 + 并发与 HTTP 集成测试覆盖 EPUB/PDF/TXT 阅读和下载、只读分享 <code>?inline=1</code> 边界、次数用尽后的旧授权拒绝，并回归现有权限测试。③ 分享落地页与卡片生成依赖前端浏览器能力（Canvas、剪贴板），非安全上下文复制退回到 <code>execCommand</code>；缓解：工具函数测试与实际浏览器渲染验证。④ 删除书籍清理分别位于 Calibre 删除与回收站永久删除路径，遗漏路径会产生孤儿分享；缓解：两条路径均增加清理与缓存失效逻辑。⑤ 本次无法使用 <code>interface-review</code> skill 与 Chrome DevTools MCP，改以组件测试、Playwright 实际渲染截图与人工检查替代；缓解：在测试结果中如实记录未执行的审查项与剩余风险。</div>
+            <div class="callout danger"><strong>主要风险：</strong>① 失败锁定保存在进程内存，多实例部署时各实例独立计数，重启后清零；缓解：单实例默认部署已满足需求，锁定不影响已授权浏览器，后续如需多实例可迁移到共享存储。② 分享授权接入现有阅读/下载链路，若遗漏某个分支可能导致已授权访客无法阅读下载或越权；缓解：服务层 + 并发与 HTTP 集成测试覆盖 EPUB/PDF/TXT 阅读和下载、只读分享 <code>?inline=1</code> 边界、次数用尽后的新访客被拒与已签发授权保持可用，并回归现有权限测试。③ 分享落地页与卡片生成依赖前端浏览器能力（Canvas、剪贴板），非安全上下文复制退回到 <code>execCommand</code>；缓解：工具函数测试与实际浏览器渲染验证。④ 删除书籍清理分别位于 Calibre 删除与回收站永久删除路径，遗漏路径会产生孤儿分享；缓解：两条路径均增加清理与缓存失效逻辑。⑤ 本次无法使用 <code>interface-review</code> skill 与 Chrome DevTools MCP，改以组件测试、Playwright 实际渲染截图与人工检查替代；缓解：在测试结果中如实记录未执行的审查项与剩余风险。</div>
             <div class="callout"><strong>回滚：</strong>代码回滚即可恢复原行为；新增的 <code>book_shares</code> 表与其中的分享记录不影响既有功能，回滚后可保留或手动清理，无数据迁移需求。<code>ENABLE_SHARE_LINK</code> 可在运行时配置中设为关闭以快速停用匿名分享入口（管理接口与授权判断均会返回禁用/拒绝）。</div>
           </section>
 
@@ -392,13 +392,13 @@ POST /api/admin/share/&lt;share_id&gt;/cancel | /delete   管理员取消或删�
                   <tr>
                     <td>后端服务单元</td>
                     <td><code>calibre-debug.exe -e run_tb_pytest.py -- tests/test_book_share_service.py -q</code></td>
-                    <td>创建/更新、密码验证与 5 次锁定、有效期边界（含 3650 天上限与重建拒绝 -1）、私有书拒绝、次数上限与并发原子计数、次数用尽后吊销已有授权、取消/删除清理、无权拒绝</td>
+                    <td>创建/更新、密码验证与 5 次锁定、有效期边界（含 3650 天上限与重建拒绝 -1）、私有书拒绝、次数上限与并发原子计数、次数用尽仅拒绝未授权新访客、已签发授权保持可用、取消/删除清理、无权拒绝</td>
                     <td class="verified">通过（42 项）</td>
                   </tr>
                   <tr>
                     <td>后端 HTTP 集成</td>
                     <td><code>calibre-debug.exe -e run_tb_pytest.py -- tests/test_book_share.py -q</code></td>
-                    <td>管理员/匿名接口、Cookie 属性、权限与只读分享 PDF 内联/非 PDF inline 边界、私有/已删除/参数非法验证零副作用、次数用尽后拒绝旧授权</td>
+                    <td>管理员/匿名接口、Cookie 属性、权限与只读分享 PDF 内联/非 PDF inline 边界、私有/已删除/参数非法验证零副作用、次数用尽后已签发授权保持可用、新访客被拒</td>
                     <td class="verified">通过（17 项）</td>
                   </tr>
                   <tr>
@@ -442,11 +442,11 @@ POST /api/admin/share/&lt;share_id&gt;/cancel | /delete   管理员取消或删�
             <ol>
               <li><strong>2026-12-26：</strong>按 Talebook 架构适配参考实现，不引入模块门控、BookList 共享阅读与 BookVisit；分享只作用于单本书。</li>
               <li><strong>2026-12-26：</strong>分享授权通过 <code>BookAccessService</code> 接入现有阅读/下载权限判断，独立于全局游客权限，但不绕过私有书可见范围；私有书籍不能创建或重新激活分享。</li>
-              <li><strong>2026-12-26：</strong>分享过期、取消、次数用尽、删除书籍或修改密码/重置令牌后立即吊销旧授权；次数用尽后已签发授权也立即失效（以 <code>is_valid()</code> 统一校验）。</li>
+              <li><strong>2026-12-26：</strong>取消、过期、删除书籍或修改密码/重置令牌后立即吊销旧授权；次数用尽不吊销已签发授权，仅拒绝未授权新访客验证（is_valid() 判断能否接受新验证，allows_grants() 判断已签发授权是否有效）。</li>
               <li><strong>2026-12-26：</strong>取消分享使用 <code>status=0</code> 保留记录；已取消、已过期或次数用尽的分享再次保存时生成新令牌并重置计数；删除分享记录与删除书籍时物理清理分享记录。</li>
               <li><strong>2026-12-26：</strong>前端使用空白布局落地页 <code>/s/&lt;token&gt;</code>，未设密码自动验证一次；卡片使用 Canvas 生成 PNG 并加入作者信息。</li>
               <li><strong>2026-12-26：</strong>当前运行环境未安装 <code>interface-review</code> skill；大型功能的界面审查以组件测试 + Playwright 实际渲染验证替代，并在 PR 与测试结果中记录风险。</li>
-              <li><strong>2026-12-27：</strong>QA 评审修复：次数用尽后已签发浏览器授权立即失效；私有书籍创建/重新激活分享返回 <code>share.private_book</code>，前端入口与弹窗提示并禁用提交；匿名验证在计数与签发 Cookie 前校验分享有效、书籍可见与参数合法。</li>
+              <li><strong>2026-12-27：</strong>QA 复审确认 max_views 语义为限制浏览器会话数：达到上限后仅拒绝未授权新访客，已签发授权在分享未取消/过期且授权未超 24 小时时保持可用；私有书籍创建/重新激活分享返回 <code>share.private_book</code>，前端入口与弹窗提示并禁用提交；匿名验证在计数与签发 Cookie 前校验分享有效、书籍可见与参数合法。</li>
               <li><strong>2026-12-27：</strong>QA 评审修复：只读分享 <code>?inline=1</code> 例外仅允许 PDF 内联流；验证次数改为条件 UPDATE 原子递增；<code>expire_days</code> 增加 3650 天上限并拒绝重新创建时使用 -1；前端失效状态展示重新创建引导并复制新链接。</li>
             </ol>
           </section>

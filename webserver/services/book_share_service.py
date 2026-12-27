@@ -313,7 +313,7 @@ class BookShareService:
 
     @classmethod
     def has_grant(cls, handler, share: BookShare) -> bool:
-        if not share.is_valid():
+        if not share.allows_grants():
             return False
         return cls._grant_matches(cls._read_grants(handler), share)
 
@@ -350,7 +350,7 @@ class BookShareService:
         except (TypeError, ValueError):
             return None
         share = cls.get_by_book(book_id, db=getattr(handler, "session", None))
-        if share is None or not share.is_valid():
+        if share is None or not share.allows_grants():
             return None
         return share if cls._grant_matches(grants, share) else None
 
@@ -362,7 +362,7 @@ class BookShareService:
             return False
         rows = cls._db(getattr(handler, "session", None)).query(BookShare).filter(BookShare.id.in_(ids)).all()
         for row in rows:
-            if not row.is_valid():
+            if not row.allows_grants():
                 continue
             if permission and not bool(getattr(row, permission)):
                 continue
