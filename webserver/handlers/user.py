@@ -3,8 +3,12 @@
 
 import datetime
 import hashlib
+import json
 import logging
 import re
+import time
+from collections import deque
+from functools import lru_cache
 
 import tornado.escape
 from sqlalchemy.exc import IntegrityError
@@ -14,8 +18,8 @@ from webserver import demo_mode, loader, utils
 from webserver.base_path import public_url
 from webserver.handlers.base import BaseHandler, auth, js, reader_identity_error
 from webserver.handlers.captcha import check_captcha
-from webserver.i18n import _
-from webserver.models import Device, Item, Message, Reader, is_duplicate_key_error
+from webserver.i18n import UI_LANGUAGES, _
+from webserver.models import Device, Message, Reader, is_duplicate_key_error
 from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.services.mail import MailService
 from webserver.services.plugin_runtime import PluginRuntime, ensure_runtime_installations
@@ -90,10 +94,7 @@ class UserUpdate(BaseHandler):
         if len(ke) > 0:
             if not Reader.is_valid_email(ke):
                 return {"err": "params.email.invalid", "msg": _("Kindle地址无效")}
-            if user.extra is None:
-                user.extra = {"kindle_email": ke}
-            else:
-                user.extra["kindle_email"] = ke
+            user.editable_extra()["kindle_email"] = ke
 
         try:
             user.save()
@@ -104,16 +105,10 @@ class UserUpdate(BaseHandler):
 
 
 class SignUp(BaseHandler):
-    def check_active_code(self, username, code):
-        user = self.session.query(Reader).filter(Reader.username == username).first()
-        if not user or code != user.get_active_code():
-            raise web.HTTPError(403, reason=_("激活码无效"))
-        user.active = True
-        user.save()
-        return self.redirect("/active/success")
-
     def send_active_email(self, user):
-        code = user.get_active_code()
+        code = user.issue_activation_code()
+        if not code:
+            return
         link = "%s/api/active/%s/%s" % (self.site_url, user.username, code)
         args = {
             "site_title": CONF["site_title"],
@@ -124,6 +119,7 @@ class SignUp(BaseHandler):
         mail_to = user.email
         mail_from = CONF["smtp_username"]
         mail_body = CONF["SIGNUP_MAIL_CONTENT"] % args
+        self.session.commit()
         MailService().send_mail(mail_from, mail_to, mail_subject, mail_body)
 
     @js
@@ -195,12 +191,32 @@ class UserSendActive(SignUp):
         return self.get()
 
 
-class UserActive(SignUp):
-    def get(self, username, code):
-        return self.check_active_code(username, code)
+@lru_cache(maxsize=4096)
+def activation_attempts(ip):
+    # shortcut: per-process quota, use a shared limiter for multi-worker deployments.
+    return deque()
 
-    def post(self, username, code):
-        return self.check_active_code(username, code)
+
+class UserActive(BaseHandler):
+    def _request_summary(self):
+        return f"{self.request.method} /api/active/[redacted] ({self.request.remote_ip})"
+
+    def get(self, username, code):
+        attempts = activation_attempts(self.request.remote_ip)
+        now = time.monotonic()
+        while attempts and attempts[0] <= now - 60:
+            attempts.popleft()
+        if len(attempts) >= 10:
+            raise web.HTTPError(429)
+        attempts.append(now)
+
+        if not Reader.activate(self.session, username, code):
+            self.session.rollback()
+            raise web.HTTPError(403, reason=_("激活码无效"))
+        self.session.commit()
+        self.redirect("/active/success")
+
+    post = get
 
 
 class SignIn(BaseHandler):
@@ -358,17 +374,37 @@ class UserInfo(BaseHandler):
         last_week = datetime.datetime.now() - datetime.timedelta(days=7)
         count_all_users = self.session.query(func.count(Reader.id)).scalar()
         count_hot_users = self.session.query(func.count(Reader.id)).filter(Reader.access_time > last_week).scalar()
-        private_book_ids = {book_id for (book_id,) in self.session.query(Item.book_id).filter(Item.scope == "private")}
-        # 获取格式数量
-        sql = "SELECT COUNT(DISTINCT format) FROM data"
+        private_book_ids = self._get_private_book_ids()
         # 使用BaseHandler的锁来保护数据库连接的访问
         with self._db_lock:
-            formats_count = self.cache.backend.conn.get(sql)[0][0]
             books_count = len(self.cache.all_book_ids() - private_book_ids)
-            tags_count = len(db.all_tags())
-            authors_count = len(db.all_authors())
-            publishers_count = len(db.all_publishers())
-            series_count = len(db.all_series())
+            if private_book_ids:
+                # 与分类列表一致：只统计当前访问者可见书籍关联的分类与格式。
+                where = " WHERE book NOT IN (SELECT value FROM json_each(?))"
+                params = (json.dumps(sorted(private_book_ids)),)
+                counts = {}
+                for key, table, column in (
+                    ("tags", "books_tags_link", "tag"),
+                    ("authors", "books_authors_link", "author"),
+                    ("publishers", "books_publishers_link", "publisher"),
+                    ("series", "books_series_link", "series"),
+                    ("formats", "data", "format"),
+                ):
+                    sql = "SELECT COUNT(DISTINCT %s) FROM %s%s" % (column, table, where)
+                    counts[key] = self.cache.backend.conn.get(sql, params)[0][0]
+                formats_count = counts["formats"]
+                tags_count = counts["tags"]
+                authors_count = counts["authors"]
+                publishers_count = counts["publishers"]
+                series_count = counts["series"]
+            else:
+                # 获取格式数量
+                sql = "SELECT COUNT(DISTINCT format) FROM data"
+                formats_count = self.cache.backend.conn.get(sql)[0][0]
+                tags_count = len(db.all_tags())
+                authors_count = len(db.all_authors())
+                publishers_count = len(db.all_publishers())
+                series_count = len(db.all_series())
             last_modified = db.last_modified().strftime("%Y-%m-%d")
 
         from webserver.services.ai_assistant import ai_configured, assistant_enabled
@@ -401,6 +437,8 @@ class UserInfo(BaseHandler):
             "main_page_require_login": CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False),
             "opds_enabled": CONF.get("OPDS_ENABLED", True),
             "webdav_enabled": CONF.get("ENABLE_WEBDAV_SERVICE", True),
+            "ai_enabled": CONF.get("AI_ENABLED", False) is True,
+            "mcp_enabled": CONF.get("AI_ENABLED", False) is True,
             "FEEDBACK_URL": CONF["FEEDBACK_URL"],
             "allow": {
                 "register": CONF["ALLOW_REGISTER"] and not demo_mode.is_demo_mode(CONF),
@@ -410,6 +448,7 @@ class UserInfo(BaseHandler):
                 "FEEDBACK": CONF["ALLOW_FEEDBACK"],
             },
             "upload": {
+                "max_books": CONF["MAX_UPLOAD_BOOKS"],
                 "chunk_enabled": CONF.get("UPLOAD_CHUNK_ENABLED", True),
                 "chunk_threshold": utils.parse_size_safe(CONF.get("UPLOAD_CHUNK_THRESHOLD", "8MB"), "8MB"),
                 "chunk_size": utils.parse_size_safe(CONF.get("UPLOAD_CHUNK_SIZE", "4MB"), "4MB"),
@@ -463,7 +502,7 @@ class UserInfo(BaseHandler):
         if user and user.extra:
             d["kindle_email"] = user.extra.get("kindle_email", "")
             if detail:
-                for k, v in user.extra.items():
+                for k, v in user.public_extra().items():
                     if k.endswith("_history"):
                         ids = [b["id"] for b in v][:24]
                         books = self.get_books(ids=ids)
@@ -495,6 +534,14 @@ class UserInfo(BaseHandler):
             "user": self.get_user_info(detail),
         }
         return rsp
+
+
+class SiteLocale(web.RequestHandler):
+    @js
+    def get(self):
+        self.set_header("Cache-Control", "no-store")
+        locale = CONF.get("site_default_locale")
+        return {"err": "ok", "site_default_locale": locale if locale in UI_LANGUAGES else ""}
 
 
 class Welcome(BaseHandler):
@@ -554,6 +601,16 @@ class UserDevices(BaseHandler):
             )
         return {"err": "ok", "devices": result, "device_types": device_types}
 
+    def _zero_port_device_types(self):
+        """返回默认端口为 0 的设备类型（如 Kindle 邮箱推送）。"""
+        providers = PluginRuntime(self.session, CONF).registry.providers()
+        return {
+            (provider.manifest.get("ui") or {}).get("device_type")
+            for provider in providers
+            if PUSH_CAPABILITY in (provider.manifest.get("capabilities") or [])
+            and (provider.manifest.get("ui") or {}).get("default_port") == 0
+        } - {None, ""}
+
     @js
     @auth
     def post(self):
@@ -563,23 +620,59 @@ class UserDevices(BaseHandler):
         except Exception:
             return {"err": "params.invalid", "msg": _("参数无效")}
 
-        devices_data = data.get("devices", [])
-        if not isinstance(devices_data, list):
+        if not isinstance(data, dict):
             return {"err": "params.invalid", "msg": _("参数无效")}
 
-        # Replace all existing devices for this user
+        devices_data = data.get("devices", [])
+        if not isinstance(devices_data, list) or len(devices_data) > 50:
+            return {"err": "params.invalid", "msg": _("参数无效")}
+
+        zero_port_types = self._zero_port_device_types()
+        validated_devices = []
+        for d in devices_data:
+            if not isinstance(d, dict):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+
+            fields = {}
+            for key, default, max_length in (
+                ("name", "", 64),
+                ("type", "duokan", 32),
+                ("ip", "", 128),
+                ("schema", "http", 8),
+                ("mailbox", "", 256),
+            ):
+                value = d.get(key, default)
+                if not isinstance(value, str) or len(value) > max_length:
+                    return {"err": "params.invalid", "msg": _("参数无效")}
+                fields[key] = value
+
+            raw_port = d.get("port", 12121)
+            if isinstance(raw_port, bool) or not isinstance(raw_port, (int, str)):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+            try:
+                port = int(raw_port)
+            except (TypeError, ValueError):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+            min_port = 0 if fields["type"].lower() in zero_port_types else 1
+            if not min_port <= port <= 65535:
+                return {"err": "params.invalid", "msg": _("参数无效")}
+
+            validated_devices.append(
+                {
+                    "name": fields["name"],
+                    "device_type": fields["type"],
+                    "ip": fields["ip"],
+                    "port": port,
+                    "schema": fields["schema"],
+                    "mailbox": fields["mailbox"],
+                }
+            )
+
+        # Replace all existing devices for this user only after every item passes validation
         self.session.query(Device).filter(Device.reader_id == user_id).delete()
         result = []
-        for d in devices_data:
-            device = Device(
-                reader_id=user_id,
-                name=d.get("name", ""),
-                device_type=d.get("type", "duokan"),
-                ip=d.get("ip", ""),
-                port=int(d.get("port", 12121)),
-                schema=d.get("schema", "http"),
-                mailbox=d.get("mailbox", ""),
-            )
+        for fields in validated_devices:
+            device = Device(reader_id=user_id, **fields)
             self.session.add(device)
             result.append(device.to_dict())
         try:
@@ -593,6 +686,7 @@ class UserDevices(BaseHandler):
 
 def routes():
     return [
+        (r"/api/site/locale", SiteLocale),
         (r"/api/welcome", Welcome),
         (r"/api/user/info", UserInfo),
         (r"/api/user/messages", UserMessages),

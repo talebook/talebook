@@ -20,8 +20,8 @@ class ExecAction(NamedTuple):
 PROBE_FIELDS = ("params", "connection_id")
 EXEC_ACTIONS = {
     "tool.describe": ExecAction(plugin_booktools.tool_describe),
-    "tool.preview": ExecAction(plugin_booktools.tool_preview, ("book_id", "params")),
-    "tool.run": ExecAction(plugin_booktools.tool_run, ("book_id", "output_mode", "suffix", "params"), True),
+    "tool.preview": ExecAction(plugin_booktools.tool_preview, ("book_id", "book_ids", "params")),
+    "tool.run": ExecAction(plugin_booktools.tool_run, ("book_id", "book_ids", "output_mode", "suffix", "params"), True),
     "metadata.search": ExecAction(plugins.metadata_search, PROBE_FIELDS, True),
     "source.search": ExecAction(plugins.source_search, PROBE_FIELDS, True),
     "review.lookup": ExecAction(plugins.review_lookup, PROBE_FIELDS, True),
