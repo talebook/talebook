@@ -9,18 +9,19 @@ vi.mock('#i18n', () => ({
     useI18n: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('@/stores/main', () => ({
-    useMainStore: () => ({
-        sys: {
-            title: 'Talebook',
-            version: '1.2.3',
-            users: 7,
-            allow: { FEEDBACK: true },
-            FEEDBACK_URL: 'https://example.com/feedback',
-            sidebar_extra_html: '<img alt="Talebook Logo" src="/logo.png">',
-        },
-    }),
+const store = vi.hoisted(() => ({
+    sys: {
+        title: 'Talebook',
+        version: '1.2.3',
+        users: 7,
+        books: 0,
+        allow: { FEEDBACK: true },
+        FEEDBACK_URL: 'https://example.com/feedback',
+        sidebar_extra_html: '<img alt="Talebook Logo" src="/logo.png">',
+    },
 }));
+
+vi.mock('@/stores/main', () => ({ useMainStore: () => store }));
 
 const vuetify = createVuetify({ components, directives });
 global.ResizeObserver = require('resize-observer-polyfill');
@@ -28,7 +29,8 @@ global.ResizeObserver = require('resize-observer-polyfill');
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
 
 describe('SidebarHelpMenu', () => {
-    it('keeps documentation out and presents the logo before compact metadata items', async () => {
+    it.each([12, 0])('shows %i public books with the other system information', (books) => {
+        store.sys.books = books;
         const wrapper = mount(SidebarHelpMenu, {
             attachTo: document.body,
             global: {
@@ -56,6 +58,8 @@ describe('SidebarHelpMenu', () => {
         expect(logo?.compareDocumentPosition(version as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(version?.classList).toContain('v-list-item');
         expect(users?.classList).toContain('v-list-item');
+        const bookCount = card?.querySelector('[data-testid="sidebar-help-books"]');
+        expect(bookCount?.textContent).toBe(`messages.bookCount ${books}`);
 
         wrapper.unmount();
     });

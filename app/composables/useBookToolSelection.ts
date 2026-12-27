@@ -18,6 +18,7 @@ export function useBookToolSelection(options: SelectionOptions = {}) {
     const route = useRoute();
     const { $backend } = useNuxtApp();
     const allowedFormats = new Set((options.formats || []).map(format => format.toUpperCase()));
+    const formatFilter = allowedFormats.size === 1 ? Array.from(allowedFormats)[0] : '';
     const bookId = ref<number | null>(null);
     const bookOptions = ref<BookOption[]>([]);
     const bookQuery = ref('');
@@ -35,9 +36,8 @@ export function useBookToolSelection(options: SelectionOptions = {}) {
     async function loadBooks(selectedId: number | null = null) {
         booksLoading.value = true;
         try {
-            const query = selectedId
-                ? `book_id=${encodeURIComponent(selectedId)}`
-                : `query=${encodeURIComponent(bookQuery.value || '')}`;
+            const query = new URLSearchParams(selectedId ? { book_id: String(selectedId) } : { query: bookQuery.value });
+            if (formatFilter) query.set('format', formatFilter);
             const response = await $backend(`/plugins/tools/books?${query}`);
             if (response.err !== 'ok') return;
             const previousSelected = selectedBook.value;

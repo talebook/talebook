@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="theme-builder 升级 Vite 6.4.6、Vue 3.5.48 及模板依赖范围，修复 16 条 npm Dependabot 告警并保持 Node 18 基线。" />
+    <link rel="icon" href="data:," />
+    <title>theme-builder 升级到 Vite 6 修复前端依赖漏洞 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#evidence"><span class="rail-index">03</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">04</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">05</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">06</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">07</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <header class="hero">
+        <h1>theme-builder 升级到 Vite 6 修复前端依赖漏洞</h1>
+        <p class="sub">主题脚手架 <code>@talebook/theme-builder</code> 的 Vite 5 工具链命中 16 条 Dependabot 告警。本次将 Vite、Vue 插件与模板依赖范围升级到安全版本，同时保持 Node 18 运行基线与主题产物格式不变。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-26</span>
+          <span class="chip">所属模块：packages</span>
+          <span class="chip">影响范围：packages/theme-builder 的 package.json、package-lock.json、templates/package.json.tpl；不涉及 spec/</span>
+          <span class="chip">需求来源：TB-715（hehetoshang/talebook Dependabot 告警）</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“修复 theme-builder 前端依赖漏洞（Vite/PostCSS/esbuild 等）……升级 theme-builder 的 Vite 及关联依赖到安全版本，并同步 peerDependencies 与主题模板依赖范围。保持 theme-builder 对现有 Node 运行环境的支持（不抬高原有 Node 18 基线）。不改变主题构建产物格式与主题清单校验行为。”</div>
+            <p>参考 <code>hehetoshang/talebook</code> 的 Dependabot open alerts，<code>packages/theme-builder/package-lock.json</code> 共 16 条 npm 告警，集中在 <code>vite@5.4.21</code>（9 条，含 critical）、<code>esbuild@0.21.5</code>、<code>postcss@8.5.15</code>、<code>nanoid@3.3.12</code>、<code>source-map-js@1.2.1</code> 与 <code>@vue/server-renderer@3.5.38</code>。该包通过 <code>theme-builder init</code> 生成主题脚手架，模板里的 Vite 版本范围决定了新主题项目实际安装的构建工具。</p>
+          </section>
+
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul><li><code>packages/theme-builder/package-lock.json</code> 中所有告警包版本均达到各自的 <code>first_patched_version</code>。</li><li><code>package.json</code> 的 <code>peerDependencies</code> 与 <code>templates/package.json.tpl</code> 同步到同一安全下限，新生成主题不会回落到 Vite 5。</li><li>保持 <code>engines.node &gt;=18.0.0</code> 与全部依赖的 Node 18 兼容性。</li><li><code>npm test</code>、模板实际 Vite 构建与 <code>theme-builder validate</code> 均通过，构建输出文件集合与清单格式不变。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不升级到 Vite 7/8：其 <code>engines.node</code> 要求 Node 20.19+ 或更高，会抬高 theme-builder 的 Node 基线。</li><li>不改变 CLI 命令、<code>theme.json</code> 字段规则、校验错误信息或主题组件产物路径。</li><li>不修改 <code>app/</code> 主应用的依赖与构建配置。</li></ul></article>
+            </div>
+          </section>
+
+          <section id="evidence" class="card">
+            <h2>3. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>旧锁文件命中 16 条告警</td><td><code>packages/theme-builder/package-lock.json</code> 旧版本：<code>vite@5.4.21</code>、<code>esbuild@0.21.5</code>、<code>postcss@8.5.15</code>、<code>nanoid@3.3.12</code>、<code>source-map-js@1.2.1</code>、<code>@vue/server-renderer@3.5.38</code></td><td>Vite 5 分支需至少 <code>6.4.6</code> 才覆盖全部告警（含 critical GHSA-p4f5-76q4-ffq7）</td></tr>
+                  <tr><td>Vite 6 仍支持 Node 18</td><td>npm registry 元数据：<code>vite@6.4.6</code> 的 <code>engines.node</code> 为 <code>^18.0.0 || ^20.0.0 || >=22.0.0</code>；<code>@vitejs/plugin-vue@5.2.4</code> 为 <code>^18.0.0 || >=20.0.0</code></td><td>可在不抬高 Node 18 基线的前提下完成修复</td></tr>
+                  <tr><td>Vite 7/8 会抬高 Node 基线</td><td><code>vite@8.4.6</code> 的 <code>engines.node</code> 为 <code>^20.19.0 || >=22.12.0</code>，对现有使用 Node 18 构建主题的开发者不兼容</td><td>选择 Vite 6.4.6 作为最小安全升级路径</td></tr>
+                  <tr><td>模板依赖范围决定新主题版本</td><td><code>templates/package.json.tpl</code> 原先声明 <code>vite ^5.0.0</code>、<code>@vitejs/plugin-vue ^5.0.0</code>、<code>vue ^3.5.0</code></td><td>必须同步提升模板下限，否则新脚手架仍安装 Vite 5</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>Vite 6 相比 Vite 5 仍使用与原来相同的 ES module 输出目录约定（<code>components/*.js</code> ），主题运行时按文件名加载入口组件；通过模板实际构建与 <code>validate</code> 验证，不依赖未验证的推断。</div>
+          </section>
+
+          <section id="design" class="card">
+            <h2>4. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>将 <code>packages/theme-builder</code> 的 peer 下限与模板 devDependencies 下限提升为 <code>vite ^6.4.6</code>、<code>@vitejs/plugin-vue ^5.2.4</code>、<code>vue ^3.5.42</code>，并用 <code>npm install</code> 重新解析锁文件。Vite 6.4.6 自动带入安全的 esbuild 0.25.x、postcss 8.5.x、nanoid 3.3.x、source-map-js 1.3.x 与 Vue 3.5.48，无需任何 <code>overrides</code>。</div>
+
+            <div class="table-wrap" role="region" aria-label="升级前后版本" tabindex="0">
+              <table>
+                <thead><tr><th>告警包</th><th>升级前</th><th>告警要求（最高下限）</th><th>升级后</th></tr></thead>
+                <tbody>
+                  <tr><td><code>vite</code></td><td>5.4.21</td><td>6.4.6</td><td>6.4.6</td></tr>
+                  <tr><td><code>esbuild</code></td><td>0.21.5</td><td>0.25.0</td><td>0.25.12</td></tr>
+                  <tr><td><code>postcss</code></td><td>8.5.15</td><td>8.5.23</td><td>8.5.35</td></tr>
+                  <tr><td><code>nanoid</code></td><td>3.3.12</td><td>3.3.18</td><td>3.3.20</td></tr>
+                  <tr><td><code>source-map-js</code></td><td>1.2.1</td><td>1.2.2</td><td>1.3.0</td></tr>
+                  <tr><td><code>@vue/server-renderer</code></td><td>3.5.38</td><td>3.5.42</td><td>3.5.48</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>Vite 主版本</td><td>6.4.6</td><td>覆盖全部 Vite 告警（含 critical GHSA-p4f5-76q4-ffq7），且 <code>engines.node</code> 仍含 <code>^18.0.0</code></td><td>Vite 7/8（要求 Node 20.19+）；Vite 5 最新版未覆盖全部告警</td></tr>
+                  <tr><td>依赖修复方式</td><td>提升直接依赖并重新解析 lockfile</td><td>安全版本均落在 Vite 6.4.6 与 Vue 3.5.48 的正常依赖范围内，保持 lockfile 与模板声明一致</td><td>添加 <code>overrides</code> 强行替换深层依赖（易造成声明与解析不一致）</td></tr>
+                  <tr><td>模板依赖下限</td><td>与 peerDependencies 对齐到 <code>^6.4.6</code>、<code>^5.2.4</code>、<code>^3.5.42</code></td><td>保证 <code>theme-builder init</code> 新生成项目安装安全版本</td><td>只改包自身 peerDependencies（模板仍会装 Vite 5）</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <pre aria-label="升级与验证命令"><code># 升级（在 packages/theme-builder 下）
+npm install --no-audit --no-fund
+
+# 回归
+npm test
+node bin/cli.js init demo-theme --output /tmp/tb-theme-demo
+cd /tmp/tb-theme-demo &amp;&amp; npm install &amp;&amp; npm run build &amp;&amp; theme-builder validate</code></pre>
+          </section>
+
+          <section id="impact" class="card">
+            <h2>5. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p>仅修改 <code>packages/theme-builder/package.json</code>（peerDependencies）、<code>packages/theme-builder/templates/package.json.tpl</code>（devDependencies）与 <code>packages/theme-builder/package-lock.json</code>（重新解析）。不改变产品行为、CLI 或主题清单规则，因此不涉及 <code>spec/</code>。使用 theme-builder 的开发者下次安装依赖时会使用 Vite 6.4.6 和 Vue 3.5.48。</p></article>
+              <article class="choice"><h3>保持不变</h3><p><code>engines.node &gt;=18.0.0</code>、<code>bin/cli.js</code> 命令接口、<code>theme.json</code> 必填字段与校验规则、构建输出路径 <code>components/*.js</code> 与 <code>theme.json</code> 清单格式。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>Vite 6 升级可能改变 Rollup 分包命名或压缩细节，影响主题运行时加载共享 chunk。缓解：用 <code>init</code> 生成的真实模板项目执行完整 <code>npm run build</code> 与 <code>validate</code>，确认入口组件产物 <code>AppHeader.js</code>、<code>AppFooter.js</code> 及共享依赖 chunk 正常生成；高版本 Node 环境（当前构建环境 Node 24）生成结果仍为普通 ESM，可供部署静态目录直接服务。</div>
+            <div class="callout"><strong>回滚：</strong>回退本 PR 的三个文件即可恢复 Vite 5 工具链，无数据迁移或运行时状态变化。</div>
+          </section>
+
+          <section id="tests" class="card">
+            <h2>6. 测试计划与结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>告警回归校验</td><td>用 <code>alerts.json</code> 逐项比对升级后的 <code>packages/theme-builder/package-lock.json</code></td><td>6 个告警包全部达到各自最高 <code>first_patched_version</code>，16 条告警清零</td><td class="verified">通过：vite 6.4.6、esbuild 0.25.12、postcss 8.5.35、nanoid 3.3.20、source-map-js 1.3.0、@vue/server-renderer 3.5.48</td></tr>
+                  <tr><td>单元测试</td><td><code>cd packages/theme-builder &amp;&amp; npm test</code></td><td><code>test/validate.test.js</code> 全部通过</td><td class="verified">通过：12 tests，pass 12，fail 0</td></tr>
+                  <tr><td>真实主题构建</td><td><code>node bin/cli.js init demo-theme --output C:\Users\Administrator\AppData\Local\Temp\opencode\tb-theme-demo</code>，随后在该目录 <code>npm install</code> 与 <code>npm run build</code></td><td>使用模板新依赖范围安装 Vite 6.4.6，构建生成 <code>components/</code> 入口产物</td><td class="verified">通过：安装 35 packages，Vite v6.4.6 built in 1.26s，输出 AppFooter.js (1178 B)、AppHeader.js (1776 B)、vue.runtime.esm-bundler-CpK15FG4.js (45924 B)</td></tr>
+                  <tr><td>主题清单校验</td><td>在生成的 demo-theme 目录执行 <code>node .../bin/cli.js validate</code></td><td>校验通过，theme.json 组件文件存在</td><td class="verified">通过：提示 “theme.json is valid”，exit 0</td></tr>
+                  <tr><td>Node 18 兼容性</td><td>检查新 lockfile 中所有带 <code>engines.node</code> 的直接/传递依赖范围</td><td>全部允许 Node 18（含 Vite 6.4.6、plugin-vue 5.2.4、esbuild 0.25.12、rollup 4.62.0）</td><td class="verified">通过：无依赖要求 Node &gt; 18；当前本机验证运行在 Node v24.22.0，Node 18 未在本机实跑</td></tr>
+                  <tr><td>质量门禁</td><td><code>python scripts/check_design_docs.py</code>、<code>python scripts/check_spec.py</code>（Windows 环境无 <code>make</code>，执行与 Makefile 等价的脚本）</td><td>全部通过</td><td class="verified">通过：229 个设计文档通过，25 个 spec 文档通过</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>未执行项与豁免：</strong>未在 Node 18 二进制上实际执行构建（本机仅有 Node v24.22.0），以 <code>engines.node</code> 范围与依赖解析结果验证兼容性；未执行 Docker 全量镜像构建，theme-builder 不在镜像构建路径内；本包为 CLI 工具且不改变界面或交互，无界面截图需求，豁免界面审查与浏览器渲染验证。剩余风险是 Node 18 实际运行未实测，由依赖官方 <code>engines</code> 声明覆盖。</div>
+          </section>
+
+          <section id="decisions" class="card">
+            <h2>7. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-26：</strong>选择 Vite 6.4.6 而非 Vite 7/8，以覆盖全部告警同时保留 Node 18 基线。</li>
+              <li><strong>2026-12-26：</strong>同步更新 <code>peerDependencies</code> 与模板 <code>devDependencies</code> 下限，避免生成的主题继续使用 Vite 5。</li>
+              <li><strong>2026-12-26：</strong>不引入 <code>overrides</code>，依赖 Vite 6/Vue 3.5 的正常版本范围解析出安全传递依赖。</li>
+            </ol>
+          </section>
+        </main>
+      </div>
+
+      <footer>Talebook internal design · packages · ACTIVE · 2026-12-26</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>

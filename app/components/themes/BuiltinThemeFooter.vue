@@ -23,12 +23,19 @@
                 href="http://talebook.org"
                 target="_blank"
             >Project</a>
+            <WapModeLink v-slot="{ href, label }">
+                <a
+                    :href="href"
+                    data-testid="wap-mode-link"
+                >{{ label }}</a>
+            </WapModeLink>
         </nav>
     </footer>
 </template>
 
 <script setup>
 import { computed } from 'vue';
+import WapModeLink from '@/components/WapModeLink.vue';
 import { useMainStore } from '@/stores/main';
 
 defineProps({
@@ -55,6 +62,8 @@ const footerExtraHtml = computed(() => store.sys.footer_extra_html || '');
 
 .tb-theme-footer-links {
     display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 14px;
     margin-top: 6px;
 }

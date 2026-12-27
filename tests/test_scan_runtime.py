@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from queue import Queue
@@ -54,19 +55,51 @@ class TestFilePreparation(unittest.TestCase):
         with mock.patch("calibre.ebooks.metadata.meta.get_metadata", return_value=None) as parse:
             first = self.service._prepare_file(str(self.path))
             st = self.path.stat()
-            self.path.write_bytes(b"%PDF-1.4 modified")
-            os.utime(self.path, ns=(st.st_atime_ns, st.st_mtime_ns))
+            original_signature = file_signature(self.path)
+            # Windows 的 ChangeTime 与 Linux 的 ctime 都可能在同一时钟 tick 内
+            # 保持不变；重写前跨过至少一个 tick，确保变更时间真正前进。
+            for _ in range(100):
+                time.sleep(0.03)
+                self.path.write_bytes(b"%PDF-1.4 modified")
+                os.utime(self.path, ns=(st.st_atime_ns, st.st_mtime_ns))
+                if file_signature(self.path) != original_signature:
+                    break
+            else:
+                self.fail("same-size rewrite with restored mtime did not change file_signature")
             second = self.service._prepare_file(str(self.path))
         self.assertNotEqual(first["hash"], second["hash"])
         self.assertEqual(parse.call_count, 2)
 
-    def test_persisted_hash_reused_only_for_same_file_signature(self):
+    @unittest.skipUnless(os.name == "nt", "Windows file attributes can miss a same-size rewrite")
+    def test_windows_same_attributes_do_not_reuse_stale_fingerprints(self):
+        with (
+            mock.patch("webserver.services.scan_runtime.windows_change_time", return_value=1),
+            mock.patch("calibre.ebooks.metadata.meta.get_metadata", return_value=None),
+        ):
+            first = self.service._prepare_file(str(self.path))
+            previous = self.path.stat()
+            self.path.write_bytes(b"%PDF-1.4 modified")
+            os.utime(self.path, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+            expected = full_hash(self.path)
+            cached = self.service._prepare_file(str(self.path))
+            self.service._metadata_cache = MetadataCache()
+            persisted = self.service._prepare_file(
+                str(self.path), {"file_signature": first["signature"], "content_hash": first["hash"]}
+            )
+        self.assertEqual(first["signature"][:5], cached["signature"][:5])
+        self.assertNotEqual(first["hash"], expected)
+        self.assertEqual(cached["hash"], expected)
+        self.assertEqual(persisted["hash"], expected)
+
+    def test_content_hash_reuses_verified_signature_or_persisted_hash(self):
         signature = file_signature(self.path)
         digest = full_hash(self.path)
-        with mock.patch("webserver.services.scan.full_hash") as compute:
+        with mock.patch("webserver.services.scan_runtime.full_hash", wraps=full_hash) as compute:
             with mock.patch("calibre.ebooks.metadata.meta.get_metadata", return_value=None):
                 prepared = self.service._prepare_file(str(self.path), {"file_signature": signature, "content_hash": digest})
-        compute.assert_not_called()
+        # Windows reads once at each of the before/after checkpoints. The digest
+        # from the first checkpoint also supplies the scan hash.
+        self.assertEqual(compute.call_count, 2 if os.name == "nt" else 0)
         self.assertEqual(prepared["hash"], digest)
 
     def test_file_changed_during_parsing_is_not_cached(self):

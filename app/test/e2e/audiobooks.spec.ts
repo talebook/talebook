@@ -22,38 +22,97 @@ test.describe('Audiobook production and playback', () => {
         expect(response.ok()).toBeTruthy();
     });
 
-    test('marks audiobook navigation and pages as Beta', async ({ page }) => {
+    test('opens the library tab from old links and places the studio directly below the library', async ({ page }) => {
         test.setTimeout(120_000);
-        await gotoWithColdStartRetry(page, '/audios', () => page.getByTestId('audiobook-nav-beta'));
-        await expect(page.getByTestId('audiobook-nav-beta')).toHaveText('Beta');
-        const audiobookNav = page.locator('a[href="/audios"]').filter({ has: page.getByTestId('audiobook-nav-beta') });
-        await expect(audiobookNav).toContainText('有声书');
+        await gotoWithColdStartRetry(page, '/audios?q=1', () => page.getByTestId('audiobook-beta'));
+        await expect(page).toHaveURL('/library/audios?q=1');
+        await expect(page.getByRole('tab', { name: '有声书', selected: true })).toBeVisible();
+        const nav = page.getByRole('navigation');
+        await expect(nav.locator('a[href="/audios"]')).toHaveCount(0);
+        const links = await nav.locator('a').evaluateAll(items => items.map(item => item.getAttribute('href')));
+        expect(links.indexOf('/library/local')).toBeGreaterThanOrEqual(0);
+        expect(links[links.indexOf('/library/local') + 1]).toBe('/audio-studio');
         await expect(page.getByTestId('audiobook-beta')).toHaveText('Beta');
-        await expect(page.getByTestId('create-audiobook-entry')).toHaveAttribute('href', '/audios/create');
-        await expect(page.getByTestId('create-audiobook-empty')).toHaveAttribute('href', '/audios/create');
+        await expect(page.getByTestId('create-audiobook-entry')).toHaveCount(0);
+        await expect(page.getByTestId('create-audiobook-empty')).toHaveAttribute('href', '/audio-studio?create=1');
 
         await page.goto('/book/1/audios');
         await expect(page.getByTestId('audiobook-beta')).toHaveText('Beta');
 
         await page.goto('/audio-jobs');
-        await expect(page.getByTestId('audiobook-beta')).toHaveText('Beta');
-        await expect(page.getByTestId('audio-job-empty-state')).toBeVisible();
-        await expect(page.getByTestId('create-audiobook-from-jobs')).toHaveAttribute('href', '/audios/create');
-        await expect(page.getByTestId('open-library-to-create-job')).toHaveAttribute('href', '/audios/create');
-
-        await page.getByText('管理', { exact: true }).click();
-        await expect(page.getByRole('link', { name: '有声书任务' })).toHaveAttribute('href', '/audio-jobs');
+        await expect(page).toHaveURL('/audio-studio');
+        await expect(page.getByRole('heading', { name: '有声书工作室' })).toBeVisible();
+        await expect(page.getByRole('button', { name: '创建新项目' })).toBeVisible();
+        await expect(page.getByText('执行记录')).toHaveCount(0);
+        await expect(page.locator('iframe.studio-document')).toHaveCount(0);
+        const studio = page.getByRole('navigation').getByRole('link', { name: '有声书工作室', exact: true });
+        await expect(studio).toHaveAttribute('href', '/audio-studio');
+        await expect(page.getByRole('banner').filter({ has: page.getByRole('combobox') })).toBeVisible();
+        await page.getByRole('navigation').getByRole('link', { name: '首页', exact: true }).click({ trial: true });
     });
 
-    test('creates an audiobook from the center wizard', async ({ page }) => {
-        await page.goto('/audios/create?book=1');
-        await expect(page.getByRole('heading', { name: '创建有声书' })).toBeVisible({ timeout: 30_000 });
-        await expect(page.getByTestId('selected-book-panel')).toContainText('百年孤独', { timeout: 15_000 });
-        await expect(page.getByTestId('wizard-book-status-1')).toContainText('可创建');
+    test('saves the studio switch in user settings and keeps administrator access', async ({ page }) => {
+        await page.goto('/admin/settings/general');
+        const access = page.getByRole('checkbox', { name: /允许普通用户使用有声书工作室/ });
+        await expect(access).toBeChecked();
+        await access.uncheck();
+        const saved = page.waitForResponse(response => response.url().includes('/admin/settings') && response.request().method() === 'POST');
+        await page.getByRole('button', { name: '保存配置' }).click();
+        expect((await saved).request().postDataJSON().ALLOW_AUDIOBOOK_STUDIO).toBe(false);
+        await page.reload();
+        await expect(access).not.toBeChecked();
+        await expect(page.getByRole('navigation').locator('a[href="/audio-studio"]')).toBeVisible();
+    });
 
-        await page.getByTestId('submit-create-wizard').click();
-        await expect(page).toHaveURL('/audio-job/1');
-        await expect(page.locator('[data-job-id="1"]')).toContainText('百年孤独');
+    test('respects the user setting on links and direct requests without closing the listening library', async ({ page, request }) => {
+        const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
+        const reset = (options: object) => request.post(`${mockApi}/_test/reset`, { data: { audiobookPublished: true, ...options } });
+        await reset({ admin: false });
+        await page.goto('/library/audios');
+        await expect(page.getByTestId('create-audiobook-entry')).toBeVisible();
+        const studio = page.getByRole('navigation').locator('a[href="/audio-studio"]');
+        await studio.click();
+        await expect(page.getByRole('heading', { name: '有声书工作室' })).toBeVisible();
+
+        for (const options of [{ admin: false, allowAudioStudio: false }, { loggedIn: false }]) {
+            await reset(options);
+            await page.goto('/audio-studio/1?create=1');
+            await expect(page).toHaveURL('/library/audios');
+            await expect(studio).toHaveCount(0);
+            await expect(page.getByTestId('create-audiobook-entry')).toHaveCount(0);
+            await expect(page.locator('a[href^="/audio/"]').first()).toBeVisible();
+            await page.goto('/book/1/audios');
+            await expect(page.getByTestId('play-audiobook')).toBeVisible();
+            await expect(page.getByTestId('generate-audiobook')).toHaveCount(0);
+        }
+        await reset({ allowAudioStudio: false });
+        await page.goto('/audio-studio');
+        await expect(page.getByRole('button', { name: '创建新项目' })).toBeVisible();
+    });
+
+    test('switches the chapters and title between two live performances of one book', async ({ page, request }) => {
+        const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
+        await request.post(`${mockApi}/_test/reset`, {
+            data: { admin: false, audiobookPublished: true, secondPerformance: true },
+        });
+        await page.goto('/book/1/audios');
+        await expect(page.locator('.edition-select')).toBeVisible();
+        await page.locator('.edition-select .v-field').click();
+        await page.getByRole('option', { name: /第二种演绎/ }).click();
+        await expect(page.locator('.chapter-list')).toContainText('多人版开篇');
+        await expect(page.getByRole('heading', { name: '百年孤独 · 多人版' })).toBeVisible();
+        await page.goto('/book/1/audios?edition=989');
+        await expect(page.locator('.chapter-list')).toContainText('多人版开篇');
+    });
+
+    test('opens the same project wizard from the original book and from a bookmark', async ({ page }) => {
+        await page.goto('/audios/create?book=1');
+        await expect(page).toHaveURL('/audio-studio/1?create=1');
+        const wizard = page.frameLocator('iframe.studio-document');
+        await expect(wizard.locator('.source-book')).toContainText('百年孤独');
+        await expect(wizard.getByRole('radio', { name: /高级制作/ })).toBeChecked();
+        await wizard.getByRole('radio', { name: /快速制作/ }).check();
+        await expect(wizard.getByRole('button', { name: /开始生成/ })).toBeVisible();
     });
 
     test('excludes comics from every audiobook creation entry', async ({ page, request }) => {
@@ -63,11 +122,9 @@ test.describe('Audiobook production and playback', () => {
         await page.goto('/book/14');
         await expect(page.getByTestId('open-audiobook')).toHaveCount(0);
 
-        await gotoWithColdStartRetry(page, '/audios/create?book=14', () => page.getByRole('heading', { name: '创建有声书' }));
+        await page.goto('/audio-studio?create=1');
+        await expect(page.getByTestId('select-audiobook-book-1')).toBeVisible();
         await expect(page.getByTestId('select-audiobook-book-14')).toHaveCount(0);
-        await expect(page.getByTestId('selected-book-panel')).not.toContainText('图片漫画样例');
-        await expect(page.getByTestId('submit-create-wizard')).toHaveCount(0);
-
         const response = await request.post(`${mockApi}/api/book/14/audio-jobs`, {
             data: { mode: 'quick', engine: 'edgetts' },
         });
@@ -76,10 +133,12 @@ test.describe('Audiobook production and playback', () => {
 
     test('guides unsupported formats to EPUB conversion before creation', async ({ page }) => {
         await page.goto('/audios/create?book=3');
-        await expect(page.getByTestId('selected-book-panel')).toContainText('安徒生童话', { timeout: 15_000 });
-        await expect(page.getByTestId('create-wizard-unsupported-format')).toContainText('需要先转换为 EPUB');
-        await expect(page.getByTestId('convert-selected-book')).toHaveAttribute('href', '/book/3?convert=epub');
-        await expect(page.getByTestId('submit-create-wizard')).toHaveCount(0);
+        const wizard = page.frameLocator('iframe.studio-document');
+        await expect(wizard.locator('.source-book')).toContainText('安徒生童话');
+        await expect(wizard.getByRole('radio')).toHaveCount(0);
+        await expect(wizard.locator('.wizard-foot > .back:first-child')).toHaveText('书籍详情');
+        await wizard.locator('.wizard-foot').getByRole('button', { name: /转换为 EPUB/ }).click();
+        await expect(page).toHaveURL('/book/3?convert=epub');
     });
 
     test('routes active jobs instead of creating duplicates', async ({ page, request }) => {
@@ -90,15 +149,12 @@ test.describe('Audiobook production and playback', () => {
         expect(created.ok()).toBeTruthy();
         expect((await created.json()).err).toBe('ok');
 
-        await page.goto('/book/1/audios?create=1');
-        await expect(page.getByTestId('view-active-audio-job')).toHaveAttribute('href', '/audio-job/1', { timeout: 15_000 });
+        await page.goto('/book/1/audios');
+        await expect(page.getByTestId('view-active-audio-job')).toHaveAttribute('href', '/audio-job/1');
         await expect(page.getByTestId('generate-audiobook')).toHaveCount(0);
-        await expect(page.getByText('创建新的有声版本')).toHaveCount(0);
-
-        await page.goto('/audios/create?book=1');
-        await expect(page.getByTestId('create-wizard-active-job')).toContainText('已有制作中的任务', { timeout: 15_000 });
-        await expect(page.getByTestId('view-active-job-from-wizard')).toHaveAttribute('href', '/audio-job/1');
-        await expect(page.getByTestId('submit-create-wizard')).toHaveCount(0);
+        await page.goto('/book/1/audios?create=1');
+        await expect(page).toHaveURL('/audio-job/1');
+        await expect(page.locator('[data-job-id="1"]')).toBeVisible();
     });
 
     test('shows the real book and expands every generation step', async ({ page, request }) => {
@@ -109,13 +165,15 @@ test.describe('Audiobook production and playback', () => {
         expect(created.ok()).toBeTruthy();
 
         await page.goto('/audio-jobs');
+        await page.locator('a[href="/audio-studio/legacy/1"]').click();
         const card = page.locator('[data-job-id="1"]');
-        const bookLink = card.getByRole('link', { name: '打开《百年孤独》的有声书页面' });
+        const bookLink = page.getByRole('link', { name: '打开《百年孤独》的有声书页面' });
         await expect(card).toBeVisible({ timeout: 15_000 });
+        await expect(page.locator('.upload-btn')).toHaveCount(0);
         await expect(bookLink).toHaveAttribute('href', '/book/1/audios', { timeout: 15_000 });
         await expect(bookLink).toContainText('加西亚·马尔克斯');
         await expect(bookLink.locator('img')).toHaveAttribute('src', /thumb_60x80\/1\.jpg/);
-        await expect(card).toContainText(/整体进度|生成音频中/);
+        await expect(card.getByTestId('job-plan-toggle-1')).toContainText(/正在逐章合成音频|生成完成/);
 
         await page.getByTestId('job-plan-toggle-1').click();
         const plan = page.getByTestId('job-plan-1');
@@ -135,18 +193,17 @@ test.describe('Audiobook production and playback', () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
     });
 
-    test('generates, publishes, plays, and restores a chapter', async ({ page }) => {
-        test.setTimeout(60_000);
+    test('opens a project from book details and plays a completed legacy edition', async ({ page, request }) => {
         await page.goto('/book/1');
-        await expect(page.getByTestId('open-audiobook')).toBeVisible({ timeout: 45_000 });
         await page.getByTestId('open-audiobook').click();
         await expect(page).toHaveURL('/book/1/audios');
-        await expect(page.getByText('这本书还没有可收听版本')).toBeVisible();
-
+        await expect(page.getByTestId('generate-audiobook')).toHaveAttribute('href', '/audio-studio/1?create=1');
         await page.getByTestId('generate-audiobook').click();
-        await expect(page.getByText('创建新的有声版本')).toBeVisible();
-        await page.getByTestId('submit-generation').click();
-        await expect(page).toHaveURL('/audio-job/1');
+        await expect(page.frameLocator('iframe.studio-document').getByRole('heading', { name: '创建有声书' })).toBeVisible();
+
+        const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
+        await request.post(`${mockApi}/api/book/1/audio-jobs`, { data: { mode: 'quick' } });
+        await page.goto('/audio-job/1');
         await expect(page.getByText('已完成', { exact: true })).toBeVisible({ timeout: 10_000 });
 
         await page.getByRole('link', { name: '查看有声书' }).click();
@@ -155,7 +212,7 @@ test.describe('Audiobook production and playback', () => {
         await expect(page.getByTestId('audiobook-player')).toBeVisible();
         await expect(page.getByTestId('audiobook-player')).toContainText('第一章 雾中的来客');
 
-        await page.goto('/audio-jobs');
+        await page.goto('/audio-studio/legacy/1');
         await page.getByTestId('view-script-1').click();
         await expect(page.getByText('角色配音表')).toBeVisible();
         await expect(page.getByTestId('confirm-workspace')).toHaveCount(0);
@@ -203,16 +260,12 @@ test.describe('Audiobook production and playback', () => {
         expect((await jobs.json()).jobs).toEqual([]);
     });
 
-    test('reviews characters and chapter text in advanced mode', async ({ page }) => {
-        await page.goto('/book/1/audios');
-        await page.getByTestId('generate-audiobook').click();
-        await page.getByRole('button', { name: '高级模式' }).click();
-        await expect(page.getByTestId('advanced-mode-panel')).toContainText('先识别，再进入配音工作台');
-        await expect(page.getByTestId('advanced-mode-panel')).toContainText('调整角色音色与语速');
-        await expect(page.getByTestId('submit-generation')).toHaveText('开始识别角色与对白');
-        await page.getByTestId('submit-generation').click();
+    test('reviews the script of an existing advanced job from its bookmark', async ({ page, request }) => {
+        const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
+        await request.post(`${mockApi}/api/book/1/audio-jobs`, { data: { mode: 'advanced' } });
+        await page.goto('/audio-job/1');
 
-        await expect(page.getByText('等待脚本确认')).toBeVisible({ timeout: 10_000 });
+        await expect(page.getByTestId('generation-state')).toHaveText('等待脚本确认', { timeout: 10_000 });
         // The concrete job route parameter opens the review workspace as
         // soon as inspection finishes; no second click should be necessary.
         await expect(page.getByText('角色配音表')).toBeVisible();
@@ -229,7 +282,7 @@ test.describe('Audiobook production and playback', () => {
         await expect(page.getByText('已完成', { exact: true })).toBeVisible({ timeout: 10_000 });
     });
 
-    test('shows real casting controls and manages candidate history', async ({ page, request }) => {
+    test('manages historical editions and links to studio casting', async ({ page, request }) => {
         const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
         await request.post(`${mockApi}/_test/reset`, {
             data: { installed: true, audiobookVersions: true },
@@ -243,8 +296,7 @@ test.describe('Audiobook production and playback', () => {
         await expect(page.getByTestId('publish-edition-2')).toHaveCount(0);
 
         await page.getByTestId('generate-audiobook').click();
-        await expect(page.getByLabel('男主角音色（可选）')).toBeVisible();
-        await expect(page.getByLabel('女主角音色（可选）')).toBeVisible();
+        await expect(page.frameLocator('iframe.studio-document').getByRole('radio', { name: /高级制作/ })).toBeVisible();
     });
 
     test('creates a script revision, regenerates one chapter, and replaces only after completion', async ({ page, request }) => {
@@ -260,7 +312,7 @@ test.describe('Audiobook production and playback', () => {
         await page.getByRole('tab', { name: '单章对白' }).click();
         await page.locator('.script-editor textarea').fill('[旁白] 海雾散开以后，码头终于露出了清晰的轮廓。');
         await page.getByTestId('regenerate-current-chapter').click();
-        await expect(page.locator('[data-job-id="1"] .job-topline')).toContainText('已完成', { timeout: 10_000 });
+        await expect(page.locator('[data-job-id="1"]').getByTestId('generation-state')).toContainText('已完成', { timeout: 10_000 });
 
         await page.goto('/book/1/audios');
         await expect(page.getByTestId('publish-edition-4')).toHaveText('替换当前版本');

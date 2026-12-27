@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>书籍批量上传 · ACTIVE</title>
+  <style>
+    body { margin: 0; background: #f6f7fb; color: #1f2937; font: 16px/1.65 system-ui, sans-serif; }
+    main { width: min(760px, calc(100% - 32px)); margin: 32px auto; }
+    header, section { margin-bottom: 16px; padding: 20px 24px; border: 1px solid #d7dfeb; border-radius: 16px; background: #fff; }
+    h1, h2 { margin: 0 0 8px; line-height: 1.3; }
+    p { margin: 0; }
+    p + p { margin-top: 8px; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>书籍批量上传</h1>
+      <p>2026-12-13 · app · ACTIVE · TB-624</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p>允许从现有上传入口一次选择多本书，在系统设置中配置单次上限，并在上传列表中查看每本书的状态与进度。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>一次上传指上传弹窗中的一次队列提交。默认上限为 10 本，设置为 1 时仍可逐本上传。上传 API 保持以单本为单位，接口鉴权、文件大小和格式校验沿用原规则。</p>
+    </section>
+    <section>
+      <h2>实现方案</h2>
+      <p>站点从用户信息接口下发单次文件数上限。选择文件时检查待传总数，超限时保留此前队列并提示。提交时再次检查，合规则按顺序逐本处理。</p>
+      <p>上传行显示文件名、大小、分片进度、合并阶段及结果。整本上传显示进行中，收到成功响应后显示完成。失败保留原因并继续后续书籍。单本成功或已存在时仍打开书籍详情，批量结果保留在弹窗中。</p>
+      <p>影响范围包括上传弹窗、系统设置、站点信息 API 与 <code>spec/书库.md</code>。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <p>在 Windows Calibre 隔离容器中使用 pytest 运行 <code>tests/test_upload.py</code>、<code>tests/test_swagger.py</code>、<code>tests/test_main.py::TestAdmin</code> 和 <code>tests/test_main.py::TestAppWithoutLogin::test_user_info</code>，83 个测试通过。Ruff 检查及格式校验通过。</p>
+      <p><code>npx vitest run --config tb624.vitest.config.ts test/components/Upload.spec.ts</code> 的 10 个用例通过，覆盖单本跳转、上限、分片合并中状态及部分失败。Windows 默认测试环境缺失 Nuxt i18n 模板，本次使用临时配置将现有模板写入测试目录。ESLint 检查通过。</p>
+      <p>在真实 Talebook 后端上的 Edge Chromium 中保存上限 3 本，选择 4 本时被拦截。同批 3 本里，整本和分片各成功 1 本，格式错误的书保留失败原因。验证了默认浅色主题、320px 窄屏布局、Escape 关闭及触发按钮焦点恢复。</p>
+      <p><code>interface-review full</code> 检查了当前分支相对 <code>origin/master</code> 的全部变更及上传入口和系统设置页面。使用 Vuetify 弹窗触发器恢复焦点，移除队列项后焦点返回选书按钮，减少动态效果时停止进度条动画。复查没有发现 HIGH 或 MEDIUM 问题。</p>
+    </section>
+  </main>
+</body>
+</html>
