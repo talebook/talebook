@@ -42,7 +42,10 @@ def parse_series_index(value):
         except ValueError as exc:
             raise InvalidSeriesIndex(value) from exc
     elif isinstance(value, (int, float)):
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError as exc:
+            raise InvalidSeriesIndex(value) from exc
     else:
         raise InvalidSeriesIndex(value)
     if not math.isfinite(number) or number < 0:
@@ -59,7 +62,7 @@ def book_series_index(book):
         return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(number) or number < 0:
         return None
@@ -117,5 +120,7 @@ def series_index_warnings(books):
             missing.append(book.get("id"))
             continue
         positions.setdefault(index, []).append(book.get("id"))
-    duplicates = [{"index": index, "book_ids": book_ids} for index, book_ids in sorted(positions.items()) if len(book_ids) > 1]
+    duplicates = [
+        {"index": index, "book_ids": sorted(book_ids)} for index, book_ids in sorted(positions.items()) if len(book_ids) > 1
+    ]
     return {"missing": missing, "duplicates": duplicates}

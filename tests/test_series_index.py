@@ -30,7 +30,7 @@ class TestSeriesIndexParsing(unittest.TestCase):
                 self.assertIsNone(parse_series_index(value))
 
     def test_rejects_invalid_values(self):
-        for value in ("abc", -0.1, "-1", "NaN", "Infinity", float("nan"), True, [], [1], {}):
+        for value in ("abc", 10**400, -0.1, "-1", "NaN", "Infinity", float("nan"), True, [], [1], {}):
             with self.subTest(value=value), self.assertRaises(InvalidSeriesIndex):
                 parse_series_index(value)
 
@@ -67,7 +67,7 @@ class TestSeriesIndexOrdering(unittest.TestCase):
 
     def test_warnings_report_missing_and_duplicate_indexes(self):
         books = self.books() + [{"id": 5, "title": "戊", "series": "S", "series_index": 2.0}]
-        warnings = series_index_warnings(books)
+        warnings = series_index_warnings(books[-1:] + books[:-1])
         self.assertEqual(warnings["missing"], [1, 4])
         self.assertEqual(warnings["duplicates"], [{"index": 2.0, "book_ids": [2, 5]}])
 
