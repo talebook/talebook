@@ -26,12 +26,17 @@ class FakeDb:
     def all_book_ids(self):
         return list(self.formats_by_book)
 
+    def has_id(self, book_id):
+        try:
+            return int(book_id) in self.formats_by_book
+        except (TypeError, ValueError):
+            return False
+
     def get_metadata(self, book_id, index_is_id=False):
         if book_id in self.errors:
             raise RuntimeError("metadata unavailable for %s" % book_id)
-        if book_id not in self.formats_by_book:
-            return None
-        return FakeMetadata(self.formats_by_book[book_id])
+        # 与真实 Calibre 保持一致：未知 ID 返回空 Metadata，而不是 None。
+        return FakeMetadata(self.formats_by_book.get(book_id, []))
 
 
 class FakeSession:
@@ -169,6 +174,20 @@ class TestFormatPruningService(unittest.TestCase):
         self.assertEqual(status["protected"], 1)
         self.assertTrue(status["dry_run"])
         self.assertIn("检查 1 本书", self.messages()[-1].data["message"])
+
+    def test_missing_book_id_is_recorded_as_failed(self):
+        self.assertFalse(self.fake_db.has_id(99))
+        self.assertEqual(self.fake_db.get_metadata(99, index_is_id=True).formats, [])
+        self.run_start(["pdf"], idlist=[1, 99])
+        self.assertEqual(self.remove.call_count, 1)
+        status = self.service.status()
+        self.assertEqual(status["checked"], 2)
+        self.assertEqual(status["cleaned"], 1)
+        self.assertEqual(status["failed"], 1)
+        self.assertEqual(status["skipped"], 0)
+        self.assertEqual(status["errors"], [{"book_id": 99, "error": "书籍不存在"}])
+        self.assertEqual(self.messages()[-1].status, "warning")
+        self.assertIn("失败 1 本", self.messages()[-1].data["message"])
 
     def test_failure_is_isolated_and_reported(self):
         self.fake_db.errors.add(2)

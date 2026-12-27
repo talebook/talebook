@@ -63,7 +63,7 @@
     <h2>测试结果</h2>
     <ul>
       <li><span class="verified">通过</span> <code>python -m pytest tests/test_plugin_contract.py -q</code>：23 passed，确认新增插件 manifest、能力接口与注册表契约有效。</li>
-      <li><span class="verified">通过</span> <code>python -m pytest tests/test_format_pruning_unit.py -q</code>：9 passed，覆盖禁止全选、仅清理冗余格式、跳过、检查模式、失败隔离、进度/通知、并发拒绝、取消及最后一本处理期间取消的收尾竞态。</li>
+      <li><span class="verified">通过</span> <code>python -X utf8 -m pytest -q tests/test_format_pruning_unit.py</code>：10 passed，覆盖禁止全选、仅清理冗余格式、跳过、不存在书籍 ID 按失败记录、检查模式、失败隔离、进度/通知、并发拒绝、取消及最后一本处理期间取消的收尾竞态。</li>
       <li><span class="verified">通过</span> <code>python -m pytest -q tests/test_swagger.py</code>：Swagger 路径参数与关键分组校验通过。</li>
       <li><span class="verified">通过</span> <code>python scripts/check_spec.py</code> 与 <code>python scripts/check_design_docs.py</code>：领域规格与方案文档校验通过。</li>
       <li><span class="verified">通过</span> 三种语言 locale JSON 解析与新增文案字面量 <code>@</code> / <code>&lt;</code> 检查。</li>

@@ -223,6 +223,9 @@ class FormatPruningService(AsyncService):
 
     def _process_book(self, book_id, target_formats):
         try:
+            if not self.db.has_id(int(book_id)):
+                self._record_error(book_id, "书籍不存在")
+                return
             mi = self.db.get_metadata(book_id, index_is_id=True)
             if mi is None:
                 self._record_error(book_id, "书籍不存在")
