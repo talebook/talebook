@@ -32,38 +32,30 @@ for (const scenario of [
         }
         await page.route('**/api/library?*', async (route) => {
             const response = await route.fetch();
-            const lines = (await response.text()).trim().split('\n').map((line) => {
-                const row = JSON.parse(line);
-                if (row.id) {
-                    delete row.available_formats;
-                    delete row.files;
-                    if (scenario.summary) row.available_formats = [scenario.summary];
-                }
-                return JSON.stringify(row);
-            });
-            await route.fulfill({ response, body: `${lines.join('\n')}\n` });
+            const data = await response.json();
+            for (const row of data.books) {
+                delete row.available_formats;
+                delete row.files;
+                if (scenario.summary) row.available_formats = [scenario.summary];
+            }
+            await route.fulfill({ json: data });
         });
-        await page.goto(`/audios/create?book=${scenario.id}`);
-        await expect(page.getByTestId(`select-audiobook-book-${scenario.id}`)).toBeVisible({ timeout: 45000 });
-        const panel = page.getByTestId('selected-book-panel');
-        await expect(panel).toContainText(scenario.format);
-        await expect(page.getByTestId(`select-audiobook-book-${scenario.id}`)).toContainText(scenario.format);
+        await page.goto('/audio-studio?create=1');
+        await page.getByTestId(`select-audiobook-book-${scenario.id}`).click();
+        const create = page.getByRole('button', { name: '创建项目', exact: true });
+        await expect(page.getByTestId('selected-book-panel')).toContainText(new RegExp(scenario.format, 'i'));
         if (scenario.supported) {
-            await expect(page.getByTestId('submit-create-wizard')).toBeEnabled();
-            await expect(page.getByTestId(`wizard-book-status-${scenario.id}`)).toContainText('可创建');
-            await expect(page.getByTestId('create-wizard-unsupported-format')).toHaveCount(0);
+            await expect(create).toBeEnabled();
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
             const folder = resolve('../document/audiobook-progress-v2-review/attempt-registration');
             mkdirSync(folder, { recursive: true });
             await page.screenshot({ path: resolve(folder, `wizard-${scenario.format.toLowerCase()}.png`), fullPage: true });
-            const created = page.waitForResponse(response => response.url().endsWith(`/api/book/${scenario.id}/audio-jobs`) && response.request().method() === 'POST');
-            await page.getByTestId('submit-create-wizard').click();
-            expect((await (await created).json()).err).toBe('ok');
-            await expect(page).toHaveURL(/\/audio-job\/1$/);
+            await create.click();
+            await expect(page).toHaveURL(new RegExp(`/audio-studio/${scenario.id}[?]create=1&project=[a-f0-9]{32}$`));
+            await expect(page.frameLocator('iframe.studio-document').getByRole('radio', { name: /高级制作/ })).toBeVisible();
         } else {
-            await expect(page.getByTestId('create-wizard-unsupported-format')).toBeVisible();
-            await expect(page.getByTestId('submit-create-wizard')).toHaveCount(0);
-            await expect(page.getByTestId('convert-selected-book')).toHaveAttribute('href', '/book/3?convert=epub');
+            await expect(create).toBeDisabled();
+            await expect(page.locator('.studio-create a')).toHaveAttribute('href', '/book/3?convert=epub');
         }
     });
 }

@@ -1,7 +1,7 @@
 <template>
     <v-app :theme="store.theme">
         <Loading />
-        <template v-if="store.nav && themeRuntimeReady">
+        <template v-if="showNavigation && themeRuntimeReady">
             <ClientOnly>
                 <component :is="dynamicHeader" />
                 <AppPress />
@@ -10,10 +10,10 @@
         <v-main v-show="themeRuntimeReady">
             <v-container
                 fluid
-                :class="{ 'has-library-footer': store.nav }"
+                :class="{ 'pa-0': fullscreen, 'has-library-footer': showNavigation }"
             >
                 <slot />
-                <template v-if="store.nav && themeRuntimeReady">
+                <template v-if="showNavigation && themeRuntimeReady">
                     <ClientOnly>
                         <component :is="dynamicFooter" />
                         <footer
@@ -68,14 +68,14 @@
             </v-dialog>
             <LoginPrompt />
         </v-main>
-        <Upload v-if="store.nav" />
-        <AudiobookPlayer />
+        <Upload v-if="showNavigation && !route.meta.hideUpload" />
+        <AudiobookPlayer v-if="!fullscreen" />
     </v-app>
 </template>
 
 <script setup>
 import { computed, onMounted, watch } from 'vue';
-import { useRouter, useHead } from 'nuxt/app';
+import { useRouter, useRoute, useHead } from 'nuxt/app';
 import { useThemeRuntime } from '@/composables/useThemeRuntime';
 import { useMainStore } from '@/stores/main';
 import { useDisplay } from 'vuetify';
@@ -84,9 +84,12 @@ import AudiobookPlayer from '@/components/AudiobookPlayer.vue';
 import LoginPrompt from '@/components/LoginPrompt.vue';
 import WapModeLink from '@/components/WapModeLink.vue';
 
+const props = defineProps({ fullscreen: Boolean });
 const store = useMainStore();
+const showNavigation = computed(() => store.nav && !props.fullscreen);
 const display = useDisplay();
 const router = useRouter();
+const route = useRoute();
 const {
     dynamicFooter,
     dynamicHeader,
