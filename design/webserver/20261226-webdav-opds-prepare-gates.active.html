@@ -19,7 +19,7 @@
       <h1>WebDAV 与 OPDS 复用公共请求门禁</h1>
       <p>创建日期 <time datetime="2026-12-26">2026-12-26</time> · webserver · ACTIVE</p>
       <p>需求来源 TB-701（父工单 TB-636 QA 循环第 22 轮）</p>
-      <p>影响范围 <code>webserver/webdav/handler.py</code>、<code>webserver/handlers/opds.py</code>、<code>tests/test_webdav.py</code>、<code>tests/test_prepare_gates.py</code>、<code>spec/外部访问.md</code></p>
+      <p>影响范围 <code>webserver/webdav/handler.py</code>、<code>webserver/webdav/auth.py</code>、<code>webserver/handlers/opds.py</code>、<code>tests/test_webdav.py</code>、<code>tests/test_prepare_gates.py</code>、<code>spec/外部访问.md</code></p>
 
       <h2>原始诉求</h2>
       <p>WebDAV 与 OPDS 处理器重写了 <code>prepare()</code>，没有执行 <code>BaseHandler.prepare()</code> 的公共前置管线。结果是维护模式开启时这两个入口仍可读写书库；在途长传输不计入 <code>BaseHandler.upgrade_requests</code>，升级就绪探针会误判空闲；演示只读限制没有复用统一策略，邀请门禁也没有与普通入口一致。</p>
@@ -30,7 +30,7 @@
 
       <h2>方案</h2>
       <p><code>WebDAVHandler.prepare()</code> 与 <code>OpdsHandler.prepare()</code> 首先调用 <code>super().prepare()</code>。由此统一获得：维护模式 503、<code>X-Talebook-Version</code> 响应头与旧前端版本校验、<code>upgrade_requests</code> 计数、<code>set_hosts/set_i18n</code>、安装状态检查、演示模式统一策略与邀请门禁。</p>
-      <p>WebDAV 保留自己的根路径重定向与 WSGI 委托；它覆盖 <code>process_auth_header()</code> 为空操作，把凭据校验交给 WsgiDAV，避免重复认证和给 WebDAV 响应附加会话/邀请 Cookie。对畸形 Basic 头先返回 401 与 Basic 质询，避免 WsgiDAV 解析异常返回 500。WSGI 容器在响应真正结束后调用释放钩子，归还升级计数并关闭会话。为了不改变既有对外表现，它覆盖 <code>send_error_of_demo_read_only()</code> 仍返回 403 文本，并覆盖 <code>send_error_of_not_invited()</code> 返回 401 与 Basic 质询。原手工演示写方法拦截保留，作为对既有演示站行为的兼容。OPDS 继续使用自身的 401 Basic 质询覆盖。</p>
+      <p>WebDAV 保留自己的根路径重定向与 WSGI 委托；它覆盖 <code>process_auth_header()</code> 为空操作，把凭据校验交给 WsgiDAV，避免重复认证和给 WebDAV 响应附加会话/邀请 Cookie。邀请模式下，<code>WebDAVHandler.should_be_invited()</code> 复用 <code>WebDavDomainController</code> 的凭据校验 helper（用户名 <code>strip().lower()</code>、密码 <code>strip()</code>，与 WsgiDAV 接受凭据的规则一致），有效 Basic 凭据可无 Cookie 通过邀请门禁，其余请求返回 401 与 Basic 质询。对畸形 Basic 头（大小写不敏感识别 scheme）先返回 401 与 Basic 质询，避免 WsgiDAV 解析异常返回 500。WSGI 容器在响应真正结束后调用释放钩子，归还升级计数并关闭会话。为了不改变既有对外表现，它覆盖 <code>send_error_of_demo_read_only()</code> 仍返回 403 文本，并覆盖 <code>send_error_of_not_invited()</code> 返回 401 与 Basic 质询。原手工演示写方法拦截保留，作为对既有演示站行为的兼容。OPDS 继续使用自身的 401 Basic 质询覆盖。</p>
 
       <h2>关键决策</h2>
       <table>
@@ -60,6 +60,12 @@
             <td>避免重复验证凭据与向 WebDAV 响应写入会话/邀请 Cookie；畸形 Basic 头在进入 WsgiDAV 前返回 401，避免其解析异常导致 500。</td>
             <td>在 WebDAV 上运行基类登录，会为每个 Basic 请求签写会话与邀请凭证，并依赖尚未合入的 Basic 头加固。</td>
           </tr>
+          <tr>
+            <td>WebDAV 邀请模式凭据处理</td>
+            <td>邀请门禁复用统一凭据 helper，与 WsgiDAV 相同的用户名规范化规则</td>
+            <td>同步客户端会在邀请模式下直接提交 Basic 凭据；有效凭据（含 <code>Admin</code> 等大小写差异）应与 WsgiDAV 认证结果一致地放行，且不签发站点 Cookie。</td>
+            <td>要求 WebDAV 客户端必须持有邀请 Cookie，会让同步客户端在邀请模式下全部 401，并与 WsgiDAV 已接受的凭据不一致。</td>
+          </tr>
         </tbody>
       </table>
 
@@ -67,16 +73,16 @@
       <ul>
         <li><code>BaseHandler.process_auth_header()</code> 使有效 Basic 凭据签发邀请凭证，这是既有全站行为，本次保持一致，未扩大或缩小该语义。</li>
         <li>WebDAV 的演示模式写请求对真实管理员仍被原有手工拦截拒绝，维持既有测试与行为。</li>
-        <li>WebDAV 在邀请模式下仍需持有邀请凭证 Cookie；不再通过 Basic 凭据顺带签发邀请凭证。</li>
+        <li>WebDAV 在邀请模式下通过 Basic 凭据校验即可放行（不签发站点 Cookie），凭据规范化规则与 WsgiDAV 保持一致；未认证或凭据无效请求返回 401 质询。</li>
         <li>维护模式检查在 <code>prepare()</code> 最前执行，长传输期间进入维护模式不会中断已经开始的请求，只拒绝新请求；在途请求会被升级计数观察。</li>
       </ul>
 
       <h2>测试结果</h2>
       <ul>
-        <li><code>pytest -q tests/test_webdav.py tests/test_prepare_gates.py</code> 通过 15 项：维护模式 WebDAV/OPDS 返回 503 且不进入 WSGI/渲染、WebDAV/OPDS 在途计数递增并在响应结束/异常时归还、健康探针 busy=true、邀请模式下匿名 WebDAV 得到 401 质询、畸形 Basic 头返回 401。</li>
-        <li><code>pytest -q tests/test_main.py -k "opds or Opds or Invite" tests/test_demo_mode.py tests/test_demo_mode_policy.py tests/test_upgrade_api.py</code> 通过 18 项、1 项跳过、127 项未选。</li>
-        <li><code>python -m ruff check</code> 与 <code>python -m ruff format --check</code> 对改动源码与新增测试通过。</li>
-        <li>测试在 Windows 上通过 calibre-debug 的 Python 运行；因工作目录路径超过 Calibre 书库路径长度限制，复制到短路径 <code>C:/tb701</code> 执行。</li>
+        <li><code>pytest -q tests/test_webdav.py tests/test_prepare_gates.py</code> 通过 16 项：维护模式 WebDAV/OPDS 返回 503 且不进入 WSGI/渲染、WebDAV/OPDS 在途计数递增并在响应结束/异常时归还、健康探针 busy=true、邀请模式下匿名 WebDAV 得到 401 质询、邀请模式下有效 Basic 凭据（含 <code>Admin</code> 大小写）放行、错误密码拒绝、畸形 Basic 头（含大小写 scheme）返回 401。</li>
+        <li><code>pytest -q tests/test_main.py -k "opds or Opds or Invite" tests/test_demo_mode.py tests/test_demo_mode_policy.py tests/test_upgrade_api.py</code> 通过 18 项、1 项跳过、127 项未选；<code>pytest -q tests/test_settings_persistence.py tests/test_wap.py</code> 通过 24 项。</li>
+        <li><code>ruff check ./webserver</code> 与 <code>ruff format --diff ./webserver</code> 通过；<code>ruff format --check</code> 对新增测试文件通过。</li>
+        <li>测试在 Windows 上通过 calibre-debug 的 Python 运行；因工作目录路径超过 Calibre 书库路径长度限制，复制到短路径 <code>C:/tb701r</code> 执行。</li>
         <li><code>python scripts/check_spec.py</code> 通过 25 篇规格文档；<code>python scripts/check_design_docs.py</code> 通过 229 份方案文档。</li>
       </ul>
     </main>

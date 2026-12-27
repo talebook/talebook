@@ -10,6 +10,7 @@ from tornado.wsgi import WSGIContainer
 
 from webserver import demo_mode, loader
 from webserver.handlers.base import BaseHandler
+from webserver.webdav.auth import authenticate_webdav_user
 
 
 CONF = loader.get_settings()
@@ -85,15 +86,45 @@ class WebDAVHandler(BaseHandler):
         # session/invite cookies to WebDAV responses.
         return False
 
-    def _malformed_basic_auth(self):
+    def _basic_auth_token(self):
+        """Return the token from a Basic Authorization header, or None."""
         auth_header = self.request.headers.get("Authorization", "")
-        if not (auth_header.startswith("Basic ") or auth_header.strip() == "Basic"):
-            return False
+        scheme, sep, token = auth_header.strip().partition(" ")
+        if scheme.lower() != "basic":
+            return None
+        return token.strip() if sep else ""
+
+    def _basic_auth_credentials(self):
+        """Parse Basic credentials into (username, password), or None if invalid."""
+        token = self._basic_auth_token()
+        if not token:
+            return None
         try:
-            decoded = base64.decodebytes(auth_header[6:].strip().encode("ascii")).decode("utf-8")
+            decoded = base64.decodebytes(token.encode("ascii")).decode("utf-8")
         except (binascii.Error, UnicodeError):
-            return True
-        return ":" not in decoded
+            return None
+        username, sep, password = decoded.partition(":")
+        if not sep:
+            return None
+        return username, password
+
+    def _malformed_basic_auth(self):
+        token = self._basic_auth_token()
+        if token is None:
+            return False
+        return self._basic_auth_credentials() is None
+
+    def should_be_invited(self):
+        if not self.need_invited() or self.invited_code_is_ok():
+            return
+        credentials = self._basic_auth_credentials()
+        if credentials is not None:
+            user, _ = authenticate_webdav_user(self.session, *credentials)
+            if user is not None:
+                # Valid Basic credentials are accepted by WsgiDAV; let the
+                # request through the invite gate without issuing site cookies.
+                return
+        self.send_error_of_not_invited()
 
     def _release_webdav_request(self):
         if getattr(self, "_webdav_released", False):

@@ -235,6 +235,35 @@ class TestWebDav(TestApp):
         finally:
             conf["INVITE_MODE"] = original_mode
 
+    def test_invite_mode_accepts_webdav_basic_credentials(self):
+        """INVITE_MODE accepts valid WebDAV credentials with WsgiDAV's username normalization."""
+        from webserver import loader
+
+        conf = loader.get_settings()
+        original_mode = conf.get("INVITE_MODE")
+        conf["INVITE_MODE"] = True
+        try:
+            for username in ("admin", "Admin"):
+                with self.subTest(username=username):
+                    rsp = self.fetch(
+                        "/books/",
+                        method="PROPFIND",
+                        headers={"Authorization": self._auth_header(username, "admin")},
+                        allow_nonstandard_methods=True,
+                    )
+                    self.assertEqual(rsp.code, 207)
+
+            wrong = self.fetch(
+                "/books/",
+                method="PROPFIND",
+                headers={"Authorization": self._auth_header("Admin", "wrong")},
+                allow_nonstandard_methods=True,
+            )
+            self.assertEqual(wrong.code, 401)
+            self.assertIn("WWW-Authenticate", wrong.headers)
+        finally:
+            conf["INVITE_MODE"] = original_mode
+
     def test_webdav_requests_are_counted_for_upgrade_probe(self):
         """In-flight WebDAV requests increment upgrade_requests and always release it."""
         from webserver.handlers.base import BaseHandler
@@ -274,7 +303,7 @@ class TestWebDav(TestApp):
         from webserver import loader
 
         loader.get_settings()["ENABLE_WEBDAV_SERVICE"] = True
-        for header in ("Basic !!!", "Basic ", "Basic dXNlcg", "Basic /w==", "Basic \xff"):
+        for header in ("Basic", "Basic !!!", "Basic ", "basic !!!", "Basic dXNlcg", "Basic /w==", "Basic \xff"):
             with self.subTest(header=header):
                 rsp = self.fetch(
                     "/books/",
