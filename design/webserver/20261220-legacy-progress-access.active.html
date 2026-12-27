@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="为旧版阅读进度接口 /api/book/<id>/progress 补齐激活状态、阅读权限与书籍可见性校验，并统一与条件同步接口的访问检查。" />
+    <link rel="icon" href="data:," />
+    <title>旧阅读进度接口权限与可见性校验 · ACTIVE</title>
+    <style>
+      body { max-width: 56rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.7 system-ui, sans-serif; color: #1f2937; }
+      header { margin-bottom: 1.5rem; }
+      h1 { margin: 0 0 0.4rem; font-size: 1.9rem; line-height: 1.25; }
+      h2 { margin: 0 0 0.6rem; font-size: 1.25rem; }
+      p { margin: 0 0 0.75rem; }
+      ul, ol { margin: 0.4rem 0 0.8rem 1.25rem; padding: 0; }
+      section { margin-top: 1.5rem; padding: 1.1rem 1.25rem; border: 1px solid #d7dfeb; border-radius: 12px; background: #fff; }
+      .meta { color: #5a6475; font-size: 0.92rem; }
+      code { padding: 0.08em 0.3em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; font-family: Consolas, monospace; font-size: 0.92em; }
+      pre { margin: 0.6rem 0 0; padding: 0.9rem 1rem; overflow-x: auto; border-radius: 10px; color: #eef3f8; background: #263244; font: 0.86rem/1.6 Consolas, monospace; }
+      table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+      th, td { padding: 0.45rem 0.55rem; border: 1px solid #c9d2e0; text-align: left; vertical-align: top; }
+      th { background: #f6f8fc; }
+      .pass { color: #166534; font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>旧阅读进度接口权限与可见性校验</h1>
+        <p class="meta">2026-12-20 · webserver · ACTIVE · 需求来源：TB-689（父 issue TB-636 QA 循环第 18 轮，Low）</p>
+      </header>
+
+      <section id="request">
+        <h2>1. 原始诉求</h2>
+        <p>旧版图文书阅读进度接口 <code>webserver/handlers/reading_progress.py</code> 的 <code>BookReadingProgress</code> 只带 <code>@js/@auth</code>：<code>POST /api/book/&lt;id&gt;/progress</code> 未检查当前用户的阅读能力是否被撤销；<code>GET</code> 完全未检查书籍是否存在或当前用户是否可见，仍返回历史进度。条件同步接口与漫画进度接口均已校验访问权限，两条路径语义不一致。</p>
+        <p>验收要求：<code>permission</code> 含大写 <code>R</code> 的账号调用 GET/POST 返回明确权限错误且不读写 <code>ReadingState</code>；他人私有书或不存在书籍返回书籍不可见/不存在错误且不泄露旧进度；正常用户读写行为与响应格式保持不变。</p>
+      </section>
+
+      <section id="goals">
+        <h2>2. 目标与边界</h2>
+        <ul>
+          <li>目标：抽取共用的 <code>reading_access_error()</code>，在旧接口 GET/POST 与条件接口 <code>ConditionalReadingProgress.check_access()</code> 统一检查账号激活、阅读能力、书籍存在性与可见性。</li>
+          <li>目标：错误码沿用条件接口语义：<code>user.activation_required</code>、<code>user.no_permission</code>、<code>params.book.invalid</code>；旧接口响应保留 <code>err</code>、<code>msg</code> 与正常写入时的 <code>progress</code>、<code>update_time</code> 结构及 8 KB 上限。</li>
+          <li>非目标：不改变登录/会话恢复逻辑（TB-672、TB-682 负责）、不引入验证码要求到旧接口、不修改条件接口的账号绑定与回执协议。</li>
+        </ul>
+      </section>
+
+      <section id="evidence">
+        <h2>3. 现状、根因与证据</h2>
+        <table>
+          <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>旧接口 POST 未校验阅读能力</td>
+              <td><code>webserver/handlers/reading_progress.py:66-89</code></td>
+              <td>仅通过 <code>get_book()</code> 检查可见性，没有 <code>can_read()</code> 或激活检查。</td>
+            </tr>
+            <tr>
+              <td>旧接口 GET 未校验书籍与权限</td>
+              <td><code>webserver/handlers/reading_progress.py:93-102</code></td>
+              <td>直接按 <code>(book_id, user_id)</code> 查询 <code>ReadingState</code>，不检查书籍是否存在/可见，也不检查阅读能力。</td>
+            </tr>
+            <tr>
+              <td>条件与漫画进度接口已有访问检查</td>
+              <td><code>webserver/handlers/reading_progress.py:170-185</code>、<code>webserver/handlers/comic.py:242-267</code></td>
+              <td>新路径均校验激活/阅读能力与书籍可见性，旧路径是遗漏分支。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="design">
+        <h2>4. 方案</h2>
+        <ol>
+          <li>在 <code>webserver/handlers/reading_progress.py</code> 增加 <code>reading_access_error(handler, book_id)</code>：依次检查 <code>current_user.is_active()</code>、<code>current_user.can_read()</code>、<code>cache.has_id(book_id)</code> 与 <code>can_view_book(book_id)</code>，返回错误码或 <code>None</code>。</li>
+          <li><code>BookReadingProgress.post()</code> 与 <code>get()</code> 在读写 <code>ReadingState</code> 前调用该 helper；错误时返回 <code>{"err": ..., "msg": ...}</code>。旧 POST 的书籍不存在语义与现有 <code>params.book.invalid</code> 保持一致。</li>
+          <li><code>ConditionalReadingProgress.check_access()</code> 移除重复的激活/能力/可见性判断，改为复用同一 helper，保留账号绑定不匹配与验证码检查的原有顺序和错误码。</li>
+          <li>同步更新 <code>spec/阅读状态.md</code> 的访问约束与实现对照，以及 <code>conf/swagger/definition.yaml</code> 旧接口的错误码说明；补充回归测试覆盖权限撤销、他人私有化、不存在书籍与正常读写。</li>
+        </ol>
+        <pre><code># webserver/handlers/reading_progress.py 关键逻辑
+def reading_access_error(handler, book_id):
+    if not handler.current_user.is_active():
+        return "user.activation_required"
+    if not handler.current_user.can_read():
+        return "user.no_permission"
+    if not handler.cache.has_id(book_id) or not handler.can_view_book(book_id):
+        return "params.book.invalid"
+    return None</code></pre>
+      </section>
+
+      <section id="impact">
+        <h2>5. 影响与风险</h2>
+        <ul>
+          <li>影响范围：<code>webserver/handlers/reading_progress.py</code>、<code>tests/test_reading_state.py</code>、<code>spec/阅读状态.md</code>、<code>conf/swagger/definition.yaml</code>；接口路径、正常响应结构与数据库表不变。</li>
+          <li>兼容性：正常已登录读者读写进度保持原有 JSON 结构与 <code>err: ok</code>；被撤销阅读能力或书籍变为不可见的请求改为明确错误，不再返回旧进度。</li>
+          <li>风险：<code>GET</code> 对不存在书籍由原来的空进度改为 <code>params.book.invalid</code>，依赖旧宽松行为的客户端会收到明确错误；仓库内现有调用与测试已核对无该依赖。与 TB-672 合并后未激活账号可能在进入 handler 前由 <code>@auth</code> 返回 <code>user.activation_required</code>，语义一致。</li>
+          <li>无界面影响：纯后端权限校验与接口错误码修正，不改变页面布局、交互或前端代码，豁免大型功能本地界面审查。</li>
+        </ul>
+      </section>
+
+      <section id="tests">
+        <h2>6. 测试结果</h2>
+        <table>
+          <thead><tr><th>验证层</th><th>实际命令</th><th>结果</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>阅读进度、条件同步、Swagger 与 test_main 回归</td>
+              <td><code>calibre-debug.exe -e run_tests.py -- tests/test_reading_state.py tests/test_conditional_reading_progress.py tests/test_swagger.py tests/test_main.py -q</code>（在短路径测试副本中通过 Calibre 8.5 内置解释器执行）</td>
+              <td class="pass">通过：162 passed, 1 skipped</td>
+            </tr>
+            <tr>
+              <td>Python lint 与格式</td>
+              <td><code>ruff check ./webserver --no-cache</code>、<code>ruff format --diff ./webserver --output-format concise --no-cache</code></td>
+              <td class="pass">通过：All checks passed；207 files already formatted</td>
+            </tr>
+            <tr>
+              <td>规格与方案文档校验</td>
+              <td><code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code></td>
+              <td class="pass">通过：25 spec document(s) passed；225 design document(s) passed</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+  </body>
+</html>

@@ -39,13 +39,17 @@ if os.name == "nt":
         return info.change_time
 
 
-def file_signature(path):
+def file_signature(path, cancelled=lambda: False):
     stat = os.stat(path, follow_symlinks=False)
     if os.path.islink(path):
         raise OSError("symbolic links are not scan candidates")
     # Python 3.11 exposes creation time as st_ctime on Windows.
     change_time = windows_change_time(path) if os.name == "nt" else stat.st_ctime_ns
-    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, change_time]
+    signature = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, change_time]
+    if os.name == "nt":
+        # Windows file attributes can stay identical across a same-size rewrite.
+        signature.append(full_hash(path, cancelled))
+    return signature
 
 
 def clone_prepared(value):
@@ -106,6 +110,16 @@ def full_hash(path, cancelled=lambda: False):
                 raise InterruptedError("scan cancelled")
             digest.update(block)
     return "sha256:" + digest.hexdigest()
+
+
+def hash_for_signature(path, signature, saved, cancelled):
+    if os.name == "nt":
+        return signature[-1]
+    saved = saved or {}
+    digest = saved.get("content_hash") if saved.get("file_signature") == signature else None
+    if isinstance(digest, str) and digest.startswith("sha256:"):
+        return digest
+    return full_hash(path, cancelled)
 
 
 def prepared_files(paths, prepare, cancelled, capacity=8):
