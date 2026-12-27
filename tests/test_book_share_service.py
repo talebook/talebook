@@ -4,6 +4,9 @@
 
 import datetime
 import json
+import os
+import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -12,12 +15,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import scoped_session, sessionmaker
 
 from webserver import models
-from webserver.models import BookShare, Reader
+from webserver.models import BookShare, Item, Reader
 from webserver.services import book_access_service, book_share_service
 from webserver.services.book_access_service import BookAccessService
 from webserver.services.book_share_service import (
     GRANT_COOKIE,
     GRANT_TTL_SECONDS,
+    MAX_EXPIRE_DAYS,
     MAX_FAILURES,
     RESULT_BAD_PASSWORD,
     RESULT_INVALID,
@@ -25,6 +29,7 @@ from webserver.services.book_share_service import (
     RESULT_OK,
     BookShareService,
     ShareParamError,
+    SharePrivateBookError,
 )
 
 
@@ -107,6 +112,73 @@ class TestCreateAndManage(ShareTestCase):
             self.make(max_views=-1)
         with self.assertRaises(ShareParamError):
             self.make(password="x" * 33)
+        with self.assertRaises(ShareParamError):
+            self.make(expire_days=MAX_EXPIRE_DAYS + 1)
+        with self.assertRaises(ShareParamError):
+            self.make(expire_days=10**9)
+        with self.assertRaises(ShareParamError):
+            self.make(expire_days=-2)
+        self.assertIsNotNone(self.make(expire_days=MAX_EXPIRE_DAYS).expire_time)
+
+    def test_keep_expiry_requires_an_active_share(self):
+        with self.assertRaises(ShareParamError):
+            self.make(expire_days=-1)
+        share = self.make(expire_days=5)
+        self.make(expire_days=-1)
+        self.assertIsNotNone(share.expire_time)
+
+        old_token = share.token
+        BookShareService.cancel(share.id)
+        with self.assertRaises(ShareParamError):
+            self.make(expire_days=-1)
+        self.assertEqual(share.token, old_token)
+        self.assertEqual(share.status, BookShare.STATUS_CANCELLED)
+
+        share = self.make(expire_days=1)
+        share.expire_time = datetime.datetime.now() - datetime.timedelta(seconds=1)
+        self.session.commit()
+        old_token = share.token
+        with self.assertRaises(ShareParamError):
+            self.make(expire_days=-1)
+        self.assertEqual(share.token, old_token)
+        self.assertTrue(share.is_expired())
+
+        share = self.make(max_views=2, expire_days=0)
+        self.assertEqual(BookShareService.verify(share, "", "ip-a"), RESULT_OK)
+        self.assertEqual(BookShareService.verify(share, "", "ip-b"), RESULT_OK)
+        self.assertTrue(share.is_exhausted())
+        old_token = share.token
+        with self.assertRaises(ShareParamError):
+            self.make(expire_days=-1)
+        self.assertEqual(share.token, old_token)
+        self.assertTrue(share.is_exhausted())
+
+    def test_private_book_cannot_create_or_reactivate_share(self):
+        item = Item()
+        item.book_id = 10
+        item.scope = "public"
+        item.collector_id = 1
+        self.session.add(item)
+        self.session.commit()
+        share = self.make(10, allow_download=True)
+        old_token = share.token
+        item.scope = "private"
+        self.session.commit()
+        with self.assertRaises(SharePrivateBookError):
+            self.make(10, allow_download=False)
+        share = BookShareService.get_by_id(share.id)
+        self.assertEqual(share.token, old_token)
+        self.assertTrue(share.allow_download)
+
+        BookShareService.cancel(share.id)
+        with self.assertRaises(SharePrivateBookError):
+            self.make(10)
+        self.assertEqual(BookShareService.get_by_id(share.id).status, BookShare.STATUS_CANCELLED)
+
+        item.scope = "public"
+        self.session.commit()
+        share = self.make(10)
+        self.assertEqual(share.status, BookShare.STATUS_ACTIVE)
 
     def test_reactivate_cancelled_share_regenerates_token_and_resets(self):
         share = self.make(max_views=5, password="old")
@@ -329,12 +401,19 @@ class TestGrantsAndAccess(ShareTestCase):
         self.session.commit()
         self.assertFalse(BookAccessService.guest_read_allowed(handler, 10))
 
-    def test_exhausted_share_keeps_existing_grant(self):
-        share = self.make(10, max_views=1)
-        BookShareService.verify(share, "", "ip")
+    def test_exhausted_share_revokes_existing_grant(self):
+        share = self.make(10, max_views=2, allow_download=True)
         handler = self.grant(share)
-        self.assertTrue(share.is_exhausted())
         self.assertTrue(BookAccessService.guest_read_allowed(handler, 10))
+        self.assertTrue(BookAccessService.guest_download_allowed(handler, 10))
+        self.assertEqual(BookShareService.verify(share, "", "ip-a"), RESULT_OK)
+        self.assertTrue(BookAccessService.guest_read_allowed(handler, 10))
+        self.assertEqual(BookShareService.verify(share, "", "ip-b"), RESULT_OK)
+        self.assertTrue(share.is_exhausted())
+        self.assertFalse(BookShareService.has_grant(handler, share))
+        self.assertFalse(BookAccessService.guest_read_allowed(handler, 10))
+        self.assertFalse(BookAccessService.guest_download_allowed(handler, 10))
+        self.assertFalse(BookAccessService.guest_read_allowed(handler))
 
     def test_password_change_invalidates_grant(self):
         share = self.make(10, password="one")
@@ -388,6 +467,63 @@ class TestGrantsAndAccess(ShareTestCase):
     def test_global_flag_still_wins_without_cookie(self):
         with mock.patch.dict(book_access_service.CONF, {"ALLOW_GUEST_READ": True}):
             self.assertEqual(BookAccessService.guest_read_source(FakeHandler(), 10), "global")
+
+
+class TestConcurrentVerify(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        path = os.path.join(self.tmp.name, "shares.db").replace("\\", "/")
+        self.engine = create_engine(
+            "sqlite:///" + path,
+            connect_args={"check_same_thread": False, "timeout": 30},
+        )
+        self.addCleanup(self.engine.dispose)
+        models.Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine, autoflush=False, autocommit=False)
+        session = self.Session()
+        reader = Reader()
+        reader.id, reader.username, reader.name = 1, "admin", "Admin"
+        session.add(reader)
+        session.commit()
+        BookShareService.create_or_update(10, 1, True, False, 0, 1, db=session)
+        session.close()
+        BookShareService._failures.clear()
+        BookShareService.invalidate_cache()
+
+    def test_concurrent_verify_only_counts_one_view_at_limit(self):
+        workers = 4
+        barrier = threading.Barrier(workers)
+        results = []
+        results_lock = threading.Lock()
+
+        def worker(index):
+            session = self.Session()
+            try:
+                share = session.query(BookShare).filter_by(book_id=10).one()
+                barrier.wait(timeout=10)
+                result = BookShareService.verify(share, "", f"10.0.0.{index}", db=session)
+            except Exception as e:  # pragma: no cover - surfaced in assertion below
+                result = f"error:{type(e).__name__}:{e}"
+            finally:
+                session.close()
+            with results_lock:
+                results.append(result)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(workers)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(sorted(results), [RESULT_INVALID] * (workers - 1) + [RESULT_OK])
+        session = self.Session()
+        try:
+            share = session.query(BookShare).filter_by(book_id=10).one()
+            self.assertEqual(share.view_count, 1)
+            self.assertTrue(share.is_exhausted())
+        finally:
+            session.close()
 
 
 if __name__ == "__main__":

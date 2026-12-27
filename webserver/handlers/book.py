@@ -1201,15 +1201,24 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         bid, dot, _fmt = filename.rpartition(".")
         return int(bid) if dot and bid.isascii() and bid.isdigit() else None
 
+    def _request_format(self):
+        filename = self.request.path.rstrip("/").split("/")[-1]
+        bid, dot, fmt = filename.rpartition(".")
+        if not dot or not (bid.isascii() and bid.isdigit()) or not fmt:
+            return ""
+        return fmt.lower()
+
     def prepare(self):
         BaseHandler.prepare(self)
         book_id = self._request_book_id()
         if self.is_inline and not self.is_opds and not require_online_read_permission(self, book_id=book_id):
             return
+        # 只读分享的在线阅读例外仅适用于 PDF 内联流；其他格式即使带 inline=1 也按下载权限校验。
+        allow_share_read = self.is_inline and not self.is_opds and self._request_format() == "pdf"
         denial = book_download_denial(
             self,
             book_id=book_id,
-            allow_share_read=self.is_inline and not self.is_opds,
+            allow_share_read=allow_share_read,
         )
         if denial:
             code, reason = denial

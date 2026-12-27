@@ -21792,7 +21792,7 @@ paths:
       - admin - share | 分享管理
     post:
       summary: 创建或更新指定书籍的外部分享链接
-      description: 需要站点管理员权限。只允许读写权限至少开启一项；同一本书重复保存为更新，取消后的记录重新启用时会生成新令牌并清空浏览次数。
+      description: 需要站点管理员权限。只允许读写权限至少开启一项；同一本书重复保存为更新，取消、过期或次数用尽的记录重新启用时会生成新令牌并清空浏览次数。私有书籍不能创建或重新激活分享，返回 share.private_book；有效期须为 0（永久）、1 到 3650 天，或更新生效中分享时用 -1 保持原有效期，超出范围或重新创建时使用 -1 返回 params.invalid。
       security:
       - userCookie: []
         sessionTime: []
@@ -21812,7 +21812,9 @@ paths:
                   default: false
                 expire_days:
                   type: integer
-                  description: 0 永久，1/7/30 从现在起的天数；更新时 -1 保持原有效期。
+                  description: 0 永久，1 到 3650 从现在起的天数；更新生效中分享时 -1 保持原有效期，创建或重新激活分享时不能使用 -1。
+                  minimum: -1
+                  maximum: 3650
                   default: 0
                 max_views:
                   type: integer
@@ -21824,7 +21826,7 @@ paths:
                   description: 空字符串表示不设密码。
       responses:
         '200':
-          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、params.book.invalid、share.disabled、user.need_login、permission.not_admin。
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、params.book.invalid、share.private_book、share.disabled、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -22070,7 +22072,7 @@ paths:
         type: string
     get:
       summary: 匿名读取分享书籍的公开信息
-      description: 访客可访问。链接不存在、已取消、已过期或次数用尽时返回 err=share.invalid。仅在已持有有效浏览器授权时返回 book_id 与允许下载的文件列表；不返回密码或内部路径。
+      description: 访客可访问。链接不存在、书籍为私有或已删除、已取消、已过期或次数用尽时返回 err=share.invalid（次数用尽后已签发的浏览器授权也立即失效）。仅在分享生效且已持有有效浏览器授权时返回 book_id 与允许下载的文件列表；不返回密码或内部路径。
       security: []
       responses:
         '200':
@@ -22140,7 +22142,7 @@ paths:
         type: string
     post:
       summary: 校验分享密码并签发浏览器访问授权
-      description: 访客可访问。未设置密码时直接签发。连续 5 次密码错误后同一来源在 10 分钟内不能重试。授权写入 HttpOnly 的 share_grants cookie，同一浏览器 24 小时内重复阅读或下载不重复计数；链接取消或过期后立即失效，次数用尽后新访客无法再验证。成功换取授权时浏览次数加一。
+      description: 访客可访问。未设置密码时直接签发。连续 5 次密码错误后同一来源在 10 分钟内不能重试。授权写入 HttpOnly 的 share_grants cookie，同一浏览器 24 小时内重复阅读或下载不重复计数。只有分享生效、书籍公开可见且请求参数合法时才会原子地增加浏览次数并签发授权；链接取消、过期、次数用尽或书籍私有、已删除、参数不合法时在计数与下发 cookie 之前拒绝，不产生副作用。次数用尽后已签发的浏览器授权立即失效。
       security: []
       requestBody:
         required: false
@@ -22154,7 +22156,7 @@ paths:
                   maxLength: 32
       responses:
         '200':
-          description: JSON 响应。业务结果由 err 表示。常见错误包括 share.invalid、share.bad_password、share.locked。
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、share.invalid、share.bad_password、share.locked。
           content:
             application/json:
               schema:

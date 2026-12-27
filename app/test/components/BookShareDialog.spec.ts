@@ -186,6 +186,67 @@ describe('BookShareDialog.vue', () => {
         expect(downloadImageMock).toHaveBeenCalledWith('data:image/png;base64,card', 'Shared Book_share-card.png');
     });
 
+    it.each(['expired', 'exhausted'])('recreates a %s share with a fresh link and copies it', async (state) => {
+        const inactive = {
+            ...activeShare,
+            state,
+            view_count: state === 'exhausted' ? 1 : 2,
+        };
+        const recreated = {
+            ...activeShare,
+            id: 9,
+            token: 'fresh-token',
+            path: '/s/fresh-token',
+            password: '',
+            view_count: 0,
+        };
+        backendMock.mockResolvedValueOnce({ err: 'ok', share: inactive });
+        backendMock.mockResolvedValueOnce({ err: 'ok', share: recreated, msg: 'saved' });
+        const wrapper = mountDialog();
+        await flushPromises();
+
+        expect(document.body.querySelector('[data-testid="share-link"]')).toBeNull();
+        const inactiveState = document.body.querySelector('[data-testid="share-inactive-state"]');
+        expect(inactiveState?.textContent).toContain(`share.state.${state}`);
+        expect(inactiveState?.textContent).toContain('share.recreateHint');
+        expect(bodyButton('share-submit').textContent).toContain('share.createAndCopy');
+
+        bodyButton('share-submit').click();
+        await flushPromises();
+
+        expect(backendMock).toHaveBeenLastCalledWith('/admin/share/book/12', {
+            method: 'POST',
+            body: JSON.stringify({
+                allow_read: true,
+                allow_download: false,
+                expire_days: 7,
+                max_views: 0,
+                password: '',
+            }),
+        });
+        expect(copyTextMock).toHaveBeenCalledWith(expect.stringContaining('/s/fresh-token'));
+        expect(wrapper.emitted('changed')?.[0]).toEqual([true]);
+        expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false]);
+    });
+
+    it('shows a private-book hint and blocks sharing', async () => {
+        backendMock.mockResolvedValueOnce({ err: 'ok', share: null });
+        const wrapper = mount(BookShareDialog, {
+            attachTo: document.body,
+            global: { plugins: [vuetify] },
+            props: { modelValue: true, book: { ...book, scope: 'private' } },
+        });
+        mounted.push(wrapper);
+        await flushPromises();
+
+        const hint = document.body.querySelector('[data-testid="share-private-hint"]');
+        expect(hint?.textContent).toContain('share.privateBookHint');
+        expect(bodyButton('share-submit').disabled).toBe(true);
+        bodyButton('share-submit').click();
+        await flushPromises();
+        expect(backendMock).toHaveBeenCalledTimes(1);
+    });
+
     it('cancels the active share after confirmation', async () => {
         backendMock.mockResolvedValueOnce({ err: 'ok', share: activeShare });
         backendMock.mockResolvedValueOnce({ err: 'ok', msg: 'cancelled' });

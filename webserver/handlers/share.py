@@ -9,14 +9,15 @@ import tornado.escape
 from webserver import loader, utils
 from webserver.handlers.base import BaseHandler, is_admin, js
 from webserver.i18n import _
-from webserver.models import BookShare
 from webserver.services.book_access_service import BookAccessService
 from webserver.services.book_share_service import (
+    MAX_PASSWORD_LEN,
     RESULT_BAD_PASSWORD,
     RESULT_LOCKED,
     RESULT_OK,
     BookShareService,
     ShareParamError,
+    SharePrivateBookError,
 )
 
 
@@ -89,7 +90,9 @@ class AdminBookShareHandler(BaseHandler, ShareHandlerMixin):
                 data.get("password"),
                 db=self.session,
             )
-        except (ShareParamError, TypeError, ValueError) as e:
+        except SharePrivateBookError:
+            return {"err": "share.private_book", "msg": _("私有书籍不能创建或重新激活分享，请先将书籍设为公开")}
+        except (ShareParamError, TypeError, ValueError, OverflowError) as e:
             logging.info("[share] invalid params: %s", e)
             return {"err": "params.invalid", "msg": _("分享参数不正确")}
         logging.info("[share] admin %s saved share %s for book %s", self.user_id(), share.id, book_id)
@@ -141,6 +144,8 @@ class AdminShareListHandler(BaseHandler, ShareHandlerMixin):
 
 class ShareInfoHandler(BaseHandler, ShareHandlerMixin):
     def _payload(self, share, granted):
+        if BookShareService.is_private_book(share.book_id, db=self.session):
+            return None
         book = self.get_book(share.book_id, raise_exception=False)
         if not book:
             return None
@@ -166,19 +171,17 @@ class ShareInfoHandler(BaseHandler, ShareHandlerMixin):
             data["files"] = info["files"] if share.allow_download else []
         return data
 
-    def _usable(self, share, granted):
-        if share is None or share.status != BookShare.STATUS_ACTIVE or share.is_expired():
-            return False
-        return granted or not share.is_exhausted()
+    def _usable(self, share):
+        return share is not None and share.is_valid()
 
     @js
     def get(self, token):
         if not BookAccessService.share_link_enabled():
             return _invalid()
         share = BookShareService.get_by_token(token, db=self.session)
-        granted = share is not None and BookShareService.has_grant(self, share)
-        if not self._usable(share, granted):
+        if not self._usable(share):
             return _invalid()
+        granted = BookShareService.has_grant(self, share)
         return self._payload(share, granted) or _invalid()
 
 
@@ -188,12 +191,22 @@ class ShareVerifyHandler(ShareInfoHandler):
         if not BookAccessService.share_link_enabled():
             return _invalid()
         share = BookShareService.get_by_token(token, db=self.session)
-        granted = share is not None and BookShareService.has_grant(self, share)
-        if not self._usable(share, granted):
+        if not self._usable(share):
             return _invalid()
+        # 书籍不可见（私有）或已删除、参数不合法时，必须在计数与签发授权之前拒绝，避免任何副作用。
+        if BookShareService.is_private_book(share.book_id, db=self.session):
+            return _invalid()
+        if not self.get_book(share.book_id, raise_exception=False):
+            return _invalid()
+        granted = BookShareService.has_grant(self, share)
         if not granted:
-            data = self._json_body() or {}
-            result = BookShareService.verify(share, str(data.get("password", "")), self.request.remote_ip, db=self.session)
+            data = self._json_body()
+            if data is None:
+                return {"err": "params.invalid", "msg": _("请求参数不正确")}
+            password = data.get("password", "")
+            if not isinstance(password, str) or len(password) > MAX_PASSWORD_LEN:
+                return {"err": "params.invalid", "msg": _("请求参数不正确")}
+            result = BookShareService.verify(share, password, self.request.remote_ip, db=self.session)
             if result == RESULT_LOCKED:
                 return {"err": "share.locked", "msg": _("尝试次数过多，请 10 分钟后再试")}
             if result == RESULT_BAD_PASSWORD:

@@ -15,15 +15,16 @@ import threading
 import time
 from typing import Dict, List, Optional, Set, Tuple
 
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import object_session
 
-from webserver.models import BookShare
+from webserver.models import BookShare, Item
 
 
 GRANT_COOKIE = "share_grants"
 GRANT_TTL_SECONDS = 24 * 3600
 MAX_PASSWORD_LEN = 32
+MAX_EXPIRE_DAYS = 3650
 MAX_FAILURES = 5
 LOCK_SECONDS = 600
 SHARED_IDS_TTL_SECONDS = 60
@@ -35,6 +36,10 @@ RESULT_LOCKED = "locked"
 
 
 class ShareParamError(ValueError):
+    pass
+
+
+class SharePrivateBookError(ShareParamError):
     pass
 
 
@@ -71,6 +76,15 @@ class BookShareService:
         return cls._db(db).query(BookShare).filter_by(id=share_id).one_or_none()
 
     @classmethod
+    def is_private_book(cls, book_id: int, db=None) -> bool:
+        try:
+            book_id = int(book_id)
+        except (TypeError, ValueError):
+            return False
+        row = cls._db(db).query(Item.book_id).filter(Item.book_id == book_id, Item.scope == "private").first()
+        return row is not None
+
+    @classmethod
     def create_or_update(
         cls,
         book_id: int,
@@ -82,20 +96,31 @@ class BookShareService:
         password: Optional[str] = None,
         db=None,
     ) -> BookShare:
-        """expire_days: 0 永久，-1 保持原有效期（仅更新时有意义），>0 从现在起的天数。password 为 None 表示不修改。"""
+        """expire_days: 0 永久，-1 保持原有效期（仅生效中分享更新时有效），>0 从现在起的天数。password 为 None 表示不修改。"""
         if not (allow_read or allow_download):
             raise ShareParamError("at least one permission is required")
-        if max_views < 0 or expire_days < -1:
+        if max_views < 0 or expire_days < -1 or expire_days > MAX_EXPIRE_DAYS:
             raise ShareParamError("invalid limits")
         if password is not None:
             password = str(password).strip()
             if len(password) > MAX_PASSWORD_LEN:
                 raise ShareParamError("password too long")
         db = cls._db(db)
+        if cls.is_private_book(book_id, db=db):
+            raise SharePrivateBookError("private books cannot be shared")
         row = cls.get_by_book(book_id, db=db)
         now = datetime.datetime.now()
-        expire_time = now + datetime.timedelta(days=expire_days) if expire_days > 0 else None
         reset = False
+        if row is None and expire_days == -1:
+            raise ShareParamError("cannot keep expiry when creating a share")
+        if row is not None and (row.status != BookShare.STATUS_ACTIVE or row.is_expired(now) or row.is_exhausted()):
+            reset = True
+            if expire_days == -1:
+                raise ShareParamError("cannot keep expiry when recreating a share")
+        try:
+            expire_time = now + datetime.timedelta(days=expire_days) if expire_days > 0 else None
+        except (OverflowError, ValueError) as e:
+            raise ShareParamError("invalid expiry") from e
         if row is None:
             row = BookShare(
                 book_id,
@@ -109,8 +134,7 @@ class BookShareService:
             )
             db.add(row)
         else:
-            if row.status != BookShare.STATUS_ACTIVE or row.is_expired(now) or row.is_exhausted():
-                reset = True
+            if reset:
                 row.token = secrets.token_urlsafe(16)
                 row.view_count = 0
                 row.status = BookShare.STATUS_ACTIVE
@@ -123,7 +147,7 @@ class BookShareService:
             row.allow_read = allow_read
             row.allow_download = allow_download
             row.max_views = max_views
-            if expire_days != -1 or reset:
+            if expire_days != -1:
                 row.expire_time = expire_time
             row.update_time = now
         db.commit()
@@ -244,9 +268,25 @@ class BookShareService:
         with cls._failures_lock:
             cls._failures.pop(key, None)
         db = db or object_session(share) or BookShare._session()
-        share.view_count += 1
-        share.update_time = datetime.datetime.now()
+        now = datetime.datetime.now()
+        updated = (
+            db.query(BookShare)
+            .filter(
+                BookShare.id == share.id,
+                BookShare.status == BookShare.STATUS_ACTIVE,
+                or_(BookShare.expire_time.is_(None), BookShare.expire_time > now),
+                or_(BookShare.max_views == 0, BookShare.view_count < BookShare.max_views),
+            )
+            .update(
+                {BookShare.view_count: BookShare.view_count + 1, BookShare.update_time: now},
+                synchronize_session=False,
+            )
+        )
+        if not updated:
+            db.rollback()
+            return RESULT_INVALID
         db.commit()
+        db.refresh(share)
         cls.invalidate_cache()
         return RESULT_OK
 
@@ -273,7 +313,7 @@ class BookShareService:
 
     @classmethod
     def has_grant(cls, handler, share: BookShare) -> bool:
-        if share.status != BookShare.STATUS_ACTIVE or share.is_expired():
+        if not share.is_valid():
             return False
         return cls._grant_matches(cls._read_grants(handler), share)
 
@@ -310,7 +350,7 @@ class BookShareService:
         except (TypeError, ValueError):
             return None
         share = cls.get_by_book(book_id, db=getattr(handler, "session", None))
-        if share is None or share.status != BookShare.STATUS_ACTIVE or share.is_expired():
+        if share is None or not share.is_valid():
             return None
         return share if cls._grant_matches(grants, share) else None
 
@@ -322,7 +362,7 @@ class BookShareService:
             return False
         rows = cls._db(getattr(handler, "session", None)).query(BookShare).filter(BookShare.id.in_(ids)).all()
         for row in rows:
-            if row.status != BookShare.STATUS_ACTIVE or row.is_expired():
+            if not row.is_valid():
                 continue
             if permission and not bool(getattr(row, permission)):
                 continue

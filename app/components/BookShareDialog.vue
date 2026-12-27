@@ -33,6 +33,20 @@
                 </v-card-title>
 
                 <v-card-text class="px-6 pt-4">
+                    <div
+                        v-if="isPrivateBook"
+                        class="share-dialog-private text-caption mb-3 d-flex align-center ga-1 text-warning"
+                        data-testid="share-private-hint"
+                        role="status"
+                    >
+                        <v-icon
+                            size="small"
+                            color="warning"
+                        >
+                            mdi-alert-circle-outline
+                        </v-icon>
+                        <span>{{ t('share.privateBookHint') }}</span>
+                    </div>
                     <v-row>
                         <v-col
                             cols="12"
@@ -86,6 +100,22 @@
                                     <span>{{ hint }}</span>
                                 </div>
 
+                                <div
+                                    v-if="share && !isActive"
+                                    class="share-dialog-inactive text-caption mb-3 d-flex align-center flex-wrap ga-2"
+                                    data-testid="share-inactive-state"
+                                    role="status"
+                                >
+                                    <v-chip
+                                        size="x-small"
+                                        color="orange-darken-4"
+                                        variant="flat"
+                                    >
+                                        {{ t('share.state.' + share.state) }}
+                                    </v-chip>
+                                    <span>{{ t('share.recreateHint') }}</span>
+                                </div>
+
                                 <template v-if="isActive">
                                     <v-text-field
                                         :model-value="shareUrl"
@@ -113,14 +143,6 @@
                                     </v-text-field>
                                     <div class="mb-4 text-caption text-medium-emphasis d-flex align-center flex-wrap ga-2">
                                         <span>{{ viewsText }}</span>
-                                        <v-chip
-                                            v-if="share.state !== 'active'"
-                                            size="x-small"
-                                            color="orange-darken-4"
-                                            variant="flat"
-                                        >
-                                            {{ t('share.state.' + share.state) }}
-                                        </v-chip>
                                     </div>
                                 </template>
 
@@ -213,7 +235,7 @@
                         color="primary"
                         variant="flat"
                         :loading="submitting"
-                        :disabled="loading || (!form.allow_read && !form.allow_download)"
+                        :disabled="loading || isPrivateBook || (!form.allow_read && !form.allow_download)"
                         data-testid="share-submit"
                         @click="submit"
                     >
@@ -301,7 +323,8 @@ const internalValue = computed({
 });
 
 const bookId = computed(() => props.book?.id);
-const isActive = computed(() => !!share.value && share.value.status === 1);
+const isPrivateBook = computed(() => props.book?.scope === 'private');
+const isActive = computed(() => !!share.value && share.value.state === 'active');
 const shareUrl = computed(() => {
     if (!isActive.value || !share.value || typeof window === 'undefined') return '';
     return `${window.location.origin}${withBasePath(share.value.path)}`;
@@ -364,7 +387,7 @@ function setHint(text, type, ttl) {
 
 function applyShare(nextShare) {
     share.value = nextShare;
-    if (nextShare && nextShare.status === 1) {
+    if (nextShare && nextShare.state === 'active') {
         form.value = {
             allow_read: nextShare.allow_read,
             allow_download: nextShare.allow_download,
@@ -433,6 +456,10 @@ function randomPassword() {
 
 async function submit() {
     if (submitting.value) return;
+    if (isPrivateBook.value) {
+        setHint(t('share.privateBookHint'), 'error');
+        return;
+    }
     if (!form.value.allow_read && !form.value.allow_download) {
         setHint(t('share.needOnePermission'), 'error');
         return;

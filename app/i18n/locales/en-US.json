@@ -2432,6 +2432,8 @@
     "allowRead": "Allow online reading",
     "allowDownload": "Allow download",
     "needOnePermission": "Enable online reading or download",
+    "privateBookHint": "Private books cannot be shared or reactivated. Make the book public first.",
+    "recreateHint": "The current link is no longer valid. Saving creates a new link and resets visits.",
     "expire": "Expires",
     "expire1d": "1 day",
     "expire7d": "7 days",

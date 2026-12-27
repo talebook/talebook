@@ -109,7 +109,7 @@ describe('BookDetailActions.vue', () => {
         expect(wrapper.get('[data-testid="book-action-send"]').exists()).toBe(true);
     });
 
-    it('shows the external share entry only when canShare is enabled', async () => {
+    it('shows the external share entry and private-book hint only for admins', async () => {
         const wrapper = mountActions();
         await wrapper.get('[data-testid="book-action-manage"]').trigger('click');
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -122,9 +122,18 @@ describe('BookDetailActions.vue', () => {
         await new Promise(resolve => setTimeout(resolve, 0));
         const shareItem = document.body.querySelector('[data-testid="book-action-share"]') as HTMLElement | null;
         expect(shareItem).not.toBeNull();
+        expect(document.body.querySelector('[data-testid="book-action-share-private-hint"]')).toBeNull();
         shareItem?.click();
         await adminWrapper.vm.$nextTick();
         expect(adminWrapper.emitted('share')).toHaveLength(1);
+        while (mounted.length) mounted.pop()?.unmount();
+        document.body.innerHTML = '';
+
+        const privateWrapper = mountActions({ canShare: true, book: { ...ownerBook, scope: 'private' } });
+        await privateWrapper.get('[data-testid="book-action-manage"]').trigger('click');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const hint = document.body.querySelector('[data-testid="book-action-share-private-hint"]');
+        expect(hint?.textContent).toContain('share.privateBookHint');
     });
 
     it('shows the unsupported state without exposing ebook-only actions for an unreadable comic', () => {

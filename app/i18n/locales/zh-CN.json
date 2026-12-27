@@ -2438,6 +2438,8 @@
     "allowRead": "允许在线阅读",
     "allowDownload": "允许下载",
     "needOnePermission": "请至少开启在线阅读或下载中的一项",
+    "privateBookHint": "私有书籍不能创建或重新激活分享，请先将书籍设为公开",
+    "recreateHint": "当前链接已失效，保存后将生成新链接并重置访问次数",
     "expire": "有效期",
     "expire1d": "1 天",
     "expire7d": "7 天",

@@ -261,6 +261,12 @@
                                     <v-icon>mdi-share-variant-outline</v-icon>
                                 </template>
                                 <v-list-item-title>{{ t('share.entry') }}</v-list-item-title>
+                                <v-list-item-subtitle
+                                    v-if="book.scope === 'private'"
+                                    data-testid="book-action-share-private-hint"
+                                >
+                                    {{ t('share.privateBookHint') }}
+                                </v-list-item-subtitle>
                             </v-list-item>
                             <v-divider />
                             <v-list-item @click="emit('delete-book')">
