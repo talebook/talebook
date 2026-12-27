@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Basic Authorization 头解析健壮性修复 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Basic Authorization 头解析健壮性修复</h1>
+      <p>2026-12-19 · webserver · ACTIVE · TB-648</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p><code>BaseHandler.process_auth_header()</code> 直接对 Basic 认证头执行 <code>base64.decodebytes()</code>、UTF-8 解码与 <code>split(":", 2)</code> 解包。非法 base64、非 UTF-8 负载、无冒号或密码包含冒号时都会抛出未捕获异常，在 <code>prepare()</code> 中导致请求返回 500；使用含冒号密码的合法 Basic 请求也会认证失败。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>让格式异常的 Basic 头返回 <code>False</code>（按未认证处理），不再抛出异常或返回 500；使用 <code>partition(":")</code> 只按第一个冒号切分，保留密码中的冒号，使含冒号的密码可以正常认证。空用户名、空密码与其他非法输入沿用既有认证规则被拒绝。仅修改 <code>webserver/handlers/base.py</code> 的 <code>process_auth_header()</code> 及其测试，不改动其他认证、登录或权限逻辑。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>在 <code>webserver/handlers/base.py</code> 中为 base64 解码与 UTF-8 解码增加异常捕获，捕获 <code>binascii.Error</code> 与 <code>UnicodeError</code>（覆盖非法 base64、缺少填充、非法 UTF-8 与非 ASCII 头）后返回 <code>False</code>；解码成功后改用 <code>auth_decoded.partition(":")</code>，缺乏冒号分隔符时返回 <code>False</code>，密码部分保留后续所有冒号。用户名/密码仍交由既有 <code>Reader</code> 查询与 <code>get_secure_password()</code> 校验。</p>
+      <p>在 <code>tests/test_main.py</code> 新增 <code>TestProcessAuthHeader</code> 用例：覆盖空头、非 Basic、非法 base64、padding 缺失、非法 UTF-8、非 ASCII 头、无冒号、空用户名、空密码、错误密码等非法输入返回 <code>False</code> 且不写入登录 Cookie；并验证包含多个冒号的正确密码可成功认证。</p>
+      <p><code>spec/外部访问.md</code> 未规定 Basic 头的解析细节；异常头按未认证处理符合 5.2 的认证与权限边界，产品规则未改变，无需修改规格文档。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <p>使用 Python 3.11 与项目依赖执行独立验证脚本，直接调用 <code>BaseHandler.process_auth_header()</code> 与内存 SQLite 中的测试读者：14 组异常 Basic 头（含非法 base64、无冒号、空用户名/密码、非法 UTF-8、非 ASCII 头、错误密码）全部返回 <code>False</code> 且未设置 Cookie；含冒号密码的合法头认证成功；带换行填充的编码头认证成功。</p>
+      <p>使用 Python 3.11 对 <code>webserver/handlers/base.py</code> 与 <code>tests/test_main.py</code> 执行 <code>py_compile</code> 及 <code>flake8 --max-line-length=127</code>，新增代码无告警（仅报告仓库既有告警）；<code>python scripts/check_design_docs.py</code> 与 <code>python scripts/check_spec.py</code> 通过。</p>
+      <p>未能在本地运行 <code>tests.test_main.TestProcessAuthHeader</code> 的完整 pytest 执行：测试应用初始化依赖真实 Calibre 运行时，而当前 Windows 环境无法运行 Calibre；测试类已被 pytest 正常收集，完整回归与 ruff/black/isort 检查待 CI 环境执行，剩余风险为完整应用启动下的回归未在本地验证。</p>
+    </section>
+  </main>
+</body>
+</html>
