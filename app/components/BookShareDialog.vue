@@ -449,9 +449,9 @@ function downloadCard() {
 
 function randomPassword() {
     const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-    let result = '';
-    for (let i = 0; i < 8; i++) result += chars[Math.floor(Math.random() * chars.length)];
-    form.value.password = result;
+    const values = new Uint32Array(8);
+    window.crypto.getRandomValues(values);
+    form.value.password = Array.from(values, value => chars[value % chars.length]).join('');
 }
 
 async function submit() {
