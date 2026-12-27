@@ -20,7 +20,7 @@ from tornado import escape, web
 
 from webserver import demo_mode, loader, utils
 from webserver.base_path import BASE_PATH, PublicPathMixin, public_url
-from webserver.i18n import _, set_language
+from webserver.i18n import UI_LANGUAGES, _, choose_language, set_language
 
 # import social_tornado.handlers
 from webserver.models import Item, Message, Reader, ReadingState
@@ -78,7 +78,8 @@ def js(func):
             rsp = {"err": "exception", "msg": _("系统异常")}
         if self._finished:
             return
-        self.set_cors_headers()
+        # @js 也用于不继承 BaseHandler 的公开接口。
+        BaseHandler.set_cors_headers(self)
         if "Cache-Control" not in self._headers:
             self.set_header("Cache-Control", "max-age=0")
         self.write(rsp)
@@ -313,9 +314,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         self.should_be_invited()
 
     def set_i18n(self):
-        lang = self.get_cookie("i18n_redirected", None)
-        if lang:
-            set_language(lang)
+        lang = self.get_cookie("i18n_redirected")
+        if lang not in UI_LANGUAGES:
+            lang = CONF.get("site_default_locale")
+        if lang not in UI_LANGUAGES:
+            lang = choose_language(accept_language=self.request.headers.get("Accept-Language", ""))
+        set_language(lang)
 
     def initialize(self):
         self.session = self.settings["SessionMaker"]()  # 每个请求独立的 sql session

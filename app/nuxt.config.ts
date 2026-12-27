@@ -187,13 +187,8 @@ export default defineNuxtConfig({
         // 语言文件目录 - 相对于i18n/locales/目录
         langDir: 'locales/',
         
-        // 检测浏览器语言并重定向
-        detectBrowserLanguage: {
-            useCookie: true,
-            cookieKey: 'i18n_redirected',
-            redirectOn: 'root', // 在根路径检测并重定向
-            alwaysRedirect: false
-        },
+        // 由 ui-language 插件解析优先级，避免自动选择被记录为读者偏好。
+        detectBrowserLanguage: false,
         
         // Vue I18n 配置
         vueI18n: './i18n.config.ts'
