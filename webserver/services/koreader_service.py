@@ -462,7 +462,7 @@ def _book_id(value):
 
 
 def _access_error(handler):
-    if not handler.current_user or not handler.current_user.can_read():
+    if not handler.current_user or not handler.current_user.is_active() or not handler.current_user.can_read():
         return "book.forbidden"
     return None
 

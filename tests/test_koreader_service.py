@@ -15,6 +15,9 @@ class FakeUser:
     name = "Alice"
     avatar = ""
 
+    def is_active(self):
+        return True
+
     def can_read(self):
         return True
 
@@ -27,6 +30,14 @@ class FakeHandler:
 
     def __init__(self):
         self.current_user = FakeUser()
+
+
+class TestProgressAccess(unittest.TestCase):
+    def test_inactive_reader_cannot_load_or_save_progress(self):
+        handler = FakeHandler()
+        with mock.patch.object(handler.current_user, "is_active", return_value=False):
+            self.assertEqual(koreader_service.get_progress(handler, 1, "epub")["err"], "book.forbidden")
+            self.assertEqual(koreader_service.update_progress(handler, {"book_id": 1})["err"], "book.forbidden")
 
 
 class TestParseBookIds(unittest.TestCase):
