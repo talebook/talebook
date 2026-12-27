@@ -2311,7 +2311,6 @@ class BookTxtInit(BaseHandler):
             "data": {
                 "wait": wait,
                 "name": book["title"],
-                "path": content_path,
                 "que": que_len,
             },
         }

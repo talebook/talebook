@@ -25,12 +25,12 @@ test.describe('Login prompt', () => {
         await expect(page).toHaveURL(/\/me\/shelf$/);
         await expect(loginPrompt(page)).toBeVisible();
         await expect(page.locator('.login-prompt .v-overlay__scrim')).toBeVisible();
-        await expect(page.getByText('查看收藏到个人书架的书籍。')).toHaveCount(0);
+        await expect(page.getByText('查看个人书架和扫描导入的分类。')).toHaveCount(0);
 
         await signIn(page);
 
         await expect(page).toHaveURL(/\/me\/shelf$/);
-        await expect(page.getByText('查看收藏到个人书架的书籍。')).toBeVisible();
+        await expect(page.getByText('查看个人书架和扫描导入的分类。')).toBeVisible();
         await expect(page.getByTestId('header-login')).toHaveCount(0);
     });
 
@@ -116,6 +116,6 @@ test.describe('Login prompt', () => {
         await form.getByRole('button', { name: '登录', exact: true }).click();
 
         await expect(page).toHaveURL(/\/me\/shelf$/);
-        await expect(page.getByText('查看收藏到个人书架的书籍。')).toBeVisible();
+        await expect(page.getByText('查看个人书架和扫描导入的分类。')).toBeVisible();
     });
 });
