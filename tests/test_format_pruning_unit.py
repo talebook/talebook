@@ -78,8 +78,8 @@ class TestFormatPruningService(unittest.TestCase):
                 4: ["EPUB", "AZW3", "MOBI"],
             }
         )
-        self._previous_async_db = AsyncService.db
-        self._previous_async_session_maker = AsyncService.session_maker
+        self._previous_async_db = AsyncService().db
+        self._previous_async_session_maker = AsyncService().session_maker
         AsyncService().setup(self.fake_db, lambda: self.session)
         self.async_patch = mock.patch.object(AsyncService, "async_mode", return_value=False)
         self.async_patch.start()
