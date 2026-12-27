@@ -18,7 +18,6 @@ from book2audio.script import (
 from tests import test_main
 from tests.test_audiobook import AudiobookFixture
 from tests.test_audiobook import setUpModule as setup_audio
-from tests.test_reader_identity import mysql_engine  # noqa: F401 - shared isolated database fixture
 from webserver import models
 from webserver.migrate_db import ensure_studio_draft_capacity
 from webserver.services import audiobook_studio as studio
@@ -159,7 +158,7 @@ def test_invalid_source_and_missing_assets_leave_previous_snapshot(tmp_path):
         studio.asset_path(tmp_path, "../other-book")
 
 
-def test_studio_draft_column_preserves_large_json_on_upgrade(mysql_engine):  # noqa: F811 - pytest fixture
+def test_studio_draft_column_preserves_large_json_on_upgrade(mysql_engine):
     from sqlalchemy import inspect, select
     from sqlalchemy.dialects.mysql import LONGTEXT
 
