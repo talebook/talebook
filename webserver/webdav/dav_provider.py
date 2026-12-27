@@ -626,15 +626,7 @@ class MyBooksDavProvider(DAVProvider):
             return BooksCollection(path, environ, "最新", self, book_ids)
         elif len(parts) == 2:
             try:
-                filename = unquote(parts[1])
-                book_id = self._parse_book_id_from_filename(filename)
-                if book_id is None:
-                    return None
-                mi = self.cache.get_metadata(book_id, get_cover=False)
-                if not mi:
-                    return None
-                item = self._build_book_item(book_id, mi)
-                return WebDavResource(path, environ, item, self.cache)
+                return self._resolve_book(unquote(parts[1]), path, environ)
             except Exception as e:
                 logging.error(f"Error getting book {parts[1]}: {e}")
                 return None
@@ -647,16 +639,7 @@ class MyBooksDavProvider(DAVProvider):
             return BooksCollection(path, environ, "我的收藏", self, book_ids)
         elif len(parts) == 2:
             try:
-                filename = unquote(parts[1])
-                book_id = self._parse_book_id_from_filename(filename)
-                if book_id is None:
-                    return None
-                mi = self.cache.get_metadata(book_id, get_cover=False)
-                if not mi:
-                    return None
-
-                item = self._build_book_item(book_id, mi)
-                return WebDavResource(path, environ, item, self.cache)
+                return self._resolve_book(unquote(parts[1]), path, environ)
             except Exception as e:
                 logging.error(f"Error getting book {parts[1]}: {e}")
                 return None
@@ -669,16 +652,7 @@ class MyBooksDavProvider(DAVProvider):
             return BooksCollection(path, environ, "我的待读", self, book_ids)
         elif len(parts) == 2:
             try:
-                filename = unquote(parts[1])
-                book_id = self._parse_book_id_from_filename(filename)
-                if book_id is None:
-                    return None
-                mi = self.cache.get_metadata(book_id, get_cover=False)
-                if not mi:
-                    return None
-
-                item = self._build_book_item(book_id, mi)
-                return WebDavResource(path, environ, item, self.cache)
+                return self._resolve_book(unquote(parts[1]), path, environ)
             except Exception as e:
                 logging.error(f"Error getting book {parts[1]}: {e}")
                 return None
@@ -692,16 +666,7 @@ class MyBooksDavProvider(DAVProvider):
             return BooksCollection(path, environ, "我的在读", self, book_ids)
         elif len(parts) == 2:
             try:
-                filename = unquote(parts[1])
-                book_id = self._parse_book_id_from_filename(filename)
-                if book_id is None:
-                    return None
-                mi = self.cache.get_metadata(book_id, get_cover=False)
-                if not mi:
-                    return None
-
-                item = self._build_book_item(book_id, mi)
-                return WebDavResource(path, environ, item, self.cache)
+                return self._resolve_book(unquote(parts[1]), path, environ)
             except Exception as e:
                 logging.error(f"Error getting book {parts[1]}: {e}")
                 return None
@@ -714,16 +679,7 @@ class MyBooksDavProvider(DAVProvider):
             return BooksCollection(path, environ, "我的已读", self, book_ids)
         elif len(parts) == 2:
             try:
-                filename = unquote(parts[1])
-                book_id = self._parse_book_id_from_filename(filename)
-                if book_id is None:
-                    return None
-                mi = self.cache.get_metadata(book_id, get_cover=False)
-                if not mi:
-                    return None
-
-                item = self._build_book_item(book_id, mi)
-                return WebDavResource(path, environ, item, self.cache)
+                return self._resolve_book(unquote(parts[1]), path, environ)
             except Exception as e:
                 logging.error(f"Error getting book {parts[1]}: {e}")
                 return None
