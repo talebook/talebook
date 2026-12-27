@@ -120,7 +120,14 @@ class ThemeActivateHandler(BaseHandler):
         except (json.JSONDecodeError, TypeError):
             return {"err": "params.invalid", "msg": _("请求参数格式错误")}
 
-        name = body.get("name", "").strip()
+        if not isinstance(body, dict):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+
+        raw_name = body.get("name", "")
+        if not isinstance(raw_name, str):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+
+        name = raw_name.strip()
 
         if not name:
             try:
