@@ -622,17 +622,17 @@ def test_typed_retry_uses_connection_timeout_as_one_wall_clock_budget(db_session
     def slow_retry(title, context):
         calls["count"] += 1
         if calls["count"] == 1:
-            raise UpstreamRateLimitError("retry", retry_after=0.25)
-        time.sleep(0.35)
+            raise UpstreamRateLimitError("retry", retry_after=0.2)
+        time.sleep(0.25)
         return [{"title": title}]
 
     plugin.search_books = slow_retry
     registry = PluginRegistry()
     registry.register(plugin)
     connection = _install(db_session, registry, plugin)
-    # Windows 计时器/调度粒度（~15.6ms）下留下足够的余量：重试等待 0.25s 后
-    # 只剩约 0.15s 预算，远小于第二次调用的 0.35s，但单独的超时预算 0.4s 足够它成功。
-    connection.config = {"timeout_seconds": 0.4, "max_retries": 1, "backoff_seconds": 0}
+    # 预算须明显大于 Windows 约 15.6ms 的时钟粒度，避免 future.result 与
+    # 重试后的阻塞落在同一计时 tick 而产生竞态。
+    connection.config = {"timeout_seconds": 0.3, "max_retries": 1, "backoff_seconds": 0}
     db_session.commit()
     runtime = PluginRuntime(db_session, SETTINGS, registry=registry, sleeper=time.sleep)
 
@@ -642,7 +642,7 @@ def test_typed_retry_uses_connection_timeout_as_one_wall_clock_budget(db_session
     elapsed = time.monotonic() - started
 
     assert exc.value.code == "plugin.timeout"
-    assert elapsed < 1.5
+    assert elapsed < 0.8
     run = db_session.query(PluginRun).filter(PluginRun.connection_id == connection.id).one()
     assert 1 <= run.attempt <= 2
     assert run.status == "failed"
