@@ -277,7 +277,6 @@ def install_builtin(
         .one()
     )
     installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == plugin_key).first()
-    is_new_installation = installation is None
     if installation is None:
         installation = PluginInstallation(plugin_key=plugin_key, definition_id=definition.id, installed_by=installed_by)
         session.add(installation)
@@ -301,9 +300,8 @@ def install_builtin(
             for item in session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id).all()
         }
         if approved_permissions is None:
-            requested = (
-                declared if is_new_installation else {name for name, item in existing.items() if item.revoked_at is None}
-            )
+            # 目录读取可先创建停用记录。首次显式安装时才审批，已有撤销记录不能被覆盖。
+            requested = declared if not existing else {name for name, item in existing.items() if item.revoked_at is None}
         else:
             requested = set(approved_permissions)
         if requested - declared:
