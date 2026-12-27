@@ -104,7 +104,6 @@ cp design/TEMPLATE.html design/<module>/yyyymmdd-<feature>.wip.html
 - HTTP 接口应当遵守 RESTFUL 的 API 设计原则:
   - 例如，设计 作者 的 别名 功能是，应当设计为：
     - 已有接口：
-      - (r"/api/author/(.*)/update", AuthorBooksUpdate),
       - (r"/api/(author|publisher|tag|rating|series|format)", MetaList),
       - (r"/api/(author|publisher|tag|rating|series|format)/(.*)", MetaBooks),
     - 正确设计：(r"/api/author/(.*)/alias", AuthorAliases),

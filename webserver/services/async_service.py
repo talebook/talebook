@@ -70,7 +70,7 @@ class AsyncService(metaclass=SingletonType):
         name = service_func.__name__
         while True:
             args, kwargs = q.get()
-            logging.info("call: func=%s, args=%s, kwargs=%s", name, args, kwargs)
+            logging.info("call: func=%s", name)
             try:
                 service_func(self, *args, **kwargs)
             except Exception as err:
@@ -79,7 +79,7 @@ class AsyncService(metaclass=SingletonType):
                 # 每个任务结束后关闭本线程的 session，下个任务拿全新的
                 self.close_session()
                 q.task_done()
-            logging.info("end : func=%s, args=%s, kwargs=%s", name, args, kwargs)
+            logging.info("end : func=%s", name)
 
     # 一些常用的工具库
     def add_msg(self, user_id, status, msg):
@@ -101,7 +101,7 @@ class AsyncService(metaclass=SingletonType):
         def func_wrapper(ins: AsyncService, *args, **kwargs):
             s = AsyncService()
             ins.setup(s.db, s.session_maker)
-            logging.error("[FUNC ] service call %s(%s, %s)", name, args, kwargs)
+            logging.error("[FUNC ] service call %s", name)
             return service_func(ins, *args, **kwargs)
 
         return func_wrapper
@@ -116,10 +116,10 @@ class AsyncService(metaclass=SingletonType):
             ins.setup(s.db, s.session_maker)
 
             if not s.async_mode():
-                logging.error("[FUNC ] service call %s(%s, %s)", name, args, kwargs)
+                logging.error("[FUNC ] service call %s", name)
                 return service_func(ins, *args, **kwargs)
 
-            logging.error("[ASYNC] service call %s(%s, %s)", name, args, kwargs)
+            logging.error("[ASYNC] service call %s", name)
             from webserver.services.application_upgrade import MAINTENANCE
 
             if MAINTENANCE.exists():

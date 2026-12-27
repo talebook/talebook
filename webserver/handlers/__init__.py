@@ -4,6 +4,7 @@ import logging
 
 
 def routes():
+    from webserver.handlers import book_versions
     from webserver.webdav import handler as webdav
 
     from . import (
@@ -39,6 +40,7 @@ def routes():
     routes += book.routes()
     routes += reading_progress.routes()
     routes += annotations.routes()
+    routes += book_versions.routes()
     routes += kosync.routes()
     routes += comic.routes()
     routes += user.routes()
