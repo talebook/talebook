@@ -358,6 +358,80 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
         self.assertEqual(namespace["settings"][key], "value")
 
 
+class TestAdminTestMail(TestWithAdminUser):
+    """AdminTestMail 权限与错误处理测试"""
+
+    endpoint = "/api/admin/testmail"
+
+    def _body(self, **overrides):
+        data = {
+            "smtp_server": "smtp.example.com",
+            "smtp_username": "sender@example.com",
+            "smtp_password": "secret",
+            "smtp_encryption": "SSL",
+        }
+        data.update(overrides)
+        return urllib.parse.urlencode(data)
+
+    def test_admin_can_send_test_mail(self):
+        """管理员可以调用发信测试并传递 SMTP 参数"""
+        with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+            body = self._body(smtp_server="smtp.example.com:2525")
+            d = self.json(self.endpoint, method="POST", body=body)
+        self.assertEqual(d["err"], "ok")
+        send.assert_called_once()
+        args, kwargs = send.call_args
+        self.assertEqual(args[:2], ("sender@example.com", "sender@example.com"))
+        self.assertEqual(kwargs["relay"], "smtp.example.com:2525")
+        self.assertEqual(kwargs["username"], "sender@example.com")
+        self.assertEqual(kwargs["password"], "secret")
+        self.assertEqual(kwargs["encryption"], "SSL")
+
+    def test_regular_user_cannot_send_test_mail(self):
+        """普通登录用户调用返回管理员权限错误且不触发 SMTP 连接"""
+        from webserver import models
+
+        session = get_db()
+        user = session.query(models.Reader).filter(models.Reader.id == 1).first()
+        original_admin = user.admin
+        user.admin = False
+        session.commit()
+        try:
+            with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+                d = self.json(self.endpoint, method="POST", body=self._body())
+            self.assertEqual(d["err"], "permission.not_admin")
+            send.assert_not_called()
+        finally:
+            user.admin = original_admin
+            session.commit()
+
+    def test_visitor_cannot_send_test_mail(self):
+        """匿名用户被拒绝且不触发 SMTP 连接"""
+        with mock.patch.object(BaseHandler, "user_id", return_value=None):
+            with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+                d = self.json(self.endpoint, method="POST", body=self._body())
+        self.assertEqual(d["err"], "user.need_login")
+        send.assert_not_called()
+
+    def test_missing_params_rejected(self):
+        """缺少 SMTP 服务器或发件邮箱时返回参数错误且不触发 SMTP 连接"""
+        with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+            d = self.json(self.endpoint, method="POST", body=urllib.parse.urlencode({"smtp_server": "smtp.example.com"}))
+        self.assertEqual(d["err"], "params.invalid")
+        send.assert_not_called()
+
+    def test_send_failure_does_not_leak_internal_details(self):
+        """发信异常只返回通用提示，不泄露主机、端口或异常堆栈"""
+        failure = OSError("connect to 127.0.0.1:25 refused: internal-token")
+        with mock.patch("webserver.handlers.admin.MailService.do_send_mail", side_effect=failure):
+            d = self.json(self.endpoint, method="POST", body=self._body())
+        self.assertEqual(d["err"], "email.server_error")
+        self.assertTrue(d["msg"])
+        self.assertNotIn("127.0.0.1", d["msg"])
+        self.assertNotIn("internal-token", d["msg"])
+        self.assertNotIn("Traceback", d["msg"])
+
+
 class TestAdminTestDB(TestWithAdminUser):
     """AdminTestDB 接口测试"""
 
