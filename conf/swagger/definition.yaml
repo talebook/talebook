@@ -6446,7 +6446,7 @@ paths:
   /api/admin/scan/list:
     get:
       summary: 分页列出扫描到的文件
-      description: 需要站点管理员权限。
+      description: 需要站点管理员权限。邮件候选通过 data.email 提供附件名、发件人、主题和字节数。
       security:
       - userCookie: []
         sessionTime: []
@@ -6508,6 +6508,9 @@ paths:
                         type: integer
                       failed:
                         type: integer
+                      rejected:
+                        type: integer
+                        description: 仅在存在已拒绝的邮件附件时返回。
                   scan_dir:
                     type: string
                     example: /data/import
@@ -6590,6 +6593,7 @@ paths:
         required: false
         schema:
           type: string
+          enum: [all, todo, done, failed, rejected]
           default: all
       tags:
       - admin - scan | 扫描与导入
@@ -7137,6 +7141,113 @@ paths:
                   type: boolean
       tags:
       - admin - scan | 扫描与导入
+  /api/admin/import/email/settings:
+    get:
+      tags:
+        - admin - import | 导入
+      summary: 读取邮箱收书设置
+      description: 管理员专用。返回连接设置、密码是否已保存、最近成功拉取时间、入队进度及脱敏的错误代码。queue_revision 仅随新附件提交而增加，包括部分拉取成功时。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        "200":
+          description: 设置及拉取状态，密码和加密值均不返回
+          content:
+            application/json:
+              example:
+                err: ok
+                settings:
+                  enabled: true
+                  host: imap.example.org
+                  port: 993
+                  username: books
+                  has_password: true
+                  pulling: false
+                  last_pull_at: null
+                  queue_revision: 0
+                  error: null
+    post:
+      tags:
+        - admin - import | 导入
+      summary: 保存邮箱收书设置
+      description: 管理员专用。初次配置或更改服务器、端口或账号时需要重新输入密码。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, port, username, enabled]
+              properties:
+                host:
+                  type: string
+                port:
+                  type: integer
+                  minimum: 1
+                  maximum: 65535
+                  default: 993
+                username:
+                  type: string
+                password:
+                  type: string
+                  format: password
+                  writeOnly: true
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: 返回与读取设置相同的结果，或 email_import 错误代码
+  /api/admin/import/email/pull:
+    post:
+      tags:
+        - admin - import | 导入
+      summary: 立即从收件箱拉取附件
+      description: 管理员专用。邮箱启用时拉取一批邮件。未提交的邮件留待下次重试。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        "200":
+          description: 返回与读取设置相同的结果，settings.error 是脱敏后的拉取错误代码
+  /api/admin/import/email/review:
+    post:
+      tags:
+        - admin - import | 导入
+      summary: 批准、重试或拒绝邮件附件
+      description: 管理员专用。拒绝适用于待审核附件。批准失败后可再次提交 approve，已处理的候选不再接受审核。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hash, action]
+              properties:
+                hash:
+                  type: string
+                  pattern: "^email:sha256:[0-9a-f]{64}$"
+                action:
+                  type: string
+                  enum: [approve, reject]
+      responses:
+        "200":
+          description: 返回 err 及候选状态。已处理的候选返回 email_import.conflict。同名同格式的文件内容不同时返回 email_import.content_conflict，并保留待重试的附件。
+          content:
+            application/json:
+              example:
+                err: ok
+                status: imported
   /api/admin/import/directory/check:
     post:
       summary: 检查服务器上的导入目录

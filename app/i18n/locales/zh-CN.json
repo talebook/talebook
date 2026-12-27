@@ -894,6 +894,40 @@
       }
     },
     "imports": {
+      "email": {
+        "title": "邮箱收书",
+        "help": "填写专用 IMAP 收件箱。服务使用 TLS，每 5 分钟拉取一次。支持 EPUB、PDF、MOBI、AZW3、TXT，单个附件最大 20 MiB。",
+        "host": "IMAP 服务器",
+        "port": "IMAP 端口",
+        "username": "邮箱账号",
+        "password": "IMAP 密码或应用专用密码",
+        "passwordSaved": "保留现有密码可留空。更换服务器、端口或账号时请重新输入密码。",
+        "enabled": "启用定时拉取",
+        "lastPull": "上次成功拉取 {0}",
+        "pull": "立即拉取",
+        "retryPull": "重试拉取",
+        "pullFailed": "邮箱收书拉取失败",
+        "source": "邮件发件人 {0} · {1} KiB",
+        "unknownSender": "未知发件人",
+        "pending": "待审核",
+        "rejected": "已拒绝",
+        "approve": "批准入库",
+        "retryImport": "重试入库",
+        "contentConflict": "附件内容冲突",
+        "reject": "拒绝",
+        "confirmReject": "拒绝附件「{0}」？再次转发同一附件也会沿用此决定。",
+        "errors": {
+          "mailbox": "无法读取收件箱。请检查 IMAP 地址、端口和凭据，然后重试。",
+          "storage": "邮箱收书操作失败，请稍后重试。",
+          "credential_store": "无法保存或读取密码。请检查实例的密钥配置。",
+          "password_required": "请输入 IMAP 密码。",
+          "invalid_settings": "请检查服务器、端口、账号和密码。",
+          "busy": "正在拉取邮件，请在拉取结束后保存设置。",
+          "import_failed": "附件入库失败。请在失败列表中重试。",
+          "content_conflict": "书库已有同名同格式的不同文件。邮件附件已保留，处理冲突后可重试。",
+          "conflict": "附件已被处理，请刷新审核列表。"
+        }
+      },
       "title": "导入图书",
       "titles": {
         "addOpdsSource": "添加 OPDS 源",
