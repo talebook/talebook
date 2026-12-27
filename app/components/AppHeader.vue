@@ -185,7 +185,7 @@
                                 v-for="localeItem in allLocales"
                                 :key="localeItem.code"
                                 :active="localeItem.code === locale"
-                                @click="setLocale(localeItem.code)"
+                                @click="$selectLocale(localeItem.code)"
                             >
                                 <template #prepend>
                                     <v-icon v-if="localeItem.code === locale">
@@ -310,7 +310,7 @@
                                 v-for="localeItem in allLocales"
                                 :key="localeItem.code"
                                 :active="localeItem.code === locale"
-                                @click="setLocale(localeItem.code)"
+                                @click="$selectLocale(localeItem.code)"
                             >
                                 <template #prepend>
                                     <v-icon v-if="localeItem.code === locale">
@@ -487,7 +487,7 @@ const store = useMainStore();
 const display = useDisplay();
 const router = useRouter();
 const route = useRoute();
-const { locale, locales, setLocale, t } = useI18n();
+const { locale, locales, t } = useI18n();
 
 const err = ref('');
 const openedGroups = ref([]);
