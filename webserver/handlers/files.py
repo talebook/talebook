@@ -20,6 +20,64 @@ from webserver.services.external_index import read_book_cover
 CONF = loader.get_settings()
 
 
+# EPUB 成员按扩展名白名单决定响应类型：只有明确的静态资源才带可渲染的类型；
+# 其余成员（含 .js 与未知扩展名）一律按二进制流下发，避免成员名被浏览器当作 HTML 执行。
+EPUB_STATIC_CONTENT_TYPES = {
+    ".css": "text/css; charset=utf-8",
+    ".gif": "image/gif",
+    ".ico": "image/x-icon",
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
+    ".m4a": "audio/mp4",
+    ".mp3": "audio/mpeg",
+    ".mp4": "video/mp4",
+    ".ogg": "audio/ogg",
+    ".otf": "font/otf",
+    ".png": "image/png",
+    ".txt": "text/plain; charset=utf-8",
+    ".ttf": "font/ttf",
+    ".wav": "audio/wav",
+    ".webm": "video/webm",
+    ".webp": "image/webp",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+}
+# 文档型成员需要保留可渲染类型，供仍直接加载章节的旧阅读器使用；沙箱 CSP 负责禁止脚本。
+# .html/.htm 常包含非严格 HTML，使用 text/html 避免浏览器按 XML 严格解析报错；
+# .xhtml 按 XHTML/XML 规范返回严格类型。两者都受沙箱 CSP 的 script-src 'none' 与
+# sandbox（无 allow-scripts）约束，不能执行内嵌脚本。
+# XML 系列文档不附带 charset：XML 解析器按 BOM 与文档内 encoding 声明（如 UTF-16）
+# 决定编码，固定 charset=utf-8 会覆盖合法声明并导致章节解析失败。
+EPUB_DOCUMENT_CONTENT_TYPES = {
+    ".htm": "text/html; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".ncx": "application/x-dtbncx+xml",
+    ".opf": "application/oebps-package+xml",
+    ".svg": "image/svg+xml",
+    ".xhtml": "application/xhtml+xml",
+    ".xml": "application/xml",
+}
+EPUB_DEFAULT_CONTENT_TYPE = "application/octet-stream"
+# 阅读器需要读取章节正文，因此不能改成附件或纯文本。沙箱关闭脚本、表单、弹窗与顶层跳转，
+# 同时保留 allow-same-origin 让宿主阅读器继续访问 iframe 内容并注入样式。
+EPUB_DOCUMENT_CSP = (
+    "sandbox allow-same-origin; default-src 'none'; script-src 'none'; "
+    "style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; "
+    "font-src 'self' data: blob:; media-src 'self' data: blob:; object-src 'none'; "
+    "frame-src 'none'; base-uri 'none'; form-action 'none'"
+)
+
+
+def _epub_member_content_type(path):
+    """返回 EPUB 成员的 (Content-Type, 是否需要沙箱 CSP)。"""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in EPUB_DOCUMENT_CONTENT_TYPES:
+        return EPUB_DOCUMENT_CONTENT_TYPES[ext], True
+    if ext in EPUB_STATIC_CONTENT_TYPES:
+        return EPUB_STATIC_CONTENT_TYPES[ext], False
+    return EPUB_DEFAULT_CONTENT_TYPE, False
+
+
 class ImageHandler(BaseHandler):
     def send_error_of_not_invited(self):
         self.set_header("WWW-Authenticate", "Basic")
@@ -95,10 +153,28 @@ class ImageHandler(BaseHandler):
 
 
 class ProxyImageHandler(BaseHandler):
+    MAX_IMAGE_BYTES = 10 * 1024 * 1024
+    PASSTHROUGH_HEADERS = ("cache-control", "etag", "last-modified")
+    REJECTED_IMAGE_TYPES = ("image/svg+xml", "image/svg")
+
     def is_whitelist(self, host):
         from webserver.services.plugin_runtime import REGISTRY
 
         return REGISTRY.allows_image_proxy_host(host)
+
+    @staticmethod
+    def _get_header(headers, name):
+        target = name.lower()
+        for key, value in headers.items():
+            if str(key).lower() == target:
+                return value
+        return None
+
+    def _reject(self, status):
+        self.set_status(status)
+        self.set_header("Content-Type", "text/plain; charset=UTF-8")
+        self.set_header("Cache-Control", "no-store")
+        self.finish()
 
     def get(self):
         url = self.get_argument("url")
@@ -130,10 +206,43 @@ class ProxyImageHandler(BaseHandler):
 
         headers = dict(constants.CHROME_HEADERS)
         headers["Referer"] = safe_url
-        r = requests.get(safe_url, headers=headers, allow_redirects=False, timeout=10)
-        for k, v in r.headers.items():
-            self.set_header(k, v)
-        self.write(r.content)
+        r = None
+        try:
+            r = requests.get(safe_url, headers=headers, allow_redirects=False, timeout=10, stream=True)
+
+            status_code = r.status_code
+            if not isinstance(status_code, int) or not 200 <= status_code < 300:
+                self._reject(404 if status_code == 404 else 502)
+                return
+
+            raw_content_type = self._get_header(r.headers, "content-type")
+            content_type = str(raw_content_type or "").split(";", 1)[0].strip().lower()
+            if not content_type.startswith("image/") or content_type in self.REJECTED_IMAGE_TYPES:
+                self._reject(502)
+                return
+
+            body = bytearray()
+            for chunk in r.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                if len(body) + len(chunk) > self.MAX_IMAGE_BYTES:
+                    self._reject(502)
+                    return
+                body.extend(chunk)
+
+            self.set_header("Content-Type", content_type)
+            self.set_header("Content-Length", str(len(body)))
+            self.set_header("X-Content-Type-Options", "nosniff")
+            for key, value in r.headers.items():
+                if str(key).lower() in self.PASSTHROUGH_HEADERS and value:
+                    self.set_header(key, value)
+            self.write(bytes(body))
+        except requests.RequestException:
+            if not self._finished:
+                self._reject(502)
+        finally:
+            if r is not None:
+                r.close()
         return
 
 
@@ -156,12 +265,15 @@ class EpubReader(BaseHandler):
     def get(self, bid, path):
         # 演示模式下，未登录访客与演示账号的在线阅读权限统一遵循“访客权限”配置，
         # 忽略演示账号自身的权限位（该账号默认拥有完整权限，用于伪装管理员体验）。
-        guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
+        user = self.current_user
+        if getattr(self, "inactive_user", None) is not None:
+            raise web.HTTPError(403, reason=_("无权在线阅读，请先登录注册邮箱激活账号。"))
+        guest_like = not user or demo_mode.is_demo_restricted(CONF, user)
         if guest_like:
             if not CONF["ALLOW_GUEST_READ"]:
                 return self.redirect("/login")
-        elif self.current_user.can_read():
-            if not self.current_user.is_active():
+        elif user.can_read():
+            if not user.is_active():
                 raise web.HTTPError(403, reason=_("无权在线阅读，请先登录注册邮箱激活账号。"))
         else:
             raise web.HTTPError(403, reason=_("无权在线阅读"))
@@ -178,7 +290,16 @@ class EpubReader(BaseHandler):
             if path not in zf.namelist():
                 raise web.HTTPError(404)
             with zf.open(path) as f:
-                self.write(f.read())
+                data = f.read()
+
+        content_type, sandboxed = _epub_member_content_type(path)
+        self.set_header("Content-Type", content_type)
+        self.set_header("Content-Length", str(len(data)))
+        # 阻止浏览器按内容嗅探把二进制或纯文本成员重新解释为 HTML。
+        self.set_header("X-Content-Type-Options", "nosniff")
+        if sandboxed:
+            self.set_header("Content-Security-Policy", EPUB_DOCUMENT_CSP)
+        self.write(data)
 
 
 def routes():

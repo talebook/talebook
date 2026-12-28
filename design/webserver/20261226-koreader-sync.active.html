@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Talebook 内部方案模板：用于记录原始诉求、目标边界、实现方案、风险与测试结果。" />
+    <link rel="icon" href="data:," />
+    <title>KOReader 原生同步与设备推送 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+    </nav>
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+      </nav>
+    </details>
+    <div class="page">
+      <header class="hero">
+        <h1>KOReader 原生同步与设备推送</h1>
+        <p class="sub">把 Talebook 直接变成 KOReader 设备的原生书库与同步服务端，复用现有阅读进度、统计、批注和权限体系，并支持通过 FileBrowser tus 把 EPUB 推送到设备文档目录。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-26</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：webserver、app、spec/KOReader.md、spec/阅读状态.md、spec/划线笔记.md、spec/插件/发送到设备.md、spec/系统设置.md、spec/外部访问.md、spec/索引.md、conf/swagger/definition.yaml、document/koreader.md</span>
+          <span class="chip">需求来源：TB-709（父工单 TB-625）</span>
+        </div>
+      </header>
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“在 talebook/talebook 中支持直接作为 KOReader 的原生同步与图书来源：提供会话认证、主页与阅读状态、搜书、进度读写、阅读时长上报、书籍匹配、批注双向同步（含 CFI 生成），并支持通过设备 FileBrowser/tus 接口把书籍推送到 KOReader 设备目录，不依赖外部 KOSync 服务。” —— TB-709 验收标准</div>
+            <p>仓库现有 KOReader 能力只有转发到外部 KOSync 的代理接口，无法保存本站进度、时长和批注，也不能向 KOReader 设备推送书籍。本方案补齐原生接口与设备推送插件，同时保持既有网页阅读数据和权限规则不变。</p>
+          </section>
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul><li>登录读者用现有账号即可通过 Basic Auth 或 Cookie 使用 /api/koreader/* 接口，模块开关可整体关闭。</li><li>进度、阅读状态、阅读时长写入现有 ReadingState 与统计汇总，批注写入现有 Annotation/AnnotationSource，并按账号与书籍可见性隔离。</li><li>批注支持删除墓碑、幂等更新、缺少 CFI 时按引文定位生成 CFI，无法定位时标记为不可定位。</li><li>管理员设置页可开关服务；设置页、i18n 与客户端配置说明同步更新。</li><li>新增 KOReader 设备推送插件，只允许推送 EPUB，经 FileBrowser tus 上传到 mnt/us/documents，并反馈地址、超时、连接与 HTTP 失败。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不替换或删除既有 /api/kosync 外部代理，也不迁移历史外部 KOSync 数据。</li><li>不重做网页阅读器界面，不新建独立于现有体系的阅读/批注数据孤岛。</li><li>不实现 KOReader 客户端插件本身；只提供兼容服务端接口和配置说明。</li><li>不推送非 EPUB 格式，也不在推送时隐式转换格式。</li></ul></article>
+            </div>
+          </section>
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>读者任务</th><th>读者</th><th>管理员</th><th>Web 设置</th><th>KOReader API</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">同步</th><td>登录并获取主页/搜书/状态</td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td>未登录与关闭开关均被拒绝，仅返回可见书籍</td></tr>
+                  <tr><th scope="row">阅读数据</th><td>同步进度、状态、时长与匹配结果</td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">统计页扩展</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td>与现有 ReadingState/统计页互通，时长幂等按站点日汇总</td></tr>
+                  <tr><th scope="row">批注</th><td>双向交换高亮、笔记、书签</td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td>按账号隔离，删除墓碑跨重启一致，生成或标记 CFI</td></tr>
+                  <tr><th scope="row">设备推送</th><td>把 EPUB 推送到 KOReader 设备</td><td class="matrix-cell"><span class="matrix-state matrix-conditional">有推送权限</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">设备页</span></td><td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td><td>仅可见书籍与 EPUB，失败反馈不泄漏设备令牌</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>新增薄 handler 层 webserver/handlers/koreader.py 与业务层 webserver/services/koreader_service.py；进度、状态、时长、批注分别桥接到 ReadingState、ReadingDurationEntry 与 Annotation/AnnotationSource。新增设备插件 webserver/plugins/push/koreader.py 复用现有 typed 插件运行时，前端设置页增加总开关并接入三语 i18n。</div>
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>进度与状态存储</td><td>KoreaderPosition 保存设备 xpointer/percent，同时桥接 ReadingState.progress 与 read_state</td><td>网页端与设备共享同一阅读状态，旧位置用客户端事件时间防覆盖</td><td>另建孤立进度表</td></tr>
+                  <tr><td>阅读时长</td><td>ReadingDurationEntry 唯一指纹去重，服务层再加内存 TTL 去重，按条目日期归站点自然日</td><td>重试与重启后幂等，统计页可直接聚合</td><td>只存累计秒数、不保留日期</td></tr>
+                  <tr><td>批注权威数据</td><td>正文写 Annotation，外部副本 AnnotationSource 只存位置与同步元数据；删除墓碑进 KoreaderNoteTombstone</td><td>复用现有批注体系和同步来源模型，不复制正文，删除可跨重启复现</td><td>把 KOReader 笔记存成独立 JSON blob</td></tr>
+                  <tr><td>CFI 生成</td><td>缺少 CFI 时对 EPUB 按引文调用现有 locate_epub_quote 定位</td><td>复用已验证的批注导入定位逻辑；只带 CFI 或缺少定位串时返回 unresolvable</td><td>引入额外 CFI 生成服务或 guess 位置</td></tr>
+                  <tr><td>设备推送</td><td>新增 integrations.push 插件 talebook.push.koreader，复用 FileBrowser /api/login + /api/tus 流程</td><td>自动出现在现有设备设置与 /send_to_device 分派，无需改设备模型</td><td>在 handler 中硬编码 KOReader 逻辑</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <pre aria-label="接口示例"><code>GET  /api/koreader/session
+GET  /api/koreader/home
+GET  /api/koreader/states?ids=1,2,3
+GET  /api/koreader/search?q=三体&amp;start=0&amp;size=60
+GET  /api/koreader/progress/&lt;book_id&gt;?format=epub
+POST /api/koreader/progress
+POST /api/koreader/reading-seconds
+POST /api/koreader/state
+POST /api/koreader/match
+POST /api/koreader/annotations</code></pre>
+          </section>
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p>后端新增 KOReader 路由、服务、三个数据模型与统计聚合服务；BookReadingStats 增加时长字段；管理员设置白名单增加 ENABLE_KOREADER_SERVICE；插件注册增加 KOReader 推送提供方；前端通用设置、i18n 与设备推送自动呈现新设备类型；同步更新 spec 与 Swagger。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>既有 /api/kosync 外部代理、阅读状态既有 API 与权限位、批注导入导出、设备列表与 /send_to_device 既有协议均保持不变；不用迁移旧数据，模型由 create_all 自动建表。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>设备时钟偏差导致进度/状态误覆盖 → 客户端事件时间统一为毫秒比较，写入前校验时间戳；批注删除复活 → 墓碑时间戳与更新比较由测试覆盖；上传令牌泄漏 → 响应文本和错误消息对 token 脱敏；超大请求 → 1MB 请求体上限与单次 500 条批注/时长、200 个状态 ID 上限。</div>
+            <div class="callout"><strong>回滚：</strong>关闭 ENABLE_KOREADER_SERVICE 可立即停用全部原生接口而保留数据；代码回滚只需撤下路由注册、插件注册和新增文件；无破坏性数据迁移。</div>
+          </section>
+          <section id="tests" class="card">
+            <h2>7. 测试计划与结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>单元测试</td><td><code>python -m pytest -q tests/test_koreader_service.py tests/test_koreader_sync.py tests/test_koreader_annotations.py tests/test_koreader_push.py</code></td><td>路由形状、数据归一化、去重、墓碑、CFI 交换、上传成功/失败/超时/脱敏</td><td class="verified">通过：42 passed</td></tr>
+                  <tr><td>集成测试</td><td>在短路径检出中使用 calibre 内置 Python 3.11 运行 `tests/test_koreader_api.py`（17 项接口用例含推送拒绝/成功/可见性、批注隔离与条数/请求体上限、进度、时长幂等）</td><td>认证、主页、状态、搜索、进度、时长、批注、可见性与幂等</td><td class="verified">通过：19 passed</td></tr>
+                  <tr><td>设置与文档</td><td><code>pytest -q tests/test_admin.py tests/test_plugin_contract.py tests/test_swagger.py tests/test_reading_state.py</code>；<code>tests/test_main.py -k "send_to_device or push or stats"</code>；<code>python scripts/check_spec.py</code>；<code>python scripts/check_design_docs.py</code>；三语 locale JSON 键检查</td><td>设置保存、插件契约、Swagger、spec/方案/i18n 门禁</td><td class="verified">通过：110 passed；18 passed；26 spec 文档；方案检查通过；三语新增键齐全</td></tr>
+                  <tr><td>前端 E2E</td><td>已新增 <code>app/test/e2e/admin.spec.ts</code> 的 KOReader 开关用例与 <code>mock-server.js</code> 设置数据；本机无 app node_modules/Playwright 浏览器，未执行 <code>npx playwright test</code>，已运行 <code>node --check app/test/mock-server.js</code></td><td>系统设置服务分组可见 KOReader 开关与说明</td><td class="pending">未执行：环境缺少前端依赖与浏览器；已做静态语法检查</td></tr>
+                  <tr><td>质量门禁</td><td><code>ruff check ./webserver --no-cache</code>；<code>ruff format --diff ./webserver --output-format concise --no-cache</code></td><td>lint 与格式通过</td><td class="verified">通过：All checks passed，211 files already formatted</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout good"><strong>验证结论：</strong>后端单元与集成测试、设置/插件契约/Swagger/spec/方案门禁均通过，可直接合入后端与文档改动。前端仅新增现有通用设置卡片的一项开关与对应 i18n/e2e 用例，复用既有布局、组件和焦点基线；渲染级验证因本机缺少前端依赖未执行，风险局限于设置页该项开关的显示与点击交互。</div>
+          </section>
+        </main>
+      </div>
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-26</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          requestAnimationFrame(syncCurrentSection);
+        };
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>

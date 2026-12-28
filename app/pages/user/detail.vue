@@ -306,6 +306,7 @@
 
 <script setup>
 import { computed, ref, onMounted } from 'vue';
+import { useNuxtApp, useHead } from 'nuxt/app';
 import { useRouter } from 'vue-router';
 import { useMainStore } from '@/stores/main';
 import { useI18n } from 'vue-i18n';
