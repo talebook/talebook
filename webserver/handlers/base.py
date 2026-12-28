@@ -410,7 +410,14 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         admin_id = self._cookie_text(self.get_secure_cookie("admin_id"))
         if admin_id and user is not None:
             admin_user = self.session.get(Reader, int(admin_id)) if admin_id.isdigit() else None
-            if admin_user and admin_user.is_admin() and admin_user.is_active() and admin_user.can_login() and demo_mode.can_login(CONF, admin_user) and self.session_version_matches("admin_session_version", admin_user):
+            if (
+                admin_user
+                and admin_user.is_admin()
+                and admin_user.is_active()
+                and admin_user.can_login()
+                and demo_mode.can_login(CONF, admin_user)
+                and self.session_version_matches("admin_session_version", admin_user)
+            ):
                 self.admin_user = admin_user
             elif admin_user:
                 # An invalid admin proxy must not log out the valid ordinary user.
