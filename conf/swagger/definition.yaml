@@ -10,6 +10,7 @@ tags:
 - name: user - book_detail | 书籍详情与操作
 - name: user - audiobook | 有声书
 - name: user - book_reading | 书籍阅读
+- name: user - koreader | KOReader 同步
 - name: user - reading_state | 书架（包含阅读状态）
 - name: user - book | 书库与上传
 - name: user - annotations | 笔记与评论
@@ -2647,12 +2648,28 @@ paths:
         minimum: 0
     get:
       summary: 读取漫画阅读进度
-      description: 需要登录。 响应可能为空进度对象，且会检查漫画版本与页号。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录。 响应可能为空进度对象，且会检查漫画版本与页号。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
           content:
@@ -2705,12 +2722,28 @@ paths:
       - user - book_reading | 书籍阅读
     post:
       summary: 更新漫画当前页和完成状态
-      description: 需要登录。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 comic.progress_invalid、comic.progress_stale、user.need_login。
           content:
@@ -3002,7 +3035,7 @@ paths:
         minimum: 0
     post:
       summary: 编辑书籍元数据或上传封面
-      description: 需要登录，并拥有此书或具有管理员权限。 封面请求使用 cover 文件。单值字段支持 __DELETE__ 清空值；tags 与 authors 同时接受 __DELETE__ 或空数组，tags 清空为空集合，authors 清空后落为 Calibre 的 Unknown 占位作者。
+      description: 评分范围为 0 至 10，作者和标签应为字符串数组。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录，并拥有此书或具有管理员权限。 封面请求使用 cover 文件。单值字段支持 __DELETE__ 清空值；tags 与 authors 同时接受 __DELETE__ 或空数组，tags 清空为空集合，authors 清空后落为 Calibre 的 Unknown 占位作者。
       security:
       - userCookie: []
         sessionTime: []
@@ -3051,6 +3084,8 @@ paths:
                   type: string
                 rating:
                   type: number
+                  minimum: 0
+                  maximum: 10
                 language:
                   type: string
                 pubdate:
@@ -3178,7 +3213,7 @@ paths:
       deprecated: true
     post:
       summary: 设置一本书的收藏状态
-      description: 需要登录。
+      description: favorite 仅接受布尔值或整数 0、1。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
@@ -3208,7 +3243,10 @@ paths:
               type: object
               properties:
                 favorite:
-                  type: boolean
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
                   default: false
       tags:
       - user - book_detail | 书籍详情与操作
@@ -3325,12 +3363,28 @@ paths:
         minimum: 0
     get:
       summary: 读取个人的跨端阅读进度
-      description: 需要登录且账号已激活，需要阅读能力并对当前用户可见。 旧客户端使用的自由格式进度对象。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录且账号已激活，需要阅读能力并对当前用户可见。 旧客户端使用的自由格式进度对象。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.activation_required、user.no_permission、user.need_login。
           content:
@@ -3358,12 +3412,28 @@ paths:
       - user - book_reading | 书籍阅读
     post:
       summary: 保存旧客户端的跨端阅读进度
-      description: 需要登录且账号已激活，需要阅读能力并对当前用户可见。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录且账号已激活，需要阅读能力并对当前用户可见。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、params.invalid、user.activation_required、user.no_permission、user.need_login。
           content:
@@ -3950,7 +4020,7 @@ paths:
       - user - reading_state | 书架（包含阅读状态）
     post:
       summary: 更新个人书籍阅读状态及次数
-      description: 需要登录。
+      description: online_read 和 download 仅接受布尔值或整数 0、1。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
@@ -3987,9 +4057,15 @@ paths:
                   - 2
                   default: 0
                 download:
-                  type: integer
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
                 online_read:
-                  type: integer
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
       tags:
       - user - reading_state | 书架（包含阅读状态）
   /api/book/{book_id}/refer:
@@ -4197,14 +4273,14 @@ paths:
         minimum: 0
     post:
       summary: 将书籍推送到选定设备
-      description: 需要登录。
+      description: 需要登录。Kindle 邮箱留空返回 params.missing，非字符串返回 params.invalid，格式错误或超过 254 字符返回 email.invalid。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 book.not_found、device.unsupported、params.invalid、params.missing、permission、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 email.invalid、book.not_found、device.unsupported、params.invalid、params.missing、permission、user.need_login。
           content:
             application/json:
               schema:
@@ -4432,7 +4508,7 @@ paths:
       deprecated: true
     post:
       summary: 更新一本书的书架收录状态
-      description: 需要登录。
+      description: shelf 仅接受布尔值或整数 0、1。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
@@ -4462,7 +4538,10 @@ paths:
               type: object
               properties:
                 shelf:
-                  type: boolean
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
                   default: false
       tags:
       - user - book_detail | 书籍详情与操作
@@ -4656,14 +4735,14 @@ paths:
       - admin - account | 账户
     post:
       summary: 创建、更新或删除站点账号
-      description: 需要站点管理员权限。
+      description: 新建账号要求用户名为 2 至 20 个字符、密码为 8 至 20 个字符、邮箱有效、昵称为字符串。无效输入返回 params.username.invalid、params.password.invalid、params.email.invalid 或 params.invalid。 需要站点管理员权限。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.fields.invalid、params.fields.required、params.permission.invalid、params.user.invalid、params.user.not_exist、db.error、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.username.invalid、params.email.invalid、params.password.invalid、params.fields.invalid、params.fields.required、params.permission.invalid、params.user.invalid、params.user.not_exist、db.error、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -4691,6 +4770,7 @@ paths:
                   type: boolean
                 username:
                   type: string
+                  description: 新建时以小写字母开头，后续只接受小写字母、数字或下划线。
                 name:
                   type: string
                 email:
@@ -9399,6 +9479,20 @@ paths:
                         type: integer
                       current_month:
                         type: integer
+                      total_seconds:
+                        type: integer
+                        description: 累计阅读时长（秒）
+                      today_seconds:
+                        type: integer
+                        description: 站点自然日今日阅读时长（秒）
+                      streak:
+                        type: object
+                        description: 连续阅读天数
+                        properties:
+                          current:
+                            type: integer
+                          best:
+                            type: integer
                   month_read_done_books:
                     type: array
                     items:
@@ -9533,6 +9627,11 @@ paths:
                   month_read_done: 1
                   current_year: 1
                   current_month: 1
+                  total_seconds: 90
+                  today_seconds: 90
+                  streak:
+                    current: 1
+                    best: 1
                 month_read_done_books: []
                 current_reading_books: []
       tags:
@@ -9984,6 +10083,747 @@ paths:
               - endpoint
       tags:
       - user - book_reading | 书籍阅读
+  /api/koreader/session:
+    get:
+      summary: KOReader 原生同步会话与能力探测
+      description: 需要登录；账号密码可通过 Basic Auth 或站内会话 Cookie 提交。ENABLE_KOREADER_SERVICE 关闭时返回 koreader.disabled。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 koreader.disabled、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  api:
+                    type: integer
+                    example: 1
+                  server:
+                    type: object
+                    properties:
+                      version:
+                        type: string
+                      site_title:
+                        type: string
+                      site_url:
+                        type: string
+                  timezone:
+                    type: string
+                  today:
+                    type: string
+                  user:
+                    type: object
+                    properties:
+                      userId:
+                        type: integer
+                      username:
+                        type: string
+                      nickname:
+                        type: string
+                      avatar:
+                        type: string
+                  capabilities:
+                    type: object
+                    additionalProperties:
+                      type: boolean
+                  allowed:
+                    type: object
+                    properties:
+                      read:
+                        type: boolean
+                      download:
+                        type: boolean
+                      can_save:
+                        type: boolean
+              example:
+                err: ok
+                api: 1
+                allowed:
+                  read: true
+                  download: true
+                  can_save: true
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/home:
+    get:
+      summary: KOReader 主页数据
+      description: 需要登录；返回个人资料、阅读时长统计与入口分组。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 koreader.disabled、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  profile:
+                    type: object
+                  stats:
+                    type: object
+                  reading_now:
+                    type: array
+                    items:
+                      type: object
+                  sections:
+                    type: array
+                    items:
+                      type: object
+              example:
+                err: ok
+                profile:
+                  nickname: 示例读者
+                  avatar: ''
+                stats:
+                  total_seconds: 0
+                  today_seconds: 0
+                  streak:
+                    current: 0
+                    best: 0
+                reading_now: []
+                sections: []
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/states:
+    get:
+      summary: 批量读取书籍阅读状态
+      description: 需要登录；仅返回当前读者可见的书籍，单次最多 200 个 ID。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: ids
+        in: query
+        required: false
+        description: 逗号分隔的书籍 ID。
+        schema:
+          type: string
+      responses:
+        '200':
+          description: JSON 响应。states 以书籍 ID 字符串为键。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  states:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      properties:
+                        read_state:
+                          type: integer
+                        favorite:
+                          type: boolean
+                        wants:
+                          type: boolean
+                        download:
+                          type: boolean
+                        progress_percent:
+                          type: number
+                        total_seconds:
+                          type: integer
+                        last_read:
+                          type: string
+                          nullable: true
+                        formats:
+                          type: array
+                          items:
+                            type: string
+              example:
+                err: ok
+                states:
+                  '1':
+                    read_state: 1
+                    favorite: false
+                    wants: true
+                    download: false
+                    progress_percent: 12.0
+                    total_seconds: 90
+                    last_read: '2026-12-26T12:00:00Z'
+                    formats:
+                    - epub
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/search:
+    get:
+      summary: KOReader 书库搜索
+      description: 需要登录；支持 q 或 name（关键词）、start/size 分页以及 sort/order 参数转换，返回精简书目字段。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: name
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: start
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 0
+      - name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: order
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 params.invalid。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  total:
+                    type: integer
+                  next:
+                    type: integer
+                    nullable: true
+                  books:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        title:
+                          type: string
+                        author:
+                          type: string
+                        thumb:
+                          type: string
+                        formats:
+                          type: array
+                          items:
+                            type: string
+                        progress_percent:
+                          type: number
+                        read_state:
+                          type: integer
+                        favorite:
+                          type: boolean
+                        total_seconds:
+                          type: integer
+              example:
+                err: ok
+                total: 1
+                next: null
+                books: []
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/progress/{book_id}:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 读取指定书籍格式的 KOReader 进度
+      description: 需要登录并具有书籍可见性；format 默认 epub。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          default: epub
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 book.not_found、book.forbidden、params.invalid。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  book_id:
+                    type: integer
+                  format:
+                    type: string
+                  progress_percent:
+                    type: number
+                  read_state:
+                    type: integer
+                  total_seconds:
+                    type: integer
+                  last_read:
+                    type: string
+                    nullable: true
+                  location:
+                    type: object
+                    properties:
+                      xpointer:
+                        type: string
+                        nullable: true
+                      cfi:
+                        type: string
+                        nullable: true
+                      percent:
+                        type: number
+                        nullable: true
+                      client_updated_at:
+                        type: integer
+                        nullable: true
+                      device_id:
+                        type: string
+                      device_name:
+                        type: string
+              example:
+                err: ok
+                book_id: 1
+                format: epub
+                progress_percent: 12.0
+                read_state: 1
+                total_seconds: 90
+                last_read: '2026-12-26T12:00:00Z'
+                location:
+                  xpointer: /body/DocFragment[2]/body/p[3]/text().5
+                  percent: 12.0
+                  client_updated_at: 1760900000000
+                  device_id: dev-1
+                  device_name: Kindle
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/progress:
+    post:
+      summary: 写入 KOReader 阅读进度
+      description: 需要登录并具有书籍可见性。请求体为 JSON，最大 1 MB；按 client_updated_at 防止旧位置覆盖，进度会桥接到站内阅读状态，并隐式推进未读→在读/读完（不降级读完）。可携带 reading_seconds 批量上报。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                book_id:
+                  type: integer
+                format:
+                  type: string
+                  default: epub
+                progress:
+                  type: array
+                  items:
+                    type: integer
+                  minItems: 2
+                  maxItems: 2
+                percent:
+                  type: number
+                location:
+                  type: object
+                  properties:
+                    xpointer:
+                      type: string
+                    cfi:
+                      type: string
+                device:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    name:
+                      type: string
+                client_updated_at:
+                  type: integer
+                  description: 客户端事件时间，秒或毫秒均可。
+                skip_heartbeat:
+                  type: boolean
+                reading_seconds:
+                  type: array
+                  items:
+                    type: object
+              required:
+              - book_id
+            example:
+              book_id: 1
+              format: epub
+              progress:
+              - 120
+              - 1000
+              percent: 12.0
+              location:
+                xpointer: /body/DocFragment[2]/body/p[3]/text().5
+              device:
+                id: dev-1
+                name: Kindle
+              client_updated_at: 1760900000
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 params.invalid、book.not_found、book.forbidden、failed。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  book_id:
+                    type: integer
+                  applied:
+                    type: boolean
+                  progress_percent:
+                    type: number
+                  progress:
+                    type: array
+                    nullable: true
+                    items:
+                      type: integer
+                  location:
+                    type: object
+                  read_state:
+                    type: integer
+                  total_seconds:
+                    type: integer
+                  server_time:
+                    type: integer
+              example:
+                err: ok
+                book_id: 1
+                applied: true
+                progress_percent: 12.0
+                progress:
+                - 120
+                - 1000
+                location:
+                  xpointer: /body/DocFragment[2]/body/p[3]/text().5
+                  client_updated_at: 1760900000000
+                  device_id: dev-1
+                read_state: 1
+                total_seconds: 0
+                server_time: 1798300000
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/reading-seconds:
+    post:
+      summary: 上报 KOReader 阅读时长
+      description: 需要登录；按书籍可见性校验，以指纹幂等去重并累计到站点自然日统计。单次最多 500 条。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                client_updated_at:
+                  type: integer
+                entries:
+                  type: array
+                  maxItems: 500
+                  items:
+                    type: object
+                    properties:
+                      book_id:
+                        type: integer
+                      format:
+                        type: string
+                      date:
+                        type: string
+                        format: date
+                      seconds:
+                        type: integer
+                        maximum: 86400
+                      seq:
+                        type: string
+                      progress:
+                        type: array
+                        items:
+                          type: integer
+                      percent:
+                        type: number
+              required:
+              - entries
+      responses:
+        '200':
+          description: JSON 响应。重复条目在 skipped 中标记 duplicate，越权书籍标记对应错误。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  applied:
+                    type: integer
+                  skipped:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        book_id:
+                          type: integer
+                        reason:
+                          type: string
+              example:
+                err: ok
+                applied: 1
+                skipped: []
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/state:
+    post:
+      summary: 写入 KOReader 书籍阅读状态
+      description: 需要登录；按各字段时间戳做陈旧保护，已读状态不允许从读完降级为在读，download 直接写入。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                book_id:
+                  type: integer
+                favorite:
+                  type: boolean
+                wants:
+                  type: boolean
+                read_state:
+                  type: integer
+                  enum:
+                  - 0
+                  - 1
+                  - 2
+                download:
+                  type: boolean
+                client_updated_at:
+                  type: integer
+              required:
+              - book_id
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 params.invalid、book.not_found、book.forbidden。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  state:
+                    type: object
+              example:
+                err: ok
+                state:
+                  book_id: 1
+                  read_state: 1
+                  favorite: true
+                  wants: false
+                  download: false
+                  progress_percent: 12.0
+                  total_seconds: 90
+                  last_read: '2026-12-26T12:00:00Z'
+                  formats:
+                  - epub
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/match:
+    post:
+      summary: 按书名与作者匹配书库书籍
+      description: 需要登录；按精确到模糊的顺序返回可见候选书目与匹配分数。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                author:
+                  type: string
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 30
+                  default: 10
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 params.invalid。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        book_id:
+                          type: integer
+                        id:
+                          type: integer
+                        title:
+                          type: string
+                        author:
+                          type: string
+                        img:
+                          type: string
+                        thumb:
+                          type: string
+                        progress_percent:
+                          type: number
+                        formats:
+                          type: array
+                          items:
+                            type: string
+                        read_state:
+                          type: integer
+                        score:
+                          type: number
+                        reason:
+                          type: string
+              example:
+                err: ok
+                candidates: []
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/annotations:
+    post:
+      summary: 双向交换 KOReader 批注
+      description: 需要登录并具有书籍可见性；按本书与格式写入现有批注存储并返回自 ack 以来的变更与删除墓碑。缺少 CFI 时尝试按引文定位，无法定位时标记 unresolvable。单次最多 500 条，请求体最大 1 MB。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                book_id:
+                  type: integer
+                format:
+                  type: string
+                  default: epub
+                ack:
+                  type: string
+                  format: date-time
+                notes:
+                  type: array
+                  maxItems: 500
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      uid:
+                        type: integer
+                      type:
+                        type: string
+                      xpointer0:
+                        type: string
+                      xpointer1:
+                        type: string
+                      text:
+                        type: string
+                      note:
+                        type: string
+                      chapter:
+                        type: string
+                      color:
+                        type: string
+                      cfi:
+                        type: string
+                      createdAt:
+                        type: integer
+                      updatedAt:
+                        type: integer
+                      deletedAt:
+                        type: integer
+              required:
+              - book_id
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 params.invalid、book.not_found、book.forbidden、failed。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  ack:
+                    type: string
+                    format: date-time
+                  pending:
+                    type: integer
+                  notes:
+                    type: array
+                    items:
+                      type: object
+              example:
+                err: ok
+                ack: '2026-12-26T12:00:00Z'
+                pending: 0
+                notes: []
+      tags:
+      - user - koreader | KOReader 同步
   /api/site/locale:
     get:
       summary: 读取站点默认语言
@@ -10253,11 +11093,11 @@ paths:
   /api/user/sign_in:
     post:
       summary: 登录并设置会话 Cookie
-      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。
+      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。 密码正确但账号未激活时返回 user.activation_required，不建立会话。
       security: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 captcha.invalid、params.invalid、params.no_user、permission、demo.account_only。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 captcha.invalid、params.invalid、params.no_user、permission、demo.account_only、user.activation_required。
           content:
             application/json:
               schema:
@@ -10377,7 +11217,7 @@ paths:
   /api/user/sign_out:
     get:
       summary: 退出登录并清除登录 Cookie
-      description: 需要登录。
+      description: 已登录会话或未激活会话均可调用，用于清除登录 Cookie；完全没有会话时返回 user.need_login。
       security:
       - userCookie: []
         sessionTime: []
@@ -10404,14 +11244,14 @@ paths:
   /api/user/update:
     post:
       summary: 更新个人资料或密码
-      description: 需要登录。 修改密码时提供旧密码及两次一致的新密码。
+      description: 需要登录且账号已激活。 修改密码时提供旧密码及两次一致的新密码。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login、user.activation_required。
           content:
             application/json:
               schema:
@@ -10634,7 +11474,7 @@ paths:
   /api/user/active/send:
     get:
       summary: 重新发送账号激活邮件
-      description: 需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。
+      description: 未激活会话可重发自己的激活邮件，其他情况需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。
       security:
       - userCookie: []
         sessionTime: []

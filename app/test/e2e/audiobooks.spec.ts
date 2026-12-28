@@ -279,7 +279,7 @@ test.describe('Audiobook production and playback', () => {
         await editor.fill('[旁白] 海雾散开了。\n[林夏] 我们出发吧。');
         await page.getByTestId('save-chapter').click();
         await page.getByTestId('confirm-workspace').click();
-        await expect(page.getByText('已完成', { exact: true })).toBeVisible({ timeout: 10_000 });
+        await expect(page.locator('[data-job-id="1"]').getByRole('link', { name: '查看有声书' })).toBeVisible({ timeout: 10_000 });
     });
 
     test('manages historical editions and links to studio casting', async ({ page, request }) => {
