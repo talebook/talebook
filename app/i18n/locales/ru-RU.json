@@ -97,6 +97,8 @@
     "coverError": "Выберите JPEG или PNG до 2 МБ."
   },
   "common": {
+    "siteDefaultLanguage": "Язык сайта по умолчанию",
+    "followBrowserLanguage": "Язык браузера",
     "welcome": "Добро пожаловать",
     "home": "Главная",
     "login": "Войти",
