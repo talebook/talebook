@@ -4721,14 +4721,14 @@ paths:
       - admin - account | 账户
     post:
       summary: 创建、更新或删除站点账号
-      description: 需要站点管理员权限。
+      description: 新建账号要求用户名为 2 至 20 个字符、密码为 8 至 20 个字符、邮箱有效、昵称为字符串。无效输入返回 params.username.invalid、params.password.invalid、params.email.invalid 或 params.invalid。 需要站点管理员权限。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.fields.invalid、params.fields.required、params.permission.invalid、params.user.invalid、params.user.not_exist、db.error、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.username.invalid、params.email.invalid、params.password.invalid、params.fields.invalid、params.fields.required、params.permission.invalid、params.user.invalid、params.user.not_exist、db.error、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -4756,6 +4756,7 @@ paths:
                   type: boolean
                 username:
                   type: string
+                  description: 新建时以小写字母开头，后续只接受小写字母、数字或下划线。
                 name:
                   type: string
                 email:
