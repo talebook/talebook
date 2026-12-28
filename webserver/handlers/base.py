@@ -4,7 +4,9 @@
 
 import asyncio
 import base64
+import binascii
 import datetime
+import json
 import logging
 import os
 import threading
@@ -17,7 +19,7 @@ from tornado import escape, web
 
 from webserver import demo_mode, loader, utils
 from webserver.base_path import BASE_PATH, PublicPathMixin, public_url
-from webserver.i18n import _, set_language
+from webserver.i18n import UI_LANGUAGES, _, choose_language, set_language
 
 # import social_tornado.handlers
 from webserver.models import Item, Message, Reader, ReadingState
@@ -197,8 +199,13 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         auth_header = self.request.headers.get("Authorization", "")
         if not auth_header.startswith("Basic "):
             return False
-        auth_decoded = base64.decodebytes(auth_header[6:].encode("ascii")).decode("UTF-8")
-        username, password = auth_decoded.split(":", 2)
+        try:
+            auth_decoded = base64.decodebytes(auth_header[6:].encode("ascii")).decode("UTF-8")
+        except (binascii.Error, UnicodeError):
+            return False
+        username, sep, password = auth_decoded.partition(":")
+        if not sep:
+            return False
         user = self.session.query(Reader).filter(Reader.username == username).first()
         if not user:
             return False
@@ -276,9 +283,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         self.should_be_invited()
 
     def set_i18n(self):
-        lang = self.get_cookie("i18n_redirected", None)
-        if lang:
-            set_language(lang)
+        lang = self.get_cookie("i18n_redirected")
+        if lang not in UI_LANGUAGES:
+            lang = CONF.get("site_default_locale")
+        if lang not in UI_LANGUAGES:
+            lang = choose_language(accept_language=self.request.headers.get("Accept-Language", ""))
+        set_language(lang)
 
     def initialize(self):
         self.session = self.settings["SessionMaker"]()  # 每个请求独立的 sql session
@@ -341,7 +351,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if demo_mode.is_demo_restricted(CONF, user):
             return
         user.access_time = datetime.datetime.now()
-        user.extra["login_ip"] = self.request.remote_ip
+        user.editable_extra()["login_ip"] = self.request.remote_ip
         user.save()
 
     def add_msg(self, status, msg):
@@ -367,7 +377,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         user = self.current_user
         if user is None or demo_mode.is_demo_restricted(CONF, user):
             return
-        extra = user.extra
+        extra = user.editable_extra()
         history = extra.get(action, [])
         for val in history[:12]:
             if val["id"] == book["id"]:
@@ -465,7 +475,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         request.user_extra = {}
         request.admin_user = self.admin_user
         if request.user:
-            request.user_extra = self.current_user.extra
+            request.user_extra = self.current_user.public_extra()
             if not request.user.avatar:
                 request.user.avatar = "//tva1.sinaimg.cn/default/images/default_avatar_male_50.gif"
             else:
@@ -699,27 +709,43 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             use_virtual_library=False,
         )
 
+    def _sql_exclude_private_books(self, column="book"):
+        """返回用于排除当前用户不可见私有书籍的 SQL WHERE 片段与参数。"""
+        private_book_ids = self._get_private_book_ids()
+        if not private_book_ids:
+            return "", ()
+        return (
+            " WHERE %s NOT IN (SELECT value FROM json_each(?))" % column,
+            (json.dumps(sorted(private_book_ids)),),
+        )
+
     def all_tags_with_count(self):
-        sql = """SELECT tags.name, count(distinct book) as count
+        where, params = self._sql_exclude_private_books("book")
+        sql = (
+            """SELECT tags.name, count(distinct book) as count
         FROM tags left join books_tags_link on tags.id = books_tags_link.tag
-        group by tags.id"""
+        %s group by tags.id"""
+            % where
+        )
         with self._db_lock:
-            tags = dict((i[0], i[1]) for i in self.cache.backend.conn.get(sql))
+            rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
+            tags = dict((i[0], i[1]) for i in rows)
         return tags
 
     def get_category_with_count(self, field):
         table = field if field in ["series"] else field + "s"
         name_column = "A.rating as name" if field in ["rating"] else "A.name"
-        args = {"table": table, "field": field, "name_column": name_column}
+        where, params = self._sql_exclude_private_books("B.book")
+        args = {"table": table, "field": field, "name_column": name_column, "where": where}
         sql = (
             """SELECT A.id, %(name_column)s, count(distinct book) as count
             FROM %(table)s as A left join books_%(table)s_link as B
-            on A.id = B.%(field)s group by A.id"""
+            on A.id = B.%(field)s%(where)s group by A.id"""
             % args
         )
         logging.debug(sql)
         with self._db_lock:
-            rows = self.cache.backend.conn.get(sql)
+            rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
         items = [{"id": a, "name": b, "count": c} for a, b, c in rows]
         if field == "author":
             # Calibre stores commas in author names as pipes; its public API

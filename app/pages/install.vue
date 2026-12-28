@@ -40,7 +40,7 @@
                                     v-for="localeItem in allLocales"
                                     :key="localeItem.code"
                                     :active="localeItem.code === locale"
-                                    @click="setLocale(localeItem.code)"
+                                    @click="$selectLocale(localeItem.code)"
                                 >
                                     <template #prepend>
                                         <v-icon v-if="localeItem.code === locale">
@@ -66,6 +66,14 @@
                                 prepend-icon="mdi-home"
                                 :label="$t('install.websiteTitle')"
                                 type="text"
+                            />
+                            <v-select
+                                v-model="siteDefaultLocale"
+                                :items="siteLocaleOptions"
+                                :label="$t('common.siteDefaultLanguage')"
+                                item-title="text"
+                                item-value="value"
+                                prepend-icon="mdi-translate"
                             />
                             <v-text-field
                                 v-model="username"
@@ -210,7 +218,8 @@ import { useI18n } from '#i18n';
 const router = useRouter();
 const store = useMainStore();
 const { $backend, $alert } = useNuxtApp();
-const { locale, locales, setLocale, t } = useI18n();
+const { locale, locales, t } = useI18n();
+const siteLocaleOptions = useSiteLocaleOptions();
 
 // 多语言相关
 const allLocales = computed(() => {
@@ -228,6 +237,7 @@ const email = ref('');
 const code = ref('');
 const invite = ref(false);
 const title = ref('TaleBook');
+const siteDefaultLocale = ref('');
 const tips = ref('');
 const loading = ref(false);
 const dbTesting = ref(false);
@@ -317,6 +327,7 @@ const do_install = async () => {
     data.append('code', code.value);
     data.append('invite', invite.value);
     data.append('title', title.value);
+    data.append('site_default_locale', siteDefaultLocale.value);
     // SQLite 路径由服务端按部署环境选择，安装表单只传外部数据库地址。
     if (db_type.value !== 'sqlite') {
         data.append('user_database', buildUserDatabaseUrl());
