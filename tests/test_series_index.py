@@ -194,7 +194,10 @@ if Metadata is not None:
 
                 result = self.json(url + "?sort=title")
                 self.assertEqual(result["sort"], "title")
-                self.assertEqual([book["id"] for book in result["books"]], [3, 1, 2])
+                # 其他测试会更改示例书名，用当前书库的书名独立计算预期顺序。
+                titles = {bid: legacy.get_metadata(bid, index_is_id=True).title for bid in book_ids}
+                expected = sorted(book_ids, key=lambda bid: (titles[bid].casefold(), bid))
+                self.assertEqual([book["id"] for book in result["books"]], expected)
             finally:
                 for book_id, (series, index) in originals.items():
                     mi = legacy.get_metadata(book_id, index_is_id=True)
