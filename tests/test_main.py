@@ -620,6 +620,14 @@ class TestUser(TestWithUserLogin):
         session = get_db()
         user = session.query(models.Reader).filter(models.Reader.username == "active").first()
         user.permission = ""
+        user.active = False
+        session.commit()
+        d = self.json("/api/user/sign_in", method="POST", body="username=active&password=active66")
+        self.assertEqual(d["err"], "user.activation_required")
+
+        session = get_db()
+        user = session.query(models.Reader).filter(models.Reader.username == "active").first()
+        user.active = True
         session.commit()
         d = self.json("/api/user/sign_in", method="POST", body="username=active&password=active66")
         self.assertEqual(d["err"], "ok")
@@ -996,8 +1004,9 @@ class TestBook(TestWithUserLogin):
                                             self.assertEqual(mock_send.call_count, 1)
                                             mock_boox.assert_called_once()
                                         else:
-                                            self.assertEqual(mail_result["err"], "permission")
-                                            self.assertEqual(device_result["err"], "permission")
+                                            expected = "permission" if active else "user.activation_required"
+                                            self.assertEqual(mail_result["err"], expected)
+                                            self.assertEqual(device_result["err"], expected)
                                             mock_send.assert_not_called()
                                             mock_boox.assert_not_called()
 

@@ -490,6 +490,8 @@ class AdminSettings(BaseHandler):
 
         if "ALLOW_AUDIOBOOK_STUDIO" in data and type(data["ALLOW_AUDIOBOOK_STUDIO"]) is not bool:
             return {"err": "params.audio_studio", "msg": _("有声书工作室权限需要布尔值")}
+        if "AI_ENABLED" in data and type(data["AI_ENABLED"]) is not bool:
+            return {"err": "params.ai_enabled", "msg": _("AI 模块开关需要布尔值")}
 
         if "AUDIOBOOK_BACKUP_RETENTION" in data:
             try:
@@ -599,6 +601,7 @@ class AdminSettings(BaseHandler):
             "DEFAULT_PAGE_SIZE",
             "ALLOW_AUDIOBOOK_STUDIO",
             "AUDIOBOOK_BACKUP_RETENTION",
+            "AI_ENABLED",
         ]
 
         args = loader.SettingsLoader()
@@ -706,6 +709,8 @@ class AdminTestDB(BaseHandler):
         # After install: require admin
         if CONF.get("installed", True):
             if not self.current_user:
+                if getattr(self, "inactive_user", None) is not None:
+                    return {"err": "user.activation_required", "msg": _("账号尚未激活")}
                 return {"err": "user.need_login", "msg": _("请先登录")}
             if not self.admin_user:
                 return {"err": "permission", "msg": _("无权访问此接口")}
@@ -1510,7 +1515,10 @@ class AdminSystemLogDownload(BaseHandler):
     async def get(self):
         if not self.current_user:
             self.set_status(403)
-            self.finish({"err": "user.need_login", "msg": _("请先登录")})
+            if getattr(self, "inactive_user", None) is not None:
+                self.finish({"err": "user.activation_required", "msg": _("账号尚未激活")})
+            else:
+                self.finish({"err": "user.need_login", "msg": _("请先登录")})
             return
         if not self.admin_user:
             self.set_status(403)
