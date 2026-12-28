@@ -21760,6 +21760,9 @@ ReadiumSDK.Views.IFrameLoader = function () {
 
     this._loadIframeWithUri = function (iframe, attachedData, contentUri, callback) {
 
+        // TB-676: 禁用章节文档脚本执行；仅保留 allow-same-origin 供宿主阅读器访问 iframe DOM。
+        iframe.setAttribute("sandbox", "allow-same-origin");
+
         iframe.onload = function () {
 
             self.updateIframeEvents(iframe);
@@ -28981,6 +28984,10 @@ define('epub-fetch/iframe_zip_loader',['URIjs'], function(URI){
         };
 
         this._loadIframeWithDocument = function (iframe, attachedData, contentDocumentData, callback) {
+
+            // TB-676: 章节经 XHR 读取后以 Blob URL 注入 iframe 时不会继承 XHR 响应的 CSP，
+            // 在 iframe 上显式禁用脚本（无 allow-scripts），避免 EPUB 章节脚本在站点源执行。
+            iframe.setAttribute("sandbox", "allow-same-origin");
 
             var isIE = (window.navigator.userAgent.indexOf("Trident") > 0);
             if (!isIE) {
