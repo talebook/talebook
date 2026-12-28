@@ -115,11 +115,23 @@ class FormatPruningService(AsyncService):
             self.last_message = ""
             self.task_id = None
             self._total = 0
+            label = _("格式精简检查") if dry_run else _("格式精简")
+            try:
+                task = BackgroundService().update_task(
+                    service_type=BackgroundTask.SERVICE_TYPE_FORMAT_PRUNE,
+                    service_item=label,
+                    progress_data=self._progress_data(),
+                )
+                self.task_id = task.id
+            except Exception:
+                self.is_running = False
+                raise
         try:
-            self.prune(user_id, selected, list(idlist) if idlist else None, bool(dry_run))
-        except Exception:
+            self.prune(user_id, selected, list(idlist) if idlist is not None else None, bool(dry_run))
+        except Exception as err:
             with self._state_lock:
                 self.is_running = False
+            BackgroundService().complete_task(task.id, error_message=str(err))
             raise
 
     def _cancelled(self):
@@ -156,36 +168,15 @@ class FormatPruningService(AsyncService):
 
     @AsyncService.register_service
     def prune(self, user_id, groups=(), idlist=None, dry_run=False):
-        try:
-            selected = list(groups) if groups else normalize_groups(groups)
-            target_formats = set(expand_formats(selected))
-        except FormatPruningError as err:
-            self.last_message = _("格式精简失败：%s") % err
-            self.add_msg(user_id, "danger", self.last_message)
-            with self._state_lock:
-                self.is_running = False
-            return
-
-        book_ids = list(idlist) if idlist else list(self.db.all_book_ids())
-        self._total = len(book_ids)
-        start_time = time.time()
-        label = _("格式精简检查") if dry_run else _("格式精简")
-        self.add_msg(user_id, "success", _("%s任务已启动") % label)
-        try:
-            task = BackgroundService().update_task(
-                service_type=BackgroundTask.SERVICE_TYPE_FORMAT_PRUNE,
-                service_item=label,
-                progress=0,
-                progress_data=self._progress_data(),
-            )
-            self.task_id = task.id
-            self._update_task(progress=0)
-        except Exception as err:
-            logging.warning("[format_pruning] failed to create background task: %s", err)
-            self.task_id = None
-
         cancelled = False
         try:
+            target_formats = set(expand_formats(normalize_groups(groups)))
+            start_time = time.time()
+            book_ids = list(idlist) if idlist is not None else list(self.db.all_book_ids())
+            self._total = len(book_ids)
+            label = _("格式精简检查") if dry_run else _("格式精简")
+            self.add_msg(user_id, "success", _("%s任务已启动") % label)
+            self._update_task(progress=0)
             for index, book_id in enumerate(book_ids, start=1):
                 if self._cancelled():
                     cancelled = True

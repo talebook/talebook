@@ -5948,7 +5948,7 @@ paths:
                   type: array
                   items:
                     type: integer
-                  description: 可选，限定处理的书籍 ID 列表；省略时扫描全库
+                  description: 可选，限定处理的书籍 ID 列表，空列表不处理任何书籍，仅省略时扫描全库
             example:
               groups:
               - pdf
@@ -5956,7 +5956,7 @@ paths:
               dry_run: false
       responses:
         '200':
-          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、params.groups.empty、params.groups.all、params.groups.invalid、params.error.idlist、task.running、task.unavailable、user.need_login、permission.not_admin。
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、params.groups.empty、params.groups.all、params.groups.invalid、params.error.idlist、plugin.disabled、task.running、task.unavailable、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:

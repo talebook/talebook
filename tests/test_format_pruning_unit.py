@@ -116,6 +116,23 @@ class TestFormatPruningService(unittest.TestCase):
     def messages(self):
         return [item for item in self.session.added if isinstance(item, Message)]
 
+    def test_empty_scope_never_enumerates_library(self):
+        with mock.patch.object(self.fake_db, "all_book_ids") as enumerate_books:
+            self.run_start(["pdf"], idlist=[])
+        enumerate_books.assert_not_called()
+        self.remove.assert_not_called()
+
+    def test_enumeration_failure_releases_registered_task(self):
+        def fail():
+            self.assertIsNotNone(self.service.task_id)
+            raise RuntimeError("enumeration failed")
+
+        with mock.patch.object(self.fake_db, "all_book_ids", side_effect=fail):
+            self.run_start(["pdf"])
+        self.assertIn("enumeration failed", self.service.last_message)
+        self.assertFalse(self.service.is_running)
+        self.remove.assert_not_called()
+
     def test_all_groups_still_rejected_by_service(self):
         with self.assertRaises(Exception) as ctx:
             self.run_start(list(FORMAT_GROUP_KEYS))

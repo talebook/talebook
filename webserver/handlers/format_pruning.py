@@ -15,6 +15,7 @@ from webserver.plugins.tool.format_pruning.provider import (
 )
 from webserver.services.background_service import BackgroundService, BackgroundTask
 from webserver.services.format_pruning import FormatPruningService
+from webserver.services.plugin_runtime import PluginRuntime
 
 
 def _error_code(value):
@@ -53,14 +54,19 @@ class AdminBookFormatPruning(BaseHandler):
             return {"err": "params.groups.all" if all_selected else "params.groups.invalid", "msg": str(err)}
 
         idlist = req.get("idlist")
-        if idlist is not None:
+        if "idlist" in req:
             if not isinstance(idlist, list) or any(type(item) is not int or item <= 0 for item in idlist):
                 return {"err": "params.error.idlist", "msg": _("参数错误, 指定了无效的书籍id列表")}
 
-        dry_run = bool(req.get("dry_run"))
+        dry_run = req.get("dry_run", False)
+        if not isinstance(dry_run, bool):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        providers = PluginRuntime(self.session, self.settings).enabled_providers()
+        if not any(provider.manifest["id"] == "talebook.tool.format-pruning" for provider in providers):
+            return {"err": "plugin.disabled", "msg": _("格式精简插件未启用")}
         service = FormatPruningService()
         try:
-            service.start(self.current_user.id, normalized, idlist or None, dry_run)
+            service.start(self.current_user.id, normalized, idlist, dry_run)
         except FormatPruningError as err:
             if service.status()["is_running"]:
                 return {"err": "task.running", "msg": str(err)}

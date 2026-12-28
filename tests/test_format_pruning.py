@@ -17,6 +17,7 @@ from webserver.plugins.tool.format_pruning.provider import (
 )
 from webserver.services.background_service import BackgroundService, BackgroundTask
 from webserver.services.format_pruning import FormatPruningService
+from webserver.services.plugin_runtime import install_builtin
 
 
 BASE_URL = "/api/admin/book/format-pruning"
@@ -24,6 +25,9 @@ BASE_URL = "/api/admin/book/format-pruning"
 
 def setUpModule():
     init()
+    session = get_db()
+    install_builtin(session, "talebook.tool.format-pruning", installed_by=1)
+    session.commit()
 
 
 @contextlib.contextmanager
@@ -106,6 +110,18 @@ class TestFormatPruningApi(FormatPruningAdminCase):
         )
         self.assertEqual(bad_ids["err"], "params.error.idlist")
         self.assertFalse(FormatPruningService().status()["is_running"])
+
+    def test_disabled_and_empty_scope(self):
+        with mock.patch("webserver.handlers.format_pruning.PluginRuntime.enabled_providers", return_value=[]):
+            response = self.json(BASE_URL, method="POST", body=json.dumps({"groups": ["pdf"]}))
+            self.assertEqual(response["err"], "plugin.disabled")
+        with mock.patch.object(FormatPruningService, "start") as start:
+            response = self.json(BASE_URL, method="POST", body=json.dumps({"groups": ["pdf"], "idlist": []}))
+            self.assertEqual(response["err"], "ok")
+            self.assertEqual(start.call_args.args[2], [])
+            response = self.json(BASE_URL, method="POST", body=json.dumps({"groups": ["pdf"], "idlist": None}))
+            self.assertEqual(response["err"], "params.error.idlist")
+            start.assert_called_once()
 
     def test_dry_run_does_not_delete_formats(self):
         with temporary_formats(self._app.settings["legacy"], BID_EPUB, ["PDF"]):
