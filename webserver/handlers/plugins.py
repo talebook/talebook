@@ -10,6 +10,7 @@ from webserver.handlers import plugin_booktools
 from webserver.handlers.base import BaseHandler, auth, is_admin, js
 from webserver.handlers.plugins_common import body as _body
 from webserver.handlers.plugins_common import error as _error
+from webserver.i18n import _
 from webserver.models import (
     PluginConnection,
     PluginDefinition,
@@ -576,6 +577,35 @@ class UserPlugins(BaseHandler):
             return _error(exc)
 
 
+class PluginList(BaseHandler):
+    @js
+    @is_admin
+    def get(self):
+        self.set_header("Cache-Control", "private, no-store")
+        capability = self.get_argument("capability", "") or None
+        book_id = self.get_argument("book_id", None)
+        book_formats = None
+        if book_id is not None:
+            try:
+                book_id = int(book_id)
+            except ValueError:
+                return {"err": "params.invalid", "msg": _("参数错误")}
+            if not 0 < book_id < 2**63:
+                return {"err": "params.invalid", "msg": _("参数错误")}
+            book = self.get_book(book_id, raise_exception=False)
+            if not book:
+                return {"err": "book.not_found", "msg": _("书籍不存在")}
+            book_formats = book.get("available_formats") or ()
+
+        settings = loader.get_settings()
+        try:
+            ensure_builtin_installations(self.session, self.user_id(), settings)
+            plugins = PluginRuntime(self.session, settings).discover_plugins(capability, book_formats=book_formats)
+            return {"err": "ok", "plugins": plugins}
+        except PluginRuntimeError as exc:
+            return _error(exc)
+
+
 class UserPluginConnections(BaseHandler):
     @js
     @auth
@@ -954,6 +984,7 @@ def routes():
         (r"/api/admin/plugins/runs", AdminPluginRuns),
         (r"/api/admin/plugins/runs/([0-9]+)", AdminPluginRunDetail),
         (r"/api/plugins", UserPlugins),
+        (r"/api/plugins/list", PluginList),
         (r"/api/plugins/connections", UserPluginConnections),
         (r"/api/plugins/connections/([0-9]+)/(test|preview|run|retry|rollback)", UserPluginAction),
         (r"/api/plugins/runs", UserPluginRuns),
