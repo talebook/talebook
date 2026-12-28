@@ -24,6 +24,11 @@ GROUP_TOOLS = "tools"
 
 DOMAIN_KEYWORDS = {
     GROUP_READING: (
+        "прочит",
+        "читаю",
+        "избранн",
+        "хочу читать",
+        "закладк",
         "阅读状态",
         "读过",
         "在读",
@@ -39,6 +44,11 @@ DOMAIN_KEYWORDS = {
         "progress",
     ),
     GROUP_METADATA: (
+        "метаданн",
+        "автор",
+        "названи",
+        "удал",
+        "тег",
         "元数据",
         "补全",
         "作者",
@@ -56,8 +66,10 @@ DOMAIN_KEYWORDS = {
         "delete",
         "update",
     ),
-    GROUP_PUSH: ("送书", "推送", "发送", "kindle", "邮箱", "设备", "send", "push", "mail"),
+    GROUP_PUSH: ("отправ", "почт", "устройств", "送书", "推送", "发送", "kindle", "邮箱", "设备", "send", "push", "mail"),
     GROUP_TOOLS: (
+        "инструмент",
+        "плагин",
         "转换",
         "替换",
         "修复",
@@ -114,11 +126,9 @@ class ToolContext:
         return self.session.query(Item).filter(Item.book_id == int(book_id), Item.collector_id == self.user_id).count() > 0
 
     def require_visible(self, book_id):
-        try:
-            book_id = int(book_id)
-        except (TypeError, ValueError):
+        if type(book_id) is not int or book_id <= 0:
             raise ToolError("参数错误：book_id 无效")
-        if book_id <= 0 or not self.can_view(book_id):
+        if not self.cache.has_id(book_id) or not self.can_view(book_id):
             raise ToolError("书籍不存在或无权访问")
         return book_id
 
@@ -238,11 +248,8 @@ def _list_arg(args, key, limit=50):
 
 
 def _book_id_arg(args, key="book_id"):
-    try:
-        book_id = int(args.get(key))
-    except (TypeError, ValueError):
-        raise ToolError("参数错误：book_id 无效")
-    if book_id <= 0:
+    book_id = args.get(key)
+    if type(book_id) is not int or book_id <= 0:
         raise ToolError("参数错误：book_id 无效")
     return book_id
 
@@ -471,12 +478,8 @@ def _batch_ids(args):
     if len(raw) > MAX_BATCH_SIZE:
         raise ToolError("参数错误：一次最多修改 %d 本书" % MAX_BATCH_SIZE)
     ids = []
-    for value in raw:
-        try:
-            book_id = int(value)
-        except (TypeError, ValueError):
-            raise ToolError("参数错误：book_ids 包含无效 ID")
-        if book_id <= 0:
+    for book_id in raw:
+        if type(book_id) is not int or book_id <= 0:
             raise ToolError("参数错误：book_ids 包含无效 ID")
         if book_id not in ids:
             ids.append(book_id)
@@ -595,7 +598,7 @@ def send_to_kindle(ctx, args):
     from webserver.services.mail import MailService
 
     MailService().send_book(ctx.user_id, ctx.site_url, book, email, file_format, file_path)
-    return {"book_id": book_id, "title": book.get("title") or "", "email": email, "format": file_format}
+    return {"status": "queued", "book_id": book_id, "title": book.get("title") or "", "email": email, "format": file_format}
 
 
 # ---------------------------------------------------------------------------
@@ -792,7 +795,7 @@ def build_default_registry():
         ToolSpec(
             name="send_to_kindle",
             group=GROUP_PUSH,
-            description="将一本书发送到读者绑定的 Kindle 邮箱或指定邮箱。发送前需读者确认。",
+            description="将一本书发送到读者绑定的 Kindle 邮箱或指定邮箱。发送前需读者确认。queued 仅代表加入邮件队列，不能报告已送达。",
             parameters=_object(
                 {
                     "book_id": {"type": "integer"},

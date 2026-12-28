@@ -313,6 +313,7 @@
 
           <section id="design" class="card">
             <h2>5. 方案</h2>
+<p>评审补充：所有书籍工具只接受正整数编号，逐本检查书库记录与可见性。俄语动词参与工具组选择。邮件工具返回入队状态，不能据此断言送达。三套 Nginx 配置仅在助手会话路径转发 WebSocket 升级头。</p>
             <div class="callout good"><strong>方案结论：</strong>后端新增 <code>webserver/services/ai_assistant.py</code> 负责模型配置校验、OpenAI 兼容 SSE 流式解析、单轮工具/步数上限和敏感操作确认；<code>webserver/services/library_tools.py</code> 以 <code>LibraryToolRegistry</code> 注册内置工具，所有工具通过 <code>ToolContext</code> 复用 <code>library_access</code> 权限与现有业务服务；<code>webserver/handlers/assistant.py</code> 提供登录态/模块开关保护的状态接口与同源 WebSocket 会话；前端新增 <code>AiAssistantDialog.vue</code> 并在页头及管理后台接入。</div>
 
             <div class="flow" aria-label="核心处理流程">
@@ -352,6 +353,7 @@
 
           <section id="tests" class="card">
             <h2>7. 测试计划与结果</h2>
+<p>评审回归在禁网容器执行 python3 -m pytest -q tests/test_ai_assistant.py tests/test_nginx_large_response.py tests/test_swagger.py，54 项通过。三套代理配置检查了升级指令，未实测线上握手、外部模型和邮件送达。make lint-py、make check-spec 和 make check-design 通过。</p>
             <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
               <table>
                 <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>

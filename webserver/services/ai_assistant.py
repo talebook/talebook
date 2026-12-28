@@ -541,7 +541,7 @@ async def run_chat_turn(ctx, conversation, emit, wait_confirm, registry=None):
         await emit_safe(
             {
                 "type": "tool_status",
-                "status": "done",
+                "status": "queued" if name == "send_to_kindle" else "done",
                 "tool": name,
                 "call_id": call_id,
                 "summary": _summarize_tool_result(name, safe_result)["summary"],

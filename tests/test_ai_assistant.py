@@ -801,6 +801,38 @@ class AssistantAdminSettingsTests(TestWithAdminUser):
 
 
 class AssistantToolPermissionTests(TestWithUserLogin):
+    def test_tool_ids_and_missing_books(self):
+        ctx = self._ctx()
+        for value in (True, 1.9, "1", 999999999):
+            with self.assertRaises(ToolError):
+                REGISTRY.get("set_reading_state").handler(ctx, {"book_id": value, "favorite": True})
+            with self.assertRaises(ToolError):
+                REGISTRY.get("batch_update_metadata").handler(ctx, {"book_ids": [value], "tags_add": ["x"]})
+
+    def test_russian_groups(self):
+        groups = REGISTRY.select_groups("Отправь на почту и измени название прочитанной книги")
+        self.assertTrue({"reading", "metadata", "push"} <= groups)
+
+    def test_queued_mail(self):
+        ctx = mock.MagicMock()
+        ctx.require_visible.return_value = 1
+        target = ({"title": "Book"}, "reader@example.invalid", "epub", "book.epub")
+        with mock.patch("webserver.services.library_tools._send_target", return_value=target):
+            with mock.patch("webserver.services.mail.MailService.send_book") as send:
+                result = REGISTRY.get("send_to_kindle").handler(ctx, {"book_id": 1})
+        send.assert_called_once()
+        self.assertEqual(result["status"], "queued")
+
+    def test_socket_proxy(self):
+        from pathlib import Path
+
+        for name in ("dev", "server-side-render", "talebook"):
+            text = (Path(__file__).resolve().parents[1] / "conf/nginx" / (name + ".conf")).read_text()
+            block = text.split("location = /api/assistant/ws {")[1].split("}")[0]
+            self.assertIn("proxy_http_version 1.1;", block)
+            self.assertIn("proxy_set_header Upgrade $http_upgrade;", block)
+            self.assertIn('proxy_set_header Connection "upgrade";', block)
+
     def _ctx(self, user_id=1, user=None):
         app_settings = self.get_app().settings
         session = app_settings["SessionMaker"]()
