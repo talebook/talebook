@@ -1,7 +1,14 @@
 import json
 from unittest import mock
 
-from tests.test_main import BID_EPUB, TestWithAdminUser, TestWithUserLogin, get_db, temporary_book_scope
+from tests.test_main import (
+    BID_EPUB,
+    TestWithAdminUser,
+    TestWithUserLogin,
+    enabled_builtin_plugin,
+    get_db,
+    temporary_book_scope,
+)
 from tests.test_main import setUpModule as init
 from webserver import loader
 from webserver.models import (
@@ -93,6 +100,40 @@ class TestPluginsApi(TestWithAdminUser):
             set(definitions),
             "所有系统内置插件都应由平台物化，管理员只负责启停",
         )
+
+    def test_discovery_list_requires_active_installations_and_matches_exact_capability(self):
+        plugin_key = "talebook.meta.calibre"
+        with enabled_builtin_plugin(plugin_key):
+            discovery = self.json("/api/plugins/list")
+            self.assertEqual(discovery["err"], "ok")
+            plugins = discovery["plugins"]
+            by_key = {item["plugin_key"]: item for item in plugins}
+            self.assertEqual(len(plugins), len(by_key))
+
+            session = get_db()
+            active = {item.plugin_key for item in session.query(PluginInstallation).filter_by(enabled=True, status="active")}
+            registered = {provider.manifest["id"] for provider in REGISTRY.providers()}
+            self.assertEqual(set(by_key), active & registered)
+            for item in plugins:
+                self.assertEqual(set(item), {"plugin_key", "name", "capabilities", "icon", "route"})
+                self.assertIsInstance(item["capabilities"], list)
+
+            self.assertIsNone(by_key[plugin_key]["route"])
+            matches = self.json("/api/plugins/list?capability=metadata.lookup")
+            self.assertEqual(matches["err"], "ok")
+            self.assertEqual(
+                {item["plugin_key"]: item for item in matches["plugins"]},
+                {key: item for key, item in by_key.items() if "metadata.lookup" in item["capabilities"]},
+            )
+            unmatched = self.json("/api/plugins/list?capability=metadata")
+            self.assertEqual((unmatched["err"], unmatched["plugins"]), ("ok", []))
+
+            installation = session.query(PluginInstallation).filter_by(plugin_key=plugin_key).one()
+            installation.status = "inactive"
+            session.commit()
+            inactive = self.json("/api/plugins/list")
+            self.assertEqual(inactive["err"], "ok")
+            self.assertNotIn(plugin_key, {item["plugin_key"] for item in inactive["plugins"]})
 
     def test_legado_global_config_is_declared_validated_and_persisted(self):
         catalog = self.json("/api/admin/plugins")
@@ -193,6 +234,7 @@ class TestPluginsApi(TestWithAdminUser):
 
         self.assertNotIn(definition.plugin_key, {item["plugin_key"] for item in data["definitions"]})
         self.assertNotIn(definition.plugin_key, {item["plugin_key"] for item in data["installations"]})
+        self.assertNotIn(definition.plugin_key, {item["plugin_key"] for item in self.json("/api/plugins/list")["plugins"]})
 
     def test_installation_state_can_be_disabled_and_reenabled_without_deleting_connection(self):
         catalog = self.json("/api/admin/plugins")
@@ -207,6 +249,7 @@ class TestPluginsApi(TestWithAdminUser):
         self.assertEqual(disabled["err"], "ok")
         self.assertFalse(disabled["installation"]["enabled"])
         self.assertEqual(len(self.json("/api/admin/plugins/connections")["connections"]), len(connections_before))
+        self.assertNotIn(installation["plugin_key"], {item["plugin_key"] for item in self.json("/api/plugins/list")["plugins"]})
 
         enabled = self.json(
             "/api/admin/plugins/installations/%d/state" % installation["id"],
@@ -651,6 +694,8 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
         self.assertFalse(any(plugin_key.startswith("talebook.mock.") for plugin_key in plugins))
         self.assertTrue(all("user" in item["connection_owners"] for item in plugins.values()))
         self.assertTrue(all(connection["owner_id"] == 1 for item in plugins.values() for connection in item["connections"]))
+        self.assertEqual(self.json("/api/plugins/list")["err"], "permission.not_admin")
+        self.assertEqual(self.json("/api/plugins"), data)
 
         session = get_db()
         installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == "talebook.combo.weread").one()
