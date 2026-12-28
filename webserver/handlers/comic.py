@@ -187,12 +187,30 @@ class ComicManifestHandler(ComicHandlerMixin, BaseHandler):
 
 
 class ComicPageHandler(ComicHandlerMixin, BaseHandler):
+    def _page_token_matches_request(self):
+        try:
+            book_id = int(self.path_args[0])
+            page_index = int(self.path_args[1])
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return False
+        if not self.get_argument("token", ""):
+            return False
+        revision = self.get_argument("revision", "")
+        try:
+            self.page_token_user(book_id, page_index, revision)
+        except (ComicArchiveError, TypeError, ValueError):
+            return False
+        return True
+
     def should_be_invited(self):
-        # A valid page-scoped signed token is checked in get(). Invalid tokens
-        # only reach this handler and cannot unlock any other application route.
-        if self.get_argument("token", ""):
+        if not self.need_invited() or self.invited_code_is_ok():
             return
-        return super().should_be_invited()
+        # Cookie-free image requests may use a valid page-scoped signed token.
+        # Any logged-in session and any invalid/forged token must still pass
+        # the normal invitation gate.
+        if self.current_user is None and self._page_token_matches_request():
+            return
+        return self.send_error_of_not_invited()
 
     async def get(self, book_id, page_index):
         try:
@@ -258,6 +276,8 @@ class ComicProgressHandler(ComicHandlerMixin, BaseHandler):
 
     async def _context(self, book_id):
         book, archive_path, archive_format = self.get_authorized_comic(book_id)
+        if not require_book_captcha(self, book_id, "read"):
+            return None
         manifest = await self.load_comic_manifest(archive_path, archive_format)
         return book, manifest
 
@@ -265,9 +285,12 @@ class ComicProgressHandler(ComicHandlerMixin, BaseHandler):
     @auth
     async def get(self, book_id):
         try:
-            _book, manifest = await self._context(book_id)
+            context = await self._context(book_id)
         except ComicArchiveError as error:
             return self.error_envelope(error)
+        if context is None:
+            return
+        _book, manifest = context
 
         state = (
             self.session.query(ReadingState)
@@ -282,9 +305,12 @@ class ComicProgressHandler(ComicHandlerMixin, BaseHandler):
     @auth
     async def post(self, book_id):
         try:
-            _book, manifest = await self._context(book_id)
+            context = await self._context(book_id)
         except ComicArchiveError as error:
             return self.error_envelope(error)
+        if context is None:
+            return
+        _book, manifest = context
 
         if len(self.request.body) > MAX_COMIC_PROGRESS_BYTES:
             return {"err": "comic.progress_invalid", "msg": _("漫画阅读进度数据过大")}
