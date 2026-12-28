@@ -24,6 +24,7 @@ settings = {
     "scan_upload_path"   : "/data/books/imports/",
     "import_mode"   : "copy",
     "import_auto_watch_enabled": False,
+    "import_series_from_folder": False,
     "import_allowed_roots": ["/data/books/imports/"],
     "import_watch_interval_seconds": 30,
     "import_scan_batch_size": 500,
@@ -37,6 +38,7 @@ settings = {
     "login_url"     : "/login",
     "user_database" : 'sqlite:////data/books/calibre-webserver.db',
     "site_title"    : u"奇异书屋",
+    "site_default_locale": "",
     "ssl_crt_file"  : "/data/books/ssl/ssl.crt",
     "ssl_key_file"  : "/data/books/ssl/ssl.key",
 
@@ -193,6 +195,7 @@ settings = {
     'ALLOW_FEEDBACK' : True,
     'OPDS_ENABLED' : True,
     'ENABLE_WEBDAV_SERVICE' : True,
+    'ENABLE_KOREADER_SERVICE' : True,
     'WEBDAV_SYNC_FOLDER' : False,
     'WEBDAV_SYNC_FOLDER_NAME' : 'reader',
     'WEBDAV_SYNC_ROOT' : '/data',
@@ -209,6 +212,9 @@ settings = {
     'MAIN_PAGE_RANDOM_COUNT': 12,
     'MAIN_PAGE_RECENT_COUNT': 12,
     'DEFAULT_PAGE_SIZE': 60,
+
+    # AI 模块总开关。关闭时不提供 MCP 工具入口与令牌管理接口，前端隐藏相关入口。
+    'AI_ENABLED': False,
 
     # 网络书库 / 书源配置
     'BOOKSOURCE_CLEAN_ENABLED': True,        # 保存正文时是否去广告
