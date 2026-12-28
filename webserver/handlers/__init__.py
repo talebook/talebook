@@ -18,6 +18,7 @@ def routes():
         captcha,
         comic,
         files,
+        koreader,
         kosync,
         mcp,
         meta,
@@ -50,6 +51,7 @@ def routes():
     routes += wap.routes()
     routes += meta.routes()
     routes += booksource_admin.routes()
+    routes += koreader.routes()
     routes += network_library.routes()
     routes += network_comic.routes()
     routes += audiobook.routes()

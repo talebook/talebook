@@ -8,7 +8,10 @@
 """
 
 import datetime
+import json
 import threading
+
+from sqlalchemy import func, select
 
 from webserver import loader
 from webserver.models import Annotation, AnnotationVote, Reader, ReadingState
@@ -228,6 +231,7 @@ class BookReviewService:
 
     @classmethod
     def moderate(cls, session, row, action):
+        previous = row.review_status
         if action == "approve":
             row.review_status = REVIEW_STATUS_APPROVED
             row.review_prev_status = None
@@ -242,6 +246,8 @@ class BookReviewService:
             row.review_prev_status = None
         else:
             return None
+        if row.review_status != previous:
+            row.update_time = datetime.datetime.now()
         session.commit()
         invalidate_stats(row.book_id)
         return row
@@ -310,21 +316,21 @@ class BookReviewService:
             visible = {int(value) for value in book_ids}
             if not visible:
                 return []
-        else:
-            visible = None
-        rows = query.order_by(Annotation.update_time.desc(), Annotation.id.desc()).all()
-        seen = set()
-        result = []
-        for row in rows:
-            if row.book_id in seen:
-                continue
-            if visible is not None and row.book_id not in visible:
-                continue
-            seen.add(row.book_id)
-            result.append(row)
-            if len(result) >= limit:
-                break
-        return result
+            # 以单个 JSON 参数传递可见书籍，避免大书库超过 SQLite 绑定变量上限。
+            ids = func.json_each(json.dumps(list(visible))).table_valued("value")
+            query = query.filter(Annotation.book_id.in_(select(ids.c.value)))
+        order = (Annotation.update_time.desc(), Annotation.id.desc())
+        ranked = query.with_entities(
+            Annotation.id, func.row_number().over(partition_by=Annotation.book_id, order_by=order).label("position")
+        ).subquery()
+        return (
+            session.query(Annotation)
+            .join(ranked, ranked.c.id == Annotation.id)
+            .filter(ranked.c.position == 1)
+            .order_by(*order)
+            .limit(limit)
+            .all()
+        )
 
     @staticmethod
     def readers_by_id(session, rows):

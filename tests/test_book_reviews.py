@@ -554,6 +554,24 @@ class TestBookReviews(ReviewTestMixin, TestWithUserLogin):
         review_service.BookReviewService.invalidate_stats(BID_EPUB)
         self.assertEqual(self._stats()["rating_count"], 2)
 
+    def test_moderation_renews_recommendation_only_on_status_change(self):
+        review_id = self._post_review(comment="待恢复", user_id=2)["review"]["id"]
+        session = get_db()
+        row = session.get(Annotation, review_id)
+        row.update_time = datetime.datetime.now() - datetime.timedelta(days=8)
+        session.commit()
+        service = review_service.BookReviewService
+        self.assertEqual(service.recent_recommendations(session, [BID_EPUB]), [])
+        service.moderate(session, row, "hide")
+        hidden_at = row.update_time
+        self.assertGreater(hidden_at, datetime.datetime.now() - datetime.timedelta(minutes=1))
+        service.moderate(session, row, "hide")
+        self.assertEqual(row.update_time, hidden_at)
+        service.moderate(session, row, "restore")
+        self.assertEqual(service.recent_recommendations(session, [BID_EPUB], limit=1), [row])
+        self.assertEqual(service.recent_recommendations(session, [BID_EPUB], limit=0), [])
+        self.assertEqual(service.recent_recommendations(session, [BID_EPUB + 1]), [])
+
     def test_recent_recommendations_dedup_visibility_and_ttl(self):
         self._post_review(rating=8, comment="书一旧", user_id=2, book_id=1)
         self._post_review(rating=7, comment="书一新", user_id=3, book_id=1)
