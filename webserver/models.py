@@ -1485,6 +1485,23 @@ class PluginPermission(Base, SQLAlchemyMixin):
     revoked_at = Column(DateTime)
 
 
+class McpToken(Base, SQLAlchemyMixin):
+    """Account-bound bearer credential for the MCP tool interface."""
+
+    __tablename__ = "mcp_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(100), default="", nullable=False)
+    kind = Column(String(16), default="session", nullable=False)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    token_prefix = Column(String(16), default="", nullable=False)
+    expires_at = Column(DateTime)
+    revoked_at = Column(DateTime)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    last_used_at = Column(DateTime)
+
+
 def user_syncdb(engine):
     from webserver.migrate_db import ensure_studio_draft_capacity
 
