@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="书库 MCP 工具接口：以绑定账号的 Bearer 令牌暴露受控书库工具，复用现有鉴权、权限位与可见性规则。" />
+    <link rel="icon" href="data:," />
+    <title>书库 MCP 工具接口 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#evidence"><span class="rail-index">04</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">08</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <header class="hero">
+        <h1>让外部 AI 工具以账号绑定令牌安全访问书库</h1>
+        <p class="sub">在工作区服务端提供 MCP 工具接口：账号绑定的 Bearer 令牌认证，复用现有鉴权、权限位与书籍可见性校验，暴露受控的书库查询、阅读数据与编辑工具，并受 AI 模块开关、数量与响应体上限约束。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-26</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：<code>webserver/mcp/</code>、<code>webserver/handlers/mcp.py</code>、<code>spec/MCP工具.md</code> 等</span>
+          <span class="chip">需求来源：TB-707</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“在 <code>talebook/talebook</code> 服务端提供面向外部 AI 工具的 MCP 工具接口：使用绑定账号的访问 token 认证，将书库常用只读查询和受控写操作暴露为 MCP 工具，并复用现有接口、权限位和书籍可见性校验。首版不暴露依赖服务端本地文件系统的上传/下载类工具。”— TB-707</div>
+            <p>触发背景：外部 AI 工具需要直接查询与整理 Talebook 书库，但不能另起一套权限模型，也不能让单一令牌导出全库或绕过私藏可见性。工单同时要求令牌可撤销与过期、AI 模块开关关闭时拒绝并隐藏入口、自动测试覆盖权限差异与响应上限。</p>
+          </section>
+
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul><li>管理员与读者都能获得绑定当前账号的 MCP 令牌：管理员可创建无期限静态令牌，读者与密码换取流程获得有期限会话令牌；令牌可列出、撤销、过期后立即失效。</li><li>通过 <code>/api/mcp</code> 暴露 19 个工具，覆盖搜索、分类浏览、书籍详情与格式、阅读统计、阅读/收藏/书架状态、阅读进度、笔记读取、元数据候选与应用、书籍编辑；参数与返回沿用现有 API 语义。</li><li>每次请求按令牌所属账号逐本校验可见性，私藏归属不明时失败关闭；写操作遵守现有权限位与所有权。</li><li>AI 模块开关默认关闭；关闭时所有入口拒绝并隐藏；请求、条目数与响应体有上限；日志对令牌、密码与敏感字段脱敏。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不暴露依赖服务端本地文件系统的上传、下载、格式转换或文件删除工具。</li><li>不实现通用 REST API 开放平台或新的 OAuth 流程；令牌只用于 MCP 接口。</li><li>不改变现有书籍、阅读状态、笔记、元数据与权限规则的语义。</li><li>不新增或改动前端页面；仅通过 <code>/api/user/info</code> 暴露 <code>ai_enabled</code>/<code>mcp_enabled</code> 供前端后续隐藏入口。</li><li>不做工具级细粒度授权配置；令牌以账号全部既有权限为上限。</li></ul></article>
+            </div>
+          </section>
+
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <p>按角色与入口说明覆盖关系。MCP 工具全部要求账号绑定的令牌；管理员沿用现有管理员可见性与编辑权限。</p>
+            <div class="matrix-legend" aria-label="功能矩阵图例">
+              <span class="matrix-yes">支持</span>
+              <span class="matrix-conditional">条件支持</span>
+              <span class="matrix-no">不支持 / 不在范围</span>
+            </div>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>用户任务 / 功能</th><th>游客</th><th>登录用户</th><th>管理员</th><th>Web</th><th>移动端</th><th>API / 协议</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">令牌管理</th>
+                    <td><strong>创建、查看、撤销绑定账号的令牌</strong><br /><span class="matrix-note">长期管理员令牌与限期会话令牌</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">仅会话令牌</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">本次无页面</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">本次无页面</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>读者创建 static 被拒绝；明文只在创建响应出现一次；他人令牌不可撤销；撤销/过期后请求返回 401</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">令牌换取</th>
+                    <td><strong>用账号密码换取会话令牌</strong><br /><span class="matrix-note">给无法复用 cookie 的 AI 客户端使用</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>校验密码、人机验证与账号登录权限；成功不设置 Cookie；默认 30 天、最长 365 天</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">只读工具</th>
+                    <td><strong>搜索、分类浏览、详情、统计、书单、笔记、进度、元数据候选</strong><br /><span class="matrix-note">按令牌用户可见范围返回</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">仅可见书籍</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>私藏书仅所有者与管理员可见；其他读者盲化；无法判断私藏归属时失败关闭；列表与分类计数均扣除非可见项</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">写工具</th>
+                    <td><strong>阅读状态、收藏、书架、进度、笔记读取、元数据应用、编辑书籍</strong><br /><span class="matrix-note">受控写入令牌绑定账号</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">本人数据；编辑需权限与所有权</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>写个人数据只落令牌账号；编辑与元数据应用需编辑权限且为管理员或书籍所有者；无权限返回 permission 且不写库</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">模块开关</th>
+                    <td><strong>关闭 AI 模块后拒绝并隐藏入口</strong><br /><span class="matrix-note">默认关闭</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">可开关</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">本次无页面</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">本次无页面</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>关闭时 <code>/api/mcp</code> 返回 403，其他入口返回 <code>mcp.disabled</code>；<code>/api/user/info</code> 两个标志均为 false</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="evidence" class="card">
+            <h2>4. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>现有站内接口已有完整的书籍可见性、私藏过滤和编辑权限判定</td><td><code>webserver/handlers/base.py</code> 的 <code>can_view_book()</code>、<code>get_book()</code>、<code>_get_private_book_ids()</code>、<code>attach_reading_states()</code>；<code>webserver/handlers/book.py</code> 的 <code>BookEdit</code>、<code>BookRefer</code></td><td>MCP 工具应直接复用这些路径，而不是另写查询与权限判断</td></tr>
+                  <tr><td>业务表在启动时自动补齐缺失整表</td><td><code>webserver/models.py</code> 的 <code>user_syncdb()</code> 调用 <code>Base.metadata.create_all(engine)</code></td><td>新增 <code>McpToken</code> 模型即可自动建表，无需手写迁移</td></tr>
+                  <tr><td>管理员设置项有白名单与逐项类型校验</td><td><code>webserver/handlers/admin.py</code> 的 <code>AdminSettings.post()</code> 与 <code>KEYS</code></td><td><code>AI_ENABLED</code> 需加入白名单并校验为布尔值</td></tr>
+                  <tr><td>演示模式对受限账号的非白名单写请求统一拦截</td><td><code>webserver/demo_mode.py</code> 的 <code>request_is_allowed()</code></td><td>演示账号沿用现有只读策略，不额外绕过</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>权限、可见性、编辑与演示模式路径均已在现有代码与测试中确认；MCP 客户端兼容性按 MCP 2025-06-18/2025-03-26/2024-11-05 的 JSON-RPC 消息形态实现，未在真实第三方客户端上逐一联调，列为剩余风险。</div>
+          </section>
+
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>新增 <code>webserver/mcp/</code> 包负责令牌、工具、协议与日志脱敏，<code>webserver/handlers/mcp.py</code> 提供 HTTP 入口并在静态兜底前注册路由。<code>McpBearerHandler</code> 从 <code>Authorization: Bearer tbmcp_...</code> 解析令牌并绑定对应 <code>Reader</code>；工具实现直接调用现有 <code>BaseHandler</code> 可见性方法、<code>BookFormatter</code>、<code>ReadingStateFormatter</code>、<code>BookRefer</code> 元数据逻辑与外部路径保护写入。</div>
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>客户端请求</b><p>POST <code>/api/mcp</code>，携带 Bearer 令牌与 JSON-RPC 2.0 请求；或调用令牌管理与使用说明接口</p></article>
+              <article class="step"><span class="label">Guard</span><b>开关与令牌</b><p>AI 模块关闭即拒绝；令牌只存哈希并校验未撤销、未过期、账号可登录与演示模式策略</p></article>
+              <article class="step"><span class="label">Core</span><b>工具执行</b><p>按 JSON-RPC 分发到 19 个工具；每个工具按令牌账号校验书籍可见性、权限位与所有权</p></article>
+              <article class="step"><span class="label">Output</span><b>限额与脱敏</b><p>裁剪参数上限；响应超限先截断再降级为 <code>mcp.response_too_large</code>；日志只留账号/方法/工具名</p></article>
+            </div>
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>令牌存储</td><td>新建 <code>mcp_tokens</code> 表，仅保存 SHA-256 哈希与前 12 位前缀</td><td>与现有业务表一起自动建表；数据库泄露不直接暴露可用令牌；前缀便于用户辨认</td><td>复用会话 Cookie/签名 token：无法独立撤销与按次更新最近使用时间，且与浏览器会话耦合</td></tr>
+                  <tr><td>令牌类型</td><td><code>session</code> 默认 30 天、最长 365 天；<code>static</code> 仅管理员且无到期时间</td><td>满足日常 AI 客户端限期授权与管理员长期自动化的不同场景</td><td>所有令牌都永久有效：泄露风险过大且不符合可撤销/过期验收</td></tr>
+                  <tr><td>身份解析</td><td><code>McpEndpoint</code> 仅接受 Bearer；<code>McpUsage</code> 允许 Cookie 回退；令牌管理沿用登录会话</td><td>协议入口与浏览器会话隔离，避免站点 Cookie 被当成 MCP 凭据或重塑权限模型</td><td>MCP 入口同时接受 Cookie：扩大攻击面且让令牌审计失真</td></tr>
+                  <tr><td>协议范围</td><td>JSON-RPC 单请求/批量 + <code>initialize</code>/<code>ping</code>/<code>tools/list</code>/<code>tools/call</code> + 通知 202</td><td>覆盖 MCP 工具客户端实际需要的消息；实现小而可测，无需引入新依赖</td><td>完整 SSE 会话流与资源/提示词能力：首版工具接口不需要，增加复杂度和状态管理</td></tr>
+                  <tr><td>权限复用</td><td>工具直接复用现有 handler 服务与校验；写操作额外要求 <code>can_edit()</code> 且管理员或所有者</td><td>避免双份权限逻辑漂移；与站内现有接口保持一致</td><td>在 <code>tools.py</code> 重写 SQL 可见性条件：容易漏掉私藏归属不明与别名/分类计数细节</td></tr>
+                  <tr><td>响应上限</td><td>逐工具限额 + 128KB 请求体 + 20 条批量 + 256KB 响应；超限先截断再降级错误</td><td>防止一次导出全库与内存/带宽放大；截断保留可用信息，无法压缩时明确报错</td><td>只依赖单项 <code>limit</code> 参数：客户端可绕过或单条内容仍可能过大</td></tr>
+                  <tr><td>文档与接口定义</td><td>新增 <code>spec/MCP工具.md</code> 并更新 Swagger、索引与相关 spec</td><td>项目要求行为变化同步规格与 OpenAPI 定义</td><td>只在代码注释中说明：规格与 Swagger 门禁无法校验</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <pre aria-label="客户端配置示例"><code>{
+  "mcpServers": {
+    "talebook": {
+      "type": "http",
+      "url": "https://your-talebook.example/api/mcp",
+      "headers": { "Authorization": "Bearer &lt;YOUR_MCP_TOKEN&gt;" }
+    }
+  }
+}</code></pre>
+          </section>
+
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p>代码：新增 <code>webserver/mcp/</code>（<code>tokens.py</code>、<code>tools.py</code>、<code>protocol.py</code>、<code>security.py</code>）与 <code>webserver/handlers/mcp.py</code>；修改 <code>webserver/models.py</code>（<code>McpToken</code>）、<code>webserver/settings.py</code>（<code>AI_ENABLED</code>）、<code>webserver/handlers/admin.py</code>（开关校验）、<code>webserver/handlers/user.py</code>（用户信息标志）、<code>webserver/handlers/__init__.py</code>（路由）。接口：新增 <code>/api/mcp</code>、<code>/api/mcp/health</code>、<code>/api/mcp/usage</code>、<code>/api/mcp/auth</code>、<code>/api/mcp/token</code>、<code>/api/mcp/token/&lt;id&gt;</code>；<code>/api/user/info</code> 增加两个布尔字段。<code>spec/</code>：新增 <code>spec/MCP工具.md</code>，更新 <code>spec/索引.md</code>、<code>spec/外部访问.md</code>、<code>spec/系统设置.md</code>、<code>spec/用户.md</code>；<code>conf/swagger/definition.yaml</code> 同步。数据：新增空表 <code>mcp_tokens</code>，启动自动创建。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>现有站内接口、页面与前端行为不变；<code>AI_ENABLED</code> 默认关闭，不改变未开启站点的任何响应（仅用户信息新增两个 false 字段）。不修改现有阅读状态、笔记、元数据与权限表结构，不引入新的 Python 依赖。演示模式原有路径策略保持原样。</p></article>
+            </div>
+            <div class="callout good"><strong>无界面影响：</strong>本次为纯后端能力，没有新增页面、组件、样式、交互或按钮，也不修改前端 i18n；<code>/api/user/info</code> 新增的 <code>ai_enabled</code>/<code>mcp_enabled</code> 是供后续入口显隐使用的只读布尔字段，现有前端不读取也不改变渲染。因此按规范豁免 <code>interface-review</code>。<strong>剩余风险：</strong>未来前端接入这两个字段隐藏入口时需另行做界面审查；当前后端需保证默认关闭时标志为 false（已有测试覆盖）。</div>
+            <div class="callout danger"><strong>主要风险：</strong>①权限遗漏导致私藏书泄露 → 每个工具调用现有可见性方法，并覆盖管理员/所有者/其他读者/归属不明四类测试；分类计数额外扣除非可见私藏书。②令牌泄露 → 只存哈希、仅创建时返回明文、支持撤销与过期、日志脱敏、使用说明只含占位符。③响应过大拖垮服务 → 请求体、批量、条目数、进度体积与整包响应五重上限，并有超限测试。④误开开关暴露入口 → 默认关闭，关闭时入口与令牌接口均拒绝、用户信息标志为 false，且有专门测试。⑤令牌换取接口被暴力尝试 → 复用登录密码校验与现有人机验证配置；未额外加限流，依赖现有登录防护。⑥MCP 客户端协议差异 → 支持三个公开协议版本与通知无响应/批量形态；复杂 SSE 会话流不在首版范围。</div>
+            <div class="callout"><strong>回滚：</strong>回滚单位为本次提交涉及的代码、规格与 Swagger 文件。新增的 <code>mcp_tokens</code> 表不影响旧代码运行，可在回滚后保留或手工删除；无需数据迁移，也不影响现有业务数据。</div>
+          </section>
+
+          <section id="tests" class="card">
+            <h2>7. 测试计划与结果</h2>
+            <p>在 Windows Calibre 运行环境中通过 <code>calibre-debug.exe -e run_calibre_pytest.py</code> 启动 pytest（<code>TALEBOOK_TEST_ROOT=C:\tb707</code>），并执行与本次变更相关的回归测试、Swagger 测试、规格/方案门禁和 Python lint。</p>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>MCP 自动化测试</td><td><code>calibre-debug.exe -e run_calibre_pytest.py -- -q tests/test_mcp.py tests/test_swagger.py tests/test_admin.py ...</code>（含 <code>tests/test_mcp.py</code> 17 个用例）</td><td>覆盖开关默认关闭与拒绝、健康检查与使用说明、令牌创建/列表/撤销/过期/换取、日志脱敏、管理员设置布尔校验、JSON-RPC 校验/批量/通知、参数校验、私藏与归属不明失败关闭、管理员与读者权限差异、阅读状态/收藏/书架/进度/统计/笔记、编辑与元数据应用权限、响应上限</td><td class="verified">通过（合并运行共 234 passed，其中 test_mcp.py 17 passed）</td></tr>
+                  <tr><td>相关回归</td><td>同一命令中运行 <code>tests/test_swagger.py</code>、<code>tests/test_admin.py</code>、<code>tests/test_demo_mode.py</code>、<code>tests/test_demo_mode_policy.py</code>、<code>tests/test_settings_persistence.py</code>、<code>tests/test_reading_state.py</code>、<code>tests/test_book_write_permissions.py</code>、<code>tests/test_meta_pagination.py</code>、<code>tests/test_book_edit_clear_lists.py</code>、<code>tests/test_annotations.py</code>、<code>tests/test_models.py</code>、<code>tests/test_refer_candidates.py</code></td><td>既有设置、演示模式、阅读状态、写权限、元数据与笔记行为不受影响；新增路径与安全定义合法</td><td class="verified">通过（共 215 passed，其中 test_swagger.py 2 passed；合并运行总计 234 passed）</td></tr>
+                  <tr><td>规格与方案门禁</td><td><code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code></td><td>新增规格七节完整、7.2 路由命中真实注册路由；方案转为 ACTIVE 且单文件合规</td><td class="verified">通过（check_spec 26 篇通过；check_design_docs 转为 ACTIVE 后通过）</td></tr>
+                  <tr><td>代码质量</td><td><code>ruff check ./webserver --no-cache</code>、<code>ruff format --diff ./webserver --output-format concise --no-cache</code>、<code>ruff check ./tests/test_mcp.py --no-cache</code>、<code>python -m py_compile</code>（变更的 Python 文件）</td><td>无 lint、格式与语法错误</td><td class="verified">通过（ruff check 全部通过，ruff format 213+1 个文件已符合格式，py_compile 通过）</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout good"><strong>验证结论：</strong>全部计划验证项已执行并通过，无失败项；未在真实第三方 MCP 客户端上逐一联调（见第 6 节剩余风险），不影响本方案转为 ACTIVE。</div>
+          </section>
+
+          <section id="decisions" class="card">
+            <h2>8. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-26：</strong>确认复用现有 handler 的可见性与权限路径，MCP 入口仅接受 Bearer 令牌，令牌管理与换取沿用登录会话与现有登录校验。</li>
+              <li><strong>2026-12-26：</strong>首版不提供文件上传/下载工具；新增 <code>AI_ENABLED</code> 总开关默认关闭，前端通过用户信息标志获知入口状态。</li>
+              <li><strong>2026-12-26：</strong>演示模式受限账号沿用现有只读策略，不为其开放 MCP 写操作。</li>
+            </ol>
+          </section>
+        </main>
+      </div>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-26</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>
