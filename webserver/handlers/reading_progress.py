@@ -97,6 +97,8 @@ class BookReadingProgress(BaseHandler):
         error = reading_access_error(self, book_id)
         if error:
             return access_error_response(error)
+        if not require_book_captcha(self, book_id, "read"):
+            return
         user_id = self.user_id()
         data = tornado.escape.json_decode(self.request.body)
         progress = data.get("progress")
@@ -119,6 +121,8 @@ class BookReadingProgress(BaseHandler):
         error = reading_access_error(self, book_id)
         if error:
             return access_error_response(error)
+        if not require_book_captcha(self, book_id, "read"):
+            return
         user_id = self.user_id()
         reading_state = (
             self.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()

@@ -2648,12 +2648,28 @@ paths:
         minimum: 0
     get:
       summary: 读取漫画阅读进度
-      description: 需要登录。 响应可能为空进度对象，且会检查漫画版本与页号。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录。 响应可能为空进度对象，且会检查漫画版本与页号。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
           content:
@@ -2706,12 +2722,28 @@ paths:
       - user - book_reading | 书籍阅读
     post:
       summary: 更新漫画当前页和完成状态
-      description: 需要登录。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 comic.progress_invalid、comic.progress_stale、user.need_login。
           content:
@@ -3326,12 +3358,28 @@ paths:
         minimum: 0
     get:
       summary: 读取个人的跨端阅读进度
-      description: 需要登录且账号已激活，需要阅读能力并对当前用户可见。 旧客户端使用的自由格式进度对象。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录且账号已激活，需要阅读能力并对当前用户可见。 旧客户端使用的自由格式进度对象。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.activation_required、user.no_permission、user.need_login。
           content:
@@ -3359,12 +3407,28 @@ paths:
       - user - book_reading | 书籍阅读
     post:
       summary: 保存旧客户端的跨端阅读进度
-      description: 需要登录且账号已激活，需要阅读能力并对当前用户可见。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录且账号已激活，需要阅读能力并对当前用户可见。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、params.invalid、user.activation_required、user.no_permission、user.need_login。
           content:
