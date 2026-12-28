@@ -16,9 +16,10 @@ import logging
 import re
 from urllib.parse import urljoin
 
-from webserver.plugins.runtime.safe_http import HostQueueTimeout
+from webserver.plugins.runtime.protocol import UpstreamError
+from webserver.plugins.runtime.safe_http import SafeHttpClient
 
-from .exceptions import JsRuleUnsupported, SourceHttpError
+from .exceptions import BookSourceError, JsRuleUnsupported, SourceHttpError
 from .http_client import build_session, decode_response
 from .js_runtime import run_js
 
@@ -42,7 +43,7 @@ class AnalyzeUrl:
         self.base_url = base_url or (source.book_source_url if source else "")
         self.variables = dict(variables or {})
         self.source = source
-        self.session = session or build_session(source)
+        self.session = session or SafeHttpClient(session=build_session(source), plugin_key="")
         self.timeout = timeout
 
         rule = self.raw_rule
@@ -160,7 +161,8 @@ class AnalyzeUrl:
                 resp = self.session.post(self.url, data=data, headers=headers, timeout=self.timeout)
             else:
                 resp = self.session.get(self.url, headers=headers, timeout=self.timeout)
-        except HostQueueTimeout:
+        except (BookSourceError, UpstreamError):
+            # 保留策略/限流/鉴权等结构化错误码，避免被压成无码的抓取失败。
             raise
         except Exception as err:
             logging.info("booksource: http error for %s: %s", self.url, err)
