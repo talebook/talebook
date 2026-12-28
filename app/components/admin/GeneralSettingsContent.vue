@@ -737,6 +737,18 @@ const cards = computed(() => [
         ],
     },
     {
+        key: 'koreaderSettings',
+        title: t('admin.settings.section.koreaderSettings'),
+        fields: [
+            { icon: 'mdi-cloud-sync', key: 'ENABLE_KOREADER_SERVICE', label: t('admin.settings.label.koreaderEnabled'), type: 'checkbox' },
+        ],
+        tips: [
+            {
+                text: t('admin.settings.message.koreaderInfo'),
+            }
+        ],
+    },
+    {
         key: 'captchaSettings',
         title: t('admin.settings.section.captchaSettings'),
         subtitle: t('admin.settings.message.captchaInfo'),
@@ -868,7 +880,7 @@ const cards = computed(() => [
 const navGroupDefs = [
     { key: 'site', titleKey: 'admin.settings.group.site', keys: ['basicInfo', 'bookCategories', 'friendshipLinks'] },
     { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'socialLogin', 'captchaSettings'] },
-    { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings'] },
+    { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings', 'koreaderSettings'] },
     { key: 'system', titleKey: 'admin.settings.group.system', keys: ['advancedSettings', 'calibreLibrary', 'databaseManagement', 'sslManagement', 'trashManagement', 'updateCheck'] },
 ];
 

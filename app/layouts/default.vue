@@ -74,8 +74,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, watch } from 'vue';
-import { useRouter, useRoute, useHead } from 'nuxt/app';
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
+import { useRouter, useRoute, useHead, useNuxtApp } from 'nuxt/app';
 import { useThemeRuntime } from '@/composables/useThemeRuntime';
 import { useMainStore } from '@/stores/main';
 import { useDisplay } from 'vuetify';
@@ -84,9 +84,12 @@ import AudiobookPlayer from '@/components/AudiobookPlayer.vue';
 import LoginPrompt from '@/components/LoginPrompt.vue';
 import WapModeLink from '@/components/WapModeLink.vue';
 
+const MESSAGE_REFRESH_INTERVAL = 10_000;
+
 const props = defineProps({ fullscreen: Boolean });
 const store = useMainStore();
 const showNavigation = computed(() => store.nav && !props.fullscreen);
+const nuxtApp = useNuxtApp();
 const display = useDisplay();
 const router = useRouter();
 const route = useRoute();
@@ -102,10 +105,38 @@ useHead({
     titleTemplate: computed(() => store.site_title_template),
 });
 
+let messageTimer;
+let messageRequest;
+
+async function refreshMessages() {
+    if (!store.user.is_login || !store.nav || document.hidden || messageRequest) return;
+
+    const request = new AbortController();
+    messageRequest = request;
+    const timeout = window.setTimeout(() => request.abort(), MESSAGE_REFRESH_INTERVAL);
+    try {
+        await nuxtApp.runWithContext(() => store.loadMessages({ silent: true, signal: request.signal }));
+    } catch {
+        // 保留当前消息，等下次刷新。
+    } finally {
+        window.clearTimeout(timeout);
+        messageRequest = null;
+    }
+}
+
 onMounted(() => {
     store.bootstrap();
+    messageTimer = window.setInterval(refreshMessages, MESSAGE_REFRESH_INTERVAL);
+    document.addEventListener('visibilitychange', refreshMessages);
 });
 
+onBeforeUnmount(() => {
+    window.clearInterval(messageTimer);
+    document.removeEventListener('visibilitychange', refreshMessages);
+    messageRequest?.abort();
+});
+
+watch(() => store.authEpoch, refreshMessages);
 watch(themeRuntimeReady, value => store.setLoading(!value), { immediate: true });
 </script>
 
