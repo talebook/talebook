@@ -50,10 +50,10 @@ class ComicHandlerMixin:
             raise ComicArchiveError("comic.book_not_found", _("书籍不存在"), status=404)
         if not user:
             raise ComicArchiveError("comic.login_required", _("请先登录"), status=401)
-        if not user.can_read():
-            raise ComicArchiveError("comic.no_permission", _("无权在线阅读"), status=403)
         if not user.is_active():
             raise ComicArchiveError("comic.account_inactive", _("账号尚未激活，无法在线阅读"), status=403)
+        if not user.can_read():
+            raise ComicArchiveError("comic.no_permission", _("无权在线阅读"), status=403)
         archive_path, archive_format = select_comic_container(book)
         return book, archive_path, archive_format
 
@@ -115,7 +115,10 @@ class ComicHandlerMixin:
 
 class ComicReaderHandler(ComicHandlerMixin, BaseHandler):
     def get(self, book_id):
-        if not self.current_user:
+        user = self.current_user
+        if getattr(self, "inactive_user", None) is not None:
+            raise tornado.web.HTTPError(403, reason=_("账号尚未激活，无法在线阅读"))
+        if not user:
             return self.redirect("/login")
         try:
             book, _archive_path, _archive_format = self.get_authorized_comic(book_id)
@@ -193,6 +196,8 @@ class ComicPageHandler(ComicHandlerMixin, BaseHandler):
 
     async def get(self, book_id, page_index):
         try:
+            if getattr(self, "inactive_user", None) is not None:
+                raise ComicArchiveError("comic.account_inactive", _("账号尚未激活，无法在线阅读"), status=403)
             page_index = int(page_index)
             revision = self.get_argument("revision", "")
             token_user = None if self.current_user else self.page_token_user(book_id, page_index, revision)
