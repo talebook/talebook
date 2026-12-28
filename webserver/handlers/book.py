@@ -1199,6 +1199,7 @@ class BookEdit(BaseHandler):
             # 保存元数据
             set_metadata_preserving_external_paths(self.db, self.session, bid, mi)
 
+            self.cache.clear_caches(book_ids=[bid])
             return {"err": "ok", "msg": _("封面图上传成功")}
         except Exception:
             logging.exception("上传封面图失败")
