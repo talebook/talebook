@@ -1478,6 +1478,84 @@ class PluginPermission(Base, SQLAlchemyMixin):
     revoked_at = Column(DateTime)
 
 
+class ReadingDurationEntry(Base, SQLAlchemyMixin):
+    """按站点自然日记录读者在书籍上的有效阅读时长，用于幂等上报与统计。"""
+
+    __tablename__ = "reading_duration_entries"
+    __table_args__ = (
+        Index("ix_reading_duration_reader_day", "reader_id", "day"),
+        Index("ix_reading_duration_reader_book", "reader_id", "book_id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    format = Column(String(16), default="epub", nullable=False)
+    day = Column(Date, nullable=False, index=True)
+    seconds = Column(Integer, default=0, nullable=False)
+    fingerprint = Column(String(64), nullable=False, unique=True, index=True)
+    source = Column(String(32), default="koreader", nullable=False)
+    seq = Column(String(128), nullable=True)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class KoreaderNoteTombstone(Base, SQLAlchemyMixin):
+    """KOReader 批注删除墓碑，保证删除在重启与多端之间可同步。"""
+
+    __tablename__ = "koreader_note_tombstones"
+    __table_args__ = (UniqueConstraint("reader_id", "book_id", "format", "note_id", name="uq_koreader_tombstone_note"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    format = Column(String(16), default="epub", nullable=False)
+    note_id = Column(String(128), nullable=False)
+    deleted_at = Column(BigInteger, nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class KoreaderPosition(Base, SQLAlchemyMixin):
+    """KOReader 按书与格式保存的最新阅读位置，保留 xpointer 供设备恢复。"""
+
+    __tablename__ = "koreader_positions"
+
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
+    format = Column(String(16), primary_key=True)
+    xpointer = Column(Text, nullable=True)
+    percent = Column(Float, nullable=True)
+    client_updated_at = Column(BigInteger, nullable=True)
+    device_id = Column(String(128), default="")
+    device_name = Column(String(128), default="")
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+    def format_dict(self):
+        return {
+            "xpointer": self.xpointer,
+            "percent": self.percent,
+            "client_updated_at": self.client_updated_at,
+            "device_id": self.device_id or "",
+            "device_name": self.device_name or "",
+        }
+
+
+class McpToken(Base, SQLAlchemyMixin):
+    """Account-bound bearer credential for the MCP tool interface."""
+
+    __tablename__ = "mcp_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(100), default="", nullable=False)
+    kind = Column(String(16), default="session", nullable=False)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    token_prefix = Column(String(16), default="", nullable=False)
+    expires_at = Column(DateTime)
+    revoked_at = Column(DateTime)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    last_used_at = Column(DateTime)
+
+
 def user_syncdb(engine):
     from webserver.migrate_db import ensure_reader_session_version, ensure_studio_draft_capacity
 

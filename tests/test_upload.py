@@ -10,6 +10,7 @@ import unittest
 import urllib.parse
 import warnings
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -823,33 +824,16 @@ class TestUploadChunkGuestPermission(TestApp):
         self.assertEqual(d["err"], "user.need_login")
 
 
-class TestCoverUploadSecurity(TestWithUserLogin):
-    """封面图上传魔数校验的安全测试"""
-
-    def setUp(self):
-        super().setUp()
-        self._patcher_get = mock.patch("calibre.db.legacy.LibraryDatabase.get_metadata")
-        self._patcher_set = mock.patch("calibre.db.legacy.LibraryDatabase.set_metadata")
-        self._patcher_get.start().return_value = mock.MagicMock()
-        self._patcher_set.start()
-
-    def tearDown(self):
-        self._patcher_set.stop()
-        self._patcher_get.stop()
-        super().tearDown()
-
+class TestCoverUpload(TestWithUserLogin):
     def _upload_cover(self, filename, content_type, data, bid=1):
-        body = (
+        part = (
             f"------TalebookTestBoundary\r\n"
             f'Content-Disposition: form-data; name="cover"; filename="{filename}"\r\n'
             f"Content-Type: {content_type}\r\n\r\n"
-        ).encode() + data + b"\r\n------TalebookTestBoundary--\r\n"
-        headers = {
-            "Content-Type": "multipart/form-data; boundary=----TalebookTestBoundary"
-        }
-        rsp = self.fetch(
-            f"/api/book/{bid}/edit", method="POST", body=body, headers=headers
-        )
+        ).encode()
+        body = part + data + b"\r\n------TalebookTestBoundary--\r\n"
+        headers = {"Content-Type": "multipart/form-data; boundary=----TalebookTestBoundary"}
+        rsp = self.fetch(f"/api/book/{bid}/edit", method="POST", body=body, headers=headers)
         self.assertEqual(rsp.code, 200)
         return json.loads(rsp.body)
 
@@ -868,43 +852,282 @@ class TestCoverUploadSecurity(TestWithUserLogin):
         d = self._upload_cover("cover.png", "image/png", b"MZ\x90\x00" + b"\x00" * 500)
         self.assertEqual(d["err"], "params.cover.type")
 
-    def test_cover_valid_jpeg_passes_magic(self):
-        """合法 JPEG 魔数（\\xff\\xd8\\xff）通过魔数校验，不返回 params.cover.type"""
+    def test_non_webp_riff_rejected(self):
+        d = self._upload_cover("cover.webp", "image/webp", b"RIFF\x04\x00\x00\x00WAVE")
+        self.assertEqual(d["err"], "params.cover.type")
+
+    def test_damaged_webp_preserves_existing_cover(self):
+        db = self.get_app().settings["legacy"]
+        previous_cover = db.cover(1, index_is_id=True)
+        d = self._upload_cover("cover.webp", "image/webp", b"RIFF\x04\x00\x00\x00WEBP")
+        self.assertEqual(d["err"], "params.cover.invalid")
+        self.assertEqual(db.cover(1, index_is_id=True), previous_cover)
+
+    def test_real_images_are_saved_and_served(self):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        app = self.get_app()
+        db = app.settings["legacy"]
+        formats = [
+            ("cover.jpg", "image/jpeg", "JPEG"),
+            ("cover.png", "image/png", "PNG"),
+            ("cover.gif", "image/gif", "GIF"),
+            ("cover.webp", "image/webp", "WEBP"),
+            ("cover.WEBP", "application/octet-stream", "WEBP"),
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for filename, mime, fmt in formats:
+                with self.subTest(filename=filename, mime=mime):
+                    metadata = Metadata(f"Cover upload {fmt} {mime}", ["Test"])
+                    metadata.timestamp = datetime(2020, 1, 1, tzinfo=timezone.utc)
+                    bid = db.create_book_entry(metadata)
+                    self.addCleanup(db.delete_book, bid)
+
+                    path = Path(tmpdir) / filename
+                    if fmt == "WEBP":
+                        image = Image.new("RGBA", (90, 120), (255, 0, 0, 0))
+                        image.paste("blue", (20, 20, 70, 100))
+                    else:
+                        image = Image.new("RGB", (90, 120), "blue")
+                    image.save(path, fmt)
+
+                    before = self.json(f"/api/book/{bid}")["book"]["img"]
+                    d = self._upload_cover(path.name, mime, path.read_bytes(), bid)
+                    self.assertEqual(d["err"], "ok")
+                    book = self.json(f"/api/book/{bid}")["book"]
+                    self.assertNotEqual(book["img"], before)
+                    for url, size in ((book["img"], (90, 120)), (book["thumb"], (60, 80))):
+                        url = urllib.parse.urlsplit(url)
+                        rsp = self.fetch(urllib.parse.urlunsplit(("", "", url.path, url.query, "")))
+                        self.assertEqual(rsp.code, 200)
+                        self.assertEqual(rsp.headers["Content-Type"], "image/jpeg")
+                        with Image.open(io.BytesIO(rsp.body)) as delivered:
+                            self.assertEqual(delivered.format, "JPEG")
+                            self.assertEqual(delivered.size, size)
+                            red, green, blue = delivered.getpixel((size[0] // 2, size[1] // 2))
+                            self.assertLess(max(red, green), 35)
+                            self.assertGreater(blue, 220)
+                            if fmt == "WEBP":
+                                self.assertGreater(min(delivered.getpixel((2, 2))), 235)
+                        if size == (90, 120):
+                            self.assertEqual(rsp.body, db.cover(bid, index_is_id=True))
+
+    def test_cover_write_failure_returns_error(self):
+        with io.BytesIO() as image_file:
+            Image.new("RGB", (30, 40), "blue").save(image_file, format="WEBP")
+            cover = image_file.getvalue()
+        with mock.patch("webserver.handlers.book.set_metadata_preserving_external_paths", side_effect=OSError):
+            d = self._upload_cover("cover.webp", "image/webp", cover)
+        self.assertEqual(d["err"], "params.cover.save")
+
+    def test_cover_valid_uploads_save_cover_metadata(self):
+        """JPEG/PNG/GIF 正常上传成功并把封面数据交给元数据保存"""
+        uploads = [
+            ("cover.jpg", "image/jpeg", b"\xff\xd8\xff\xe0" + b"\x00" * 200, "jpeg"),
+            ("cover.png", "image/png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 200, "png"),
+            ("cover.gif", "image/gif", b"GIF89a" + b"\x00" * 200, "gif"),
+        ]
+        for filename, content_type, data, expected_ext in uploads:
+            with (
+                self.subTest(filename=filename),
+                mock.patch("webserver.handlers.book.set_metadata_preserving_external_paths") as save,
+            ):
+                d = self._upload_cover(filename, content_type, data)
+                self.assertEqual(d["err"], "ok")
+                save.assert_called_once()
+                saved_mi = save.call_args.args[3]
+                self.assertEqual(saved_mi.cover_data, (expected_ext, data))
+
+    def test_cover_metadata_save_failure_returns_error(self):
+        """保存元数据异常时返回失败错误码，不再假装上传成功"""
         jpeg_data = b"\xff\xd8\xff\xe0" + b"\x00" * 200
-        d = self._upload_cover("cover.jpg", "image/jpeg", jpeg_data)
-        self.assertNotEqual(d["err"], "params.cover.type")
+        with mock.patch(
+            "webserver.handlers.book.set_metadata_preserving_external_paths",
+            side_effect=OSError("disk full"),
+        ):
+            d = self._upload_cover("cover.jpg", "image/jpeg", jpeg_data)
+        self.assertEqual(d["err"], "params.cover.save")
+        self.assertNotEqual(d["err"], "ok")
+        self.assertTrue(d.get("msg"))
 
-    def test_cover_valid_png_passes_magic(self):
-        """合法 PNG 魔数通过魔数校验，不返回 params.cover.type"""
+    def test_cover_cache_invalidation_failure_returns_error(self):
+        """缓存失效异常时同样返回失败响应"""
         png_data = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
-        d = self._upload_cover("cover.png", "image/png", png_data)
-        self.assertNotEqual(d["err"], "params.cover.type")
-
-    def test_cover_valid_gif_passes_magic(self):
-        """合法 GIF 魔数（GIF89a）通过魔数校验，不返回 params.cover.type"""
-        gif_data = b"GIF89a" + b"\x00" * 200
-        d = self._upload_cover("cover.gif", "image/gif", gif_data)
-        self.assertNotEqual(d["err"], "params.cover.type")
+        cache = self.get_app().settings["legacy"].new_api
+        with (
+            mock.patch("webserver.handlers.book.set_metadata_preserving_external_paths") as save,
+            mock.patch.object(cache, "clear_caches", side_effect=RuntimeError("cache refresh failed")) as clear_caches,
+        ):
+            d = self._upload_cover("cover.png", "image/png", png_data)
+        save.assert_called_once()
+        clear_caches.assert_called_once_with(book_ids=[1])
+        self.assertEqual(d["err"], "params.cover.save")
+        self.assertNotEqual(d["err"], "ok")
+        self.assertTrue(d.get("msg"))
 
 
 class TestProxyImageHandlerSSRF(TestApp):
-    """ProxyImageHandler SSRF 防护集成测试"""
+    """ProxyImageHandler SSRF 与响应加固集成测试"""
+
+    @staticmethod
+    def _response(body=b"FAKEIMG", content_type="image/jpeg", status=200, headers=None, chunks=None):
+        fake_response = mock.MagicMock()
+        fake_response.status_code = status
+        fake_response.headers = {"Content-Type": content_type}
+        if headers:
+            fake_response.headers.update(headers)
+        if chunks is None:
+            chunks = [body] if body else []
+        fake_response.iter_content.return_value = iter(chunks)
+        return fake_response
 
     @mock.patch("requests.get")
     def test_valid_url_proxied_with_safe_options(self, mock_get):
-        """合法白名单 URL 应以 allow_redirects=False 和 timeout=10 调用 requests.get"""
-        fake_response = mock.MagicMock()
-        fake_response.headers = {"Content-Type": "image/jpeg"}
-        fake_response.content = b"FAKEIMG"
+        """合法白名单 URL 应以 allow_redirects=False、timeout=10、stream=True 调用 requests.get"""
+        fake_response = self._response()
         mock_get.return_value = fake_response
 
         rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/test.jpg")
         self.assertEqual(rsp.code, 200)
         self.assertEqual(rsp.body, b"FAKEIMG")
+        self.assertEqual(rsp.headers.get("Content-Type"), "image/jpeg")
+        self.assertEqual(rsp.headers.get("Content-Length"), str(len(b"FAKEIMG")))
+        self.assertEqual(rsp.headers.get("X-Content-Type-Options"), "nosniff")
         mock_get.assert_called_once()
         _, kwargs = mock_get.call_args
         self.assertFalse(kwargs.get("allow_redirects", True))
         self.assertEqual(kwargs.get("timeout"), 10)
+        self.assertTrue(kwargs.get("stream"))
+        fake_response.close.assert_called_once()
+
+    @mock.patch("requests.get")
+    def test_gzip_upstream_body_returned_without_encoding_headers(self, mock_get):
+        """上游 gzip 响应由 requests 解压后，不得继续转发 Content-Encoding 与原始 Content-Length"""
+        body = b"\x89PNG\r\n\x1a\n" + b"decompressed-image-bytes"
+        fake_response = self._response(
+            body=body,
+            headers={
+                "Content-Encoding": "gzip",
+                "Content-Length": "9999",
+                "Content-Type": "image/png",
+            },
+        )
+        mock_get.return_value = fake_response
+
+        rsp = self.fetch("/get/pcover?url=https://img1.bcebos.com/cover.png")
+        self.assertEqual(rsp.code, 200)
+        self.assertEqual(rsp.body, body)
+        self.assertIsNone(rsp.headers.get("Content-Encoding"))
+        self.assertEqual(rsp.headers.get("Content-Length"), str(len(body)))
+        self.assertEqual(rsp.headers.get("Content-Type"), "image/png")
+
+    @mock.patch("requests.get")
+    def test_upstream_set_cookie_not_forwarded(self, mock_get):
+        """上游 Set-Cookie 与其他非白名单响应头不得下发到客户端"""
+        fake_response = self._response(
+            headers={
+                "Set-Cookie": "session=evil; Path=/; Domain=example.com",
+                "Location": "https://evil.example/",
+                "X-Upstream-Secret": "secret",
+                "Cache-Control": "public, max-age=3600",
+                "ETag": '"abc123"',
+                "Last-Modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+            }
+        )
+        mock_get.return_value = fake_response
+
+        rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/cover.jpg")
+        self.assertEqual(rsp.code, 200)
+        self.assertEqual(rsp.headers.get_list("Set-Cookie"), [])
+        self.assertIsNone(rsp.headers.get("Location"))
+        self.assertIsNone(rsp.headers.get("X-Upstream-Secret"))
+        self.assertEqual(rsp.headers.get("Cache-Control"), "public, max-age=3600")
+        self.assertEqual(rsp.headers.get("ETag"), '"abc123"')
+        self.assertEqual(rsp.headers.get("Last-Modified"), "Wed, 21 Oct 2015 07:28:00 GMT")
+
+    @mock.patch("requests.get")
+    def test_html_upstream_rejected(self, mock_get):
+        """上游返回 text/html 时必须以错误拒绝，不能以 200 同源下发"""
+        html = b"<html><body><script>alert(1)</script></body></html>"
+        fake_response = self._response(body=html, content_type="text/html; charset=UTF-8")
+        mock_get.return_value = fake_response
+
+        rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/error")
+        self.assertEqual(rsp.code, 502)
+        self.assertNotIn(b"<script>", rsp.body)
+        self.assertNotIn(b"alert(1)", rsp.body)
+        fake_response.close.assert_called_once()
+
+    @mock.patch("requests.get")
+    def test_svg_upstream_rejected(self, mock_get):
+        """SVG 可携带脚本，即使声明 image/* 也必须拒绝"""
+        fake_response = self._response(
+            body=b"<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'></svg>",
+            content_type="image/svg+xml",
+        )
+        mock_get.return_value = fake_response
+
+        rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/cover.svg")
+        self.assertEqual(rsp.code, 502)
+        self.assertNotIn(b"<svg", rsp.body)
+
+    @mock.patch("requests.get")
+    def test_upstream_error_status_rejected(self, mock_get):
+        """上游 404 映射为 404，其他非 2xx 映射为 502，且不透传上游响应体"""
+        for upstream_status, expected_status in ((404, 404), (500, 502), (403, 502)):
+            with self.subTest(upstream_status=upstream_status):
+                fake_response = self._response(
+                    body=b"<html>upstream error</html>",
+                    content_type="text/html",
+                    status=upstream_status,
+                )
+                mock_get.return_value = fake_response
+
+                rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/missing.jpg")
+                self.assertEqual(rsp.code, expected_status)
+                self.assertNotIn(b"upstream error", rsp.body)
+                fake_response.close.assert_called_once()
+
+    @mock.patch("requests.get")
+    def test_oversized_response_rejected(self, mock_get):
+        """超过体积上限的响应体必须被拒绝，不下发部分图片"""
+        from webserver.handlers.files import ProxyImageHandler
+
+        fake_response = self._response(chunks=[b"12345", b"67890"])
+        mock_get.return_value = fake_response
+
+        with mock.patch.object(ProxyImageHandler, "MAX_IMAGE_BYTES", 8):
+            rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/huge.jpg")
+
+        self.assertEqual(rsp.code, 502)
+        self.assertNotIn(b"12345", rsp.body)
+        fake_response.close.assert_called_once()
+
+    @mock.patch("requests.get")
+    def test_upstream_timeout_returns_bad_gateway(self, mock_get):
+        """上游请求异常返回 502，而不是抛 500"""
+        import requests
+
+        mock_get.side_effect = requests.exceptions.Timeout("timed out")
+
+        rsp = self.fetch("/get/pcover?url=http://img1.bcebos.com/slow.jpg")
+        self.assertEqual(rsp.code, 502)
+
+    @mock.patch("requests.get")
+    def test_common_cdn_covers_proxied(self, mock_get):
+        """豆瓣与番茄封面的常见请求保持可用"""
+        cases = [
+            ("http://img9.doubanio.com/view/photo/s_ratio_poster/public/p1.jpg", b"DOUBAN"),
+            ("https://p3-sign.byteimg.com/tos-cn-i/tomato.jpeg", b"TOMATO"),
+        ]
+        for url, payload in cases:
+            with self.subTest(url=url):
+                mock_get.return_value = self._response(body=payload)
+                escaped = urllib.parse.quote(url, safe="")
+                rsp = self.fetch("/get/pcover?url=" + escaped)
+                self.assertEqual(rsp.code, 200)
+                self.assertEqual(rsp.body, payload)
+                self.assertEqual(mock_get.call_args.kwargs.get("stream"), True)
 
     def test_file_scheme_rejected(self):
         """file:// scheme 必须被拒绝，返回 yoho"""
@@ -939,9 +1162,7 @@ class TestProxyImageHandlerSSRF(TestApp):
     @mock.patch("requests.get")
     def test_safe_url_rebuilt_without_fragment(self, mock_get):
         """传给 requests.get 的 URL 不应包含 fragment"""
-        fake_response = mock.MagicMock()
-        fake_response.headers = {}
-        fake_response.content = b""
+        fake_response = self._response(body=b"x")
         mock_get.return_value = fake_response
 
         self.fetch("/get/pcover?url=http://img1.bcebos.com/img.jpg%23evil")

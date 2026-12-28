@@ -91,9 +91,12 @@ def fetch_image(image):
 
 class OnlineComicImage(NetworkBaseHandler):
     async def get(self):
-        if not self.current_user or not self.current_user.can_read():
+        user = self.current_user
+        if getattr(self, "inactive_user", None) is not None:
+            raise tornado.web.HTTPError(403)
+        if not user or not user.can_read():
             raise tornado.web.HTTPError(401)
-        if not self.current_user.is_active():
+        if not user.is_active():
             raise tornado.web.HTTPError(403)
         raw = tornado.web.decode_signed_value(
             str(self.settings["cookie_secret"]),
@@ -129,9 +132,12 @@ class OnlineComicImage(NetworkBaseHandler):
 
 class OnlineComicReader(NetworkBaseHandler):
     def get(self):
-        if not self.current_user:
+        user = self.current_user
+        if getattr(self, "inactive_user", None) is not None:
+            raise tornado.web.HTTPError(403)
+        if not user:
             return self.redirect(public_url("/login"))
-        if not self.current_user.is_active() or not self.current_user.can_read():
+        if not user.is_active() or not user.can_read():
             raise tornado.web.HTTPError(403)
         source = self.get_source(self.get_argument("source_id", ""))
         if not source or source.plugin_key != PLUGIN_ID:
