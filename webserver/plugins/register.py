@@ -18,6 +18,7 @@ from webserver.plugins.push.duokan import PROVIDER as DUOKAN_PROVIDER
 from webserver.plugins.push.hanwang import PROVIDER as HANWANG_PROVIDER
 from webserver.plugins.push.ireader import PROVIDER as IREADER_PROVIDER
 from webserver.plugins.push.kindle import PROVIDER as KINDLE_PROVIDER
+from webserver.plugins.push.koreader import PROVIDER as KOREADER_PROVIDER
 from webserver.plugins.push.purelibro import PROVIDER as PURELIBRO_PROVIDER
 from webserver.plugins.review.anilist import PROVIDER as ANILIST_PROVIDER
 from webserver.plugins.review.bangumi import PROVIDER as BANGUMI_PROVIDER
@@ -94,6 +95,7 @@ PUSH_PROVIDERS = (
     IREADER_PROVIDER,
     DANGDANG_PROVIDER,
     PURELIBRO_PROVIDER,
+    KOREADER_PROVIDER,
 )
 COMBO_PROVIDERS = (WEREAD_PROVIDER, OPEN_LIBRARY_PROVIDER)
 

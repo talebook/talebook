@@ -122,17 +122,19 @@ def stable_instance_id(settings_path):
         fd, temporary = tempfile.mkstemp(prefix=".lan-discovery-id-", dir=settings_path)
         try:
             with os.fdopen(fd, "w", encoding="ascii") as output:
-                os.fchmod(output.fileno(), 0o600)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(output.fileno(), 0o600)
                 output.write(str(uuid.uuid4()) + "\n")
                 output.flush()
                 os.fsync(output.fileno())
             try:
                 os.link(temporary, path)
-                directory = os.open(settings_path, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(directory)
-                finally:
-                    os.close(directory)
+                if hasattr(os, "O_DIRECTORY"):
+                    directory = os.open(settings_path, os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(directory)
+                    finally:
+                        os.close(directory)
             except FileExistsError:
                 pass
         finally:

@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import datetime
+import json
 import logging
 import os
 import threading
@@ -18,7 +19,7 @@ from tornado import escape, web
 
 from webserver import demo_mode, loader, utils
 from webserver.base_path import BASE_PATH, PublicPathMixin, public_url
-from webserver.i18n import _, set_language
+from webserver.i18n import UI_LANGUAGES, _, choose_language, set_language
 
 # import social_tornado.handlers
 from webserver.models import Item, Message, Reader, ReadingState
@@ -91,18 +92,33 @@ def js(func):
     return do
 
 
-def auth(func):
-    def do(self, *args, **kwargs):
-        if not self.current_user:
-            return {"err": "user.need_login", "msg": _("请先登录")}
-        return func(self, *args, **kwargs)
+def activation_required_error():
+    return {"err": "user.activation_required", "msg": _("账号尚未激活")}
 
-    return do
+
+def auth(func=None, *, forbidden=False):
+    def decorate(inner):
+        def do(self, *args, **kwargs):
+            if not self.current_user:
+                if getattr(self, "inactive_user", None) is not None:
+                    if forbidden:
+                        self.set_status(403)
+                    return activation_required_error()
+                return {"err": "user.need_login", "msg": _("请先登录")}
+            return inner(self, *args, **kwargs)
+
+        return do
+
+    if func is None:
+        return decorate
+    return decorate(func)
 
 
 def is_admin(func):
     def do(self, *args, **kwargs):
         if not self.current_user:
+            if getattr(self, "inactive_user", None) is not None:
+                return activation_required_error()
             return {"err": "user.need_login", "msg": _("请先登录")}
         if not self.admin_user:
             return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
@@ -210,6 +226,9 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             return False
         if user.get_secure_password(password) != str(user.password):
             return False
+        if not user.is_active():
+            self._auth_header_inactive_user = user
+            return False
         if not demo_mode.can_login(CONF, user):
             return False
         if demo_mode.is_demo_mode(CONF) and not user.can_login():
@@ -287,9 +306,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         self.should_be_invited()
 
     def set_i18n(self):
-        lang = self.get_cookie("i18n_redirected", None)
-        if lang:
-            set_language(lang)
+        lang = self.get_cookie("i18n_redirected")
+        if lang not in UI_LANGUAGES:
+            lang = CONF.get("site_default_locale")
+        if lang not in UI_LANGUAGES:
+            lang = choose_language(accept_language=self.request.headers.get("Accept-Language", ""))
+        set_language(lang)
 
     def initialize(self):
         self.session = self.settings["SessionMaker"]()  # 每个请求独立的 sql session
@@ -298,6 +320,8 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         self.build_time = self.settings["build_time"]
         self.default_cover = self.settings["default_cover"]
         self.admin_user = None
+        self.inactive_user = None
+        self._auth_header_inactive_user = None
         self.cookies_cache = {}
 
     def on_finish(self):
@@ -312,7 +336,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         else:
             return self.cdn_url + super(BaseHandler, self).static_url(path, **kwargs)
 
-    def user_id(self):
+    def _session_user_id(self):
         login_time = self.get_secure_cookie("lt")
         if not login_time or int(login_time) < int(time.time()) - 7 * 86400:
             return None
@@ -322,28 +346,68 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             return int(uid) if uid.isdigit() else None
         return None
 
+    def user_id(self):
+        uid = self._session_user_id()
+        if not uid:
+            return None
+        user = self.session.get(Reader, uid)
+        if user is not None and not user.is_active():
+            return None
+        return uid
+
     def get_current_user(self):
+        self.inactive_user = None
+        if getattr(self, "_auth_header_inactive_user", None) is not None:
+            self.inactive_user = self._auth_header_inactive_user
+            return None
+
         user_id = self.user_id()
         if user_id:
             user_id = int(user_id)
         user = self.session.get(Reader, user_id) if user_id else None
 
+        if user is None and not user_id:
+            # user_id() hides inactive accounts from identity checks; inspect the
+            # signed session directly so callers can distinguish an inactive
+            # account from an anonymous guest.
+            raw_user_id = self._session_user_id()
+            raw_user = self.session.get(Reader, raw_user_id) if raw_user_id else None
+            if raw_user is not None and not raw_user.is_active():
+                self.inactive_user = raw_user
+                return None
+
+        if user is not None and not user.is_active():
+            self.inactive_user = user
+            return None
+
         if not demo_mode.can_login(CONF, user):
             return None
 
+        self.admin_user = None
+        admin_user = None
         admin_id = self.get_secure_cookie("admin_id")
-        if admin_id:
-            self.admin_user = self.session.get(Reader, int(admin_id))
+        if admin_id and user is not None:
+            try:
+                admin_id = int(admin_id)
+            except (TypeError, ValueError):
+                admin_id = None
+            admin_user = self.session.get(Reader, admin_id) if admin_id else None
+            if admin_user is not None and not (admin_user.is_admin() and admin_user.is_active()):
+                admin_user = None
+        if admin_user is not None:
+            self.admin_user = admin_user
         elif user and user.is_admin():
             self.admin_user = user
         return user
 
     def is_admin(self):
+        if getattr(self, "inactive_user", None) is not None:
+            return False
         if self.admin_user:
-            return True
+            return self.admin_user.is_admin() and self.admin_user.is_active()
         if not self.current_user:
             return False
-        return self.current_user.is_admin()
+        return self.current_user.is_admin() and self.current_user.is_active()
 
     def login_user(self, user):
         logging.info("LOGIN: %s - %d - %s" % (self.request.remote_ip, user.id, user.username))
@@ -710,27 +774,43 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             use_virtual_library=False,
         )
 
+    def _sql_exclude_private_books(self, column="book"):
+        """返回用于排除当前用户不可见私有书籍的 SQL WHERE 片段与参数。"""
+        private_book_ids = self._get_private_book_ids()
+        if not private_book_ids:
+            return "", ()
+        return (
+            " WHERE %s NOT IN (SELECT value FROM json_each(?))" % column,
+            (json.dumps(sorted(private_book_ids)),),
+        )
+
     def all_tags_with_count(self):
-        sql = """SELECT tags.name, count(distinct book) as count
+        where, params = self._sql_exclude_private_books("book")
+        sql = (
+            """SELECT tags.name, count(distinct book) as count
         FROM tags left join books_tags_link on tags.id = books_tags_link.tag
-        group by tags.id"""
+        %s group by tags.id"""
+            % where
+        )
         with self._db_lock:
-            tags = dict((i[0], i[1]) for i in self.cache.backend.conn.get(sql))
+            rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
+            tags = dict((i[0], i[1]) for i in rows)
         return tags
 
     def get_category_with_count(self, field):
         table = field if field in ["series"] else field + "s"
         name_column = "A.rating as name" if field in ["rating"] else "A.name"
-        args = {"table": table, "field": field, "name_column": name_column}
+        where, params = self._sql_exclude_private_books("B.book")
+        args = {"table": table, "field": field, "name_column": name_column, "where": where}
         sql = (
             """SELECT A.id, %(name_column)s, count(distinct book) as count
             FROM %(table)s as A left join books_%(table)s_link as B
-            on A.id = B.%(field)s group by A.id"""
+            on A.id = B.%(field)s%(where)s group by A.id"""
             % args
         )
         logging.debug(sql)
         with self._db_lock:
-            rows = self.cache.backend.conn.get(sql)
+            rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
         items = [{"id": a, "name": b, "count": c} for a, b, c in rows]
         if field == "author":
             # Calibre stores commas in author names as pipes; its public API

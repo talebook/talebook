@@ -84,7 +84,8 @@ class ProtocolTest(unittest.TestCase):
             host_ttl=discovery.TTL,
             other_ttl=discovery.TTL,
         )
-        self.assertEqual(list(info.properties), [b"txtvers", b"id", b"name", b"url"])
+        self.assertEqual(info.text, raw)
+        self.assertEqual(set(info.properties), {b"txtvers", b"id", b"name", b"url"})
         for record in [info.dns_pointer(), info.dns_service(), info.dns_text(), *info.dns_addresses()]:
             self.assertEqual(record.ttl, 120)
         self.assertLessEqual(len(raw), 400)
@@ -120,7 +121,8 @@ class ProtocolTest(unittest.TestCase):
                 os.umask(old_mask)
             self.assertEqual(uuid.UUID(first).version, 4)
             self.assertEqual(discovery.stable_instance_id(directory), first)
-            self.assertEqual((Path(directory) / "lan-discovery-id").stat().st_mode & 0o777, 0o600)
+            if os.name == "posix":
+                self.assertEqual((Path(directory) / "lan-discovery-id").stat().st_mode & 0o777, 0o600)
             (Path(directory) / "lan-discovery-id").write_text("broken")
             self.assertRaises(ValueError, discovery.stable_instance_id, directory)
 
