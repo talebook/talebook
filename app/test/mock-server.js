@@ -149,6 +149,8 @@ const listThemes = () => builtinThemes.map(theme => ({
   active: activeThemeName === theme.name,
 }));
 
+let siteDefaultLocale = '';
+
 const accessControlEnvelope = () => {
   if (!isInstalled) return { err: 'not_installed', msg: 'System not installed' };
   if (inviteMode && !isInvited) return { err: 'not_invited' };
@@ -180,6 +182,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
   allowAudioStudio = body?.allowAudioStudio !== false;
   inviteMode = !!body?.inviteMode;
   isInvited = body?.invited !== false;
+  siteDefaultLocale = '';
   demoMode = !!(body && body.demoMode);
   showNetworkLibrary = body?.showNetworkLibrary !== false;
   mainPageRequireLogin = body?.mainPageRequireLogin === true;
@@ -987,6 +990,8 @@ router.get('/api/index', eventHandler(() => {
   return indexOverride || readJson('api_index.json') || { err: 'error', msg: 'mock not found' };
 }));
 
+router.get('/api/site/locale', eventHandler(() => ({ err: 'ok', site_default_locale: siteDefaultLocale })));
+
 router.get('/api/welcome', eventHandler(() => {
   if (!inviteMode || isInvited) return { err: 'free', msg: 'No invitation required' };
   return { err: 'ok', msg: '', welcome: '请输入访问码' };
@@ -996,6 +1001,7 @@ router.post('/api/admin/install', eventHandler(async (event) => {
   const body = await readBody(event); // or parse multipart/form-data if needed
   // Simple mock
   isInstalled = true;
+  siteDefaultLocale = body?.site_default_locale ?? '';
   return { err: 'ok', msg: 'Install success' };
 }));
 
@@ -1011,6 +1017,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
   ],
   settings: {
     site_title: 'Talebook Mock',
+    site_default_locale: siteDefaultLocale,
     ALLOW_REGISTER: true,
     SHOW_NETWORK_LIBRARY: showNetworkLibrary,
     MAIN_PAGE_REQUIRE_LOGIN: mainPageRequireLogin,
@@ -1028,6 +1035,9 @@ router.get('/api/admin/settings', eventHandler(() => ({
 
 router.post('/api/admin/settings', eventHandler(async (event) => {
   const body = await readBody(event);
+  if (body?.site_default_locale !== undefined) {
+    siteDefaultLocale = body.site_default_locale;
+  }
   if (body?.ALLOW_AUDIOBOOK_STUDIO !== undefined) allowAudioStudio = body.ALLOW_AUDIOBOOK_STUDIO;
   if (body?.SHOW_NETWORK_LIBRARY !== undefined) {
     showNetworkLibrary = body.SHOW_NETWORK_LIBRARY !== false;
@@ -1239,6 +1249,16 @@ app.use('/api/admin/scan/list', eventHandler(() => ({
     { id: 1, status: 'new', path: '/books/new1.epub', title: 'New Book 1', author: 'Author 1', create_time: '2023-01-02' },
     { id: 2, status: 'exist', path: '/books/exist.epub', title: 'Existing Book', author: 'Author 2', create_time: '2023-01-01' }
   ]
+})));
+
+router.get('/api/admin/import/email/settings', eventHandler(() => ({
+    err: 'ok',
+    settings: { enabled: false, host: '', port: 993, username: '', has_password: false, pulling: false, queue_revision: 0 },
+})));
+
+router.get('/api/admin/import/task', eventHandler(() => ({
+    err: 'ok',
+    task: { active: false, cancelled: false, kind: '', processed: 0, failed: 0 },
 })));
 
 router.get('/api/admin/import/settings', eventHandler(() => ({
@@ -1869,6 +1889,10 @@ router.post('/api/book/:id/media_type', eventHandler(async (event) => {
     media_type_locked: true,
   };
 }));
+
+router.get('/api/book/:id/versions', eventHandler(() => ({
+  err: 'ok', can_edit: false, version_type: null, versions: [],
+})));
 
 router.get('/api/book/:id', eventHandler((event) => {
   const id = getRouterParam(event, 'id');

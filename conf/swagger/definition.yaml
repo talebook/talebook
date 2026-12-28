@@ -20,6 +20,7 @@ tags:
 - name: user - plugins | 插件
 - name: user - captcha | 验证码
 - name: user - theme | 主题
+- name: user - mcp | MCP 工具接口
 - name: admin - audiobook | 有声书
 - name: admin - system | 系统管理
 - name: admin - account | 账户
@@ -387,6 +388,121 @@ paths:
           type: string
       tags:
       - user - book_detail | 书籍详情与操作
+  /api/book/{book_id}/versions:
+    parameters:
+      - name: book_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      summary: 查询当前书籍的其他可访问版本
+      responses:
+        '200':
+          description: 当前版本类型、是否可编辑、可访问版本列表或错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err: { type: string }
+                  msg: { type: string }
+                  version_type: { type: string, nullable: true, enum: [original, translation, reprint, null] }
+                  can_edit: { type: boolean }
+                  versions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        title: { type: string }
+                        authors: { type: array, items: { type: string } }
+                        publisher: { type: string }
+                        version_type: { type: string, enum: [original, translation, reprint] }
+                        can_edit: { type: boolean }
+    post:
+      summary: 关联书库中的另一版本
+      description: 需要登录并具备两本书的编辑权限。目标书籍必须尚未分组。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [book_id, version_type]
+              properties:
+                book_id: { type: integer }
+                version_type: { type: string, enum: [original, translation, reprint] }
+                source_type:
+                  type: string
+                  enum: [original, translation, reprint]
+                  description: 首次建立分组时必填
+      responses:
+        '200':
+          description: 成功或权限、参数、分组冲突错误。MySQL 死锁重试耗尽时返回可重试的 book.version.retry。
+  /api/book/{book_id}/versions/candidates:
+    parameters:
+      - name: book_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      summary: 搜索可加入版本分组的书籍
+      description: 需要登录并具备当前书籍的编辑权限。最多返回 25 本可见、可编辑且未分组的匹配书籍。
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 候选书籍或错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err: { type: string }
+                  msg: { type: string }
+                  books:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        title: { type: string }
+                        authors: { type: array, items: { type: string } }
+                        publisher: { type: string }
+  /api/book/{book_id}/versions/{version_id}:
+    parameters:
+      - name: book_id
+        in: path
+        required: true
+        schema: { type: integer }
+      - name: version_id
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      summary: 修改分组内书籍的版本类型
+      description: 需要登录并具备两本书的编辑权限。修改当前书籍时两个 ID 相同。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version_type]
+              properties:
+                version_type: { type: string, enum: [original, translation, reprint] }
+      responses:
+        '200':
+          description: 成功或权限、参数、关联不存在错误。MySQL 死锁重试耗尽时返回可重试的 book.version.retry。
+    delete:
+      summary: 将一个书籍从版本分组移出
+      description: 需要登录并具备两本书的编辑权限。移出当前书籍时两个 ID 相同。
+      responses:
+        '200':
+          description: 成功或权限、关联不存在错误。MySQL 死锁重试耗尽时返回可重试的 book.version.retry。
   /api/book/{book_id}/annotations:
     parameters:
     - name: book_id
@@ -398,7 +514,7 @@ paths:
         minimum: 0
     get:
       summary: 列出单本书的可见笔记或评论
-      description: 需要登录。 提供 view 时返回阅读器分页结果。段落视图还会按定位参数查找。
+      description: 需要登录。 提供 view 时返回阅读器分页结果。段落视图还会按定位参数查找。其他读者的记录不返回 sources 与 client_id；source_* 筛选只匹配自己的记录。
       security:
       - userCookie: []
         sessionTime: []
@@ -456,6 +572,7 @@ paths:
                           default: true
                         sources:
                           type: array
+                          description: 外部同步副本详情，仅记录作者本人可见；其他读者看到该字段为空缺。
                           items:
                             type: object
                   items:
@@ -497,6 +614,7 @@ paths:
                           default: true
                         sources:
                           type: array
+                          description: 外部同步副本详情，仅记录作者本人可见；其他读者看到该字段为空缺。
                           items:
                             type: object
                   next_cursor:
@@ -2884,7 +3002,7 @@ paths:
         minimum: 0
     post:
       summary: 编辑书籍元数据或上传封面
-      description: 需要登录，并拥有此书或具有管理员权限。 封面请求使用 cover 文件。部分元数据支持 __DELETE__ 清空值。
+      description: 需要登录，并拥有此书或具有管理员权限。 封面请求使用 cover 文件。单值字段支持 __DELETE__ 清空值；tags 与 authors 同时接受 __DELETE__ 或空数组，tags 清空为空集合，authors 清空后落为 Calibre 的 Unknown 占位作者。
       security:
       - userCookie: []
         sessionTime: []
@@ -2950,7 +3068,7 @@ paths:
                   format: binary
               required:
               - cover
-        description: 提交元数据 JSON，或用 multipart 独立上传封面。
+        description: 提交元数据 JSON，或用 multipart 独立上传 JPEG、PNG、GIF 或 WebP 封面，文件最大 5 MB。
       tags:
       - user - book_detail | 书籍详情与操作
   /api/book/{book_id}/favorite:
@@ -3207,14 +3325,14 @@ paths:
         minimum: 0
     get:
       summary: 读取个人的跨端阅读进度
-      description: 需要登录。 旧客户端使用的自由格式进度对象。
+      description: 需要登录且账号已激活，需要阅读能力并对当前用户可见。 旧客户端使用的自由格式进度对象。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.activation_required、user.no_permission、user.need_login。
           content:
             application/json:
               schema:
@@ -3240,14 +3358,14 @@ paths:
       - user - book_reading | 书籍阅读
     post:
       summary: 保存旧客户端的跨端阅读进度
-      description: 需要登录。
+      description: 需要登录且账号已激活，需要阅读能力并对当前用户可见。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、params.invalid、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、params.invalid、user.activation_required、user.no_permission、user.need_login。
           content:
             application/json:
               schema:
@@ -4664,7 +4782,7 @@ paths:
       security: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 installed、params.invalid、params.email.invalid、params.username.invalid、params.password.invalid、db.connect_failed、db.error、file.permission。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 installed、params.invalid、params.email.invalid、params.username.invalid、params.password.invalid、params.site_default_locale、db.connect_failed、db.error、file.permission。
           content:
             application/json:
               schema:
@@ -4681,6 +4799,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -4753,6 +4873,8 @@ paths:
                   format: password
                 title:
                   type: string
+                site_default_locale:
+                  $ref: '#/components/schemas/SiteDefaultLocale'
                 username:
                   type: string
                 password:
@@ -4799,6 +4921,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -4814,6 +4938,9 @@ paths:
                         type: integer
                       MAX_CHUNK_COUNT:
                         type: integer
+                      MAX_UPLOAD_BOOKS:
+                        type: integer
+                        minimum: 1
                       MAX_UPLOAD_SIZE:
                         oneOf:
                         - type: integer
@@ -4862,7 +4989,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.audiobook_backup_retention、params.download_filename_format、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.download_filename_format、params.site_default_locale、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -4879,6 +5006,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -4894,6 +5023,9 @@ paths:
                         type: integer
                       MAX_CHUNK_COUNT:
                         type: integer
+                      MAX_UPLOAD_BOOKS:
+                        type: integer
+                        minimum: 1
                       MAX_UPLOAD_SIZE:
                         oneOf:
                         - type: integer
@@ -4925,6 +5057,8 @@ paths:
               properties:
                 site_title:
                   type: string
+                site_default_locale:
+                  $ref: '#/components/schemas/SiteDefaultLocale'
                 INVITE_MODE:
                   type: boolean
                 INVITE_CODE:
@@ -4936,10 +5070,20 @@ paths:
                   type: boolean
                   default: true
                   description: 允许普通登录用户为可阅读的书创建、管理和发布自己的有声书项目。关闭后仅管理员可使用工作室。
+                AI_ENABLED:
+                  type: boolean
+                  default: false
+                  description: AI 模块总开关。关闭时 MCP 工具入口与令牌管理接口拒绝请求，用户信息中的 ai_enabled 与 mcp_enabled 为 false。
                 AUDIOBOOK_BACKUP_RETENTION:
                   type: integer
                 MAX_CHUNK_COUNT:
                   type: integer
+                MAX_UPLOAD_BOOKS:
+                  oneOf:
+                  - type: integer
+                    minimum: 1
+                  - type: string
+                    example: '10'
                 MAX_UPLOAD_SIZE:
                   oneOf:
                   - type: integer
@@ -4980,14 +5124,14 @@ paths:
   /api/admin/testmail:
     post:
       summary: 发送 SMTP 测试邮件
-      description: 需要登录。 发送到 smtp_username 对应的邮箱。
+      description: 需要站点管理员权限。 发送到 smtp_username 对应的邮箱。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 email.server_error、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、email.server_error、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -6446,7 +6590,7 @@ paths:
   /api/admin/scan/list:
     get:
       summary: 分页列出扫描到的文件
-      description: 需要站点管理员权限。
+      description: 需要站点管理员权限。邮件候选通过 data.email 提供附件名、发件人、主题和字节数。
       security:
       - userCookie: []
         sessionTime: []
@@ -6508,6 +6652,9 @@ paths:
                         type: integer
                       failed:
                         type: integer
+                      rejected:
+                        type: integer
+                        description: 仅在存在已拒绝的邮件附件时返回。
                   scan_dir:
                     type: string
                     example: /data/import
@@ -6590,6 +6737,7 @@ paths:
         required: false
         schema:
           type: string
+          enum: [all, todo, done, failed, rejected]
           default: all
       tags:
       - admin - scan | 扫描与导入
@@ -7137,6 +7285,113 @@ paths:
                   type: boolean
       tags:
       - admin - scan | 扫描与导入
+  /api/admin/import/email/settings:
+    get:
+      tags:
+        - admin - import | 导入
+      summary: 读取邮箱收书设置
+      description: 管理员专用。返回连接设置、密码是否已保存、最近成功拉取时间、入队进度及脱敏的错误代码。queue_revision 仅随新附件提交而增加，包括部分拉取成功时。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        "200":
+          description: 设置及拉取状态，密码和加密值均不返回
+          content:
+            application/json:
+              example:
+                err: ok
+                settings:
+                  enabled: true
+                  host: imap.example.org
+                  port: 993
+                  username: books
+                  has_password: true
+                  pulling: false
+                  last_pull_at: null
+                  queue_revision: 0
+                  error: null
+    post:
+      tags:
+        - admin - import | 导入
+      summary: 保存邮箱收书设置
+      description: 管理员专用。初次配置或更改服务器、端口或账号时需要重新输入密码。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, port, username, enabled]
+              properties:
+                host:
+                  type: string
+                port:
+                  type: integer
+                  minimum: 1
+                  maximum: 65535
+                  default: 993
+                username:
+                  type: string
+                password:
+                  type: string
+                  format: password
+                  writeOnly: true
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: 返回与读取设置相同的结果，或 email_import 错误代码
+  /api/admin/import/email/pull:
+    post:
+      tags:
+        - admin - import | 导入
+      summary: 立即从收件箱拉取附件
+      description: 管理员专用。邮箱启用时拉取一批邮件。未提交的邮件留待下次重试。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        "200":
+          description: 返回与读取设置相同的结果，settings.error 是脱敏后的拉取错误代码
+  /api/admin/import/email/review:
+    post:
+      tags:
+        - admin - import | 导入
+      summary: 批准、重试或拒绝邮件附件
+      description: 管理员专用。拒绝适用于待审核附件。批准失败后可再次提交 approve，已处理的候选不再接受审核。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hash, action]
+              properties:
+                hash:
+                  type: string
+                  pattern: "^email:sha256:[0-9a-f]{64}$"
+                action:
+                  type: string
+                  enum: [approve, reject]
+      responses:
+        "200":
+          description: 返回 err 及候选状态。已处理的候选返回 email_import.conflict。同名同格式的文件内容不同时返回 email_import.content_conflict，并保留待重试的附件。
+          content:
+            application/json:
+              example:
+                err: ok
+                status: imported
   /api/admin/import/directory/check:
     post:
       summary: 检查服务器上的导入目录
@@ -8679,8 +8934,6 @@ paths:
                         type: integer
                       name:
                         type: string
-                      path:
-                        type: string
                       content:
                         type: array
                         items:
@@ -8693,7 +8946,6 @@ paths:
                 data:
                   wait: 1
                   name: 示例
-                  path: 示例
                   content: []
                   encoding: 示例
         '403':
@@ -9732,6 +9984,26 @@ paths:
               - endpoint
       tags:
       - user - book_reading | 书籍阅读
+  /api/site/locale:
+    get:
+      summary: 读取站点默认语言
+      description: 访客可访问，包括未安装状态和私人书库的访问码页。
+      security: []
+      responses:
+        '200':
+          description: 站点的显示语言设置。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  site_default_locale:
+                    $ref: '#/components/schemas/SiteDefaultLocale'
+      tags:
+      - user - account | 账户
   /api/welcome:
     get:
       summary: 查询站点访问码状态
@@ -9839,10 +10111,27 @@ paths:
                         type: integer
                       demo_mode:
                         type: boolean
+                      ai_enabled:
+                        type: boolean
+                        description: AI 模块总开关是否开启。
+                      mcp_enabled:
+                        type: boolean
+                        description: MCP 工具入口是否可用，与 ai_enabled 同源。
                       allow:
                         type: object
                       upload:
                         type: object
+                        properties:
+                          max_books:
+                            type: integer
+                            minimum: 1
+                            example: 10
+                          chunk_enabled:
+                            type: boolean
+                          chunk_threshold:
+                            type: integer
+                          chunk_size:
+                            type: integer
                   user:
                     type: object
                     properties:
@@ -10283,7 +10572,7 @@ paths:
       - user - account | 账户
     post:
       summary: 替换当前账号的推送设备
-      description: 需要登录。 省略 devices 或传入空数组会清空个人设备。
+      description: 需要登录。 省略 devices 或传入空数组会清空个人设备。最多 50 条；name 最长 64 字符、type 最长 32 字符、ip 最长 128 字符、schema 最长 8 字符、mailbox 最长 256 字符。port 通常为 1..65535，默认端口为 0 的设备类型（如 kindle）允许 0。
       security:
       - userCookie: []
         sessionTime: []
@@ -10314,21 +10603,30 @@ paths:
               properties:
                 devices:
                   type: array
+                  maxItems: 50
                   items:
                     type: object
                     properties:
                       name:
                         type: string
+                        maxLength: 64
                       type:
                         type: string
+                        maxLength: 32
                       ip:
                         type: string
+                        maxLength: 128
                       port:
                         type: integer
+                        minimum: 0
+                        maximum: 65535
+                        description: 默认端口为 0 的设备类型（如 kindle）允许 0，其余类型为 1..65535。
                       schema:
                         type: string
+                        maxLength: 8
                       mailbox:
                         type: string
+                        maxLength: 256
                         format: email
                         example: reader@example.invalid
       tags:
@@ -10336,7 +10634,7 @@ paths:
   /api/user/active/send:
     get:
       summary: 重新发送账号激活邮件
-      description: 需要登录。
+      description: 需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。
       security:
       - userCookie: []
         sessionTime: []
@@ -10362,7 +10660,7 @@ paths:
       - user - account | 账户
     post:
       summary: 重新发送账号激活邮件
-      description: 需要登录。
+      description: 需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。
       security:
       - userCookie: []
         sessionTime: []
@@ -10397,7 +10695,7 @@ paths:
     - name: code
       in: path
       required: true
-      description: 邮件链接中的激活码。
+      description: 邮件中的一次性激活码，24 小时内有效，重发后仅最新链接有效。
       schema:
         type: string
     get:
@@ -10412,7 +10710,9 @@ paths:
               schema:
                 type: string
         '403':
-          description: 激活码或账号无效。
+          description: 激活码无效、过期、已使用或账号无效。
+        '429':
+          description: 同一来源 IP 在当前进程 60 秒内超过 10 次激活请求，GET 和 POST 合并计数。
       tags:
       - user - account | 账户
     post:
@@ -10427,14 +10727,16 @@ paths:
               schema:
                 type: string
         '403':
-          description: 激活码或账号无效。
+          description: 激活码无效、过期、已使用或账号无效。
+        '429':
+          description: 同一来源 IP 在当前进程 60 秒内超过 10 次激活请求，GET 和 POST 合并计数。
       tags:
       - user - account | 账户
       deprecated: true
   /api/done/:
     get:
       summary: 完成第三方登录并跳转
-      description: 访客可访问，仍受站点访问码与资源可见性约束。
+      description: 访客可访问；未建立有效登录身份、开启 auto_login 或账号无登录权限时返回 403，仍受站点访问码与资源可见性约束。
       security: []
       responses:
         '302':
@@ -11755,54 +12057,6 @@ paths:
           type: integer
           minimum: 1
           description: 返回条数，上限受站点配置约束。
-      tags:
-      - user - meta | 分类与作者
-  /api/author/{name}/update:
-    parameters:
-    - name: name
-      in: path
-      required: true
-      description: 分类项的名称。
-      schema:
-        type: string
-    post:
-      summary: 请求更新该作者名下的书籍
-      description: 访客可访问，仍受站点访问码与资源可见性约束。 这是遗留的分类更新入口。管理员可以按书籍 ID 使用 POST /api/admin/book/fill 补齐元数据。
-      security: []
-      responses:
-        '302':
-          description: 跳转到结果页面。
-          headers:
-            Location:
-              schema:
-                type: string
-        '500':
-          description: 旧处理器所用的书籍更新方法已移除。
-      deprecated: true
-      tags:
-      - user - meta | 分类与作者
-  /api/publisher/{name}/update:
-    parameters:
-    - name: name
-      in: path
-      required: true
-      description: 分类项的名称。
-      schema:
-        type: string
-    post:
-      summary: 请求更新该出版社名下的书籍
-      description: 访客可访问，仍受站点访问码与资源可见性约束。 这是遗留的分类更新入口。管理员可以按书籍 ID 使用 POST /api/admin/book/fill 补齐元数据。
-      security: []
-      responses:
-        '302':
-          description: 跳转到结果页面。
-          headers:
-            Location:
-              schema:
-                type: string
-        '500':
-          description: 旧处理器所用的书籍更新方法已移除。
-      deprecated: true
       tags:
       - user - meta | 分类与作者
   /api/admin/booksource/list:
@@ -13256,14 +13510,14 @@ paths:
   /api/book-sources/save/status:
     get:
       summary: 查询网络书籍保存进度
-      description: 需要登录。 found=false 时没有任务记录，其余进度字段仅在找到任务时返回。
+      description: 需要登录并具备保存权限。仅返回当前登录用户自己的保存任务；found=false 时没有任务记录，其余进度字段仅在找到任务时返回。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、permission.not_permit、user.need_login。
           content:
             application/json:
               schema:
@@ -13319,7 +13573,7 @@ paths:
   /api/book-sources/save:
     post:
       summary: 保存网络书籍到本地书库
-      description: 需要登录。
+      description: 需要登录并具备保存权限。保存任务按当前用户隔离；同一用户对同一本书已有运行中的任务时复用该任务，不重复抓取。
       security:
       - userCookie: []
         sessionTime: []
@@ -13974,7 +14228,7 @@ paths:
   /api/network/save/status:
     get:
       summary: 查询网络书籍保存进度
-      description: 需要登录。 found=false 时没有任务记录，其余进度字段仅在找到任务时返回。 此兼容操作仍可调用，请迁移到 GET /api/book-sources/save/status。
+      description: 需要登录并具备保存权限。仅返回当前登录用户自己的保存任务；found=false 时没有任务记录，其余进度字段仅在找到任务时返回。 此兼容操作仍可调用，请迁移到 GET /api/book-sources/save/status。
         审查时的 Moke 版本 f7fcaf3 仍调用此路径。
       security:
       - userCookie: []
@@ -13982,7 +14236,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、permission.not_permit、user.need_login。
           content:
             application/json:
               schema:
@@ -14039,7 +14293,7 @@ paths:
   /api/network/save:
     post:
       summary: 保存网络书籍到本地书库
-      description: 需要登录。 此兼容操作仍可调用，请迁移到 POST /api/book-sources/save。 审查时的 Moke 版本 f7fcaf3 仍调用此路径。
+      description: 需要登录并具备保存权限。保存任务按当前用户隔离；同一用户对同一本书已有运行中的任务时复用该任务，不重复抓取。 此兼容操作仍可调用，请迁移到 POST /api/book-sources/save。 审查时的 Moke 版本 f7fcaf3 仍调用此路径。
       security:
       - userCookie: []
         sessionTime: []
@@ -14094,14 +14348,14 @@ paths:
   /api/network/status:
     get:
       summary: 查询入库书籍的网络来源
-      description: 需要登录。 没有网络来源记录时返回 meta=null。
+      description: 需要登录。仅可读取当前用户可见书籍的网络来源记录；没有网络来源记录时返回 meta=null，书籍不可见时返回 params.not_found。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.not_found、user.need_login。
           content:
             application/json:
               schema:
@@ -14153,14 +14407,14 @@ paths:
       - user - network_library | 网络书库
     post:
       summary: 更新入库书籍的连载状态
-      description: 需要登录。
+      description: 需要登录。需要编辑权限且为管理员或书籍所有者；非法参数返回 params.error，无权限返回 user.no_permission。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、user.no_permission、user.need_login。
           content:
             application/json:
               schema:
@@ -20373,7 +20627,7 @@ paths:
   /api/plugins/tools/books:
     get:
       summary: 搜索可用于插件处理的书籍
-      description: 需要登录。 按 book_id 查询单本，或按 query 搜索。结果只包含当前用户可见、且格式可用的书。
+      description: 需要登录。按 book_id 查询单本，或按 query 搜索，可按 format 过滤。结果只包含当前用户可见、且格式可用的书。
       security:
       - userCookie: []
         sessionTime: []
@@ -20427,6 +20681,12 @@ paths:
         required: false
         schema:
           type: string
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [EPUB, TXT]
       tags:
       - user - plugins | 插件
   /api/plugins/{plugin_key}/exec/{action}:
@@ -20447,7 +20707,7 @@ paths:
         pattern: ^[a-z0-9_.]+$
     post:
       summary: 执行插件能力或插件自有动作
-      description: 需要登录。 tool.run、metadata.search、source.search 和 review.lookup 仅限管理员。其他动作检查用户连接或书籍访问权限。动作与参数由安装的插件能力决定。
+      description: 需要登录。 tool.run、metadata.search、source.search 和 review.lookup 仅限管理员。EPUB 合并工具的所有动作也仅限管理员。其他动作检查用户连接或书籍访问权限。动作与参数由安装的插件能力决定。
       security:
       - userCookie: []
         sessionTime: []
@@ -20484,6 +20744,14 @@ paths:
                     type: integer
                     minimum: 1
                     example: 42
+                  title:
+                    type: string
+                    description: EPUB 合并的结果书名。
+                  books:
+                    type: array
+                    description: EPUB 合并预览的有序源书列表，每一项包含 id、title、authors 和 chapters。目录项包含 title 和子目录 children。
+                    items:
+                      type: object
                   output_mode:
                     type: string
                     enum:
@@ -20574,9 +20842,17 @@ paths:
                   type: integer
                   minimum: 1
                   example: 42
+                book_ids:
+                  type: array
+                  minItems: 2
+                  uniqueItems: true
+                  description: EPUB 合并的有序源书 ID 列表。替代单本工具的 book_id。
+                  items:
+                    type: integer
+                    minimum: 1
                 params:
                   type: object
-                  description: 书籍工具参数或插件动作定义的参数。
+                  description: 书籍工具参数或插件动作定义的参数。EPUB 合并可传入 title 指定新书标题。
                 output_mode:
                   type: string
                   enum:
@@ -20589,8 +20865,9 @@ paths:
                   type: integer
                 credentials:
                   type: object
-        description: tool.describe 不需要请求体。tool.preview 需要 book_id 和可选 params。tool.run 还可指定 output_mode
-          和 suffix。metadata.search 与 review.lookup 的 params 接受 title、isbn、publisher、authors。source.search
+        description: tool.describe 不需要请求体。单本书籍工具的 tool.preview 和 tool.run 需要 book_id。EPUB 合并使用 book_ids，
+          仅支持 new 模式，通过 params.title 指定新书标题。其他工具在 tool.run 中可按插件支持的模式指定 output_mode 和 suffix。
+          metadata.search 与 review.lookup 的 params 接受 title、isbn、publisher、authors。source.search
           使用 params.query。三个探测动作均可指定 connection_id。插件自有动作接受 params，只读动作还可以传入 credentials。
       tags:
       - user - plugins | 插件
@@ -21707,6 +21984,291 @@ paths:
                 theme: {}
       tags:
       - user - theme | 主题
+  /api/mcp:
+    post:
+      summary: MCP JSON-RPC 2.0 工具入口
+      description: '需要 AI 模块开关开启并提供绑定了账号的 Bearer 令牌（Authorization: Bearer tbmcp_...）。支持 initialize、ping、tools/list、tools/call 与通知；请求体上限 128KB，批量最多 20 条，响应体上限 256KB。开关关闭返回 HTTP 403，令牌缺失或失效返回 HTTP 401。'
+      security:
+      - mcpBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+              - type: array
+                maxItems: 20
+                items:
+                  type: object
+            example:
+              jsonrpc: '2.0'
+              id: 1
+              method: tools/list
+              params: {}
+      responses:
+        '200':
+          description: JSON-RPC 2.0 响应；批量请求返回响应数组。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                - type: array
+                  items:
+                    type: object
+        '400':
+          description: 请求体不是合法 JSON 或 JSON-RPC 结构错误（err=mcp.invalid_json 或 mcp.invalid_request）。
+        '401':
+          description: 缺少、无效、过期或已撤销的 Bearer 令牌（err=mcp.unauthorized）。
+        '403':
+          description: AI 模块开关未开启（err=mcp.disabled）。
+        '413':
+          description: 请求体超过 128KB（err=params.too_large）。
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/health:
+    get:
+      summary: MCP 服务健康检查
+      description: 访客可访问。AI 模块开关关闭时返回 err=mcp.disabled 与 enabled=false。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  enabled:
+                    type: boolean
+                  status:
+                    type: string
+                  name:
+                    type: string
+                  version:
+                    type: string
+                  protocol_versions:
+                    type: array
+                    items:
+                      type: string
+                  tool_count:
+                    type: integer
+                  limit_bytes:
+                    type: integer
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/usage:
+    get:
+      summary: 获取 MCP 使用说明与客户端配置示例
+      description: 需要登录会话或有效的 MCP Bearer 令牌；示例只包含令牌占位符，不返回任何真实令牌。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      - mcpBearer: []
+      responses:
+        '200':
+          description: JSON 响应。未登录返回 err=user.need_login，开关关闭返回 mcp.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  enabled:
+                    type: boolean
+                  transport:
+                    type: string
+                  endpoint:
+                    type: string
+                  authorization:
+                    type: string
+                  client_config_example:
+                    type: object
+                  curl_example:
+                    type: string
+                  token_endpoints:
+                    type: object
+                  health_endpoint:
+                    type: string
+                  tools:
+                    type: array
+                    items:
+                      type: object
+                  notes:
+                    type: array
+                    items:
+                      type: string
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/auth:
+    post:
+      summary: 用账号密码换取绑定当前账号的 MCP 会话令牌
+      description: 不建立浏览器会话；成功时返回明文令牌（仅显示一次）与到期时间。受登录人机验证与演示模式登录策略约束。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+                  format: password
+                name:
+                  type: string
+                expires_in_days:
+                  type: integer
+                  minimum: 1
+                  maximum: 365
+                  default: 30
+              required:
+              - username
+              - password
+      responses:
+        '200':
+          description: JSON 响应。错误包括 params.invalid、params.no_user、captcha.invalid、permission、mcp.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  token:
+                    type: string
+                    description: 明文令牌，仅在创建响应中返回一次。
+                  token_type:
+                    type: string
+                    example: Bearer
+                  token_info:
+                    $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/token:
+    get:
+      summary: 列出当前账号的 MCP 令牌
+      description: 需要登录；只返回绑定当前账号的令牌元数据，不含明文与哈希。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。开关关闭返回 mcp.disabled，未登录返回 user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  tokens:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
+    post:
+      summary: 创建绑定当前账号的 MCP 令牌
+      description: 需要登录。普通读者只能创建有期限的 session 令牌（默认 30 天，最长 365 天）；管理员可创建无期限的 static 令牌。明文只在创建响应中返回一次。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind:
+                  type: string
+                  enum:
+                  - session
+                  - static
+                  default: session
+                name:
+                  type: string
+                  maxLength: 100
+                expires_in_days:
+                  type: integer
+                  minimum: 1
+                  maximum: 365
+                  description: 仅 session 令牌可设置；static 令牌不支持设置有效期。
+      responses:
+        '200':
+          description: JSON 响应。错误包括 permission、params.kind.invalid、params.name.invalid、params.expires_in_days.invalid、mcp.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  token:
+                    type: string
+                    description: 明文令牌，仅在创建响应中返回一次。
+                  token_type:
+                    type: string
+                    example: Bearer
+                  token_info:
+                    $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/token/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      description: 令牌 ID。
+      schema:
+        type: integer
+        minimum: 1
+    delete:
+      summary: 吊销当前账号的 MCP 令牌
+      description: 只能吊销绑定当前登录账号的令牌；吊销后立即失效。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。令牌不存在或不属于当前账号返回 params.token.invalid。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  token_info:
+                    $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
 components:
   parameters:
     AudiobookStudioProject:
@@ -21856,6 +22418,45 @@ components:
           format: date-time
         url:
           type: string
+    McpTokenInfo:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+          - session
+          - static
+        token_prefix:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        create_time:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked:
+          type: boolean
+        expired:
+          type: boolean
+        active:
+          type: boolean
+    SiteDefaultLocale:
+      type: string
+      description: 站点默认语言。空字符串表示跟随浏览器。
+      enum: ['', zh-CN, en-US, ru-RU]
   securitySchemes:
     basicAuth:
       type: http
@@ -21868,3 +22469,7 @@ components:
       type: apiKey
       in: cookie
       name: lt
+    mcpBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: tbmcp

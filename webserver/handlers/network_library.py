@@ -313,29 +313,33 @@ class NetworkSave(NetworkBaseHandler):
         from webserver.services.background_service import BackgroundService, BackgroundTask
         from webserver.services.booksource.save_service import SaveOnlineBookService
 
+        user_id = self.user_id()
         source_id = req.get("source_id")
-        tag = SaveOnlineBookService.make_tag(source_id, book_url)
+        tag = SaveOnlineBookService.make_tag(user_id, source_id, book_url)
 
-        # 去重：同一本书已有运行中的保存任务则直接复用，避免并发重复整本抓取
-        existing = BackgroundService().get_task_by_tag(tag)
+        # 去重：同一用户对同一本书已有运行中的保存任务则直接复用，避免并发重复整本抓取
+        existing = BackgroundService().get_task_by_tag(tag, owner_id=user_id)
         if existing and existing.get("status") == BackgroundTask.STATUS_RUNNING:
             return {"err": "ok", "tag": tag, "msg": _("该书籍正在保存中")}
 
         # 在请求线程里同步创建任务，保证前端随后轮询时任务已存在（消除注册竞态）
         title = source.name[:20]
-        task = BackgroundService().add_task(BackgroundTask.SERVICE_TYPE_ONLINE_SAVE, "[online]%s" % title, tag=tag)
-        SaveOnlineBookService().save_online_book(
-            self.user_id(), source.key, book_url, fmt, clean, task_id=task.id if task else None
+        task = BackgroundService().add_task(
+            BackgroundTask.SERVICE_TYPE_ONLINE_SAVE, "[online]%s" % title, tag=tag, owner_id=user_id
         )
+        SaveOnlineBookService().save_online_book(user_id, source.key, book_url, fmt, clean, task_id=task.id if task else None)
         return {"err": "ok", "tag": tag, "msg": _("已开始后台保存，完成后将通知您")}
 
 
 class NetworkSaveStatus(NetworkBaseHandler):
-    """查询「保存到本地」后台任务进度（内存版，按 source_id + book_url 定位）。"""
+    """查询「保存到本地」后台任务进度（内存版，按当前用户 + source_id + book_url 定位）。"""
 
     @js
     @auth
     def get(self):
+        if self.current_user and not self.current_user.can_save():
+            return {"err": "permission.not_permit", "msg": _("无保存权限")}
+
         from webserver.services.background_service import BackgroundService
         from webserver.services.booksource.save_service import SaveOnlineBookService
 
@@ -344,8 +348,9 @@ class NetworkSaveStatus(NetworkBaseHandler):
         if not source_id or not book_url:
             return {"err": "params.error", "msg": _("缺少 source_id 或 book_url")}
 
-        tag = SaveOnlineBookService.make_tag(source_id, book_url)
-        task = BackgroundService().get_task_by_tag(tag)
+        user_id = self.user_id()
+        tag = SaveOnlineBookService.make_tag(user_id, source_id, book_url)
+        task = BackgroundService().get_task_by_tag(tag, owner_id=user_id)
         if not task:
             return {"err": "ok", "found": False}
 
@@ -388,6 +393,8 @@ class NetworkStatus(NetworkBaseHandler):
     @auth
     def get(self):
         book_id = _int(self.get_argument("book_id", "0"), 0)
+        if not self.can_view_book(book_id):
+            return {"err": "params.not_found", "msg": _("书籍不存在")}
         meta = self.session.query(OnlineBookMeta).filter(OnlineBookMeta.book_id == book_id).first()
         if not meta:
             return {"err": "ok", "meta": None}
@@ -396,11 +403,30 @@ class NetworkStatus(NetworkBaseHandler):
     @js
     @auth
     def post(self):
-        req = tornado.escape.json_decode(self.request.body)
-        book_id = req.get("book_id")
+        try:
+            req = tornado.escape.json_decode(self.request.body)
+        except Exception:
+            return {"err": "params.error", "msg": _("请求参数格式错误")}
+        if not isinstance(req, dict):
+            return {"err": "params.error", "msg": _("请求参数格式错误")}
+
+        raw_book_id = req.get("book_id")
+        if isinstance(raw_book_id, bool):
+            return {"err": "params.error", "msg": _("请求参数格式错误")}
+        try:
+            book_id = int(raw_book_id)
+        except (TypeError, ValueError):
+            return {"err": "params.error", "msg": _("请求参数格式错误")}
+        if isinstance(raw_book_id, float) and raw_book_id != book_id:
+            return {"err": "params.error", "msg": _("请求参数格式错误")}
+
         status = req.get("serialize_status")
         if status not in (OnlineBookMeta.SERIAL, OnlineBookMeta.FINISHED, OnlineBookMeta.UNKNOWN):
             return {"err": "params.error", "msg": _("非法的连载状态")}
+
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
+            return {"err": "user.no_permission", "msg": _("无权限，非管理员或书籍所有者无法操作")}
+
         meta = self.session.query(OnlineBookMeta).filter(OnlineBookMeta.book_id == book_id).first()
         if not meta:
             return {"err": "params.not_found", "msg": _("该书不是网络书或未保存")}
