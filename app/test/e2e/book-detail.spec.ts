@@ -57,6 +57,13 @@ test.describe('Book Detail Page', () => {
         });
     }
 
+    test('offers WebP alongside the existing cover formats in the edit page', async ({ page }) => {
+        await page.goto(`/book/${bookId}/edit`);
+        const picker = page.locator('input[type="file"]');
+        await expect(picker).toHaveAttribute('accept', /image\/jpeg, image\/png, image\/gif, image\/webp/);
+        await expect(page.getByText('支持 JPG、PNG、GIF、WebP 格式，大小不超过 5 MB')).toBeVisible({ timeout: 15_000 });
+    });
+
     test('manages and opens linked editions', async ({ page }, testInfo) => {
         const second = books.find(book => book.id !== bookId);
         const candidate = {
@@ -692,10 +699,12 @@ test.describe('Book Detail Page', () => {
 
         const toolAction = page.getByRole('link', { name: 'TXT 编码修复' });
         await expect(toolAction).toBeVisible();
+        const detail = page.waitForResponse(response => new URL(response.url()).pathname === `/api/book/${bookId}`);
         await toolAction.click();
 
         await expect(page).toHaveURL(`/plugins/txt-fixer?book_id=${bookId}`);
-        await expect(page.getByText(/测试书 — 测试作者/)).toBeVisible();
+        expect((await (await detail).json()).book.id).toBe(bookId);
+        await expect(page.getByText(`${apiBook.book.title} — ${apiBook.book.authors.join(', ')} [EPUB/TXT]`, { exact: true })).toBeVisible();
     });
 
     test('shows EPUB conversion routes without unavailable routes', async ({ page }) => {

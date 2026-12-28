@@ -18,7 +18,9 @@ def routes():
         captcha,
         comic,
         files,
+        koreader,
         kosync,
+        mcp,
         meta,
         network_comic,
         network_library,
@@ -49,6 +51,7 @@ def routes():
     routes += wap.routes()
     routes += meta.routes()
     routes += booksource_admin.routes()
+    routes += koreader.routes()
     routes += network_library.routes()
     routes += network_comic.routes()
     routes += audiobook.routes()
@@ -59,6 +62,7 @@ def routes():
     routes += captcha_routes
     logging.info("CAPTCHA routes registered: %s", [r[0] for r in captcha_routes])
     routes += theme.routes()  # 必须在 files.routes() 之前，否则静态 catch-all 会拦截 /api/themes/*
+    routes += mcp.routes()  # 必须在 files.routes() 之前，否则静态 catch-all 会拦截 /api/mcp/*
     routes += webdav.routes()  # 必须在 files.routes() 之前，否则静态 catch-all 会拦截 /books/*
     routes += files.routes()
     return routes
