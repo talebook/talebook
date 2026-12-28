@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>有声书任务后台更新</title>
+    <style>
+        body { max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #242b34; background: #fff; font: 1rem/1.7 system-ui, sans-serif; }
+        h1, h2 { line-height: 1.25; }
+        code { overflow-wrap: anywhere; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>有声书任务后台更新</h1>
+        <p>2026-12-11 · app · ACTIVE · TB-617</p>
+    </header>
+    <main>
+        <h2>原始诉求</h2>
+        <p>有声书任务运行时，页面反复显示刷新反馈，影响任务查看和脚本审查。</p>
+        <h2>目标</h2>
+        <p>及时显示进度和最终结果。后台更新期间保留滚动位置、键盘焦点、筛选条件和未保存的脚本输入。</p>
+        <h2>方案</h2>
+        <ul>
+            <li>首次加载沿用服务端数据；后台请求完成后再定时发起下一次，手动刷新和任务操作可以立即获取最新数据。</li>
+            <li>只有手动刷新显示按钮加载反馈。暂时断连时保留上次成功获取的任务和进度，并显示错误。</li>
+            <li>直接访问待审查任务或当前任务进入待审查时自动打开工作区。关闭后可通过任务卡片重新打开。</li>
+        </ul>
+        <h2>影响范围</h2>
+        <p>涉及 <code>/audio-jobs</code>、<code>/audio-job/:jid</code> 和 <code>spec/有声书.md</code>。复用 Talebook 任务接口和 Voicebook 进度数据。</p>
+        <h2>测试结果</h2>
+        <ul>
+            <li>通过 <code>node node_modules/@playwright/test/cli.js test --config .tb617-playwright.config.ts</code> 分两轮验证 10 个有声书用例。临时配置在 Windows 上用 Edge Chromium 启动仓库的模拟 API。覆盖两个入口上的慢请求、筛选空态、滚动、焦点、生成进度、断连恢复、最终发布及脚本草稿。高级制作旧用例的同文案断言改为定位任务状态和发布入口后通过。</li>
+            <li><code>npm run lint</code> 通过，仓库已有警告。<code>python scripts/check_spec.py</code> 和 <code>python scripts/check_design_docs.py</code> 校验领域规格与内部方案。</li>
+            <li>用 <code>interface-review full</code> 检查相对 <code>origin/master</code> 的完整改动及列表、详情两处引用，排除 Playwright 输出。浏览器覆盖桌面、320 px 窄屏、深色、失败和恢复状态，审查结论通过。</li>
+        </ul>
+        <p>浏览器验证使用模拟进度数据。真实语音供应商的生成和发布留给部署环境验收。</p>
+    </main>
+</body>
+</html>

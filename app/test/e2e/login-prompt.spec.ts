@@ -97,7 +97,7 @@ test.describe('Login prompt', () => {
         const trigger = page.getByTestId('header-login');
         await trigger.focus();
         await page.keyboard.press('Enter');
-        await expect(loginPrompt(page)).toBeVisible();
+        await expect(loginPrompt(page).getByLabel('用户名')).toBeFocused();
 
         await page.keyboard.press('Escape');
         await expect(loginPrompt(page)).toBeHidden();
