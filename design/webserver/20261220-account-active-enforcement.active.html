@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="TB-672：在登录、会话恢复和受保护接口统一强制账号 active 状态。" />
+    <link rel="icon" href="data:," />
+    <title>账号 active 状态在登录与会话恢复中强制生效 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <!-- OPTIONAL：宽屏页边轨道。删减章节时同步维护轨道、浮动目录与正文 section。 -->
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#evidence"><span class="rail-index">04</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">08</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <!-- OPTIONAL：视口没有足够页边余白时自动使用，不压缩正文。details 提供无脚本可用的开合能力。 -->
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <!-- REQUIRED：标题、摘要和顶部元信息。tags 可增删，不固定字段数量。 -->
+      <header class="hero">
+        <h1>账号 active 状态在登录与会话恢复中强制生效</h1>
+        <p class="sub">未激活或被管理员停用的账号不能登录；已有签名会话在后续请求中按未登录处理，重新激活后同一会话恢复可用。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：登录、会话恢复、请求鉴权、阅读/漫画/上传/推送/阅读进度接口、管理接口；<code>spec/用户.md</code></span>
+          <span class="chip">需求来源：TB-672 / TB-636 第四轮 QA</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <!-- REQUIRED：保留用户原话或可追溯的原始需求，不要只写二次概括。 -->
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“账号的 <code>active</code> 状态没有在登录和会话恢复时强制校验：未激活账号可直接登录；管理员把用户置为 <code>active=False</code> 后，已有 cookie 在 7 天有效期内仍可访问未单独校验 <code>is_active()</code> 的接口。影响包括绕过邮箱激活流程，以及禁用账号不能即时生效。”</div>
+            <p>来源是 TB-636 第四轮 QA 排查（TB-672，Medium）。代码中 <code>comic.py</code>、<code>files.py</code>、<code>reading_progress.py</code>、<code>network_comic.py</code> 已有局部 <code>is_active()</code> 检查，说明登录和通用会话层漏了同样的校验；本次要求登录与会话恢复两条路径都补上，并覆盖所有受保护入口。</p>
+          </section>
+
+          <!-- REQUIRED：目标与非目标一起写，防止范围在实现期漂移。 -->
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul><li>密码正确但 <code>active=False</code> 的账号登录返回 <code>user.activation_required</code>，不建立会话。</li><li>已有会话的账号被停用后，<code>get_current_user()</code> 视为未登录；<code>@auth</code>/<code>@is_admin</code> 与阅读、漫画、上传、推送、阅读进度等入口统一拒绝。</li><li>不清理会话 cookie；账号重新激活后，同一 cookie 恢复可用。</li><li>保留登出、重发激活邮件两个例外，避免未激活用户无法自助处理。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不改注册、激活码生成和邮件模板。</li><li>不改管理员启用/停用用户的界面与接口。</li><li>不改变游客可访问的公开页面与公开书籍范围；未激活会话按游客处理时不会获得账号权限。</li><li>不处理管理员会话本身的 7 天过期策略。</li></ul></article>
+            </div>
+          </section>
+
+          <!-- OPTIONAL：用户可感知功能、角色权限或多入口覆盖发生变化时建议保留；按产品实际角色和入口增删列。 -->
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <p>按账号状态与入口说明拒绝行为；公开游客入口仍按既有配置工作。</p>
+            <div class="matrix-legend" aria-label="功能矩阵图例">
+              <span class="matrix-yes">支持</span>
+              <span class="matrix-conditional">条件支持</span>
+              <span class="matrix-no">不支持 / 不在范围</span>
+            </div>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>用户任务 / 功能</th><th>游客</th><th>登录用户</th><th>未激活 / 已停用</th><th>管理员</th><th>API / 协议</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">账号</th>
+                    <td><strong>登录与访问受保护接口</strong><br /><span class="matrix-note">激活后会话可用</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">公开入口</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">activation_required</span></td>
+                    <td>登录不建立会话；受保护 JSON 返回 <code>user.activation_required</code>；重新激活后同一 cookie 恢复</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">阅读与推送</th>
+                    <td><strong>在线阅读、下载、上传、推送、漫画</strong><br /><span class="matrix-note">不因游客开关被放行</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">按游客配置</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">按权限</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">拒绝</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">按权限</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">JSON 或 HTTP 403</span></td>
+                    <td>未激活会话在 guest fallback 之前被拒；在线阅读路径返回 403</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">自助处理</th>
+                    <td><strong>登出与重发激活邮件</strong><br /><span class="matrix-note">未激活会话的例外入口</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>可清除自己的 cookie；重发仅针对当前未激活会话本人</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- OPTIONAL：复杂缺陷、兼容性或架构改动建议保留证据表；简单改动可以删除。 -->
+          <section id="evidence" class="card">
+            <h2>4. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>未激活账号可凭密码登录</td><td><code>webserver/handlers/user.py</code> 的 <code>SignIn.sign_in()</code> 只校验密码与 <code>can_login()</code> 后调用 <code>login_user()</code></td><td>缺少 <code>is_active()</code> 校验，激活流程可被绕过</td></tr>
+                  <tr><td>停用账号已有 cookie 仍可访问部分接口</td><td><code>webserver/handlers/base.py</code> 的 <code>get_current_user()</code> 只按 <code>user_id</code> 查询 <code>Reader</code></td><td>通用会话层没有把 <code>active=False</code> 判为未登录；上传、设备、资料修改等未单独检查的接口受影响</td></tr>
+                  <tr><td>部分阅读入口已单独校验 <code>is_active()</code></td><td><code>webserver/handlers/comic.py</code>、<code>files.py</code>、<code>reading_progress.py</code>、<code>network_comic.py</code></td><td>证明业务预期是未激活不可用，登录与会话层需要对齐</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>测试库中 <code>Reader 31</code> 提供未激活账号样本；已登录用户停用后恢复的场景通过临时用户与签名 cookie 在 <code>tests/test_account_active.py</code> 中直接验证。</div>
+          </section>
+
+          <!-- REQUIRED：先给核心方案，再按内容选用流程、决策表、代码或 SVG。 -->
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>把 <code>active</code> 判定收敛到 <code>BaseHandler.get_current_user()</code> 与 <code>user_id()</code>：未激活账号视为未登录，同时在请求上记录 <code>inactive_user</code>，让 <code>@auth</code>/<code>@is_admin</code> 返回明确的 <code>user.activation_required</code>，并让带游客回退的阅读/上传/推送/漫画入口在回退前拒绝。登录入口在密码校验通过后、建立会话前做同样的拒绝。会话 cookie 保持不动，账号恢复激活后同一 cookie 自动恢复。</div>
+
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>登录或携带 cookie 的请求</b><p>密码登录、社交回调、Basic 认证或 <code>user_id</code> + <code>lt</code> 签名 cookie</p></article>
+              <article class="step"><span class="label">Guard</span><b>检查 Reader.active</b><p><code>SignIn</code> 在 <code>login_user()</code> 前拒绝；<code>get_current_user()</code> 把未激活账号置为未登录并记录 <code>inactive_user</code></p></article>
+              <article class="step"><span class="label">Core</span><b>统一鉴权与例外入口</b><p><code>@auth</code>/<code>@is_admin</code> 返回 <code>user.activation_required</code>；游客回退入口先拒绝；登出与重发激活邮件放行</p></article>
+              <article class="step"><span class="label">Output</span><b>拒绝或恢复</b><p>JSON 返回错误码或 HTTP 403；cookie 保留，重新激活后同一会话恢复</p></article>
+            </div>
+
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>登录校验位置</td><td>密码校验通过后、<code>can_login()</code> / 密码迁移 / <code>login_user()</code> 前检查 <code>is_active()</code></td><td>错误密码不泄露账号状态；未激活账号不写会话、不迁移密码</td><td>在密码校验前拒绝（会泄露激活状态）</td></tr>
+                  <tr><td>会话恢复</td><td><code>get_current_user()</code> 返回 <code>None</code> 并记录 <code>inactive_user</code>；<code>user_id()</code> 对未激活账号返回 <code>None</code></td><td>公开入口按游客处理，不获得账号权限；受保护入口能区分“没有会话”和“会话被停用”</td><td>直接删除 cookie（会导致重新激活后无法恢复）</td></tr>
+                  <tr><td>管理代理 cookie</td><td><code>admin_id</code> 仅在其对应用户存在、是管理员且 active 时生效</td><td>停用的管理员 cookie 不能继续提权</td><td>只校验 <code>is_admin()</code> 不校验 active</td></tr>
+                  <tr><td>登录响应的 HTTP 状态</td><td>保持 HTTP 200，仅返回 <code>user.activation_required</code></td><td>前端 <code>LoginForm.vue</code> 根据 <code>err</code>/<code>msg</code> 展示提示</td><td>改成 403 导致登录浮窗不显示错误文案</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <pre aria-label="会话恢复核心伪代码"><code>def get_current_user(self):
+    self.inactive_user = None
+    user = load_signed_session_user()
+    if user and not user.is_active():
+        self.inactive_user = user
+        return None
+    return user
+
+@auth
+def protected(self):
+    if not self.current_user:
+        if self.inactive_user: return activation_required()
+        return need_login()</code></pre>
+          </section>
+
+          <!-- REQUIRED FOR MATERIAL CHANGES：简单且无风险的改动可合并为一段，但不能隐去风险。 -->
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p>后端：<code>webserver/handlers/base.py</code>、<code>user.py</code>、<code>book.py</code>、<code>files.py</code>、<code>comic.py</code>、<code>network_comic.py</code>、<code>reading_progress.py</code>、<code>admin.py</code>、<code>plugin_exec.py</code>。接口：登录、登出、资料修改、受保护 JSON 接口、阅读/漫画/上传/推送/阅读进度路径、管理接口。配置与数据：无库表或配置变更。产品行为规格：<code>spec/用户.md</code>（§5.5、§7.2、§7.4）。i18n：新增三条中文/英文词条。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>会话 cookie 名称、签名方式与 7 天有效期不变；重新激活不要求重新登录。游客可访问的公开接口与公开书籍范围不变。注册、激活邮件、管理员启停用户接口不变。登录错误仍通过 HTTP 200 JSON 返回。</p></article>
+            </div>
+            <div class="callout"><strong>无界面影响：</strong>本次仅调整后端鉴权与错误返回，未修改前端模板、样式或交互；<code>LoginForm.vue</code> 与 <code>app/plugins/talebook.js</code> 已能展示 <code>user.activation_required</code> 与 403 结构化错误。剩余风险是前端若新增未识别该错误码的入口，需要按现有 <code>structuredForbiddenErrors</code> 约定处理。</div>
+            <div class="callout danger"><strong>主要风险：</strong>停用账号的旧 cookie 不再可用，会被按未激活错误拒绝（预期行为，需在发布说明中提示）。游客回退入口若遗漏 <code>inactive_user</code> 判断会把停用账号当游客放行；已通过相关回归测试覆盖阅读、漫画、上传、推送、进度和管理入口，并保留代码审查检查项。</div>
+            <div class="callout"><strong>回滚：</strong>单次提交回滚即可；无数据库迁移、缓存或配置清理。</div>
+          </section>
+
+          <!-- REQUIRED：保留真实执行记录、失败项与未执行原因。 -->
+          <section id="tests" class="card">
+            <h2>7. 测试结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>覆盖内容</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>认证与业务入口回归</td><td>Calibre 运行器执行 <code>pytest -q tests/test_account_active.py tests/test_comic_reader_host.py tests/test_comic_reader.py tests/test_conditional_reading_progress.py tests/test_readest_embed.py tests/test_wap.py tests/test_texttools.py</code></td><td>未激活登录被拒；停用会话在受保护/阅读/漫画/上传/推送/进度/插件/社交/管理入口被拒；漫画页与逐页令牌拒绝；重新激活恢复；登出与重发激活邮件例外</td><td class="verified">134 passed</td></tr>
+                  <tr><td>主流程与兼容</td><td>Calibre 运行器执行 <code>pytest -q tests/test_main.py tests/test_webdav.py tests/test_demo_mode.py tests/test_network_comic.py tests/test_annotations.py</code></td><td>登录/注册/激活/Basic Auth/管理/OPDS 主流程；WebDAV 拒绝停用账号；演示模式；在线漫画（Windows 跳过 Venera 用例）；标注评论鉴权</td><td class="verified">171 passed, 10 skipped</td></tr>
+                  <tr><td>数据与权限边界</td><td>Calibre 运行器执行 <code>pytest -q tests/test_reading_state.py tests/test_admin.py tests/test_network_library.py tests/test_book_write_permissions.py</code></td><td>阅读状态与条件进度、管理员启停/权限、网络书库权限、书籍写权限不回归</td><td class="verified">114 passed</td></tr>
+                  <tr><td>质量门禁</td><td><code>ruff check ./webserver --no-cache</code>、<code>ruff format --diff ./webserver --output-format concise --no-cache</code>、<code>pytest -q tests/test_swagger.py</code>、<code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code>（<code>make check-design</code> 目标脚本；本机无 make）</td><td>Python lint/格式、Swagger 定义（2 passed）、25 份领域规格与方案文档合并门禁</td><td class="verified">通过</td></tr>
+                  <tr><td>全量回归</td><td><code>pytest -q</code>（Calibre 运行器，先前快照）</td><td>服务端全量测试</td><td>本轮未重新执行；此前快照 2321 passed / 92 skipped / 39 failed，失败集中在音频 ffmpeg/外部依赖与临时目录路径相关环境用例，不作为本认证改动的通过依据</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout good"><strong>验证结论：</strong>本轮实际执行的相关回归共 421 项通过、10 项 Windows 跳过；lint、领域规格与方案校验通过。未重新执行的全量快照单列失败项与未执行原因，不写成已通过。</div>
+          </section>
+
+          <!-- OPTIONAL：grill 结论、实现偏离或后续修订需要可追溯时保留。 -->
+          <section id="decisions" class="card">
+            <h2>8. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-20：</strong>登录校验放在密码校验之后，避免通过错误响应探测账号激活状态；不修改密码算法迁移条件，未激活账号不触发迁移。</li>
+              <li><strong>2026-12-20：</strong>停用会话不清理 cookie，以保证管理员重新激活后同一浏览器会话恢复；因此前端看到的 <code>/api/user/info</code> 为未登录，但重新激活后自动恢复。</li>
+              <li><strong>2026-12-20：</strong><code>OnlineComicPages</code> 保持 HTTP 200 返回 <code>user.activation_required</code>（现有测试与其他 JSON 接口一致）；插件执行接口保留 HTTP 403，以兼容既有 <code>test_preview_requires_activation</code>。</li>
+              <li><strong>2026-12-20：</strong><code>UserSendActive</code> 与 <code>SignOut</code> 移除 <code>@auth</code> 限制，允许未激活会话重发激活邮件和清除登录状态。</li>
+              <li><strong>2026-12-20：</strong><code>ComicPageHandler</code> 在尝试逐页令牌回退前直接按停用会话返回 403，<code>get_authorized_comic</code> 先校验 <code>is_active()</code> 再校验阅读权限；WebDAV 既有 <code>is_active()</code> 校验补充停用账号回归测试。</li>
+            </ol>
+          </section>
+        </main>
+
+      </div>
+
+      <!-- REQUIRED：转 ACTIVE 时同步更新这里、title、顶部状态和文件名。 -->
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-20</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          // 保留第一节作为页首默认项，遇到还未进入阅读区的章节就停止查找。
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          // 一帧内只测量一次章节位置，合并滚动和窗口尺寸变化。
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>

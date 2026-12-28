@@ -133,7 +133,7 @@
                         v-for="localeItem in locales"
                         :key="localeItem.code"
                         :active="localeItem.code === locale"
-                        @click="setLocale(localeItem.code)"
+                        @click="$selectLocale(localeItem.code)"
                     >
                         <template #prepend>
                             <v-icon>{{ localeItem.code === locale ? 'mdi-check' : 'mdi-translate' }}</v-icon>
@@ -334,7 +334,7 @@ const store = useMainStore();
 const router = useRouter();
 const route = useRoute();
 const display = useDisplay();
-const { locale, locales, setLocale, t } = useI18n();
+const { locale, locales, t } = useI18n();
 
 const { sidebar, rail, toggleDrawer } = useNavigationDrawer(display.mdAndUp);
 const openedGroups = ref([]);
