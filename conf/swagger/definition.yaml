@@ -20,6 +20,7 @@ tags:
 - name: user - plugins | 插件
 - name: user - captcha | 验证码
 - name: user - theme | 主题
+- name: user - mcp | MCP 工具接口
 - name: admin - audiobook | 有声书
 - name: admin - system | 系统管理
 - name: admin - account | 账户
@@ -3067,7 +3068,7 @@ paths:
                   format: binary
               required:
               - cover
-        description: 提交元数据 JSON，或用 multipart 独立上传封面。
+        description: 提交元数据 JSON，或用 multipart 独立上传 JPEG、PNG、GIF 或 WebP 封面，文件最大 5 MB。
       tags:
       - user - book_detail | 书籍详情与操作
   /api/book/{book_id}/favorite:
@@ -4781,7 +4782,7 @@ paths:
       security: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 installed、params.invalid、params.email.invalid、params.username.invalid、params.password.invalid、db.connect_failed、db.error、file.permission。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 installed、params.invalid、params.email.invalid、params.username.invalid、params.password.invalid、params.site_default_locale、db.connect_failed、db.error、file.permission。
           content:
             application/json:
               schema:
@@ -4798,6 +4799,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -4870,6 +4873,8 @@ paths:
                   format: password
                 title:
                   type: string
+                site_default_locale:
+                  $ref: '#/components/schemas/SiteDefaultLocale'
                 username:
                   type: string
                 password:
@@ -4916,6 +4921,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -4982,7 +4989,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.download_filename_format、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.download_filename_format、params.site_default_locale、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -4999,6 +5006,8 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      site_default_locale:
+                        $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
                         type: boolean
                       INVITE_CODE:
@@ -5048,6 +5057,8 @@ paths:
               properties:
                 site_title:
                   type: string
+                site_default_locale:
+                  $ref: '#/components/schemas/SiteDefaultLocale'
                 INVITE_MODE:
                   type: boolean
                 INVITE_CODE:
@@ -5059,6 +5070,10 @@ paths:
                   type: boolean
                   default: true
                   description: 允许普通登录用户为可阅读的书创建、管理和发布自己的有声书项目。关闭后仅管理员可使用工作室。
+                AI_ENABLED:
+                  type: boolean
+                  default: false
+                  description: AI 模块总开关。关闭时 MCP 工具入口与令牌管理接口拒绝请求，用户信息中的 ai_enabled 与 mcp_enabled 为 false。
                 AUDIOBOOK_BACKUP_RETENTION:
                   type: integer
                 MAX_CHUNK_COUNT:
@@ -9969,6 +9984,26 @@ paths:
               - endpoint
       tags:
       - user - book_reading | 书籍阅读
+  /api/site/locale:
+    get:
+      summary: 读取站点默认语言
+      description: 访客可访问，包括未安装状态和私人书库的访问码页。
+      security: []
+      responses:
+        '200':
+          description: 站点的显示语言设置。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  site_default_locale:
+                    $ref: '#/components/schemas/SiteDefaultLocale'
+      tags:
+      - user - account | 账户
   /api/welcome:
     get:
       summary: 查询站点访问码状态
@@ -10076,6 +10111,12 @@ paths:
                         type: integer
                       demo_mode:
                         type: boolean
+                      ai_enabled:
+                        type: boolean
+                        description: AI 模块总开关是否开启。
+                      mcp_enabled:
+                        type: boolean
+                        description: MCP 工具入口是否可用，与 ai_enabled 同源。
                       allow:
                         type: object
                       upload:
@@ -10531,7 +10572,7 @@ paths:
       - user - account | 账户
     post:
       summary: 替换当前账号的推送设备
-      description: 需要登录。 省略 devices 或传入空数组会清空个人设备。
+      description: 需要登录。 省略 devices 或传入空数组会清空个人设备。最多 50 条；name 最长 64 字符、type 最长 32 字符、ip 最长 128 字符、schema 最长 8 字符、mailbox 最长 256 字符。port 通常为 1..65535，默认端口为 0 的设备类型（如 kindle）允许 0。
       security:
       - userCookie: []
         sessionTime: []
@@ -10562,21 +10603,30 @@ paths:
               properties:
                 devices:
                   type: array
+                  maxItems: 50
                   items:
                     type: object
                     properties:
                       name:
                         type: string
+                        maxLength: 64
                       type:
                         type: string
+                        maxLength: 32
                       ip:
                         type: string
+                        maxLength: 128
                       port:
                         type: integer
+                        minimum: 0
+                        maximum: 65535
+                        description: 默认端口为 0 的设备类型（如 kindle）允许 0，其余类型为 1..65535。
                       schema:
                         type: string
+                        maxLength: 8
                       mailbox:
                         type: string
+                        maxLength: 256
                         format: email
                         example: reader@example.invalid
       tags:
@@ -21934,6 +21984,291 @@ paths:
                 theme: {}
       tags:
       - user - theme | 主题
+  /api/mcp:
+    post:
+      summary: MCP JSON-RPC 2.0 工具入口
+      description: '需要 AI 模块开关开启并提供绑定了账号的 Bearer 令牌（Authorization: Bearer tbmcp_...）。支持 initialize、ping、tools/list、tools/call 与通知；请求体上限 128KB，批量最多 20 条，响应体上限 256KB。开关关闭返回 HTTP 403，令牌缺失或失效返回 HTTP 401。'
+      security:
+      - mcpBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+              - type: array
+                maxItems: 20
+                items:
+                  type: object
+            example:
+              jsonrpc: '2.0'
+              id: 1
+              method: tools/list
+              params: {}
+      responses:
+        '200':
+          description: JSON-RPC 2.0 响应；批量请求返回响应数组。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                - type: array
+                  items:
+                    type: object
+        '400':
+          description: 请求体不是合法 JSON 或 JSON-RPC 结构错误（err=mcp.invalid_json 或 mcp.invalid_request）。
+        '401':
+          description: 缺少、无效、过期或已撤销的 Bearer 令牌（err=mcp.unauthorized）。
+        '403':
+          description: AI 模块开关未开启（err=mcp.disabled）。
+        '413':
+          description: 请求体超过 128KB（err=params.too_large）。
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/health:
+    get:
+      summary: MCP 服务健康检查
+      description: 访客可访问。AI 模块开关关闭时返回 err=mcp.disabled 与 enabled=false。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  enabled:
+                    type: boolean
+                  status:
+                    type: string
+                  name:
+                    type: string
+                  version:
+                    type: string
+                  protocol_versions:
+                    type: array
+                    items:
+                      type: string
+                  tool_count:
+                    type: integer
+                  limit_bytes:
+                    type: integer
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/usage:
+    get:
+      summary: 获取 MCP 使用说明与客户端配置示例
+      description: 需要登录会话或有效的 MCP Bearer 令牌；示例只包含令牌占位符，不返回任何真实令牌。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      - mcpBearer: []
+      responses:
+        '200':
+          description: JSON 响应。未登录返回 err=user.need_login，开关关闭返回 mcp.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  enabled:
+                    type: boolean
+                  transport:
+                    type: string
+                  endpoint:
+                    type: string
+                  authorization:
+                    type: string
+                  client_config_example:
+                    type: object
+                  curl_example:
+                    type: string
+                  token_endpoints:
+                    type: object
+                  health_endpoint:
+                    type: string
+                  tools:
+                    type: array
+                    items:
+                      type: object
+                  notes:
+                    type: array
+                    items:
+                      type: string
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/auth:
+    post:
+      summary: 用账号密码换取绑定当前账号的 MCP 会话令牌
+      description: 不建立浏览器会话；成功时返回明文令牌（仅显示一次）与到期时间。受登录人机验证与演示模式登录策略约束。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+                  format: password
+                name:
+                  type: string
+                expires_in_days:
+                  type: integer
+                  minimum: 1
+                  maximum: 365
+                  default: 30
+              required:
+              - username
+              - password
+      responses:
+        '200':
+          description: JSON 响应。错误包括 params.invalid、params.no_user、captcha.invalid、permission、mcp.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  token:
+                    type: string
+                    description: 明文令牌，仅在创建响应中返回一次。
+                  token_type:
+                    type: string
+                    example: Bearer
+                  token_info:
+                    $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/token:
+    get:
+      summary: 列出当前账号的 MCP 令牌
+      description: 需要登录；只返回绑定当前账号的令牌元数据，不含明文与哈希。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。开关关闭返回 mcp.disabled，未登录返回 user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  tokens:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
+    post:
+      summary: 创建绑定当前账号的 MCP 令牌
+      description: 需要登录。普通读者只能创建有期限的 session 令牌（默认 30 天，最长 365 天）；管理员可创建无期限的 static 令牌。明文只在创建响应中返回一次。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind:
+                  type: string
+                  enum:
+                  - session
+                  - static
+                  default: session
+                name:
+                  type: string
+                  maxLength: 100
+                expires_in_days:
+                  type: integer
+                  minimum: 1
+                  maximum: 365
+                  description: 仅 session 令牌可设置；static 令牌不支持设置有效期。
+      responses:
+        '200':
+          description: JSON 响应。错误包括 permission、params.kind.invalid、params.name.invalid、params.expires_in_days.invalid、mcp.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  token:
+                    type: string
+                    description: 明文令牌，仅在创建响应中返回一次。
+                  token_type:
+                    type: string
+                    example: Bearer
+                  token_info:
+                    $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/token/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      description: 令牌 ID。
+      schema:
+        type: integer
+        minimum: 1
+    delete:
+      summary: 吊销当前账号的 MCP 令牌
+      description: 只能吊销绑定当前登录账号的令牌；吊销后立即失效。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。令牌不存在或不属于当前账号返回 params.token.invalid。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  token_info:
+                    $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
 components:
   parameters:
     AudiobookStudioProject:
@@ -22083,6 +22418,45 @@ components:
           format: date-time
         url:
           type: string
+    McpTokenInfo:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+          - session
+          - static
+        token_prefix:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        create_time:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked:
+          type: boolean
+        expired:
+          type: boolean
+        active:
+          type: boolean
+    SiteDefaultLocale:
+      type: string
+      description: 站点默认语言。空字符串表示跟随浏览器。
+      enum: ['', zh-CN, en-US, ru-RU]
   securitySchemes:
     basicAuth:
       type: http
@@ -22095,3 +22469,7 @@ components:
       type: apiKey
       in: cookie
       name: lt
+    mcpBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: tbmcp
