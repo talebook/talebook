@@ -97,6 +97,8 @@
     "coverError": "Choose a JPEG or PNG cover under 2 MB."
   },
   "common": {
+    "siteDefaultLanguage": "Default site language",
+    "followBrowserLanguage": "Use browser language",
     "welcome": "Welcome",
     "home": "Home",
     "login": "Login",
