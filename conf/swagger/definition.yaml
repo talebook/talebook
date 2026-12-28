@@ -4262,14 +4262,14 @@ paths:
         minimum: 0
     post:
       summary: 将书籍推送到选定设备
-      description: 需要登录。
+      description: 需要登录。Kindle 邮箱留空返回 params.missing，非字符串返回 params.invalid，格式错误或超过 254 字符返回 email.invalid。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 book.not_found、device.unsupported、params.invalid、params.missing、permission、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 email.invalid、book.not_found、device.unsupported、params.invalid、params.missing、permission、user.need_login。
           content:
             application/json:
               schema:
