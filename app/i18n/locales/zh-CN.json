@@ -97,6 +97,8 @@
     "coverError": "请选择小于 2 MB 的 JPEG 或 PNG 封面。"
   },
   "common": {
+    "siteDefaultLanguage": "站点默认语言",
+    "followBrowserLanguage": "跟随浏览器",
     "welcome": "欢迎使用",
     "home": "首页",
     "login": "登录",
@@ -182,7 +184,7 @@
     "coverImage": "封面图片",
     "selectCover": "选择封面图",
     "uploadCover": "上传封面",
-    "coverSupported": "支持 JPG、PNG、GIF 格式，大小不超过 5MB",
+    "coverSupported": "支持 JPG、PNG、GIF、WebP 格式，大小不超过 5 MB",
     "uploadCoverFailed": "封面上传失败",
     "enterNewName": "输入新名称",
     "enterNewTagName": "输入新标签名称",
