@@ -180,6 +180,29 @@ class TestBestCandidate(AutoFillTestCase):
     def _pick(self, records, mi):
         return self.service._best_candidate(records, mi, lambda method, *args: None)
 
+    def test_rejects_unconfirmed_ties_and_partial_names(self):
+        unknown = self._make_mi("Book", authors=["N/A"])
+        named = self._make_mi("Book", authors=["Johannes"])
+        self.assertIs(self._pick([named], unknown), named)
+        self.assertIsNone(self._pick([unknown, self._make_mi("Book", authors=["佚名"])], unknown))
+        self.assertIsNone(self._pick([named], self._make_mi("Book", authors=["Ann"])))
+
+    def test_equivalent_isbn_and_provider_identity(self):
+        from webserver.plugins.meta.douban_v2 import api as douban
+        from webserver.plugins.meta.neodb import api as neodb
+
+        local = self._make_mi("Book", authors=["佚名"], isbn="0-306-40615-2")
+        same = self._make_mi("Book", authors=["佚名"], isbn="9780306406157")
+        self.assertIs(self._pick([same], local), same)
+        item = {"title": "Book", "isbn": "9787115420533"}
+        for build in (
+            lambda data: douban.build_metadata(data, "", isbn=local.isbn),
+            lambda data: neodb.build_metadata(data, isbn=local.isbn),
+        ):
+            self.assertEqual(build(item).isbn, item["isbn"])
+            self.assertIsNone(self._pick([build(item)], local))
+            self.assertFalse(build({"title": "Book"}).isbn)
+
     def test_picks_matching_candidate_over_first_result(self):
         mi = self._make_mi("难道我是神", authors=["熊狼狗"])
         wrong = self._make_mi("余华杂文集", authors=["余华"])

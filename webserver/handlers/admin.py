@@ -18,7 +18,7 @@ from webserver.base.trash_manager import TrashManager
 from webserver.constants import DOWNLOAD_FILENAME_FORMATS
 from webserver.handlers.admin_opds_sources import AdminOpdsSources
 from webserver.handlers.base import BaseHandler, auth, is_admin, js, reader_identity_error
-from webserver.i18n import _
+from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import Item, Reader, ScanFile, is_duplicate_key_error
 from webserver.services.aliases import AliasService
 from webserver.services.autofill import AutoFillService
@@ -117,7 +117,7 @@ class AdminUsers(BaseHandler):
                 "is_active": user.is_active(),
                 "is_admin": user.is_admin(),
                 "is_demo": demo_mode.is_demo_user(CONF, user),
-                "extra": dict(user.extra),
+                "extra": user.public_extra(),
                 "provider": user.social_auth[0].provider
                 if hasattr(user, "social_auth") and user.social_auth.count()
                 else "register",
@@ -136,29 +136,43 @@ class AdminUsers(BaseHandler):
     def post(self):
         if not self.admin_user:
             return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
-        data = tornado.escape.json_decode(self.request.body)
+        try:
+            data = tornado.escape.json_decode(self.request.body)
+        except (ValueError, TypeError):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        if not isinstance(data, dict):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         uid = data.get("id", None)
 
         # 创建新用户逻辑
         if not uid:
             # 验证必填字段
-            if not all(
-                [
-                    data.get("username"),
-                    data.get("password"),
-                    data.get("name"),
-                    data.get("email"),
-                ]
-            ):
+            username = data.get("username")
+            password = data.get("password")
+            name = data.get("name")
+            email = data.get("email")
+            if not all([username, password, name, email]):
                 return {
                     "err": "params.fields.required",
                     "msg": _("用户名、密码、昵称和邮箱为必填项"),
                 }
 
-            username = data["username"]
-            password = data["password"]
-            name = data["name"]
-            email = data["email"]
+            if (
+                not isinstance(username, str)
+                or not (2 <= len(username) <= 20)
+                or not re.fullmatch(Reader.RE_USERNAME, username)
+            ):
+                return {"err": "params.username.invalid", "msg": _("用户名无效")}
+            if not isinstance(email, str) or not Reader.is_valid_email(email):
+                return {"err": "params.email.invalid", "msg": _("Email无效")}
+            if (
+                not isinstance(password, str)
+                or not (8 <= len(password) <= 20)
+                or not re.fullmatch(Reader.RE_PASSWORD, password)
+            ):
+                return {"err": "params.password.invalid", "msg": _("密码无效")}
+            if not isinstance(name, str):
+                return {"err": "params.invalid", "msg": _("昵称无效")}
 
             identity = {"username": username, "email": email}
             field = Reader.identity_conflict(self.session, **identity)
@@ -268,12 +282,15 @@ class AdminUsersBatch(BaseHandler):
 
 class AdminTestMail(BaseHandler):
     @js
-    @auth
+    @is_admin
     def post(self):
-        mail_enc = self.get_argument("smtp_encryption")
-        mail_server = self.get_argument("smtp_server")
-        mail_username = self.get_argument("smtp_username")
-        mail_password = self.get_argument("smtp_password")
+        mail_enc = self.get_argument("smtp_encryption", "")
+        mail_server = self.get_argument("smtp_server", "")
+        mail_username = self.get_argument("smtp_username", "")
+        mail_password = self.get_argument("smtp_password", "")
+
+        if not mail_server or not mail_username:
+            return {"err": "params.invalid", "msg": _("请填写 SMTP 服务器和发件邮箱")}
 
         mail_from = mail_username
         mail_to = mail_username
@@ -292,9 +309,9 @@ class AdminTestMail(BaseHandler):
                 encryption=mail_enc,
             )
             return {"err": "ok", "msg": _("发送成功")}
-        except Exception as e:
-            logging.error(traceback.format_exc())
-            return {"err": "email.server_error", "msg": str(e)}
+        except Exception:
+            logging.exception("Failed to send SMTP test mail")
+            return {"err": "email.server_error", "msg": _("邮件发送失败，请检查 SMTP 配置后重试")}
 
 
 class AdminOwnerMode(BaseHandler):
@@ -433,18 +450,20 @@ class AdminSettings(BaseHandler):
     @js
     @auth
     def post(self):
+        if not self.admin_user and not self.is_demo_fake_admin():
+            return {"err": "permission", "msg": _("无权访问此接口")}
+        data = tornado.escape.json_decode(self.request.body)
+        if data.get("site_default_locale", "") not in ("", *UI_LANGUAGES):
+            return {"err": "params.site_default_locale", "msg": _("请选择有效的站点默认语言")}
+
         if self.is_demo_fake_admin():
             # 演示模式下的“保存”只做参数校验，不写入 CONF、不落盘，
             # 让访客可以感受保存流程但不会影响真实运行配置。
-            data = tornado.escape.json_decode(self.request.body)
             return {
                 "err": "ok",
                 "rsp": data,
                 "msg": _("演示模式下设置不会真正保存"),
             }
-        if not self.admin_user:
-            return {"err": "permission", "msg": _("无权访问此接口")}
-        data = tornado.escape.json_decode(self.request.body)
         # 验证：如果启用了私人图书馆模式，访问码不能为空
         invite_mode = data.get("INVITE_MODE", False)
         invite_code = data.get("INVITE_CODE", "")
@@ -453,6 +472,18 @@ class AdminSettings(BaseHandler):
 
         if "DOWNLOAD_FILENAME_FORMAT" in data and data["DOWNLOAD_FILENAME_FORMAT"] not in DOWNLOAD_FILENAME_FORMATS:
             return {"err": "params.download_filename_format", "msg": _("请选择有效的下载文件名格式")}
+
+        if "MAX_UPLOAD_BOOKS" in data:
+            count = data["MAX_UPLOAD_BOOKS"]
+            try:
+                if type(count) is not int and not (isinstance(count, str) and count.strip().isdecimal()):
+                    raise ValueError("invalid book count")
+                count = int(count)
+                if not 1 <= count <= 2**53 - 1:
+                    raise ValueError("book count outside representable range")
+            except ValueError:
+                return {"err": "params.max_upload_books", "msg": _("单次上传书籍上限必须是正整数")}
+            data["MAX_UPLOAD_BOOKS"] = count
 
         # 验证：上传相关的大小类配置必须是合法的大小字符串（如 4MB），
         # 否则会导致 /api/user/info 或 Tornado max_buffer_size 在解析时抛异常
@@ -473,6 +504,8 @@ class AdminSettings(BaseHandler):
 
         if "ALLOW_AUDIOBOOK_STUDIO" in data and type(data["ALLOW_AUDIOBOOK_STUDIO"]) is not bool:
             return {"err": "params.audio_studio", "msg": _("有声书工作室权限需要布尔值")}
+        if "AI_ENABLED" in data and type(data["AI_ENABLED"]) is not bool:
+            return {"err": "params.ai_enabled", "msg": _("AI 模块开关需要布尔值")}
 
         if "AUDIOBOOK_BACKUP_RETENTION" in data:
             try:
@@ -526,6 +559,7 @@ class AdminSettings(BaseHandler):
             "INVITE_MESSAGE",
             "INVITE_MODE",
             "MAX_UPLOAD_SIZE",
+            "MAX_UPLOAD_BOOKS",
             "UPLOAD_CHUNK_ENABLED",
             "UPLOAD_CHUNK_THRESHOLD",
             "UPLOAD_CHUNK_SIZE",
@@ -539,6 +573,7 @@ class AdminSettings(BaseHandler):
             "SHOW_NETWORK_LIBRARY",
             "OPDS_ENABLED",
             "ENABLE_WEBDAV_SERVICE",
+            "ENABLE_KOREADER_SERVICE",
             "WEBDAV_SYNC_FOLDER",
             "WEBDAV_SYNC_FOLDER_NAME",
             "autoreload",
@@ -552,6 +587,7 @@ class AdminSettings(BaseHandler):
             "push_title",
             "push_content",
             "site_title",
+            "site_default_locale",
             "smtp_password",
             "smtp_server",
             "smtp_username",
@@ -580,6 +616,7 @@ class AdminSettings(BaseHandler):
             "DEFAULT_PAGE_SIZE",
             "ALLOW_AUDIOBOOK_STUDIO",
             "AUDIOBOOK_BACKUP_RETENTION",
+            "AI_ENABLED",
         ]
 
         args = loader.SettingsLoader()
@@ -687,6 +724,8 @@ class AdminTestDB(BaseHandler):
         # After install: require admin
         if CONF.get("installed", True):
             if not self.current_user:
+                if getattr(self, "inactive_user", None) is not None:
+                    return {"err": "user.activation_required", "msg": _("账号尚未激活")}
                 return {"err": "user.need_login", "msg": _("请先登录")}
             if not self.admin_user:
                 return {"err": "permission", "msg": _("无权访问此接口")}
@@ -778,11 +817,14 @@ class AdminInstall(BaseHandler):
         code = self.get_argument("code", "").strip()
         email = self.get_argument("email", "").strip().lower()
         title = self.get_argument("title", "").strip()
+        site_default_locale = self.get_argument("site_default_locale", "")
         invite = self.get_argument("invite", "").strip()
         username = self.get_argument("username", "").strip().lower()
         password = self.get_argument("password", "").strip()
         if not username or not password or not email or not title:
             return {"err": "params.invalid", "msg": _("填写的内容有误")}
+        if site_default_locale not in ("", *UI_LANGUAGES):
+            return {"err": "params.site_default_locale", "msg": _("请选择有效的站点默认语言")}
         if not Reader.is_valid_email(email):
             return {"err": "params.email.invalid", "msg": _("Email无效")}
         if len(username) < 2 or len(username) > 20 or not re.match(Reader.RE_USERNAME, username):
@@ -869,6 +911,7 @@ class AdminInstall(BaseHandler):
         # set a random secret
         args["cookie_secret"] = "%s" % uuid.uuid1()
         args["site_title"] = title
+        args["site_default_locale"] = site_default_locale
         if invite == "true" and code:
             args["INVITE_MODE"] = True
             args["INVITE_CODE"] = code
@@ -976,7 +1019,10 @@ class AdminBookList(BaseHandler):
             end = start + num
             page_ids = all_ids[start:end]
         if page_ids:
-            books = [utils.SimpleBookFormatter(b, self.cdn_url, self.api_url).format() for b in self.get_books(ids=page_ids)]
+            books = [
+                utils.SimpleBookFormatter(b, self.cdn_url, self.api_url, self.db).format()
+                for b in self.get_books(ids=page_ids)
+            ]
 
         return {"err": "ok", "items": books, "total": total}
 
@@ -1484,7 +1530,10 @@ class AdminSystemLogDownload(BaseHandler):
     async def get(self):
         if not self.current_user:
             self.set_status(403)
-            self.finish({"err": "user.need_login", "msg": _("请先登录")})
+            if getattr(self, "inactive_user", None) is not None:
+                self.finish({"err": "user.activation_required", "msg": _("账号尚未激活")})
+            else:
+                self.finish({"err": "user.need_login", "msg": _("请先登录")})
             return
         if not self.admin_user:
             self.set_status(403)

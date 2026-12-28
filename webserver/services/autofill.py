@@ -129,7 +129,10 @@ class AutoFillService(AsyncService):
         refer_mi.title = title
         refer_mi.title_sort = utils.get_title_sort(refer_mi.title)
 
+        series, series_index = mi.series, mi.series_index
         mi.smart_update(refer_mi, replace_metadata=True)
+        if series:
+            mi.series, mi.series_index = series, series_index
         session = self.session if self.session_maker else None
         set_metadata_preserving_external_paths(self.db, session, book_id, mi, ignore_errors=True)
         logging.info(_("自动更新书籍 id=[%d] 的信息，title=%s"), book_id, mi.title)
@@ -248,7 +251,7 @@ class AutoFillService(AsyncService):
         finalists = [candidate for score, candidate in scored if score == best_score]
         if len(finalists) > 1 and self._authors_conflict(finalists):
             # 同名不同作者（如《中国通史》的吕思勉版与傅乐成版）：无法判定是哪一本，宁可不写。
-            logging.warning(_("忽略更新书籍 title=%s : 多个同名候选的作者互不一致"), mi.title)
+            logging.warning(_("忽略更新书籍 title=%s : 多个同名候选无法确认作者一致"), mi.title)
             return None
 
         best = finalists[0]
@@ -267,7 +270,7 @@ class AutoFillService(AsyncService):
         for candidate in candidates:
             authors = author_keys(getattr(candidate, "authors", None))
             if not authors:
-                continue
+                return True
             if any(not authors_overlap(authors, other) for other in seen):
                 return True
             seen.append(authors)

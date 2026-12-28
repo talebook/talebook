@@ -13,7 +13,7 @@ _PERSON_NOISE_PATTERN = re.compile(r"\[[^\]]*\]|【[^】]*】|\([^)]*\)|（[^）
 _NON_WORD_PATTERN = re.compile(r"[\W_]+")
 
 # 信息源缺少作者时给出的占位值，这类作者不参与一致性校验。
-PLACEHOLDER_AUTHORS = frozenset({"佚名", "未知", "未详", "无名氏", "unknown", "anonymous", "n/a"})
+PLACEHOLDER_AUTHORS = frozenset({"佚名", "未知", "未详", "无名氏", "unknown", "anonymous", "na"})
 
 
 def title_without_suffix(title):
@@ -37,8 +37,16 @@ def normalize_person(name):
 
 
 def normalize_isbn(isbn):
-    """ISBN 归一化：只保留数字与校验位 X，便于比较带连字符的写法。"""
-    return re.sub(r"[^0-9X]", "", str(isbn or "").upper())
+    """将校验通过的 ISBN-10 转为等价的 978 ISBN-13。"""
+    value = re.sub(r"[^0-9X]", "", str(isbn or "").upper())
+    if not re.fullmatch(r"[0-9]{9}[0-9X]", value):
+        return value
+    check = sum((10 - i) * (10 if ch == "X" else int(ch)) for i, ch in enumerate(value))
+    if check % 11:
+        return value
+    prefix = "978" + value[:9]
+    total = sum(int(ch) * (3 if i % 2 else 1) for i, ch in enumerate(prefix))
+    return prefix + str(-total % 10)
 
 
 def author_keys(authors):
@@ -48,12 +56,8 @@ def author_keys(authors):
 
 
 def authors_overlap(left, right):
-    """两个作者集合是否指向同一个人，容忍「马尔克斯」与「加西亚·马尔克斯」这类写法。"""
-    for a in left:
-        for b in right:
-            if a == b or (len(a) > 1 and len(b) > 1 and (a in b or b in a)):
-                return True
-    return False
+    """仅匹配完整的归一化作者名，避免短名字命中其他作者的子串。"""
+    return bool(left & right)
 
 
 def str2date(s):

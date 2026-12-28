@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="TB-686 内部方案：移除 /api/book/txt/init 响应中的服务端绝对提取路径。" />
+    <link rel="icon" href="data:," />
+    <title>移除 TXT 初始化响应中的服务端绝对路径 · ACTIVE</title>
+    <style>
+      :root { color-scheme: light; --ink: #1f2937; --muted: #5a6475; --line: #d7dfeb; --accent: #df6d16; --accent-soft: #fff3e7; --green: #1f7a53; --green-soft: #e7f5ee; }
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: #f6f7fb; font: 14px/1.68 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; font-family: Consolas, "Liberation Mono", Menlo, monospace; overflow-wrap: anywhere; }
+      .page { width: min(1040px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { padding: 26px 28px; margin-bottom: 18px; background: #fff; border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 12px 30px rgba(15, 23, 42, .08); }
+      h1 { margin: 0 0 10px; font-size: clamp(28px, 4vw, 42px); line-height: 1.15; }
+      .sub { margin: 0; color: var(--muted); font-size: 16px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+      .chip { padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      h2 { margin: 0 0 14px; font-size: 22px; }
+      h3 { margin: 18px 0 8px; font-size: 16px; }
+      p { margin: 0 0 12px; color: #283548; }
+      ul, ol { margin: 8px 0 0 20px; padding: 0; color: #283548; }
+      li + li { margin-top: 6px; }
+      .callout { margin-top: 12px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 12px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: #fff8eb; }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+      .table-wrap { margin-top: 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+      table { width: 100%; border-collapse: collapse; background: #fff; font-size: 13px; }
+      th, td { padding: 10px 11px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { background: #f8fafc; color: #556376; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 12px 0 0; padding: 14px 16px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 12px; font: 13px/1.6 Consolas, "Liberation Mono", Menlo, monospace; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+      @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } .hero, .card { padding: 20px 18px; } }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content" style="position: fixed; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: #1f2937; transform: translateY(-160%);">跳到正文</a>
+    <div class="page">
+      <header class="hero">
+        <h1>移除 TXT 初始化响应中的服务端绝对路径</h1>
+        <p class="sub">从 <code>/api/book/txt/init</code> 的入队响应中移除无客户端用途的 <code>data.path</code>，避免泄露部署目录与提取路径结构。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：<code>GET /api/book/txt/init</code> 响应、Swagger、测试</span>
+          <span class="chip">需求来源：TB-686 / TB-636 QA 第 17 轮</span>
+        </div>
+      </header>
+
+      <main id="main-content">
+        <section id="request" class="card">
+          <h2>1. 原始诉求</h2>
+          <div class="callout warn">
+            “<code>GET /api/book/txt/init?id=&lt;book_id&gt;&amp;test=0</code> 在 TXT 尚未解析、把任务入队后返回的 JSON 中包含服务器绝对路径……从 <code>BookTxtInit</code> 成功响应中移除 <code>path</code>（<code>data.path</code>）字段。”
+          </div>
+          <p>问题位于 <code>webserver/handlers/book.py:2200-2249</code>：<code>fdir</code> 由 <code>CONF["extract_path"]</code> 与书籍 ID 拼接，<code>content_path = fdir + "/content.json"</code> 直接写入响应的 <code>data.path</code>。前端 <code>app/pages/book/[bid]/readtxt.vue:419</code> 与后续轮询只使用 <code>wait</code>、<code>que</code>、<code>name</code> 与解析结果，不读取 <code>data.path</code>。</p>
+        </section>
+
+        <section id="goals" class="card">
+          <h2>2. 目标与边界</h2>
+          <div class="grid">
+            <div>
+              <h3>目标</h3>
+              <ul>
+                <li>入队成功响应不再包含 <code>path</code> 字段或任何服务端绝对路径。</li>
+                <li>已解析响应的 <code>content</code>、<code>encoding</code>、<code>name</code> 与轮询流程、错误码保持不变。</li>
+                <li>更新 Swagger 定义与回归测试，断言响应不含 <code>CONF["extract_path"]</code> 路径。</li>
+              </ul>
+            </div>
+            <div>
+              <h3>非目标</h3>
+              <ul>
+                <li>不改变 TXT 解析服务、队列、等待时间估算或内容目录格式。</li>
+                <li>不修改其他接口的路径或文件读取行为。</li>
+                <li>不改动前端阅读器与 E2E mock 数据。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section id="design" class="card">
+          <h2>3. 方案</h2>
+          <div class="callout good"><strong>方案结论：</strong><code>content_path</code> 仅保留为服务端内部变量用于 <code>os.path.isfile</code> 与读取 <code>content.json</code>，不再序列化进 HTTP 响应。响应 <code>data</code> 仅保留 <code>wait</code>、<code>name</code>、<code>que</code>，与前端实际消费字段一致。</div>
+          <table>
+            <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+            <tbody>
+              <tr><td>路径字段处理</td><td>直接从响应移除 <code>data.path</code></td><td>前端无消费者，字段仅增加信息泄露面；保留等价替代字段仍无收益</td><td>返回相对标识或布尔值（当前无客户端需求，增加无谓契约）</td></tr>
+              <tr><td>兼容性</td><td>保持 <code>err</code>/<code>msg</code> 与其他 <code>data</code> 字段不变</td><td>阅读器不依赖被移除字段，既有解析与轮询流程不受影响</td><td>保留字段并脱敏（无使用价值且仍可能泄露结构）</td></tr>
+            </tbody>
+          </table>
+          <pre aria-label="响应契约"><code>GET /api/book/txt/init?id=2&amp;test=0  # 未解析入队
+{"err": "ok", "msg": "已加入队列", "data": {"wait": 30, "name": "书名", "que": 0}}</code></pre>
+        </section>
+
+        <section id="impact" class="card">
+          <h2>4. 影响范围、风险与回滚</h2>
+          <h3>影响范围</h3>
+          <p><code>webserver/handlers/book.py</code>（<code>BookTxtInit.get</code>）、<code>conf/swagger/definition.yaml</code>（<code>/api/book/txt/init</code> 响应 schema 与示例）、<code>tests/test_txt.py</code>。属于 API 响应字段删减与安全缺陷修复；领域规格 <code>spec/阅读器.md</code> 仅列举接口用途，未承诺返回路径字段，因此无需更新 <code>spec/</code>。</p>
+          <h3>保持不变</h3>
+          <p><code>content.json</code> 落盘位置、解析任务入队参数、队列计数与等待时间估算、已解析响应结构、权限与失败响应均不变。</p>
+          <div class="callout warn"><strong>主要风险：</strong>若有仓库外客户端依赖 <code>data.path</code>，将无法获得该字段；仓库内前端、E2E mock 与测试均无该依赖，影响面已确认。回滚只需恢复该字段及对应 Swagger/schema 与测试断言。</div>
+        </section>
+
+        <section id="tests" class="card">
+          <h2>5. 测试计划与结果</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+              <tbody>
+                <tr><td>单元 / 集成</td><td><code>python -m pytest tests/test_txt.py -q</code></td><td><code>test_cold_start_registers_and_enqueues</code> 断言响应无 <code>path</code> 且不包含提取目录名</td><td>本机缺少 Calibre（<code>ImportError: No module named 'calibre'</code>），测试在 <code>setUpModule</code> 阶段受阻；由 CI/带 Calibre 环境执行</td></tr>
+                <tr><td>API 契约</td><td><code>python -m pytest tests/test_swagger.py -q</code></td><td>Swagger 定义校验通过</td><td>通过（2 passed）</td></tr>
+                <tr><td>改动检查</td><td><code>git diff --check</code>、<code>python -m py_compile tests/test_txt.py webserver/handlers/book.py</code></td><td>无空白/语法错误</td><td>通过</td></tr>
+                <tr><td>质量门禁</td><td><code>make check-design</code></td><td>方案路径与单文件结构校验通过</td><td>通过（见 PR 验证记录）</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout warn"><strong>环境限制说明：</strong>本机未安装 Calibre，无法启动 Tornado 集成测试服务器；已在 <code>tests/test_txt.py</code> 增加确定性断言，并保留待 CI 完整执行的 <code>tests/test_txt.py</code> 回归。</div>
+        </section>
+      </main>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-20</footer>
+    </div>
+  </body>
+</html>
