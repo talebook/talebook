@@ -3035,7 +3035,7 @@ paths:
         minimum: 0
     post:
       summary: 编辑书籍元数据或上传封面
-      description: 需要登录，并拥有此书或具有管理员权限。 封面请求使用 cover 文件。单值字段支持 __DELETE__ 清空值；tags 与 authors 同时接受 __DELETE__ 或空数组，tags 清空为空集合，authors 清空后落为 Calibre 的 Unknown 占位作者。
+      description: 评分范围为 0 至 10，作者和标签应为字符串数组。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录，并拥有此书或具有管理员权限。 封面请求使用 cover 文件。单值字段支持 __DELETE__ 清空值；tags 与 authors 同时接受 __DELETE__ 或空数组，tags 清空为空集合，authors 清空后落为 Calibre 的 Unknown 占位作者。
       security:
       - userCookie: []
         sessionTime: []
@@ -3084,6 +3084,8 @@ paths:
                   type: string
                 rating:
                   type: number
+                  minimum: 0
+                  maximum: 10
                 language:
                   type: string
                 pubdate:
@@ -3211,7 +3213,7 @@ paths:
       deprecated: true
     post:
       summary: 设置一本书的收藏状态
-      description: 需要登录。
+      description: favorite 仅接受布尔值或整数 0、1。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
@@ -3241,7 +3243,10 @@ paths:
               type: object
               properties:
                 favorite:
-                  type: boolean
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
                   default: false
       tags:
       - user - book_detail | 书籍详情与操作
@@ -4015,7 +4020,7 @@ paths:
       - user - reading_state | 书架（包含阅读状态）
     post:
       summary: 更新个人书籍阅读状态及次数
-      description: 需要登录。
+      description: online_read 和 download 仅接受布尔值或整数 0、1。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
@@ -4052,9 +4057,15 @@ paths:
                   - 2
                   default: 0
                 download:
-                  type: integer
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
                 online_read:
-                  type: integer
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
       tags:
       - user - reading_state | 书架（包含阅读状态）
   /api/book/{book_id}/refer:
@@ -4497,7 +4508,7 @@ paths:
       deprecated: true
     post:
       summary: 更新一本书的书架收录状态
-      description: 需要登录。
+      description: shelf 仅接受布尔值或整数 0、1。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
@@ -4527,7 +4538,10 @@ paths:
               type: object
               properties:
                 shelf:
-                  type: boolean
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
                   default: false
       tags:
       - user - book_detail | 书籍详情与操作
