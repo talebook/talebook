@@ -136,29 +136,43 @@ class AdminUsers(BaseHandler):
     def post(self):
         if not self.admin_user:
             return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
-        data = tornado.escape.json_decode(self.request.body)
+        try:
+            data = tornado.escape.json_decode(self.request.body)
+        except (ValueError, TypeError):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        if not isinstance(data, dict):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         uid = data.get("id", None)
 
         # 创建新用户逻辑
         if not uid:
             # 验证必填字段
-            if not all(
-                [
-                    data.get("username"),
-                    data.get("password"),
-                    data.get("name"),
-                    data.get("email"),
-                ]
-            ):
+            username = data.get("username")
+            password = data.get("password")
+            name = data.get("name")
+            email = data.get("email")
+            if not all([username, password, name, email]):
                 return {
                     "err": "params.fields.required",
                     "msg": _("用户名、密码、昵称和邮箱为必填项"),
                 }
 
-            username = data["username"]
-            password = data["password"]
-            name = data["name"]
-            email = data["email"]
+            if (
+                not isinstance(username, str)
+                or not (2 <= len(username) <= 20)
+                or not re.fullmatch(Reader.RE_USERNAME, username)
+            ):
+                return {"err": "params.username.invalid", "msg": _("用户名无效")}
+            if not isinstance(email, str) or not Reader.is_valid_email(email):
+                return {"err": "params.email.invalid", "msg": _("Email无效")}
+            if (
+                not isinstance(password, str)
+                or not (8 <= len(password) <= 20)
+                or not re.fullmatch(Reader.RE_PASSWORD, password)
+            ):
+                return {"err": "params.password.invalid", "msg": _("密码无效")}
+            if not isinstance(name, str):
+                return {"err": "params.invalid", "msg": _("昵称无效")}
 
             identity = {"username": username, "email": email}
             field = Reader.identity_conflict(self.session, **identity)
@@ -559,6 +573,7 @@ class AdminSettings(BaseHandler):
             "SHOW_NETWORK_LIBRARY",
             "OPDS_ENABLED",
             "ENABLE_WEBDAV_SERVICE",
+            "ENABLE_KOREADER_SERVICE",
             "WEBDAV_SYNC_FOLDER",
             "WEBDAV_SYNC_FOLDER_NAME",
             "autoreload",
@@ -709,6 +724,8 @@ class AdminTestDB(BaseHandler):
         # After install: require admin
         if CONF.get("installed", True):
             if not self.current_user:
+                if getattr(self, "inactive_user", None) is not None:
+                    return {"err": "user.activation_required", "msg": _("账号尚未激活")}
                 return {"err": "user.need_login", "msg": _("请先登录")}
             if not self.admin_user:
                 return {"err": "permission", "msg": _("无权访问此接口")}
@@ -1515,7 +1532,10 @@ class AdminSystemLogDownload(BaseHandler):
     async def get(self):
         if not self.current_user:
             self.set_status(403)
-            self.finish({"err": "user.need_login", "msg": _("请先登录")})
+            if getattr(self, "inactive_user", None) is not None:
+                self.finish({"err": "user.activation_required", "msg": _("账号尚未激活")})
+            else:
+                self.finish({"err": "user.need_login", "msg": _("请先登录")})
             return
         if not self.admin_user:
             self.set_status(403)
