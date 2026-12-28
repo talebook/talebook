@@ -422,6 +422,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
                 self.admin_user = admin_user
             elif admin_user and not self.session_version_matches("admin_session_version", admin_user):
                 self.clear_auth_cookies()
+                return None
             elif admin_user:
                 # An invalid admin proxy must not log out the valid ordinary user.
                 self.clear_cookie("admin_id")
