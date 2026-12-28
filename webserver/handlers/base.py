@@ -195,7 +195,8 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
     def clear_auth_cookies(self):
         for key in ("user_id", "admin_id", "admin_session_version", "lt", "session_version"):
             self.clear_cookie(key)
-            self.cookies_cache[key] = None
+            if hasattr(self, "cookies_cache"):
+                self.cookies_cache[key] = None
 
     def set_secure_cookie(self, key, val, expires=None):
         self.cookies_cache[key] = val
@@ -419,12 +420,15 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
                 and self.session_version_matches("admin_session_version", admin_user)
             ):
                 self.admin_user = admin_user
+            elif admin_user and not self.session_version_matches("admin_session_version", admin_user):
+                self.clear_auth_cookies()
             elif admin_user:
                 # An invalid admin proxy must not log out the valid ordinary user.
                 self.clear_cookie("admin_id")
                 self.clear_cookie("admin_session_version")
-                self.cookies_cache["admin_id"] = None
-                self.cookies_cache["admin_session_version"] = None
+                if hasattr(self, "cookies_cache"):
+                    self.cookies_cache["admin_id"] = None
+                    self.cookies_cache["admin_session_version"] = None
         elif user and user.is_admin():
             self.admin_user = user
         return user
