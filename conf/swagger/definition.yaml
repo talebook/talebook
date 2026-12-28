@@ -14005,7 +14005,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.js_unsupported、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.js_unsupported、user.need_login。
           content:
             application/json:
               schema:
@@ -14139,7 +14139,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -14229,7 +14229,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -14297,7 +14297,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、permission.not_permit、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、permission.not_permit、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -14420,7 +14420,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、permission.not_permit、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、permission.not_permit、user.need_login。
           content:
             application/json:
               schema:
@@ -14718,7 +14718,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.js_unsupported、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.js_unsupported、user.need_login。
           content:
             application/json:
               schema:
@@ -14854,7 +14854,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -14945,7 +14945,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -15014,7 +15014,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、permission.not_permit、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、permission.not_permit、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -15140,7 +15140,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、permission.not_permit、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、permission.not_permit、user.need_login。
           content:
             application/json:
               schema:
@@ -15446,7 +15446,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、permission.not_permit、user.activation_required、venera.unsupported、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、permission.not_permit、user.activation_required、venera.unsupported、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
