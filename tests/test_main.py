@@ -10,6 +10,7 @@ import logging
 import os
 import shutil
 import sys
+import tempfile
 import time
 import unittest
 import urllib
@@ -372,6 +373,74 @@ class TestAppWithoutLogin(TestApp):
         for book in d["books"]:
             self.assertEqual(book["state"]["read_state"], 0)
 
+    def test_library_matches_any_requested_format_before_paginating(self):
+        for filters in ("format=pdf,TXT", "format=pdf&format=TXT"):
+            for start, expected in enumerate(([(BID_PDF, ["PDF"])], [(BID_TXT, ["TXT"])], [])):
+                with self.subTest(filters=filters, start=start):
+                    result = self.json("/api/library?%s&size=1&start=%d" % (filters, start))
+                    self.assertEqual(result["err"], "ok")
+                    self.assertEqual(result["total"], 2)
+                    self.assertEqual([(book["id"], book["available_formats"]) for book in result["books"]], expected)
+
+    def test_library_format_filter_excludes_catalog_entries_with_missing_files(self):
+        db = self.get_app().settings["legacy"]
+        path = db.format_abspath(BID_TXT, "TXT", index_is_id=True)
+        self.assertTrue(os.path.isfile(path))
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as directory:
+            saved_path = os.path.join(directory, "original")
+            os.replace(path, saved_path)
+            try:
+                self.assertIn("TXT", db.new_api.field_for("formats", BID_TXT))
+                result = self.json("/api/library?format=TXT&size=1")
+                self.assertEqual((result["err"], result["total"], result["books"]), ("ok", 0, []))
+            finally:
+                os.replace(saved_path, path)
+
+    def test_library_treats_keywords_as_literal_and_combines_them_with_filters(self):
+        for filters in (
+            {"query": "自由路", "format": "TXT"},
+            {"query": "曼德拉", "format": "TXT"},
+            {
+                "title": "自由路",
+                "author": "纳尔逊·曼德拉",
+                "publisher": "广西师范大学出版社",
+                "tag": "自传",
+                "format": "TXT",
+            },
+        ):
+            with self.subTest(filters=filters):
+                result = self.json("/api/library?" + urllib.parse.urlencode(filters))
+                self.assertEqual(result["err"], "ok")
+                self.assertEqual(result["total"], 1)
+                self.assertEqual([book["id"] for book in result["books"]], [BID_TXT])
+
+        for filters in (
+            {"title": "曼德拉"},
+            {"query": "title:漫漫自由路"},
+            {"query": "自由路", "format": "EPUB"},
+            {"title": "自由路", "author": "五味太郎"},
+            {"query": "自由路", "publisher": "unmatched publisher"},
+        ):
+            with self.subTest(filters=filters):
+                result = self.json("/api/library?" + urllib.parse.urlencode(filters))
+                self.assertEqual(result["err"], "ok")
+                self.assertEqual((result["total"], result["books"]), (0, []))
+
+    def test_library_stream_uses_the_same_format_and_keyword_filters(self):
+        for formats, start, total, expected in (
+            ("PDF,TXT", 0, 1, [(BID_TXT, ["TXT"])]),
+            ("PDF,TXT", 1, 1, []),
+            ("PDF", 0, 0, []),
+        ):
+            with self.subTest(formats=formats, start=start):
+                filters = {"query": "曼德拉", "format": formats, "start": start, "stream": "1"}
+                response = self.fetch("/api/library?" + urllib.parse.urlencode(filters))
+                self.assertEqual(response.code, 200)
+                self.assertEqual(response.headers["Content-Type"], "application/x-ndjson")
+                metadata, *books = [json.loads(line) for line in response.body.splitlines()]
+                self.assertEqual((metadata["err"], metadata["total"]), ("ok", total))
+                self.assertEqual([(book["id"], book["available_formats"]) for book in books], expected)
+
     def test_download(self):
         rsp = self.fetch("/api/book/1.epub", follow_redirects=False)
         self.assertEqual(rsp.code, 302)
@@ -431,6 +500,17 @@ class TestAppWithoutLogin(TestApp):
             installation.enabled = original_enabled
             installation.status = original_status
             session.commit()
+
+    def test_guest_send_to_device_kindle_rejects_invalid_mailbox(self):
+        with mock.patch.dict(webserver.handlers.book.CONF, {"ALLOW_GUEST_PUSH": True}):
+            with mock.patch("webserver.handlers.book.PluginRuntime") as runtime_cls:
+                with mock.patch("webserver.services.mail.MailService.send_book") as send_book:
+                    data = {"device_type": "kindle", "mailbox": "not-an-email"}
+                    result = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
+
+        self.assertEqual(result["err"], "email.invalid")
+        runtime_cls.assert_not_called()
+        send_book.assert_not_called()
 
     def test_user_devices_get(self):
         d = self.json("/api/user/devices")
@@ -628,6 +708,14 @@ class TestUser(TestWithUserLogin):
         session = get_db()
         user = session.query(models.Reader).filter(models.Reader.username == "active").first()
         user.permission = ""
+        user.active = False
+        session.commit()
+        d = self.json("/api/user/sign_in", method="POST", body="username=active&password=active66")
+        self.assertEqual(d["err"], "user.activation_required")
+
+        session = get_db()
+        user = session.query(models.Reader).filter(models.Reader.username == "active").first()
+        user.active = True
         session.commit()
         d = self.json("/api/user/sign_in", method="POST", body="username=active&password=active66")
         self.assertEqual(d["err"], "ok")
@@ -681,6 +769,122 @@ class TestUser(TestWithUserLogin):
     def test_devices_post_empty_list(self):
         d = self.json("/api/user/devices", method="POST", body=json.dumps({"devices": []}))
         self.assertEqual(d["err"], "ok")
+
+
+class TestUserDeviceValidation(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        session = get_db()
+        session.query(models.Device).filter(models.Device.reader_id == 1).delete()
+        session.commit()
+
+    def tearDown(self):
+        session = get_db()
+        session.query(models.Device).filter(models.Device.reader_id == 1).delete()
+        session.commit()
+        super().tearDown()
+
+    def post_devices(self, payload):
+        return self.json("/api/user/devices", method="POST", body=json.dumps(payload))
+
+    def personal_devices(self):
+        session = get_db()
+        devices = session.query(models.Device).filter(models.Device.reader_id == 1).order_by(models.Device.id).all()
+        return [device.to_dict() for device in devices]
+
+    def test_devices_post_rejects_invalid_items_without_modifying_existing(self):
+        existing = {
+            "name": "Existing",
+            "type": "boox",
+            "ip": "192.168.1.10",
+            "port": 8080,
+            "schema": "http",
+            "mailbox": "",
+        }
+        response = self.post_devices({"devices": [existing]})
+        self.assertEqual(response["err"], "ok")
+
+        invalid_payloads = [
+            {"devices": [{"port": "abc"}]},
+            {"devices": [{"port": 0}]},
+            {"devices": [{"type": "kindle", "port": -1}]},
+            {"devices": [{"type": "kindle", "port": 65536}]},
+            {"devices": [{"port": 65536}]},
+            {"devices": [{"port": None}]},
+            {"devices": [{"port": True}]},
+            {"devices": [1]},
+            {"devices": [{"name": 123}]},
+            {"devices": [{"name": "x" * 65}]},
+            {"devices": [{"type": "x" * 33}]},
+            {"devices": [{"ip": "x" * 129}]},
+            {"devices": [{"schema": "x" * 9}]},
+            {"devices": [{"mailbox": "x" * 257}]},
+            {"devices": [existing, {"port": "bad"}]},
+            {"devices": [{"name": "device-%d" % index} for index in range(51)]},
+            [existing],
+            None,
+        ]
+        for payload in invalid_payloads:
+            with self.subTest(payload=str(payload)[:80]):
+                response = self.post_devices(payload)
+                self.assertEqual(response["err"], "params.invalid")
+                self.assertEqual(self.personal_devices(), [existing])
+
+    def test_devices_post_accepts_zero_port_for_kindle_default_port(self):
+        response = self.post_devices(
+            {
+                "devices": [
+                    {
+                        "name": "Kindle",
+                        "type": "kindle",
+                        "port": 0,
+                        "schema": "http",
+                        "mailbox": "reader@kindle.com",
+                    },
+                    {"name": "Kindle string port", "type": "kindle", "port": "0"},
+                ]
+            }
+        )
+        self.assertEqual(response["err"], "ok")
+        saved = self.personal_devices()
+        self.assertEqual(saved[0]["type"], "kindle")
+        self.assertEqual(saved[0]["port"], 0)
+        self.assertEqual(saved[0]["mailbox"], "reader@kindle.com")
+        self.assertEqual(saved[1]["port"], 0)
+
+    def test_devices_post_accepts_defaults_boundaries_and_max_list(self):
+        max_lengths = {
+            "name": "n" * 64,
+            "type": "t" * 32,
+            "ip": "i" * 128,
+            "port": 1,
+            "schema": "s" * 8,
+            "mailbox": "m" * 256,
+        }
+        devices = [
+            {"name": "Defaults"},
+            {"name": "String port", "type": "kindle", "port": "65535"},
+            max_lengths,
+        ]
+        devices.extend({"name": "device-%d" % index, "port": 12121} for index in range(47))
+
+        response = self.post_devices({"devices": devices})
+        self.assertEqual(response["err"], "ok")
+        saved = self.personal_devices()
+        self.assertEqual(len(saved), 50)
+        self.assertEqual(
+            saved[0],
+            {
+                "name": "Defaults",
+                "type": "duokan",
+                "ip": "",
+                "port": 12121,
+                "schema": "http",
+                "mailbox": "",
+            },
+        )
+        self.assertEqual(saved[1]["port"], 65535)
+        self.assertEqual(saved[2], max_lengths)
 
 
 class TestFile(TestWithUserLogin):
@@ -888,8 +1092,9 @@ class TestBook(TestWithUserLogin):
                                             self.assertEqual(mock_send.call_count, 1)
                                             mock_boox.assert_called_once()
                                         else:
-                                            self.assertEqual(mail_result["err"], "permission")
-                                            self.assertEqual(device_result["err"], "permission")
+                                            expected = "permission" if active else "user.activation_required"
+                                            self.assertEqual(mail_result["err"], expected)
+                                            self.assertEqual(device_result["err"], expected)
                                             mock_send.assert_not_called()
                                             mock_boox.assert_not_called()
 
@@ -1098,6 +1303,36 @@ class TestBook(TestWithUserLogin):
         data = {"device_type": "kindle", "mailbox": ""}
         d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
         self.assertEqual(d["err"], "params.missing")
+
+    def test_send_to_device_kindle_rejects_invalid_mailbox(self):
+        invalid_mailboxes = [
+            ("not-an-email", "email.invalid"),
+            ("user@example", "email.invalid"),
+            ("user@example..com", "email.invalid"),
+            ("user@-example.org", "email.invalid"),
+            ("user@example-.org", "email.invalid"),
+            ("user@" + "a" * 64 + ".org", "email.invalid"),
+            ("a" * 250 + "@example.com", "email.invalid"),
+            (123, "params.invalid"),
+            (["unittest@kindle.com"], "params.invalid"),
+            ({"address": "unittest@kindle.com"}, "params.invalid"),
+        ]
+        for mailbox, expected_err in invalid_mailboxes:
+            with self.subTest(mailbox=mailbox):
+                with mock.patch("webserver.handlers.book.PluginRuntime") as runtime_cls:
+                    with mock.patch("webserver.services.mail.MailService.send_book") as send_book:
+                        data = {"device_type": "kindle", "mailbox": mailbox}
+                        d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
+                self.assertEqual(d["err"], expected_err)
+                runtime_cls.assert_not_called()
+                send_book.assert_not_called()
+
+    def test_send_to_device_kindle_accepts_padded_valid_mailbox(self):
+        with mock.patch("webserver.services.mail.MailService.send_book", return_value="Yo") as send_book:
+            data = {"device_type": "kindle", "mailbox": "  unittest@kindle.com  "}
+            d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
+        self.assertEqual(d["err"], "ok")
+        send_book.assert_called_once()
 
     def test_send_to_device_missing_type_url(self):
         data = {"device_type": "", "device_url": ""}
@@ -1731,10 +1966,25 @@ class TestAdmin(TestWithAdminUser):
 
 
 class TestOpds(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        settings = mock.patch.dict(main.CONF, {"OPDS_ENABLED": True})
+        settings.start()
+        self.addCleanup(settings.stop)
+
     def parse_xml(self, text):
         from xml.parsers.expat import ParserCreate
 
         ParserCreate().Parse(text, True)
+
+    def opds_v1_urls(self):
+        return [
+            "/opds/",
+            "/opds/nav/%s" % b"Otitle".hex(),
+            "/opds/category/%s/%s" % (b"tags".hex(), b"I71:tags".hex()),
+            "/opds/categorygroup/%s/%s" % (b"tags".hex(), b"C".hex()),
+            "/opds/search/%s" % urllib.parse.quote("韩寒"),
+        ]
 
     def test_opds(self):
         rsp = self.fetch("/opds/")
@@ -1804,11 +2054,25 @@ class TestOpds(TestWithUserLogin):
         self.assertEqual(rsp.code, 404)
 
     def test_opds_without_login(self):
-        main.CONF["INVITE_MODE"] = True
-        main.CONF["OPDS_ENABLED"] = False
-        rsp = self.fetch("/opds/nav/%s" % b"Otitle".hex())
-        self.assertEqual(rsp.code, 401)
-        main.CONF["INVITE_MODE"] = False
+        with mock.patch.dict(main.CONF, {"INVITE_MODE": True, "OPDS_ENABLED": False}):
+            rsp = self.fetch("/opds/nav/%s" % b"Otitle".hex())
+            self.assertEqual(rsp.code, 401)
+
+    def test_opds_v1_routes_rejected_when_disabled(self):
+        with mock.patch.dict(main.CONF, {"OPDS_ENABLED": False, "INVITE_MODE": False}):
+            for url in self.opds_v1_urls():
+                with self.subTest(url=url):
+                    rsp = self.fetch(url, follow_redirects=False)
+                    self.assertEqual(rsp.code, 302)
+                    self.assertIn("err=opds_disabled", rsp.headers["Location"])
+
+    def test_opds_v1_routes_available_when_enabled(self):
+        with mock.patch.dict(main.CONF, {"OPDS_ENABLED": True, "INVITE_MODE": False}):
+            for url in self.opds_v1_urls():
+                with self.subTest(url=url):
+                    rsp = self.fetch(url)
+                    self.assertEqual(rsp.code, 200, rsp.body)
+                    self.parse_xml(rsp.body)
 
 
 class TestOpds2(TestWithUserLogin):
@@ -1913,7 +2177,15 @@ class TestOpds2(TestWithUserLogin):
             self.assertEqual(response.code, 401)
             self.assertEqual(response.headers["WWW-Authenticate"], "Basic")
         with mock.patch.dict(main.CONF, {"OPDS_ENABLED": False}):
-            self.assertEqual(self.fetch("/opds/v2/", follow_redirects=False).code, 404)
+            for url in (
+                "/opds/v2/",
+                "/opds/v2/nav/" + b"Otitle".hex(),
+                "/opds/v2/category/" + b"tags".hex() + "/" + b"I71:tags".hex(),
+                "/opds/v2/categorygroup/" + b"tags".hex() + "/" + b"C".hex(),
+                "/opds/v2/search?query=" + urllib.parse.quote("韩寒"),
+            ):
+                with self.subTest(url=url):
+                    self.assertEqual(self.fetch(url, follow_redirects=False).code, 404)
         self.assertEqual(self.fetch("/opds/v2/nav/f").code, 404)
 
     def test_v2_links_use_public_proxy_host(self):
@@ -1965,12 +2237,13 @@ class TestJsonResponse(TestApp):
 
 class TestInviteMode(TestApp):
     def setUp(self):
+        self._previous_opds_enabled = main.CONF.get("OPDS_ENABLED", True)
         main.CONF["INVITE_MODE"] = True
         main.CONF["OPDS_ENABLED"] = True
         TestApp.setUp(self)
 
     def tearDown(self):
-        main.CONF["OPDS_ENABLED"] = False
+        main.CONF["OPDS_ENABLED"] = self._previous_opds_enabled
         main.CONF["INVITE_MODE"] = False
         TestApp.tearDown(self)
 
@@ -2072,6 +2345,24 @@ class TestBookDetailScope(TestApp):
                 self.assertEqual(d["err"], "ok")
                 ids = [b["id"] for b in d["books"]]
                 self.assertNotIn(BID_EPUB, ids)
+
+    def test_filtered_library_count_and_book_detail_share_book_visibility(self):
+        library_url = "/api/library?format=TXT&size=1&query=" + Q("自由路")
+        detail_url = "/api/book/%d" % BID_TXT
+        with temporary_book_scope(BID_TXT, "private", collector_id=2):
+            for user_id in (None, 3):
+                with self.subTest(user_id=user_id), mock.patch.object(BaseHandler, "user_id", return_value=user_id):
+                    result = self.json(library_url)
+                    self.assertEqual((result["err"], result["total"], result["books"]), ("ok", 0, []))
+                    self.assertEqual(self.json(detail_url)["err"], "book.not_found")
+
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                result = self.json(library_url)
+                detail = self.json(detail_url)
+                self.assertEqual((result["err"], result["total"]), ("ok", 1))
+                self.assertEqual([book["id"] for book in result["books"]], [BID_TXT])
+                self.assertEqual(detail["err"], "ok")
+                self.assertEqual([file["format"].upper() for file in detail["book"]["files"]], ["TXT"])
 
     def test_admin_search_shows_private_book_owned_by_other_user(self):
         with temporary_book_scope(BID_EPUB, "private", collector_id=2):
