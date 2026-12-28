@@ -231,7 +231,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             return False
         if not demo_mode.can_login(CONF, user):
             return False
-        if demo_mode.is_demo_mode(CONF) and not user.can_login():
+        if not user.can_login():
             return False
         self.mark_invited()
         self.login_user(user)
@@ -346,7 +346,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if not uid:
             return None
         user = self.session.get(Reader, uid)
-        if user is not None and not user.is_active():
+        if user is None or not user.is_active() or not user.can_login() or not demo_mode.can_login(CONF, user):
             return None
         return uid
 
@@ -374,7 +374,8 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if user is not None and not user.is_active():
             self.inactive_user = user
             return None
-
+        if user is not None and not user.can_login():
+            return None
         if not demo_mode.can_login(CONF, user):
             return None
 
@@ -387,7 +388,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             except (TypeError, ValueError):
                 admin_id = None
             admin_user = self.session.get(Reader, admin_id) if admin_id else None
-            if admin_user is not None and not (admin_user.is_admin() and admin_user.is_active()):
+            if admin_user is not None and not (
+                admin_user.is_admin()
+                and admin_user.is_active()
+                and admin_user.can_login()
+                and demo_mode.can_login(CONF, admin_user)
+            ):
                 admin_user = None
         if admin_user is not None:
             self.admin_user = admin_user
