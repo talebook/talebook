@@ -20,8 +20,8 @@ class ExecAction(NamedTuple):
 PROBE_FIELDS = ("params", "connection_id")
 EXEC_ACTIONS = {
     "tool.describe": ExecAction(plugin_booktools.tool_describe),
-    "tool.preview": ExecAction(plugin_booktools.tool_preview, ("book_id", "params")),
-    "tool.run": ExecAction(plugin_booktools.tool_run, ("book_id", "output_mode", "suffix", "params"), True),
+    "tool.preview": ExecAction(plugin_booktools.tool_preview, ("book_id", "book_ids", "params")),
+    "tool.run": ExecAction(plugin_booktools.tool_run, ("book_id", "book_ids", "output_mode", "suffix", "params"), True),
     "metadata.search": ExecAction(plugins.metadata_search, PROBE_FIELDS, True),
     "source.search": ExecAction(plugins.source_search, PROBE_FIELDS, True),
     "review.lookup": ExecAction(plugins.review_lookup, PROBE_FIELDS, True),
@@ -83,14 +83,14 @@ def _dispatch(handler, plugin_key, action, adapt=None):
 
 class PluginExec(BaseHandler):
     @js
-    @auth
+    @auth(forbidden=True)
     def post(self, plugin_key, action):
         return _dispatch(self, plugin_key, action)
 
 
 class LegacyPluginProbe(BaseHandler):
     @js
-    @auth
+    @auth(forbidden=True)
     def post(self, plugin_key, legacy_action):
         action = LEGACY_PROBES[legacy_action]
 
@@ -103,7 +103,7 @@ class LegacyPluginProbe(BaseHandler):
 
 class LegacyPluginFeature(BaseHandler):
     @js
-    @auth
+    @auth(forbidden=True)
     def post(self, plugin_key, action):
         return _dispatch(self, plugin_key, action, lambda request: request)
 
@@ -115,7 +115,7 @@ class LegacyBookTool(BaseHandler):
         self.action = action
 
     @js
-    @auth
+    @auth(forbidden=True)
     def post(self):
         def adapt(request):
             payload = {"book_id": request.get("book_id"), "params": {}}
@@ -148,7 +148,7 @@ class LegacyBookTool(BaseHandler):
 
 class LegacyEpubPresets(BaseHandler):
     @js
-    @auth
+    @auth(forbidden=True)
     def get(self):
         # 旧静态预设接口在插件停用时也返回选项。
         provider = REGISTRY.get("talebook.tool.epub-beautify")

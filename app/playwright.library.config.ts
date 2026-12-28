@@ -6,6 +6,7 @@ export default defineConfig(base, {
     testMatch: [
         'library.spec.ts',
         'book-scope.spec.ts',
+        'book-comments-xss.spec.ts',
         'metadata-api.spec.ts',
         'txt-initial-polling.spec.ts',
         'legado-selection.spec.ts',
@@ -14,8 +15,10 @@ export default defineConfig(base, {
         'plugins.spec.ts',
         'book-captcha.spec.ts',
         'login-prompt.spec.ts',
+        'notifications.spec.ts',
         'weread-import.spec.ts',
         'weread-workbench.spec.ts',
+        'admin-imports.spec.ts',
     ],
     use: { baseURL: 'http://127.0.0.1:9000' },
     reporter: [['list'], ['junit', { outputFile: 'test-results/library.xml' }]],

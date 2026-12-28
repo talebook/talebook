@@ -6,6 +6,7 @@ import datetime
 import functools
 import hashlib
 import html
+import io
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import tornado.escape
+from PIL import Image
 from tornado import web
 
 from webserver import demo_mode, loader, utils
@@ -82,7 +84,12 @@ from webserver.services.media_analysis import (
     has_mixed_media_formats,
     merge_media_type,
 )
-from webserver.services.metadata_search import SUGGESTION_FIELDS, search_suggestions, simplified_search_key
+from webserver.services.metadata_search import (
+    SUGGESTION_FIELDS,
+    filter_library_book_ids,
+    search_suggestions,
+    simplified_search_key,
+)
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
 
@@ -97,6 +104,24 @@ CONF = loader.get_settings()
 # 请求各建线程池而让超时任务无限累积线程。
 _METADATA_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="metadata-lookup")
 _PDF_UPLOAD_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdf-upload")
+
+# /mailto 与 Kindle 设备推送共用的邮箱地址格式与长度约束。
+_EMAIL_ADDRESS_PATTERN = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+_EMAIL_ADDRESS_MAX_LENGTH = 254
+
+
+def _is_valid_email_address(value):
+    """校验用于推送的邮箱地址：必须是字符串、长度受限且符合邮箱格式。"""
+    if (
+        not isinstance(value, str)
+        or not 0 < len(value) <= _EMAIL_ADDRESS_MAX_LENGTH
+        or _EMAIL_ADDRESS_PATTERN.fullmatch(value) is None
+    ):
+        return False
+    local, _, domain = value.partition("@")
+    if local.startswith(".") or local.endswith(".") or ".." in local:
+        return False
+    return all(0 < len(label) <= 63 and not label.startswith("-") and not label.endswith("-") for label in domain.split("."))
 
 
 def reader_resource_revision(path):
@@ -119,20 +144,24 @@ def readest_export_html():
 
 
 def require_online_read_permission(handler, structured=False, unauthenticated_status=None):
-    """Apply the permission policy shared by /read and reader resources.
-
-    For HTML pages guest denial redirects to /login; non-HTML resources can pass
-    ``unauthenticated_status`` (for example 401) to fail directly instead.
-    """
-    guest_like = not handler.current_user or demo_mode.is_demo_restricted(CONF, handler.current_user)
+    """Apply the permission policy shared by /read and reader resources."""
+    user = handler.current_user
+    if getattr(handler, "inactive_user", None) is not None:
+        if structured:
+            handler.set_status(403)
+            handler.write({"err": "user.activation_required", "msg": _("请先激活账号")})
+            handler.finish()
+            return False
+        raise web.HTTPError(403, reason=_("无权在线阅读，请先登录注册邮箱激活账号。"))
+    guest_like = not user or demo_mode.is_demo_restricted(CONF, user)
     if guest_like:
         if not CONF["ALLOW_GUEST_READ"]:
             if unauthenticated_status is not None:
                 raise web.HTTPError(unauthenticated_status, reason=_("请先登录"))
             handler.redirect("/login")
             return False
-    elif handler.current_user.can_read():
-        if not handler.current_user.is_active():
+    elif user.can_read():
+        if not user.is_active():
             if structured:
                 handler.set_status(403)
                 handler.write({"err": "user.activation_required", "msg": _("请先激活账号")})
@@ -274,7 +303,7 @@ class BookConverter(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍不存在")}
 
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限")}
 
         source_format = self.get_argument("source_format", "").strip().lower()
@@ -307,8 +336,6 @@ class BookConverter(BaseHandler):
             }
 
         if target_format == "cbz":
-            if not self.current_user.can_edit():
-                return {"err": "user.no_permission", "msg": _("无权限")}
             if book.get("media_type") != MEDIA_TYPE_COMIC:
                 return {"err": "params.convert.media_type", "msg": _("只有漫画型 EPUB 可以转换为 CBZ")}
             task = ConvertService().submit_comic_conversion(self.user_id(), book_id, book["fmt_epub"], book.get("title"))
@@ -334,7 +361,7 @@ class BookToPDF(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍不存在")}
 
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限")}
 
         fmts = []
@@ -892,7 +919,7 @@ class BookRefer(BaseHandler):
         mi = self.db.get_metadata(book_id, index_is_id=True)
         if not mi:
             return {"err": "params.book.invalid", "msg": _("书籍不存在")}
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限")}
 
         original_cover_data = mi.cover_data
@@ -953,6 +980,28 @@ class BookRefer(BaseHandler):
         return {"err": "ok"}
 
 
+def _parse_json_object_body(handler):
+    """解析 JSON 请求体，仅接受 JSON 对象，非法输入返回 None。"""
+    try:
+        data = tornado.escape.json_decode(handler.request.body)
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _parse_flag(value):
+    """解析明确布尔值，并兼容既有 0/1 整数写法。"""
+    if isinstance(value, bool):
+        return True, value
+    if type(value) is int and value in (0, 1):
+        return True, bool(value)
+    return False, None
+
+
+def _is_delete_marker(value):
+    return value == "__DELETE__" or (isinstance(value, list) and len(value) == 1 and value[0] == "__DELETE__")
+
+
 class BookEdit(BaseHandler):
     @js
     @auth
@@ -967,16 +1016,9 @@ class BookEdit(BaseHandler):
             return self.upload_cover(bid)
 
         # 处理常规编辑
-        data = tornado.escape.json_decode(self.request.body)
-        aliases = None
-        if "aliases" in data:
-            try:
-                aliases = clean_aliases(data["aliases"], excluded=[data.get("title") or book["title"]])
-            except ValueError:
-                return {"err": "params.aliases.invalid", "msg": _("别名参数无效")}
-        mi = self.db.get_metadata(bid, index_is_id=True)
-        original_title = mi.title
-        original_authors = tuple(mi.authors or ())
+        data = _parse_json_object_body(self)
+        if data is None:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         KEYS = [
             "authors",
             "title",
@@ -988,27 +1030,60 @@ class BookEdit(BaseHandler):
             "rating",
             "language",
         ]
+        clear_tags = False
+        for key, val in data.items():
+            if key not in KEYS or _is_delete_marker(val):
+                continue
+            if key in ("authors", "tags"):
+                if not isinstance(val, list) or any(not isinstance(item, str) for item in val):
+                    return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+            elif key == "rating":
+                if val is None:
+                    continue
+                if isinstance(val, bool) or not isinstance(val, (int, float)) or not 0 <= val <= 10:
+                    return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+            elif key == "title":
+                if not isinstance(val, str):
+                    return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+            else:
+                if val is not None and not isinstance(val, str):
+                    return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        pubdate = data.get("pubdate")
+        if pubdate not in (None, ""):
+            if not isinstance(pubdate, str):
+                return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+            if pubdate != "__DELETE__" and meta_common.str2date(pubdate) is None:
+                return {
+                    "err": "params.pudate.invalid",
+                    "msg": _("出版日期参数错误，格式应为 2019-05-10或2019-05或2019年或2019"),
+                }
+
+        aliases = None
+        if "aliases" in data:
+            try:
+                aliases = clean_aliases(data["aliases"], excluded=[data.get("title") or book["title"]])
+            except (TypeError, ValueError):
+                return {"err": "params.aliases.invalid", "msg": _("别名参数无效")}
+        mi = self.db.get_metadata(bid, index_is_id=True)
+        original_title = mi.title
+        original_authors = tuple(mi.authors or ())
         for key, val in data.items():
             if key in KEYS:
-                # 处理DELETE魔术字符串
-                is_delete = False
-                # 检查字符串类型
-                if val == "__DELETE__":
-                    is_delete = True
-                # 检查列表类型
-                elif isinstance(val, list) and len(val) == 1 and val[0] == "__DELETE__":
-                    is_delete = True
-
+                is_delete = _is_delete_marker(val)
                 if is_delete:
                     # 设置为空值，不同字段类型使用不同的空值
                     if key in ["authors", "tags"]:
-                        # 列表类型使用空列表
-                        # mi.set(key, [" "])
-                        pass
+                        # 列表类型使用空列表。Calibre 的 set_metadata 把空 tags 视为 null 而跳过，
+                        # 空 authors 会被规范化为 Unknown，所以 tags 还要单独调用 set_tags 清空。
+                        mi.set(key, [])
+                        if key == "tags":
+                            clear_tags = True
                     else:
                         # 其他类型使用空字符串
                         mi.set(key, " ")
                 else:
+                    if key == "comments":
+                        val = utils.sanitize_book_comments(val)
                     mi.set(key, val)
 
         # Let Calibre regenerate sort values for changed names. A sort value
@@ -1031,7 +1106,7 @@ class BookEdit(BaseHandler):
                     }
                 mi.set("pubdate", content)
 
-        if "tags" in data and not data["tags"]:
+        if clear_tags or ("tags" in data and not data["tags"]):
             self.db.set_tags(bid, [])
 
         set_metadata_preserving_external_paths(self.db, self.session, bid, mi)
@@ -1057,6 +1132,7 @@ class BookEdit(BaseHandler):
             "image/jpeg",
             "image/png",
             "image/gif",
+            "image/webp",
             "image/jpg",
             "image/pjpeg",
             "image/x-png",
@@ -1070,6 +1146,7 @@ class BookEdit(BaseHandler):
                 "jpeg",
                 "png",
                 "gif",
+                "webp",
                 "pjp",
                 "jpe",
                 "pjpeg",
@@ -1077,7 +1154,7 @@ class BookEdit(BaseHandler):
             ]:
                 return {
                     "err": "params.cover.type",
-                    "msg": _("只允许上传JPG、JPEG、PNG、GIF、PJP、PJPEG、JFIF、JPE格式的图片"),
+                    "msg": _("只允许上传 JPEG、PNG、GIF、WebP 格式的图片"),
                 }
 
         # 检查文件大小（限制为5MB）
@@ -1095,10 +1172,22 @@ class BookEdit(BaseHandler):
             if file_data.startswith(magic):
                 file_ext = ext
                 break
+        if file_data.startswith(b"RIFF") and file_data[8:12] == b"WEBP":
+            # Calibre serves covers as JPEG. Decode before updating the existing cover.
+            try:
+                with Image.open(io.BytesIO(file_data), formats=["WEBP"]) as image, io.BytesIO() as jpeg:
+                    frame = image.convert("RGBA")
+                    cover = Image.new("RGB", frame.size, "white")
+                    cover.paste(frame, mask=frame.getchannel("A"))
+                    cover.save(jpeg, "JPEG", quality=90)
+                    file_data = jpeg.getvalue()
+            except (OSError, ValueError, Image.DecompressionBombError):
+                return {"err": "params.cover.invalid", "msg": _("无法读取 WebP 封面图")}
+            file_ext = "jpeg"
         if file_ext is None:
             return {
                 "err": "params.cover.type",
-                "msg": _("只允许上传 JPEG、PNG、GIF 格式的图片"),
+                "msg": _("只允许上传 JPEG、PNG、GIF、WebP 格式的图片"),
             }
 
         try:
@@ -1117,17 +1206,11 @@ class BookEdit(BaseHandler):
             # 保存元数据
             set_metadata_preserving_external_paths(self.db, self.session, bid, mi)
 
-            # 清除缓存，确保下次获取书籍信息时从数据库读取最新数据
-            self.cache.invalidate()
-
+            self.cache.clear_caches(book_ids=[bid])
             return {"err": "ok", "msg": _("封面图上传成功")}
-        except Exception as e:
-            import traceback
-
-            logging.error(f"上传封面图失败: {e}")
-            logging.error(f"错误堆栈: {traceback.format_exc()}")
-            # 尝试直接返回成功，因为实际封面可能已经保存
-            return {"err": "ok", "msg": _("封面图上传成功")}
+        except Exception:
+            logging.exception("上传封面图失败")
+            return {"err": "params.cover.save", "msg": _("封面图保存失败")}
 
 
 class BookDelete(BaseHandler):
@@ -1163,6 +1246,8 @@ class BookDelete(BaseHandler):
 
 def book_download_denial(handler):
     user = handler.current_user
+    if getattr(handler, "inactive_user", None) is not None:
+        return "inactive", _("无权操作，请先登录注册邮箱激活账号。")
     # 演示账号遵循访客下载权限。
     if not user or demo_mode.is_demo_restricted(CONF, user):
         if not CONF["ALLOW_GUEST_DOWNLOAD"]:
@@ -1206,7 +1291,9 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
 
     def parse_url_path(self, url_path: str) -> str:
         filename = url_path.split("/")[-1]
-        bid, fmt = filename.split(".")
+        bid, dot, fmt = filename.rpartition(".")
+        if not dot or not (bid.isascii() and bid.isdigit()) or not fmt:
+            raise web.HTTPError(404, reason=_("书籍不存在"))
         fmt = fmt.lower()
         logging.error("download %s bid=%s, fmt=%s" % (filename, bid, fmt))
         book = self.get_book_or_404(bid)
@@ -1295,34 +1382,31 @@ class RecentBook(ListHandler):
 
 
 class LibraryBook(ListHandler):
+    def fmt(self, book):
+        data = super().fmt(book)
+        data["available_formats"] = [fmt.upper() for fmt in (book.get("available_formats") or [])]
+        return data
+
     @js
     async def get(self):
         title = _("书库")
-
-        publisher = self.get_argument("publisher", None)
-        author = self.get_argument("author", None)
-        tag = self.get_argument("tag", None)
-        book_format = self.get_argument("format", None)
         stream = self.get_argument("stream", None)
-
         ids = self.books_by_id()
+        for field in ("publisher", "author", "tag"):
+            value = self.get_argument(field, "")
+            if value and value != "全部":
+                facet_ids = set(self.db.search_getting_ids(f"{field}:'{value}'", ""))
+                ids = [book_id for book_id in ids if book_id in facet_ids]
 
-        if publisher and publisher != "全部":
-            publisher_books = self.db.search_getting_ids(f"publisher:'{publisher}'", "")
-            ids = list(set(ids) & set(publisher_books))
-
-        if author and author != "全部":
-            author_books = self.db.search_getting_ids(f"author:'{author}'", "")
-            ids = list(set(ids) & set(author_books))
-
-        if tag and tag != "全部":
-            tag_books = self.db.search_getting_ids(f"tag:'{tag}'", "")
-            ids = list(set(ids) & set(tag_books))
-
-        if book_format and book_format != "全部":
-            books = self.get_books(ids=ids)
-            ids = [book["id"] for book in books if f"fmt_{book_format.lower()}" in book]
-
+        formats = {fmt.strip().upper() for value in self.get_arguments("format") for fmt in value.split(",")}
+        formats.difference_update(("", "全部"))
+        ids = filter_library_book_ids(
+            self.cache,
+            ids,
+            formats=formats,
+            query=self.get_argument("query", ""),
+            title=self.get_argument("title", ""),
+        )
         if stream == "1":
             return await self.stream_book_list([], ids=ids, title=title, sort_by_id=True)
 
@@ -1465,11 +1549,14 @@ class BookUploadBase(BaseHandler):
     }
 
     def check_upload_permission(self):
+        user = self.current_user
+        if getattr(self, "inactive_user", None) is not None:
+            return {"err": "user.activation_required", "msg": _("账号尚未激活")}
         # 检查访客上传权限
-        if not self.current_user:
+        if not user:
             if not CONF.get("ALLOW_GUEST_UPLOAD", False):
                 return {"err": "user.need_login", "msg": _("请先登录")}
-        elif not self.current_user.can_upload():
+        elif not user.can_upload():
             return {"err": "permission", "msg": _("无权操作")}
         return None
 
@@ -1566,7 +1653,26 @@ class BookUploadBase(BaseHandler):
         with tempfile.TemporaryDirectory(prefix="pdf-upload-", dir=os.path.dirname(fpath)) as directory:
             yield os.path.join(directory, os.path.basename(fpath))
 
-    async def import_uploaded_book(self, fpath, fmt):
+    def resolve_upload_target(self):
+        """解析并校验“上传新格式”指定的目标书籍 bid。"""
+        raw_bid = self.get_argument("bid", "")
+        if not raw_bid:
+            return None, None
+        if not re.fullmatch(r"[1-9][0-9]{0,17}", raw_bid):
+            return None, {"err": "params.book.invalid", "msg": _("书籍不存在")}
+        bid = int(raw_bid)
+        books = self.db.get_data_as_dict(ids=[bid])
+        if not books:
+            return None, {"err": "params.book.invalid", "msg": _("书籍不存在")}
+        if (
+            not self.current_user
+            or not self.current_user.can_edit()
+            or not (self.is_admin() or self.is_book_owner(bid, self.user_id()))
+        ):
+            return None, {"err": "permission", "msg": _("无权操作")}
+        return books[0], None
+
+    async def import_uploaded_book(self, fpath, fmt, target_book=None):
         try:
             analysis = analyze_media_file(fpath, fmt)
         except InvalidMediaError as err:
@@ -1602,21 +1708,34 @@ class BookUploadBase(BaseHandler):
             # 确保author_sort也被设置，与批量导入逻辑保持一致
             mi.author_sort = mi.authors[0] if mi.authors else ""
 
+        mi.comments = utils.sanitize_book_comments(mi.comments)
         logging.info("upload mi.title = " + repr(mi.title))
-        books = self.db.books_with_same_title(mi)
+        target_book_id = int(target_book["id"]) if target_book is not None else None
+        if target_book_id is not None:
+            target_formats = target_book.get("available_formats") or ()
+            if isinstance(target_formats, str):
+                target_formats = target_formats.replace(",", " ").split()
+            if any(str(value).upper() == fmt.upper() for value in target_formats):
+                self._save_media_type(target_book_id, analysis.media_type)
+                return {
+                    "err": "samebook",
+                    "msg": _("书籍《%s》已存在这一图书格式 %s") % (target_book.get("title") or mi.title, fmt),
+                    "book_id": target_book_id,
+                }
+
+        books = [] if target_book_id is not None else self.db.books_with_same_title(mi)
         same_author_book_id = None
 
         if books:
-            # 区分同名同作者和同名不同作者的书籍
-            candidates = self.db.get_data_as_dict(ids=books)
-            if fmt in MANAGED_DOCUMENT_FORMATS:
-                candidates = [
-                    book
-                    for book in candidates
-                    if self.current_user
-                    and self.current_user.can_edit()
-                    and (self.is_admin() or self.is_book_owner(book["id"], self.user_id()))
-                ]
+            # 区分同名同作者和同名不同作者的书籍。只有当前用户可编辑且为管理员
+            # 或书籍所有者时，才允许把上传格式合并到已有书籍、修改其元数据。
+            candidates = [
+                book
+                for book in self.db.get_data_as_dict(ids=books)
+                if self.current_user
+                and self.current_user.can_edit()
+                and (self.is_admin() or self.is_book_owner(book["id"], self.user_id()))
+            ]
             for b in matching_import_books(mi, fmt, candidates):
                 book_authors = b.get("authors", [])
                 mi_authors = mi.authors
@@ -1633,8 +1752,28 @@ class BookUploadBase(BaseHandler):
                             "book_id": same_author_book_id,
                         }
 
+        if target_book_id is not None:
+            logging.info(
+                "import [%s] to target book %d from %s with format %s",
+                repr(mi.title),
+                target_book_id,
+                fpath,
+                fmt,
+            )
+            added = add_book_format(self.db, target_book_id, mi, fpath, fmt, replace=False)
+            if not added:
+                if self.cache.has_format(target_book_id, fmt.upper()):
+                    self._save_media_type(target_book_id, analysis.media_type)
+                    return {
+                        "err": "samebook",
+                        "msg": _("书籍《%s》已存在这一图书格式 %s") % (target_book.get("title") or mi.title, fmt),
+                        "book_id": target_book_id,
+                    }
+                return {"err": "upload.error", "msg": _("上传失败，请稍后再试")}
+            book_id = target_book_id
+            self._save_media_type(book_id, analysis.media_type)
         # 如果存在同名同作者书籍，添加格式到该书籍
-        if same_author_book_id:
+        elif same_author_book_id:
             logging.info("import [%s] from %s with format %s", repr(mi.title), fpath, fmt)
             add_book_format(self.db, same_author_book_id, mi, fpath, fmt)
             book_id = same_author_book_id
@@ -1697,6 +1836,9 @@ class BookUpload(BookUploadBase):
         err = self.check_upload_permission()
         if err:
             return err
+        target_book, err = self.resolve_upload_target()
+        if err:
+            return err
         name, data = self.get_upload_file()
         if not name or data is None:
             return {"err": "params.ebook", "msg": _("请选择要上传的文件")}
@@ -1732,7 +1874,7 @@ class BookUpload(BookUploadBase):
                 f.write(data)
             logging.debug("save upload file into [%s]", staged_path)
 
-            return await self.import_uploaded_book(staged_path, fmt)
+            return await self.import_uploaded_book(staged_path, fmt, target_book=target_book)
 
 
 class BookUploadChunk(BookUploadBase):
@@ -1744,6 +1886,9 @@ class BookUploadChunk(BookUploadBase):
             return {"err": "params.chunk_disabled", "msg": _("分片上传功能已禁用")}
 
         err = self.check_upload_permission()
+        if err:
+            return err
+        err = self.resolve_upload_target()[1]
         if err:
             return err
 
@@ -1807,6 +1952,9 @@ class BookUploadComplete(BookUploadBase):
             return {"err": "params.chunk_disabled", "msg": _("分片上传功能已禁用")}
 
         err = self.check_upload_permission()
+        if err:
+            return err
+        target_book, err = self.resolve_upload_target()
         if err:
             return err
 
@@ -1885,7 +2033,7 @@ class BookUploadComplete(BookUploadBase):
             shutil.rmtree(chunk_dir, ignore_errors=True)
 
             logging.debug("save chunked upload file into [%s]", staged_path)
-            return await self.import_uploaded_book(staged_path, fmt)
+            return await self.import_uploaded_book(staged_path, fmt, target_book=target_book)
 
 
 @functools.lru_cache(maxsize=1)
@@ -2249,10 +2397,27 @@ class BookTxtInit(BaseHandler):
             "data": {
                 "wait": wait,
                 "name": book["title"],
-                "path": content_path,
                 "que": que_len,
             },
         }
+
+
+def _check_push_permission(handler, permission_msg, inactive_msg):
+    """校验推送权限。
+
+    未登录访客是否允许推送仅由 ALLOW_GUEST_PUSH 控制；已登录用户无论开关取值如何，
+    都必须通过 push 能力权限与账号激活状态校验。
+    """
+    user = handler.current_user
+    if not user:
+        if not CONF["ALLOW_GUEST_PUSH"]:
+            return {"err": "user.need_login", "msg": _("请先登录")}
+        return None
+    if not user.can_push():
+        return {"err": "permission", "msg": permission_msg}
+    if not user.is_active():
+        return {"err": "permission", "msg": inactive_msg}
+    return None
 
 
 class BookSendToDevice(BaseHandler):
@@ -2263,16 +2428,17 @@ class BookSendToDevice(BaseHandler):
         book = self.get_book(book_id, raise_exception=False)
         if not book:
             return {"err": "book.not_found", "msg": _("书籍已不存在")}
+        if getattr(self, "inactive_user", None) is not None:
+            return {"err": "user.activation_required", "msg": _("账号尚未激活")}
 
         # 检查用户权限
-        if not CONF["ALLOW_GUEST_PUSH"]:
-            if not self.current_user:
-                return {"err": "user.need_login", "msg": _("请先登录")}
-            else:
-                if not self.current_user.can_push():
-                    return {"err": "permission", "msg": _("无权操作")}
-                elif not self.current_user.is_active():
-                    return {"err": "permission", "msg": _("无权操作，请先激活账号。")}
+        error = _check_push_permission(
+            self,
+            _("无权操作"),
+            _("无权操作，请先激活账号。"),
+        )
+        if error:
+            return error
 
         # 解析请求参数
         try:
@@ -2285,6 +2451,18 @@ class BookSendToDevice(BaseHandler):
 
         if not device_type:
             return {"err": "params.missing", "msg": _("设备类型和设备地址不能为空")}
+
+        # Kindle 设备使用邮箱地址：在触达插件运行时前完成类型/格式/长度校验，
+        # 与 /mailto 保持一致，避免非法地址进入 PluginRuntime/MailService。
+        if device_type == "kindle":
+            if mailbox is None or (isinstance(mailbox, str) and not mailbox.strip()):
+                return {"err": "params.missing", "msg": _("Kindle设备需要提供邮箱地址")}
+            if not isinstance(mailbox, str):
+                return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+            mailbox = mailbox.strip()
+            if not _is_valid_email_address(mailbox):
+                return {"err": "email.invalid", "msg": _("邮箱地址格式不正确")}
+
         try:
             PluginRuntime(self.session, CONF).provider_for(
                 PUSH_CAPABILITY,
@@ -2293,20 +2471,14 @@ class BookSendToDevice(BaseHandler):
         except PluginRuntimeError:
             return {"err": "device.unsupported", "msg": _("不支持的设备类型: %s") % device_type}
 
-        # Kindle设备使用邮箱地址，其他设备使用device_url
         if device_type == "kindle":
-            if not mailbox:
-                return {"err": "params.missing", "msg": _("Kindle设备需要提供邮箱地址")}
+            # Kindle设备通过邮件发送
+            return self._send_to_kindle(book, book_id, mailbox)
         else:
             # 地址可省略：回落到该用户上次保存在插件连接里的设备地址。
             device_url = device_url or self._saved_device_url(device_type)
             if not device_url:
                 return {"err": "params.missing", "msg": _("设备类型和设备地址不能为空")}
-
-        # Kindle设备通过邮件发送
-        if device_type == "kindle":
-            return self._send_to_kindle(book, book_id, mailbox)
-        else:
             return self._send_to_other_device(book, book_id, device_type, device_url)
 
     def _send_to_kindle(self, book, book_id, mail_to):
@@ -2393,6 +2565,9 @@ class BookSendToDevice(BaseHandler):
         if not file_path:
             return {"err": "file.not_found", "msg": _("书籍没有支持的文件格式（epub/azw3/pdf/txt）")}
 
+        if device_type == "koreader" and file_format != "epub":
+            return {"err": "format.not_supported", "msg": _("KOReader 设备仅支持推送 EPUB 格式书籍")}
+
         # 检查文件是否存在
         if not os.path.exists(file_path):
             return {"err": "file.missing", "msg": _("书籍文件不存在: %s") % file_path}
@@ -2470,15 +2645,16 @@ class BookSendToMail(BaseHandler):
         book = self.get_book(book_id, raise_exception=False)
         if not book:
             return {"err": "book.not_found", "msg": _("书籍已不存在")}
+        if getattr(self, "inactive_user", None) is not None:
+            return {"err": "user.activation_required", "msg": _("账号尚未激活")}
 
-        if not CONF["ALLOW_GUEST_PUSH"]:
-            if not self.current_user:
-                return {"err": "user.need_login", "msg": _("请先登录")}
-            else:
-                if not self.current_user.can_push():
-                    return {"err": "permission", "msg": _("无权限进行推送，请联系管理员检查权限")}
-                elif not self.current_user.is_active():
-                    return {"err": "permission", "msg": _("无权限进行操作，请先激活账号。")}
+        error = _check_push_permission(
+            self,
+            _("无权限进行推送，请联系管理员检查权限"),
+            _("无权限进行操作，请先激活账号。"),
+        )
+        if error:
+            return error
 
         # 解析请求参数
         try:
@@ -2491,8 +2667,7 @@ class BookSendToMail(BaseHandler):
             return {"err": "params.missing", "msg": _("邮箱地址不能为空")}
 
         # 验证邮箱地址格式
-        email_pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"
-        if not re.match(email_pattern, mail_to):
+        if not _is_valid_email_address(mail_to):
             return {"err": "email.invalid", "msg": _("邮箱地址格式不正确")}
 
         # 按优先级查找可用格式: EPUB > AZW3 > PDF > MOBI > TXT
@@ -2771,7 +2946,7 @@ class BookSaveMeta(BaseHandler):
     @auth
     def post(self, bid):
         book_id = int(bid)
-        if not self.is_admin() and not self.is_book_owner(book_id, self.user_id()):
+        if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限，非管理员或书籍所有者无法操作")}
 
         fmt = self.get_argument("fmt", None)
@@ -2848,8 +3023,12 @@ class BookFavorite(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍已不存在")}
         user_id = self.user_id()
-        data = tornado.escape.json_decode(self.request.body)
-        favorite_status = data.get("favorite", False)
+        data = _parse_json_object_body(self)
+        if data is None:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        valid, favorite_status = _parse_flag(data.get("favorite", False))
+        if not valid:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         reading_state = (
             self.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()
         )
@@ -2894,8 +3073,12 @@ class BookShelf(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍已不存在")}
         user_id = self.user_id()
-        data = tornado.escape.json_decode(self.request.body)
-        shelf_status = data.get("shelf", False)
+        data = _parse_json_object_body(self)
+        if data is None:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        valid, shelf_status = _parse_flag(data.get("shelf", False))
+        if not valid:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         reading_state = (
             self.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()
         )
@@ -2990,10 +3173,22 @@ class BookReadingState(BaseHandler):
         if not book:
             return {"err": "params.book.invalid", "msg": _("书籍已不存在")}
         user_id = self.user_id()
-        data = tornado.escape.json_decode(self.request.body)
+        data = _parse_json_object_body(self)
+        if data is None:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         read_state = data.get("read_state", 0)
-        if read_state not in [0, 1, 2]:
+        if type(read_state) is not int or read_state not in (0, 1, 2):
             return {"err": "params.invalid", "msg": _("阅读状态参数错误")}
+        online_read = None
+        if "online_read" in data and data["online_read"] is not None:
+            valid, online_read = _parse_flag(data["online_read"])
+            if not valid:
+                return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        download = None
+        if "download" in data and data["download"] is not None:
+            valid, download = _parse_flag(data["download"])
+            if not valid:
+                return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         reading_state = (
             self.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()
         )
@@ -3001,10 +3196,10 @@ class BookReadingState(BaseHandler):
             reading_state = ReadingState(book_id, user_id)
             self.session.add(reading_state)
         reading_state.set_read_state(read_state)
-        if data.get("online_read") is not None:
-            reading_state.set_online_read(data["online_read"])
-        if data.get("download") is not None:
-            reading_state.set_download(data["download"])
+        if online_read is not None:
+            reading_state.set_online_read(online_read)
+        if download is not None:
+            reading_state.set_download(download)
         self.session.commit()
         state_names = {0: "未读", 1: "在读", 2: "已读完"}
         return {"err": "ok", "msg": _("阅读状态已设置为：%s") % state_names[read_state]}
@@ -3100,6 +3295,9 @@ class BookReadingStats(BaseHandler):
             book_data["state"] = utils.ReadingStateFormatter.format_reading_state(state)
             current_reading_books.append(book_data)
 
+        from webserver.services.reading_stats import reading_stats_summary
+
+        duration = reading_stats_summary(self.session, user_id)
         return {
             "err": "ok",
             "stats": {
@@ -3109,6 +3307,9 @@ class BookReadingStats(BaseHandler):
                 "month_read_done": month_read_done,
                 "current_year": current_year,
                 "current_month": current_month,
+                "total_seconds": duration["total_seconds"],
+                "today_seconds": duration["today_seconds"],
+                "streak": duration["streak"],
             },
             "month_read_done_books": month_read_done_books,
             "current_reading_books": current_reading_books,

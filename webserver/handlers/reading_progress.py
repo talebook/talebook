@@ -63,6 +63,28 @@ def parse_write(body):
     return data
 
 
+def reading_access_error(handler, book_id):
+    """检查在线阅读权限与书籍可见性，返回错误码或 None。"""
+    if not handler.current_user.is_active():
+        return "user.activation_required"
+    if not handler.current_user.can_read():
+        return "user.no_permission"
+    if not handler.cache.has_id(book_id) or not handler.can_view_book(book_id):
+        return "params.book.invalid"
+    return None
+
+
+ACCESS_ERROR_MESSAGES = {
+    "user.activation_required": "请先激活账号",
+    "user.no_permission": "无权在线阅读",
+    "params.book.invalid": "书籍已不存在",
+}
+
+
+def access_error_response(error):
+    return {"err": error, "msg": _(ACCESS_ERROR_MESSAGES[error])}
+
+
 class BookReadingProgress(BaseHandler):
     """跨端同步指定书籍的阅读进度（如章节、CFI、百分比等，由客户端自定义结构）。"""
 
@@ -72,9 +94,11 @@ class BookReadingProgress(BaseHandler):
     @auth
     def post(self, id):
         book_id = int(id)
-        book = self.get_book(book_id, raise_exception=False)
-        if not book:
-            return {"err": "params.book.invalid", "msg": _("书籍已不存在")}
+        error = reading_access_error(self, book_id)
+        if error:
+            return access_error_response(error)
+        if not require_book_captcha(self, book_id, "read"):
+            return
         user_id = self.user_id()
         data = tornado.escape.json_decode(self.request.body)
         progress = data.get("progress")
@@ -82,6 +106,8 @@ class BookReadingProgress(BaseHandler):
             return {"err": "params.invalid", "msg": _("阅读进度参数错误")}
         if len(json.dumps(progress)) > self.MAX_PROGRESS_BYTES:
             return {"err": "params.invalid", "msg": _("阅读进度数据过大")}
+        if progress.get("kind") == "txt" and not progress_service.valid_txt_progress(progress):
+            return {"err": "params.invalid", "msg": _("阅读进度参数错误")}
         # 旧客户端和条件写入更新同一行。SQLite 中两条路径都先取写锁，确保按顺序更新。
         progress_service.lock_progress_transaction(self.session)
         reading_state = progress_service.save_progress(self.session, book_id, user_id, progress)
@@ -92,14 +118,25 @@ class BookReadingProgress(BaseHandler):
     @auth
     def get(self, id):
         book_id = int(id)
+        error = reading_access_error(self, book_id)
+        if error:
+            return access_error_response(error)
+        if not require_book_captcha(self, book_id, "read"):
+            return
         user_id = self.user_id()
         reading_state = (
             self.session.query(ReadingState).filter(ReadingState.book_id == book_id, ReadingState.reader_id == user_id).first()
         )
-        if not reading_state:
-            return {"err": "ok", "progress": {}, "update_time": None}
-        update_time = reading_state.progress_update_time.isoformat() if reading_state.progress_update_time else None
-        return {"err": "ok", "progress": reading_state.get_progress(), "update_time": update_time}
+        response = {"err": "ok", "progress": {}, "update_time": None}
+        if reading_state:
+            response["progress"] = reading_state.get_progress()
+            if reading_state.progress_update_time:
+                response["update_time"] = reading_state.progress_update_time.isoformat()
+        if self.get_argument("format", "") == "txt":
+            response["txt_scope"] = progress_service.digest(
+                [self.cache.library_id, progress_service.account_id(self.current_user), book_id]
+            )
+        return response
 
 
 class ProgressHandler(BaseHandler):
@@ -111,6 +148,8 @@ class ProgressHandler(BaseHandler):
         return bool(self.cache.library_id) and progress_service.supports_conditional_progress(self.session)
 
     def authenticated_account(self):
+        if getattr(self, "inactive_user", None) is not None:
+            return None
         reader = self.current_user
         if reader is None or not reader.can_login() or demo_mode.is_demo_restricted(CONF, reader):
             return None
@@ -119,6 +158,7 @@ class ProgressHandler(BaseHandler):
     def refresh_principal(self):
         # Re-read authorization inside the write transaction after the file preflight.
         self.admin_user = None
+        self.inactive_user = None
         self.current_user = self.get_current_user()
         if self.admin_user is not None and not self.admin_user.is_admin():
             self.admin_user = None
@@ -133,6 +173,8 @@ class ReadingProgressCapability(ProgressHandler):
         try:
             progress_service.lock_progress_transaction(self.session)
             self.refresh_principal()
+            if getattr(self, "inactive_user", None) is not None:
+                return {"err": "user.activation_required", "msg": _("账号尚未激活")}
             account = self.authenticated_account()
             if account is None:
                 return {"err": "user.need_login"}
@@ -168,17 +210,16 @@ class ConditionalReadingProgress(ProgressHandler):
         return await self.handle_progress(int(book_id), book_format.upper(), data)
 
     def check_access(self, book_id, data):
+        if getattr(self, "inactive_user", None) is not None:
+            return "user.activation_required"
         account = self.authenticated_account()
         if account is None:
             return "user.need_login"
         if data is not None and account != data["account_id"]:
             return "progress.account_mismatch"
-        if not self.current_user.is_active():
-            return "user.activation_required"
-        if not self.current_user.can_read():
-            return "user.no_permission"
-        if not self.cache.has_id(book_id) or not self.can_view_book(book_id):
-            return "params.book.invalid"
+        error = reading_access_error(self, book_id)
+        if error:
+            return error
         if not require_book_captcha(self, book_id, "read"):
             return "captcha.required"
         return None
