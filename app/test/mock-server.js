@@ -1030,6 +1030,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
     ALLOW_AUDIOBOOK_STUDIO: allowAudioStudio,
     AUDIOBOOK_BACKUP_RETENTION: 3,
     DOWNLOAD_FILENAME_FORMAT: 'id-title',
+    ENABLE_KOREADER_SERVICE: true,
   }
 })));
 

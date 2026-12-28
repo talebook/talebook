@@ -2494,6 +2494,9 @@ class BookSendToDevice(BaseHandler):
         if not file_path:
             return {"err": "file.not_found", "msg": _("书籍没有支持的文件格式（epub/azw3/pdf/txt）")}
 
+        if device_type == "koreader" and file_format != "epub":
+            return {"err": "format.not_supported", "msg": _("KOReader 设备仅支持推送 EPUB 格式书籍")}
+
         # 检查文件是否存在
         if not os.path.exists(file_path):
             return {"err": "file.missing", "msg": _("书籍文件不存在: %s") % file_path}
@@ -3202,6 +3205,9 @@ class BookReadingStats(BaseHandler):
             book_data["state"] = utils.ReadingStateFormatter.format_reading_state(state)
             current_reading_books.append(book_data)
 
+        from webserver.services.reading_stats import reading_stats_summary
+
+        duration = reading_stats_summary(self.session, user_id)
         return {
             "err": "ok",
             "stats": {
@@ -3211,6 +3217,9 @@ class BookReadingStats(BaseHandler):
                 "month_read_done": month_read_done,
                 "current_year": current_year,
                 "current_month": current_month,
+                "total_seconds": duration["total_seconds"],
+                "today_seconds": duration["today_seconds"],
+                "streak": duration["streak"],
             },
             "month_read_done_books": month_read_done_books,
             "current_reading_books": current_reading_books,
