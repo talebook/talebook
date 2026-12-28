@@ -461,6 +461,8 @@ class OpdsHandler(BaseHandler):
         # maintenance mode, upgrade request counting, version header, auth,
         # installed/invite checks and demo policy.
         super().prepare()
+        # 检查 OPDS 是否启用，统一放到基类中；v1 重定向提示，v2 返回 404
+        self.should_enable_opds()
 
     def categories(self):
         private_ids = self._get_private_book_ids()
@@ -811,10 +813,11 @@ class OpdsSearch(OpdsHandler):
 class Opds2Handler(OpdsHandler):
     allow_empty_acquisition = True
 
+    def send_opds_disabled(self):
+        raise web.HTTPError(404)
+
     def prepare(self):
         super().prepare()
-        if not CONF.get("OPDS_ENABLED", False):
-            raise web.HTTPError(404)
         # OPDS 客户端使用公开 URL。先去掉站点路径，再接代理配置的 OPDS 前缀，避免重复拼接。
         public_origin = self.site_url.removesuffix(BASE_PATH)
         self.public_prefix = urljoin(public_origin, CONF["opds_url_prefix"] or BASE_PATH).rstrip("/")
