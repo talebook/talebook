@@ -237,7 +237,7 @@ class TestNetworkSsrfHandlers(TestWithUserLogin):
         response = self.json("/api/book-sources/save", method="POST", body=body)
         self.assertEqual(response["err"], "params.invalid")
         self.assertNotIn("169.254.169.254", response["msg"])
-        tag = SaveOnlineBookService.make_tag(source_key, book_url)
+        tag = SaveOnlineBookService.make_tag(1, source_key, book_url)
         self.assertIsNone(BackgroundService().get_task_by_tag(tag))
         self.assertEqual(fake.calls, [])
 
