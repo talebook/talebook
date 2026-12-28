@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>管理接口发信测试授权修复 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>管理接口发信测试授权修复</h1>
+      <p>2026-12-19 · webserver · ACTIVE · TB-640</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p>修复 <code>/api/admin/testmail</code> 缺少管理员授权的问题。任意已登录用户原本可以触发服务器向任意 SMTP 主机和端口发起连接，形成权限绕过与 SSRF/端口探测面。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>接口只允许站点管理员调用；普通登录用户返回 <code>permission.not_admin</code>，匿名用户返回 <code>user.need_login</code>。管理员原有发信测试功能保持可用。本次只修复该接口，不改动其他管理接口。SMTP 主机与端口不增加白名单：管理员的发信测试与系统设置本就允许填写内网或自建 SMTP 服务，授权收口后不再对普通用户开放任意目标连接。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>将 <code>AdminTestMail.post</code> 的 <code>@auth</code> 替换为 <code>@is_admin</code>，与同文件其他管理接口保持一致。参数改为带默认值读取并校验 SMTP 服务器和发件邮箱，缺失时返回 <code>params.invalid</code>，避免参数缺失进入通用异常分支而向客户端回显堆栈。发信异常仍记录完整日志，但响应只返回通用提示 <code>email.server_error</code>，不再拼接原始异常文本，避免泄露内部主机、端口与错误细节。</p>
+      <p>同步更新 Swagger 定义中该接口的管理员权限说明、错误列表与响应描述。接口路径已在 <code>spec/系统设置.md</code> 的 API 接口表中登记，产品行为未改变，该文件无需修改。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <p>在仓库检出目录中使用 Windows Calibre 运行镜像 <code>talebook:tb585-servercore-cli</code>（挂载源码，<code>--network=none</code>）运行 unittest：<code>TestAdminTestMail</code>、<code>TestAdminTestDB</code>、<code>TestAdminSystemLog</code>、<code>TestAdminSettingsSecurity</code>、<code>TestAdminLibraryReconnect</code>，共 32 项，全部通过。</p>
+      <p>新增 <code>TestAdminTestMail</code> 5 项用例覆盖：管理员携带主机端口参数正常发信、普通登录用户返回 <code>permission.not_admin</code> 且不调用 SMTP、匿名用户返回 <code>user.need_login</code> 且不调用 SMTP、缺少参数返回 <code>params.invalid</code>、发信异常响应不包含内部主机、Token 或堆栈。</p>
+      <p><code>conf/swagger/definition.yaml</code> 使用同一 Calibre Python 环境的 PyYAML 解析通过；<code>test_swagger.py</code> 的断言未发现本接口相关回归。本环境无独立 Python/pytest，未运行完整 pytest 套件与 ruff；相关管理接口测试已通过，剩余风险为未跑全量回归和代码风格检查。</p>
+    </section>
+  </main>
+</body>
+</html>

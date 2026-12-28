@@ -77,6 +77,14 @@
                     </v-icon>
                     {{ t('audiobook.title') }}
                 </v-btn>
+                <v-btn
+                    v-if="book.can_create_audiobook"
+                    :to="`/audio-studio/${book.id}?create=1`"
+                    variant="tonal"
+                    prepend-icon="mdi-book-music-outline"
+                >
+                    {{ t('audiobook.createAudiobook') }}
+                </v-btn>
             </div>
 
             <div

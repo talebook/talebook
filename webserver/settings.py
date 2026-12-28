@@ -24,6 +24,7 @@ settings = {
     "scan_upload_path"   : "/data/books/imports/",
     "import_mode"   : "copy",
     "import_auto_watch_enabled": False,
+    "import_series_from_folder": False,
     "import_allowed_roots": ["/data/books/imports/"],
     "import_watch_interval_seconds": 30,
     "import_scan_batch_size": 500,
@@ -37,6 +38,7 @@ settings = {
     "login_url"     : "/login",
     "user_database" : 'sqlite:////data/books/calibre-webserver.db',
     "site_title"    : u"奇异书屋",
+    "site_default_locale": "",
     "ssl_crt_file"  : "/data/books/ssl/ssl.crt",
     "ssl_key_file"  : "/data/books/ssl/ssl.key",
 
@@ -70,6 +72,7 @@ settings = {
     # 允许上传的最大文件大小。分片关闭时限制单文件（整体上传）；
     # 分片开启时限制分片合并后的总文件大小（单分片大小由 UPLOAD_CHUNK_SIZE 控制）
     "MAX_UPLOAD_SIZE": "100MB",
+    "MAX_UPLOAD_BOOKS": 10,
 
     # 分片上传：允许的最大分片数量
     "MAX_CHUNK_COUNT": 4096,
@@ -87,6 +90,7 @@ settings = {
 
     "AUDIOBOOK_ENABLED": True,
     "AUDIOBOOK_PATH": "/data/books/audiobooks",
+    "ALLOW_AUDIOBOOK_STUDIO": True,
     "AUDIOBOOK_OWNER_GENERATE": False,
     "AUDIOBOOK_WORKERS": 1,
     "AUDIOBOOK_MIN_FREE_GB": 5,
@@ -101,12 +105,12 @@ settings = {
     "AUDIOBOOK_RUNNER_ENABLED": True,
     "VOICEBOOK_COMMAND": "voicebook-tool",
     "AUDIOBOOK_PROGRESS_STALE_SECONDS": 15,
-    "VOICEBOOK_EDGE_CONCURRENCY": 1,
+    "VOICEBOOK_EDGE_CONCURRENCY": 10,
     "VOICEBOOK_QWEN_CONCURRENCY": 2,
     # Empty means AUDIOBOOK_PATH/rate-limits/edge-budget.sqlite3, shared by every worker.
     "VOICEBOOK_EDGE_BUDGET_PATH": "",
-    "VOICEBOOK_EDGE_MAX_CONCURRENCY": 1,
-    "VOICEBOOK_EDGE_INTERVAL": 5,
+    "VOICEBOOK_EDGE_MAX_CONCURRENCY": 10,
+    "VOICEBOOK_EDGE_INTERVAL": 0,
     "VOICEBOOK_MAX_RETRIES": 2,
     "VOICEBOOK_RETRY_BACKOFF": 1,
     "VOICEBOOK_MAX_WAIT_SECONDS": 300,
@@ -191,6 +195,7 @@ settings = {
     'ALLOW_FEEDBACK' : True,
     'OPDS_ENABLED' : True,
     'ENABLE_WEBDAV_SERVICE' : True,
+    'ENABLE_KOREADER_SERVICE' : True,
     'WEBDAV_SYNC_FOLDER' : False,
     'WEBDAV_SYNC_FOLDER_NAME' : 'reader',
     'WEBDAV_SYNC_ROOT' : '/data',
@@ -203,9 +208,13 @@ settings = {
     'SHOW_NETWORK_LIBRARY': True,
 
     # 首页设置
+    'MAIN_PAGE_REQUIRE_LOGIN': False,
     'MAIN_PAGE_RANDOM_COUNT': 12,
     'MAIN_PAGE_RECENT_COUNT': 12,
     'DEFAULT_PAGE_SIZE': 60,
+
+    # AI 模块总开关。关闭时不提供 MCP 工具入口与令牌管理接口，前端隐藏相关入口。
+    'AI_ENABLED': False,
 
     # 网络书库 / 书源配置
     'BOOKSOURCE_CLEAN_ENABLED': True,        # 保存正文时是否去广告

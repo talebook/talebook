@@ -2,6 +2,7 @@
 import { readFileSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { normalizeBasePath, withBasePath } from './utils/base-path'
+import { WAP_MODE_LABEL } from './utils/wap-mode'
 
 const basePath = normalizeBasePath(process.env.TALEBOOK_BASE_PATH || '')
 
@@ -86,6 +87,8 @@ export default defineNuxtConfig({
         '/get/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/get/**' },
         '/read-comic/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/read-comic/**' },
         '/read-online-comic': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/read-online-comic' },
+        '/wap': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/wap' },
+        '/wap/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/wap/**' },
         '/books/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/books/**' },
         '/media/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/media/**' },
         '/static/themes/**': { proxy: (process.env.API_URL || 'http://127.0.0.1:8080') + '/static/themes/**' },
@@ -109,6 +112,12 @@ export default defineNuxtConfig({
             ],
             script: [
                 { type: 'module', src: withBasePath('/readest/legacy-worker-cleanup.js', basePath) }
+            ],
+            noscript: [
+                {
+                    tagPosition: 'bodyClose',
+                    innerHTML: `<div style="margin:1rem;color:#152638;background:#fff;font:1rem/1.5 sans-serif"><strong>Talebook</strong><p>完整版需要 JavaScript。</p><footer><a style="display:inline-block;min-height:44px;line-height:44px;color:#145ca1" href="${withBasePath('/wap/', basePath)}">${WAP_MODE_LABEL}</a></footer></div>`,
+                },
             ]
         }
     },
@@ -178,13 +187,8 @@ export default defineNuxtConfig({
         // 语言文件目录 - 相对于i18n/locales/目录
         langDir: 'locales/',
         
-        // 检测浏览器语言并重定向
-        detectBrowserLanguage: {
-            useCookie: true,
-            cookieKey: 'i18n_redirected',
-            redirectOn: 'root', // 在根路径检测并重定向
-            alwaysRedirect: false
-        },
+        // 由 ui-language 插件解析优先级，避免自动选择被记录为读者偏好。
+        detectBrowserLanguage: false,
         
         // Vue I18n 配置
         vueI18n: './i18n.config.ts'

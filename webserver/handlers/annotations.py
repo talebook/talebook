@@ -79,7 +79,12 @@ def _as_bool(value):
 class AnnotationHandlerMixin:
     def _annotation_dict(self, annotation):
         data = annotation.to_api_dict()
-        data["can_edit"] = annotation.reader_id == self.user_id()
+        is_owner = annotation.reader_id == self.user_id()
+        data["can_edit"] = is_owner
+        if not is_owner:
+            # 外部副本与客户端幂等标识只属于作者本人，其他读者只看到本站权威正文。
+            data.pop("sources", None)
+            data.pop("client_id", None)
         return data
 
     def _json_body(self):
@@ -109,7 +114,8 @@ class AnnotationHandlerMixin:
                     return None
         source_filters = {field: value for field, value in self._source_filters().items() if value is not None}
         if source_filters:
-            query = query.join(AnnotationSource)
+            # 外部映射只属于记录作者，按来源筛选只命中自己的记录，避免探测他人公开记录的外部来源。
+            query = query.join(AnnotationSource).filter(Annotation.reader_id == self.user_id())
             for field, value in source_filters.items():
                 query = query.filter(getattr(AnnotationSource, field) == value)
             query = query.distinct()

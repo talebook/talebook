@@ -3,5 +3,5 @@
 </template>
 
 <script setup lang="ts">
-import AudioJobsPage from '@/components/AudioJobsPage.vue';
+definePageMeta({ middleware: 'studio-access', hideUpload: true, key: route => route.path });
 </script>
