@@ -39,6 +39,41 @@ test.describe('Library Pages', () => {
         }
     });
 
+    test('Series links keep escaped names from numbered folders distinct', async ({ page }) => {
+        const names = ['Shelf / Collection [[1]]', 'Shelf / Collection [[2]]'];
+        await page.route(url => url.pathname === '/api/series', route => route.fulfill({
+            json: {
+                err: 'ok',
+                items: names.map((name, index) => ({ id: index + 1, name, count: 1 })),
+                total: names.length,
+                pages: 1,
+            },
+        }));
+        await page.route(url => url.pathname.startsWith('/api/series/'), async route => {
+            const name = decodeURIComponent(new URL(route.request().url()).pathname.slice('/api/series/'.length));
+            const index = names.indexOf(name);
+            if (index === -1) {
+                await route.fulfill({ status: 404 });
+                return;
+            }
+            await route.fulfill({
+                json: {
+                    err: 'ok',
+                    title: name,
+                    books: [{ ...apiRecent.books[0], title: `Folder book ${index + 1}` }],
+                    total: 1,
+                },
+            });
+        });
+
+        for (const [index, name] of names.entries()) {
+            await page.goto('/series');
+            await page.getByTestId('metadata-items').getByTitle(name, { exact: true }).click();
+            await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+            await expect(page.getByText(`Folder book ${index + 1}`, { exact: true }).first()).toBeVisible();
+        }
+    });
+
     test('Library opens a paginated picker for high-cardinality chip filters', async ({ page }) => {
         await page.setViewportSize({ width: 960, height: 800 });
         await page.goto('/library');
