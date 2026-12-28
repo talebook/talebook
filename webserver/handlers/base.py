@@ -189,7 +189,6 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
     def session_version_matches(self, cookie_key, user):
         expected = self.session_version_claim(user.id, user.session_version)
         stored = self._cookie_text(self.get_secure_cookie(cookie_key))
-        # Cookies issued before session_version existed carry no version claim.
         legacy = self.session_version_claim(user.id, 0)
         return (stored or legacy) == expected
 
@@ -255,7 +254,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             return False
         if not demo_mode.can_login(CONF, user):
             return False
-        if demo_mode.is_demo_mode(CONF) and not user.can_login():
+        if not user.can_login():
             return False
         self.mark_invited()
         self.login_user(user)
@@ -373,7 +372,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if not uid:
             return None
         user = self.session.get(Reader, uid)
-        if user is not None and not user.is_active():
+        if user is None or not user.is_active() or not user.can_login() or not demo_mode.can_login(CONF, user):
             return None
         return uid
 
@@ -401,23 +400,24 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if user is not None and not user.is_active():
             self.inactive_user = user
             return None
-
+        if user is not None and not user.can_login():
+            return None
         if not demo_mode.can_login(CONF, user):
             return None
 
         self.admin_user = None
+        admin_user = None
         admin_id = self._cookie_text(self.get_secure_cookie("admin_id"))
         if admin_id and user is not None:
-            admin = self.session.get(Reader, int(admin_id)) if admin_id.isdigit() else None
-            if (
-                not admin
-                or not admin.is_admin()
-                or not admin.is_active()
-                or not self.session_version_matches("admin_session_version", admin)
-            ):
-                self.clear_auth_cookies()
-                return None
-            self.admin_user = admin
+            admin_user = self.session.get(Reader, int(admin_id)) if admin_id.isdigit() else None
+            if admin_user and admin_user.is_admin() and admin_user.is_active() and admin_user.can_login() and demo_mode.can_login(CONF, admin_user) and self.session_version_matches("admin_session_version", admin_user):
+                self.admin_user = admin_user
+            elif admin_user:
+                # An invalid admin proxy must not log out the valid ordinary user.
+                self.clear_cookie("admin_id")
+                self.clear_cookie("admin_session_version")
+                self.cookies_cache["admin_id"] = None
+                self.cookies_cache["admin_session_version"] = None
         elif user and user.is_admin():
             self.admin_user = user
         return user
