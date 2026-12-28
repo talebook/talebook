@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
+import asyncio
 import datetime
 import hashlib
 import json
@@ -117,7 +118,7 @@ class UserUpdate(BaseHandler):
 
 
 class SignUp(BaseHandler):
-    def send_active_email(self, user):
+    async def send_active_email(self, user):
         code = user.issue_activation_code()
         if not code:
             return
@@ -132,10 +133,10 @@ class SignUp(BaseHandler):
         mail_from = CONF["smtp_username"]
         mail_body = CONF["SIGNUP_MAIL_CONTENT"] % args
         self.session.commit()
-        MailService().send_mail(mail_from, mail_to, mail_subject, mail_body)
+        await asyncio.to_thread(MailService().send_mail, mail_from, mail_to, mail_subject, mail_body)
 
     @js
-    def post(self):
+    async def post(self):
         # 检查是否允许注册
         if not CONF["ALLOW_REGISTER"]:
             return {"err": "register.disabled", "msg": _("注册功能已关闭")}
@@ -188,19 +189,30 @@ class SignUp(BaseHandler):
                     return reader_identity_error(field)
             logging.exception("Unable to save registered reader")
             return {"err": "db.error", "msg": _("系统异常，请重试或更换注册信息")}
-        self.send_active_email(user)
+        try:
+            await self.send_active_email(user)
+        except Exception:
+            logging.exception("Unable to send activation email to new reader %s", user.username)
+            return {
+                "err": "email.server_error",
+                "msg": _("账号已创建，但激活邮件发送失败，请稍后重发激活邮件或联系管理员"),
+            }
         return {"err": "ok"}
 
 
 class UserSendActive(SignUp):
     @js
-    def get(self):
+    async def get(self):
         # An inactive account may resend its own activation email even though it
         # cannot pass @auth or use any other protected endpoint.
         user = self.current_user or getattr(self, "inactive_user", None)
         if not user:
             return {"err": "user.need_login", "msg": _("请先登录")}
-        self.send_active_email(user)
+        try:
+            await self.send_active_email(user)
+        except Exception:
+            logging.exception("Unable to resend activation email to reader %s", user.username)
+            return {"err": "email.server_error", "msg": _("激活邮件发送失败，请稍后重试或联系管理员")}
         return {"err": "ok"}
 
     def post(self):
@@ -281,7 +293,7 @@ class SignIn(BaseHandler):
 
 class UserReset(BaseHandler):
     @js
-    def post(self):
+    async def post(self):
         # 检查人机验证
         passed, msg = check_captcha(self, "reset")
         if not passed:
@@ -295,18 +307,10 @@ class UserReset(BaseHandler):
         if not user:
             return {"err": "params.no_user", "msg": _("无此用户")}
 
+        old_password = user.password
+        old_salt = user.salt
         new_password = user.reset_password()
 
-        # 先保存到数据库，确保密码不会丢失
-        try:
-            user.save()
-        except Exception:
-            import traceback
-
-            logging.error(traceback.format_exc())
-            return {"err": "db.error", "msg": _("系统繁忙")}
-
-        # 再发送通知邮件
         args = {
             "site_title": CONF["site_title"],
             "username": user.username,
@@ -317,16 +321,21 @@ class UserReset(BaseHandler):
         mail_from = CONF["smtp_username"]
         mail_body = CONF["RESET_MAIL_CONTENT"] % args
 
+        # 等待真实发送结果后再保存新密码，避免发送失败时旧密码失效且新密码未知
         try:
-            MailService().send_mail(mail_from, mail_to, mail_subject, mail_body)
+            await asyncio.to_thread(MailService().send_mail, mail_from, mail_to, mail_subject, mail_body)
         except Exception:
-            import traceback
+            logging.exception("Unable to send password reset email to reader %s", user.username)
+            user.password = old_password
+            user.salt = old_salt
+            return {"err": "email.server_error", "msg": _("邮件发送失败，密码未重置，请稍后重试")}
 
-            logging.error(traceback.format_exc())
-            return {
-                "err": "ok",
-                "msg": _("密码已重置，但邮件发送失败，请联系管理员或重新请求重置"),
-            }
+        try:
+            user.save()
+        except Exception:
+            logging.exception("Unable to save reset password for reader %s", user.username)
+            self.session.rollback()
+            return {"err": "db.error", "msg": _("系统繁忙")}
 
         self.add_msg("success", _("你刚刚重置了密码"))
         return {"err": "ok"}
