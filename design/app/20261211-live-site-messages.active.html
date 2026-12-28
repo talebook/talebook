@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>站内消息自动更新 · ACTIVE</title>
+  <style>
+    body { margin: 2rem auto; padding: 0 1rem; max-width: 48rem; color: #18262d; background: #fcfcfc; font: 1rem/1.65 system-ui, sans-serif; }
+    section { border-top: 1px solid #d4dce0; margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>站内消息自动更新</h1>
+    <p>2026-12-11 · app · ACTIVE · TB-615</p>
+  </header>
+  <main>
+    <section>
+      <h2>原始诉求与目标</h2>
+      <p>开发者反馈需要手动刷新，才能看到新站内通知。默认页头以铃铛的可见性提示未读消息，点开后显示未读列表。页面保持打开时，两处都应随服务端更新。</p>
+    </section>
+    <section>
+      <h2>方案与影响范围</h2>
+      <p>默认布局在已登录、页面可见且显示导航时每 10 秒静默读取未读消息。页面恢复可见时立即读取。复用现有消息接口和 Pinia 状态，铃铛与展开的列表随同一份数据更新。</p>
+      <p>后台请求失败时保留最后一次结果。按消息 ID 确认，避免列表在请求期间变化时移除错误条目。已确认时丢弃更早发出的读取结果。</p>
+      <p>默认页头的铃铛有可访问名称。稳定的状态区域播报未读数量，布局卸载时取消尚未完成的刷新请求。</p>
+      <p>影响默认页头和 <code>spec/用户.md</code> 的站内消息规则。</p>
+    </section>
+    <section>
+      <h2>测试计划与结果</h2>
+      <ul>
+        <li><code>npm run build</code> 通过。<code>npm run lint</code> 无错误，最终请求清理改动通过布局文件的 ESLint 检查。</li>
+        <li>通过 Playwright 的 <code>notifications.spec.ts</code> 和 <code>login-prompt.spec.ts</code> 共 8 个用例。本机运行以临时配置使用 Edge 和隔离端口。</li>
+        <li>使用 Talebook Windows Docker 后端和最终前端构建，在两个隔离的 Edge 会话里以同一账号保持 <code>/library/apps</code> 打开。会话 B 保存设置后，会话 A 的铃铛在 9.8 秒后出现。会话 A 用键盘打开列表后，第二条消息在 9.4 秒后出现。会话 B 从铃铛菜单逐条确认，两边列表从两条变为一条，再到零条，会话 A 全程无页面导航。</li>
+        <li>以 <code>interface-review full</code> 检查相对 <code>origin/master</code> 的变更。为铃铛补充可访问名称和未读状态播报，已在 Edge 验证键盘开菜单和状态更新。当前变更无未处理的高或中等级界面问题。</li>
+        <li>通过 <code>scripts/check_spec.py</code> 和 <code>scripts/check_design_docs.py</code>。</li>
+      </ul>
+    </section>
+  </main>
+  <footer>Talebook 内部方案 · app · ACTIVE · 2026-12-11</footer>
+</body>
+</html>
