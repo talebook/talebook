@@ -617,6 +617,7 @@ def test_pinned_https_preserves_host_header_and_tls_identity():
 
         sni_names = []
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(cert_path, key_path)
         context.set_servername_callback(lambda _sock, server_name, _context: sni_names.append(server_name))
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
