@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>书籍封面上传支持 WebP · ACTIVE</title>
+    <style>
+      body { max-width: 48rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+      h2 { margin-top: 2rem; }
+      code { overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>书籍封面上传支持 WebP</h1>
+      <p>2026-12-12 · webserver · ACTIVE · TB-621</p>
+    </header>
+    <main>
+      <section id="request">
+        <h2>原始诉求</h2>
+        <p>在书籍元数据编辑页上传 WebP 封面，用真实图片验证上传、保存和展示，并回归现有格式。</p>
+      </section>
+      <section id="goals">
+        <h2>目标</h2>
+        <p>书库管理员和有编辑权限的上传者可选择 WebP 文件，通过「上传封面」或「保存」更新书籍封面。</p>
+      </section>
+      <section id="design">
+        <h2>方案</h2>
+        <p>文件选择器和格式提示增加 WebP。上传接口识别 RIFF 的 WEBP 类型并解码后再写入书库。WebP 转为 JPEG，透明区域使用白底，动图取首帧。封面和缩略图沿用书库现有 JPEG 接口。上传文件限 5 MB，损坏的 WebP 在写入之前返回错误。Calibre 写入会同步书库缓存，上传结果直接反映书库保存是否成功。</p>
+      </section>
+      <section id="impact">
+        <h2>影响范围</h2>
+        <p>书籍元数据编辑页、封面上传 API、Swagger 和 <code>spec/元数据.md</code>。封面存储沿用 Calibre 的 JPEG 约定。本次回滚无需迁移已保存的封面。</p>
+      </section>
+      <section id="tests">
+        <h2>测试结果</h2>
+        <ul>
+          <li>Windows Calibre 容器运行 <code>pytest -q tests/test_upload.py::TestCoverUpload tests/test_book_write_permissions.py tests/test_swagger.py</code>，15 项通过。用实际 WebP、JPEG、PNG、GIF 文件验证书库写入、原图和缩略图。验证透明区域白底、大写扩展名、坏图保留原封面和写入失败返回错误。</li>
+          <li>Playwright 使用无头 Edge 连接临时 Docker 书库。实际选择四种格式的文件并核对编辑页预览的像素。用另一张 WebP 点击「保存」，进入书籍详情并刷新后仍显示已保存的封面。</li>
+          <li>Playwright 单独执行 <code>app/test/e2e/book-detail.spec.ts</code> 的封面格式选择器用例，1 项通过。</li>
+          <li>使用 <code>interface-review full</code> 审查分支相对 <code>origin/master</code> 的全部改动，重点验证选择器、三种语言的格式提示、封面预览和上传失败反馈。中文编辑页在 1280 和 320 像素宽度下通过格式提示检查，本次未发现高或中等严重度的界面问题。</li>
+          <li><code>ruff check webserver tests/test_upload.py</code> 和 <code>ruff format --check webserver</code> 通过。<code>npm run lint</code> 返回 0 个错误及 573 个警告。</li>
+          <li><code>scripts/check_spec.py</code> 验证 25 篇规格，<code>scripts/check_design_docs.py</code> 验证 220 篇方案。</li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>
