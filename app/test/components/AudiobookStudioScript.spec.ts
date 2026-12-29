@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { effects } from '../../public/studio/effects.js';
 import { describe, expect, it } from 'vitest';
 import { formatScriptRow, parseScriptRow, inlineTags, spokenText, voiceTags } from '../../public/studio/script-row.js';
 import { applyMarkdown, chapterMarkdown, engineLabelKey, newLine, studioJobPath, type StudioDraft } from '../../utils/audiobook-studio';
@@ -159,9 +160,33 @@ it('supplies both translations and preserves all parameters for studio controls'
             expect(parameters(translation), source).toEqual(parameters(source));
         }
     }
+    for (const { label, category } of effects) {
+        expect(labels.has(label), label).toBe(true);
+        expect(labels.has(category), category).toBe(true);
+    }
     for (const file of ['studio.js', 'api.js', 'document.js', 'tag-picker.js', 'call-log.js']) {
         for (const [, label] of read(file).matchAll(/\btr\('([^']+)'/g)) {
             expect(labels.has(label), label).toBe(true);
         }
     }
+});
+
+it('ships distinct short mono effects at the studio sample rate with accurate durations', () => {
+    const sounds = new Set<string>();
+    for (const { id, duration } of effects) {
+        const wav = readFileSync(new URL('../../public/studio/effects/' + id + '.wav', import.meta.url));
+        expect(wav.toString('ascii', 8, 12)).toBe('WAVE');
+        expect(wav.readUInt16LE(22)).toBe(1);
+        expect(wav.readUInt32LE(24)).toBe(24000);
+        expect(wav.readUInt16LE(34)).toBe(16);
+        const pcm = new Int16Array(wav.buffer, wav.byteOffset + 44, (wav.length - 44) / 2);
+        expect(pcm.length / 24000).toBeCloseTo(duration, 2);
+        expect(duration).toBeGreaterThanOrEqual(0.1);
+        expect(duration).toBeLessThanOrEqual(2);
+        expect(pcm.some(sample => Math.abs(sample) > 2000)).toBe(true);
+        expect(pcm.every(sample => Math.abs(sample) < 32767)).toBe(true);
+        sounds.add(wav.toString('base64'));
+    }
+    expect(sounds.size).toBe(effects.length);
+    expect(sounds.size).toBeGreaterThanOrEqual(30);
 });

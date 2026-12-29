@@ -104,3 +104,6 @@ way to do this is to:
 
 3. If you make modifications to LAME, you *must* release these
    these modifications back to the LAME project, under the LGPL.
+
+effects/*.wav — Original Foley effects generated for Talebook with OpenAI Sound.
+Edited to mono 24 kHz PCM with trimmed silence and short fades.
