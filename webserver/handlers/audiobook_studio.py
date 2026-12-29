@@ -37,6 +37,7 @@ from webserver.models import (
     studio_project_query,
 )
 from webserver.services import audiobook_studio as studio
+from webserver.services import studio_bge
 from webserver.services.audiobook import (
     ACTIVE_JOB_STATUSES,
     CALL_TRACE_FILE,
@@ -227,6 +228,31 @@ def casting_preview(job, storage):
             return None
         return data
     return None
+
+
+class StudioToneReview(StudioProjectHandler):
+    @js
+    @auth
+    def get(self, book_id):
+        project = self.project(book_id)
+        if not project:
+            return {"err": "not_found", "msg": "工作室项目不存在"}
+        self.set_header("Cache-Control", "private, no-store")
+        try:
+            return {"err": "ok", **studio_bge.status(self.asset_dir(project).parent)}
+        except (OSError, ValueError):
+            return {"err": "ok", "status": "failed"}
+
+    @js
+    @auth
+    def post(self, book_id):
+        project = self.project(book_id)
+        if not project or not project.draft:
+            return {"err": "not_found", "msg": "剧本尚未就绪"}
+        try:
+            return {"err": "ok", **studio_bge.start(self.asset_dir(project).parent, studio.current_draft(project.draft))}
+        except (OSError, RuntimeError, ValueError):
+            return {"err": "ok", "status": "failed"}
 
 
 class StudioDetail(StudioProjectHandler):
@@ -772,6 +798,7 @@ def routes():
         (r"/api/audio-studios", StudioList),
         (r"/media/audio-studio/([0-9]+)/cover", StudioCover),
         (r"/api/book/([0-9]+)/audio-studio", StudioDetail),
+        (r"/api/book/([0-9]+)/audio-studio/tone-review", StudioToneReview),
         (r"/api/book/([0-9]+)/audio-studio/assets", StudioAssets),
         (r"/api/book/([0-9]+)/audio-studio/versions", StudioGenerate),
         (r"/api/audio/([0-9]+)/studio-version", StudioVersion),

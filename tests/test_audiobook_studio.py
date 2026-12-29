@@ -306,6 +306,50 @@ class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
     def edition_action(self, ident, action):
         return self.json(f"/api/audio/{ident}", method="PATCH", body=json.dumps({"action": action}))
 
+    def test_bge_launch_failure_leaves_inspected_project_editable(self):
+        from webserver.services.audiobook import AudiobookScheduler, VoicebookProcess
+
+        job = self.create_project()["job"]
+
+        def inspect(job, args, *_):
+            assert args[0] == "inspect"
+            draft_for(Path(args[args.index("-o") + 1]).parent)
+            return 0
+
+        with (
+            mock.patch.dict("os.environ", {"VOICEBOOK_BGE_MODEL": "local"}),
+            mock.patch.object(VoicebookProcess, "run", side_effect=inspect),
+            mock.patch.object(VoicebookProcess, "progress_version", return_value=1),
+            mock.patch("webserver.services.studio_bge.start", side_effect=OSError) as start,
+        ):
+            assert AudiobookScheduler().run_once()
+            start.assert_called_once()
+        state = self.json("/api/book/1/audio-studio")
+        assert state["jobs"][0]["id"] == job["id"]
+        assert state["jobs"][0]["status"] == "awaiting_review"
+        assert state["draft"]["chapters"][1]["lines"][0]["text"] == "对白"
+
+    def test_tone_review_requires_current_project_access(self):
+        self.addCleanup(setattr, self.user, "return_value", 1)
+        self.user.return_value = 2
+        job = self.create_project()["job"]
+        key = job["config"]["studio_project"]
+        url = f"/api/book/1/audio-studio/tone-review?project={key}"
+        session = test_main.get_db()
+        project = models.studio_project_query(session, 1, key).one()
+        with tempfile.TemporaryDirectory() as temp:
+            project.draft = draft_for(Path(temp))
+        session.commit()
+        with mock.patch("webserver.services.studio_bge.start", return_value={"status": "running"}) as start:
+            assert self.json(url, method="POST", body="")["status"] == "running"
+            assert self.fetch(url).headers["Cache-Control"] == "private, no-store"
+            with mock.patch("webserver.handlers.base.BaseHandler.can_view_book", return_value=False):
+                assert self.json(url)["err"] == "not_found"
+            self.user.return_value = 3
+            assert self.json(url)["err"] == "not_found"
+            assert self.json(url, method="POST", body="")["err"] == "not_found"
+            start.assert_called_once()
+
     def test_job_calls_are_private_scoped_to_one_book_project_and_job(self):
         self.addCleanup(setattr, self.user, "return_value", 1)
         self.user.return_value = 2
@@ -590,3 +634,35 @@ class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
             self.user.return_value = 1
             session.query(models.AudiobookStudio).filter_by(book_id=1).delete()
             session.commit()
+
+
+def test_bge_review_is_optional_deduplicated_and_does_not_edit(tmp_path, monkeypatch):
+    from webserver.services import studio_bge
+
+    doc = draft_for(tmp_path)
+    line = doc["chapters"][1]["lines"][0]
+    for fields in ({"tag": "林夏@惊讶"}, {"locked": True}, {"prompt": "小声"}, {"take": {"asset": "a"}},
+                   {"text": "[开心]对白"}, {"tag": "音"}):
+        doc["chapters"][1]["lines"].append({**line, **fields})
+    monkeypatch.delenv("VOICEBOOK_BGE_MODEL", raising=False)
+    assert studio_bge.start(tmp_path, doc)["status"] == "unavailable"
+    monkeypatch.setenv("VOICEBOOK_BGE_MODEL", "local")
+    with mock.patch.object(studio_bge._executor, "submit") as submit:
+        state = studio_bge.start(tmp_path, doc)
+        assert state["status"] == studio_bge.start(tmp_path, doc)["status"] == "running"
+        submit.assert_called_once()
+        worker, *args = submit.call_args.args
+    with mock.patch.object(studio_bge.subprocess, "run") as run:
+        run.return_value.stdout = '["[开心]", "[不支持]"]\n'
+        worker(*args)
+        assert len(run.call_args.kwargs["input"].splitlines()) == 1
+    result = studio_bge.status(tmp_path)
+    assert result["suggestions"] == [{"id": line["id"], "tag": "林夏", "text": "对白", "tags": ["[开心]"]}]
+    assert line["text"] == "对白"
+    with mock.patch.object(studio_bge._executor, "submit") as submit:
+        studio_bge.start(tmp_path, doc)
+        worker, *args = submit.call_args.args
+    with mock.patch.object(studio_bge.subprocess, "run", side_effect=OSError):
+        worker(*args)
+    assert studio_bge.status(tmp_path)["status"] == "failed"
+    assert not (tmp_path / "bge.lock").exists()

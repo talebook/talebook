@@ -542,6 +542,7 @@ async function auditionProject(page: Page, language = 'zh-CN', phase = 'script',
     const replies: ((success?: boolean) => void)[] = [];
     await page.route('**/api/book/1/audio-studio**', async route => {
         const req = route.request();
+        if (req.url().endsWith('/tone-review')) return route.fallback();
         if (req.url().endsWith('/takes')) {
             requests.push(req.postDataJSON().preview);
             const ok = await new Promise<boolean>(resolve => replies.push((value = true) => resolve(value)));
@@ -559,6 +560,72 @@ async function auditionProject(page: Page, language = 'zh-CN', phase = 'script',
     const f = page.frameLocator('iframe.studio-document');
     return { f, state, requests, replies };
 }
+
+test('shows the completed tone review once and only updates matching dialogue on explicit approval', async ({ page }) => {
+    let polls = 0;
+    await page.route('**/api/book/1/audio-studio/tone-review', route => route.fulfill({ json: {
+        err: 'ok', run: 'sample', status: ++polls === 1 ? 'running' : 'ready',
+        suggestions: [
+            { id: 'd', tag: '杨间', text: '他要走么？', tags: ['[大喊]'] },
+            { id: 'e', tag: '杨间', text: '我不知道。', tags: ['[紧张]'] },
+            { id: 'c', tag: '旁白', text: '旧文本', tags: ['[开心]'] },
+        ],
+    } }));
+    const { f, state } = await auditionProject(page, 'zh-CN', 'script', false, true);
+    const tools = f.locator('[data-panel="tools"]');
+    await expect(tools.locator('.tone-count')).toHaveText('1', { timeout: 15000 });
+    await expect(tools.locator('.tone-count')).toBeVisible();
+    await tools.click();
+    await expect(tools.locator('.tone-count')).toBeHidden();
+    await f.getByRole('button', { name: /AI 语气优化/ }).click();
+    await expect(f.locator('#toolPage')).toBeVisible();
+    for (const selector of ['.shell header', '#sidebar', '.rail', '.timeline']) await expect(f.locator(selector)).toBeVisible();
+    await expect(f.locator('#chapterNav')).toBeHidden();
+    await expect(f.locator('#main')).toBeHidden();
+    await expect(f.locator('dialog[open]')).toHaveCount(0);
+    const choice = f.locator('.tone-choice input');
+    await expect(choice).toHaveCount(1);
+    await f.getByRole('button', { name: '取消全选' }).click();
+    await expect(f.getByRole('button', { name: '应用到 0 段' })).toBeDisabled();
+    await f.getByRole('button', { name: '全选', exact: true }).click();
+    await choice.uncheck();
+    await choice.check();
+    const last = () => state.draft.chapters[0].lines[2].text;
+    expect(last()).toBe('我不知道。');
+    await f.getByRole('button', { name: '应用到 1 段' }).click();
+    await expect.poll(last).toBe('[紧张]我不知道。');
+    await f.locator('#undo').click();
+    await expect.poll(last).toBe('我不知道。');
+    await page.reload();
+    await expect(f.locator('#script')).toBeVisible();
+    await expect(tools.locator('.tone-count')).toBeHidden();
+});
+
+test('opens each paragraph tool in its own page and returns to the selected line', async ({ page }) => {
+    const { f, state } = await auditionProject(page);
+    await f.locator('#script .line-copy').filter({ hasText: '雨停了。' }).click();
+    await f.locator('[data-panel="tools"]').click();
+    await f.locator('.tool-row').nth(2).click();
+    await expect(f.locator('#toolPage')).toHaveAttribute('data-tool', 'voice');
+    for (const [i, name] of ['text', 'denoise', 'voice', 'record'].entries()) {
+        const entry = f.locator('.tool-row').nth(i);
+        await entry.click();
+        await expect(f.locator('#toolPage')).toHaveAttribute('data-tool', name);
+        await expect(f.locator('#toolPage')).toBeVisible();
+        await expect(f.locator('.tool-original')).toHaveText('雨停了。');
+        await expect(f.locator('dialog[open]')).toHaveCount(0);
+        if (i === 0) {
+            await f.locator('.tool-text').fill('雨停了！');
+            await f.getByRole('button', { name: '应用到段落' }).click();
+            await expect.poll(() => state.draft.chapters[0].lines[0].text).toBe('雨停了！');
+            await f.locator('#undo').click();
+        } else if (i === 1) await page.evaluate(() => history.back());
+        else await f.locator('#toolBack').click();
+        await expect(f.locator('#toolPage')).toBeHidden();
+        await expect(f.locator('#main')).toBeVisible();
+        await expect(entry).toBeVisible();
+    }
+});
 
 test('plays immediately after one paragraph, prefetches only one and reuses saved audio on reload', async ({ page }) => {
     const { f, state, requests, replies } = await auditionProject(page);
