@@ -143,7 +143,7 @@ def readest_export_html():
     raise web.HTTPError(503, reason=_("暂时无法使用 Readest"))
 
 
-def require_online_read_permission(handler, structured=False):
+def require_online_read_permission(handler, structured=False, unauthenticated_status=None):
     """Apply the permission policy shared by /read and reader resources."""
     user = handler.current_user
     if getattr(handler, "inactive_user", None) is not None:
@@ -156,6 +156,8 @@ def require_online_read_permission(handler, structured=False):
     guest_like = not user or demo_mode.is_demo_restricted(CONF, user)
     if guest_like:
         if not CONF["ALLOW_GUEST_READ"]:
+            if unauthenticated_status is not None:
+                raise web.HTTPError(unauthenticated_status, reason=_("请先登录"))
             handler.redirect("/login")
             return False
     elif user.can_read():

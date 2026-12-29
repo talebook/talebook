@@ -11244,14 +11244,14 @@ paths:
   /api/user/update:
     post:
       summary: 更新个人资料或密码
-      description: 需要登录且账号已激活。 请求体必须是 JSON 对象，昵称、密码、Kindle 邮箱字段若存在必须为字符串。 非法 JSON 或字段类型错误返回 params.invalid。 修改密码时提供旧密码及两次一致的新密码。
+      description: 需要登录且账号已激活。 修改密码时提供旧密码及两次一致的新密码。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login、user.activation_required。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login、user.activation_required。
           content:
             application/json:
               schema:
@@ -11267,7 +11267,7 @@ paths:
                 err: ok
                 msg: ''
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
@@ -22824,6 +22824,48 @@ paths:
                 theme: {}
       tags:
       - user - theme | 主题
+  /get/progress/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 读取书籍转换进度日志
+      description: 返回该书籍的转换命令输出纯文本，其中出现的站点配置值已替换为 XXX。匿名访客仅在 ALLOW_GUEST_READ 开启时可访问；登录用户须具有在线阅读权限且账号已激活。书籍不存在或当前访问者不可见时返回 404。
+      security:
+      - {}
+      - userCookie: []
+        sessionTime: []
+      responses:
+        '200':
+          description: 已擦除敏感配置值的转换日志文本。
+          headers:
+            Cache-Control:
+              description: 始终为 no-store，避免转换日志被缓存。
+              schema:
+                type: string
+                example: no-store
+            X-Content-Type-Options:
+              description: 始终为 nosniff。
+              schema:
+                type: string
+                example: nosniff
+          content:
+            text/plain:
+              schema:
+                type: string
+        '401':
+          description: 站点关闭游客阅读时，匿名访客（及受演示模式限制的访问者）需要登录。
+        '403':
+          description: 已登录用户缺少在线阅读权限，或账号尚未激活。
+        '404':
+          description: 书籍不存在、当前访问者不可见，或转换进度日志不存在。
+      tags:
+      - user - book_reading | 书籍阅读
   /api/mcp:
     post:
       summary: MCP JSON-RPC 2.0 工具入口
