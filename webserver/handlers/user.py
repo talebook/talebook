@@ -78,9 +78,22 @@ class UserUpdate(BaseHandler):
     @js
     @auth
     def post(self):
-        data = tornado.escape.json_decode(self.request.body)
+        try:
+            data = tornado.escape.json_decode(self.request.body)
+        except Exception:
+            return {"err": "params.invalid", "msg": _("参数无效")}
+        if not isinstance(data, dict):
+            return {"err": "params.invalid", "msg": _("参数无效")}
+
+        fields = {}
+        for key in ("nickname", "password0", "password1", "password2", "kindle_email"):
+            value = data.get(key, "")
+            if not isinstance(value, str):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+            fields[key] = value
+
         user = self.current_user
-        nickname = data.get("nickname", "")
+        nickname = fields["nickname"]
         if nickname:
             nickname = nickname.strip()
             if len(nickname) > 0:
@@ -88,9 +101,9 @@ class UserUpdate(BaseHandler):
                     return {"err": "params.nickname.invald", "msg": _("昵称无效")}
                 user.name = nickname
 
-        p0 = data.get("password0", "").strip()
-        p1 = data.get("password1", "").strip()
-        p2 = data.get("password2", "").strip()
+        p0 = fields["password0"].strip()
+        p1 = fields["password1"].strip()
+        p2 = fields["password2"].strip()
         password_changed = False
         if len(p0) > 0:
             if user.get_secure_password(p0) != user.password:
@@ -101,7 +114,7 @@ class UserUpdate(BaseHandler):
             user.invalidate_sessions()
             password_changed = True
 
-        ke = data.get("kindle_email", "").strip()
+        ke = fields["kindle_email"].strip()
         if len(ke) > 0:
             if not Reader.is_valid_email(ke):
                 return {"err": "params.email.invalid", "msg": _("Kindle地址无效")}
