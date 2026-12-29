@@ -4629,7 +4629,7 @@ paths:
   /api/admin/users:
     get:
       summary: 分页列出站点账号
-      description: page 的范围为 1 至 1000000，num 上限为 1000，非正数表示全部。非法分页参数返回 params.invalid。 需要站点管理员权限。 列表包含账号状态、权限和访问时间。
+      description: 需要站点管理员权限。 列表包含账号状态、权限和访问时间。
       security:
       - userCookie: []
         sessionTime: []
@@ -4702,7 +4702,6 @@ paths:
         required: false
         schema:
           type: integer
-          maximum: 1000000
           default: 1
           minimum: 1
       - name: num
@@ -4710,7 +4709,6 @@ paths:
         required: false
         schema:
           type: integer
-          maximum: 1000
           default: 20
           description: 每页条数。小于或等于 0 时返回全部。
       - name: desc
@@ -5500,7 +5498,7 @@ paths:
   /api/admin/book/list:
     get:
       summary: 分页列出书库中的书籍
-      description: page 的范围为 1 至 1000000，num 上限为 1000，非正数表示全部。非法分页参数返回 params.invalid。 需要站点管理员权限。
+      description: 需要站点管理员权限。
       security:
       - userCookie: []
         sessionTime: []
@@ -5594,7 +5592,6 @@ paths:
         required: false
         schema:
           type: integer
-          maximum: 1000000
           default: 1
           minimum: 1
       - name: num
@@ -5602,7 +5599,6 @@ paths:
         required: false
         schema:
           type: integer
-          maximum: 1000
           default: 20
           description: 每页条数。小于或等于 0 时返回全部。
       - name: desc
@@ -8929,7 +8925,7 @@ paths:
   /api/read/txt:
     get:
       summary: 读取 TXT 书籍的指定文本范围
-      description: 范围参数无法解析或结束位置不是 -1 且小于起始位置时返回 params.invalid。 需要登录。
+      description: 需要登录。
       security:
       - userCookie: []
         sessionTime: []
@@ -8983,14 +8979,12 @@ paths:
         required: false
         schema:
           type: integer
-          minimum: 0
           default: 0
       - name: end
         in: query
         required: false
         schema:
           type: integer
-          minimum: -1
           default: -1
       tags:
       - user - book_reading | 书籍阅读
@@ -11250,14 +11244,14 @@ paths:
   /api/user/update:
     post:
       summary: 更新个人资料或密码
-      description: 需要登录且账号已激活。 修改密码时提供旧密码及两次一致的新密码。
+      description: 需要登录且账号已激活。 请求体必须是 JSON 对象，昵称、密码、Kindle 邮箱字段若存在必须为字符串。 非法 JSON 或字段类型错误返回 params.invalid。 修改密码时提供旧密码及两次一致的新密码。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login、user.activation_required。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login、user.activation_required。
           content:
             application/json:
               schema:
@@ -11273,7 +11267,7 @@ paths:
                 err: ok
                 msg: ''
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
