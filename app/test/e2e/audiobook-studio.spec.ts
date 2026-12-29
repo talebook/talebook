@@ -573,10 +573,16 @@ test('shows the completed tone review once and only updates matching dialogue on
     } }));
     const { f, state } = await auditionProject(page, 'zh-CN', 'script', false, true);
     const tools = f.locator('[data-panel="tools"]');
-    await expect(tools).toHaveClass(/has-tone-review/, { timeout: 15000 });
+    await expect(tools.locator('.tone-count')).toHaveText('1', { timeout: 15000 });
+    await expect(tools.locator('.tone-count')).toBeVisible();
     await tools.click();
-    await expect(tools).not.toHaveClass(/has-tone-review/);
-    await f.getByRole('button', { name: '查看并应用' }).click();
+    await expect(tools.locator('.tone-count')).toBeHidden();
+    await f.getByRole('button', { name: /AI 语气优化/ }).click();
+    await expect(f.locator('#toolPage')).toBeVisible();
+    for (const selector of ['.shell header', '#sidebar', '.rail', '.timeline']) await expect(f.locator(selector)).toBeVisible();
+    await expect(f.locator('#chapterNav')).toBeHidden();
+    await expect(f.locator('#main')).toBeHidden();
+    await expect(f.locator('dialog[open]')).toHaveCount(0);
     const choice = f.locator('.tone-choice input');
     await expect(choice).toHaveCount(1);
     await f.getByRole('button', { name: '取消全选' }).click();
@@ -592,7 +598,33 @@ test('shows the completed tone review once and only updates matching dialogue on
     await expect.poll(last).toBe('我不知道。');
     await page.reload();
     await expect(f.locator('#script')).toBeVisible();
-    await expect(tools).not.toHaveClass(/has-tone-review/);
+    await expect(tools.locator('.tone-count')).toBeHidden();
+});
+
+test('opens each paragraph tool in its own page and returns to the selected line', async ({ page }) => {
+    const { f, state } = await auditionProject(page);
+    await f.locator('#script .line-copy').filter({ hasText: '雨停了。' }).click();
+    await f.locator('[data-panel="tools"]').click();
+    await f.locator('.tool-row').nth(2).click();
+    await expect(f.locator('#toolPage')).toHaveAttribute('data-tool', 'voice');
+    for (const [i, name] of ['text', 'denoise', 'voice', 'record'].entries()) {
+        const entry = f.locator('.tool-row').nth(i);
+        await entry.click();
+        await expect(f.locator('#toolPage')).toHaveAttribute('data-tool', name);
+        await expect(f.locator('#toolPage')).toBeVisible();
+        await expect(f.locator('.tool-original')).toHaveText('雨停了。');
+        await expect(f.locator('dialog[open]')).toHaveCount(0);
+        if (i === 0) {
+            await f.locator('.tool-text').fill('雨停了！');
+            await f.getByRole('button', { name: '应用到段落' }).click();
+            await expect.poll(() => state.draft.chapters[0].lines[0].text).toBe('雨停了！');
+            await f.locator('#undo').click();
+        } else if (i === 1) await page.evaluate(() => history.back());
+        else await f.locator('#toolBack').click();
+        await expect(f.locator('#toolPage')).toBeHidden();
+        await expect(f.locator('#main')).toBeVisible();
+        await expect(entry).toBeVisible();
+    }
 });
 
 test('plays immediately after one paragraph, prefetches only one and reuses saved audio on reload', async ({ page }) => {

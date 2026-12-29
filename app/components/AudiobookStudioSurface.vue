@@ -77,7 +77,7 @@ function navigate(event: MessageEvent) {
     if (event.origin !== location.origin || event.source !== frame.value?.contentWindow) return;
     const message = event.data;
     if (message?.type === 'studio-title' && typeof message.title === 'string') projectTitle.value = message.title;
-    if (message?.type === 'studio-hash' && /^#(?:studio|editor)(?:\/roles\/\d+)?$/.test(message.hash)) {
+    if (message?.type === 'studio-hash' && /^#(?:studio|editor)(?:\/(?:roles\/\d+|tools\/[a-z]+(?:\/[a-z0-9]+)?))?$/.test(message.hash)) {
         history.replaceState(history.state, '', location.pathname + location.search + message.hash);
     }
     if (message?.type !== 'studio-path' || typeof message.path !== 'string') return;
@@ -87,7 +87,7 @@ function navigate(event: MessageEvent) {
     }
 }
 onMounted(() => {
-    if (/^#(?:studio|editor)(?:\/(?:book|roles\/\d+))?$/.test(location.hash)) initialHash.value = location.hash;
+    if (/^#(?:studio|editor)(?:\/(?:book|roles\/\d+|tools\/[a-z]+(?:\/[a-z0-9]+)?))?$/.test(location.hash)) initialHash.value = location.hash;
     window.addEventListener('message', navigate);
     ready.value = true;
 });

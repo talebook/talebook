@@ -327,18 +327,74 @@ html:not(:lang(zh)) .role-form .role-attributes { grid-template-columns: minmax(
 .call-row dt {color:var(--muted)}
 .call-row dd {margin:0;white-space:pre-wrap;user-select:text}
 
-.rail .has-tone-review .glyph { position: relative; }
-.rail .has-tone-review .glyph::after {
-    content: ""; position: absolute; right: -5px; top: -3px;
-    width: 9px; height: 9px; border-radius: 50%; background: #d92c38; box-shadow: 0 0 0 2px white;
+.rail [data-panel="tools"] .glyph { position:relative }
+.tone-count {
+    position:absolute; top:-7px; right:-9px; min-width:20px; padding:0 5px;
+    background:#d92c38; color:white; border-radius:20px; box-shadow:0 0 0 2px white;
+    font:700 12px/20px system-ui; font-variant-numeric:tabular-nums; text-align:center;
 }
-.tone-tool { display: grid; gap: 9px; padding: 14px; background: #f4f6fb; border-radius: 10px; font-size: 14px; }
-.tone-tool .tool-note, .tone-choice small { color: #545761; line-height: 1.5; }
-.tone-choice { display: flex; gap: 10px; padding: 12px 0; border-top: 1px solid #ebecef; cursor: pointer; overflow-wrap: anywhere; }
-.tone-choice input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 2px 0; }
-.tone-choice small { display: block; }
-.tone-choice strong { color: #3457b0; margin-right: 5px; }
-.tone-slot:empty { display: none; }
-.tone-list { max-height: 42dvh; overflow-y: auto; overscroll-behavior: contain; }
-.tone-controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; font-size: 13px; }
-.tone-controls button:first-child { margin-right: auto; }
+.tone-tool { display:grid; width:100%; grid-template-columns:1fr auto; gap:4px 8px; padding:14px; background:#f4f6fb;
+    border-radius:10px; font-size:14px; text-align:left; justify-items:start; }
+.tone-tool .icon { grid-column:2; grid-row:1/3; }
+.tone-tool .tool-note, .tone-choice small { color:#545761; line-height:1.5; }
+.tone-slot:empty { display:none }
+.workspace:has(#toolPage:not([hidden])) :is(#main,#chapterNav) { display:none; }
+#toolPage { grid-column:3/-1; grid-row:1; min-height:0; min-width:0; container-type:inline-size; display:grid; grid-template-rows:auto minmax(0,1fr); background:#fafafb; }
+.tool-bar { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:10px 18px; border-bottom:1px solid var(--line); background:white; }
+#toolBack::before { content:""; width:7px; height:7px; transform:rotate(45deg); border-left:2px solid; border-bottom:2px solid; }
+.tone-tool[aria-pressed=true], .tools-list .tool-row[aria-pressed=true] { background:#edebfa; color:#37307b; }
+#toolActions, .tone-controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-variant-numeric:tabular-nums; }
+#toolActions { margin-left:auto; }
+.tool-content { width:100%; max-width:920px; padding:18px 22px; margin:0 auto; overflow:auto; }
+#toolTitle { font-size:17px; line-height:1.35; outline:none; }
+#toolBody { min-width:0; }
+#toolBody .tool-note, #toolBody .remain { color:#555963; font-size:14px; line-height:1.6; }
+.tool-original { margin:18px 0; background:white; padding:20px; border:1px solid var(--line); border-radius:12px;
+    white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.8; font-size:16px; }
+#toolBody .tool-text { min-height:32dvh; font-size:16px; line-height:1.8; padding:16px; }
+#toolBody > .btn, #toolBody > label { margin:16px 10px 12px 0; }
+#toolPage[data-tool="tone"] .tool-content { max-width:1440px; display:grid; grid-template-rows:minmax(0,1fr); }
+#toolPage[data-tool="tone"] #toolBody { display:flex; min-height:0; flex-direction:column; }
+.tone-summary { font-size:16px; font-weight:600; margin-bottom:4px; }
+.tone-controls { padding:0 0 12px; font-size:13px; }
+.tone-controls .tool-note { margin-right:auto; }
+.tone-list, .tone-columns { border:1px solid var(--line); background:white; }
+.tone-list { min-height:0; overflow:auto; overscroll-behavior:contain; border-top:0; border-radius:0 0 12px 12px; }
+.tone-columns, .tone-choice { display:grid; grid-template-columns:22px minmax(0,1.1fr) minmax(0,.8fr) minmax(0,1fr) minmax(0,3fr);
+    padding:11px 16px; gap:12px; align-items:center; overflow-wrap:anywhere; }
+.tone-columns { font-weight:600; font-size:13px; border-radius:12px 12px 0 0; background:#f0f1f5; }
+.tone-columns::before { content:""; }
+.tone-choice { cursor:pointer; line-height:1.65; }
+.tone-choice + .tone-choice { border-top:1px solid #ebecef; }
+.tone-choice:hover, .tone-choice:focus-within { background:#f5f6fc; }
+.tone-choice input[type=checkbox] { width:18px; height:18px; margin:0; accent-color:#48439e; }
+.tone-choice small { font-size:13px; }
+.tone-choice strong { color:#423c9d; }
+.tone-words { font-size:15px; white-space:pre-wrap; }
+@container (max-width:620px) {
+    .tone-columns { display:none; }
+    .tool-bar { gap:8px; }
+    #toolActions { justify-content:end; }
+    #toolPage .btn { padding:6px 9px; }
+    .tone-controls { padding:0 0 10px; }
+    .tone-controls .tool-note { width:100%; order:1; }
+    .tone-controls button:first-child { margin-right:auto; }
+    .tone-list { border:1px solid var(--line); border-radius:10px; }
+    .tone-choice { grid-template-columns:20px minmax(0,1fr) auto; gap:6px 10px; padding:12px; }
+    .tone-role { max-width:30vw; }
+    .tone-choice strong, .tone-words { grid-column:2/-1; }
+}
+@media(max-width:700px) {
+    .workspace:has([data-panel="tools"].active) { grid-template-columns: minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+    .workspace:has([data-panel="tools"].active) .rail { flex-direction:row; height:auto; padding:4px 8px; overflow:auto; }
+    .workspace:has([data-panel="tools"].active) .rail button { flex:none; }
+    .workspace:has([data-panel="tools"].active) :is(#main,#chapterNav) { display:none; }
+    .workspace:has([data-panel="tools"].active) #sidebar { display:block; }
+    .workspace:has(#toolPage:not([hidden])) #sidebar { display:none; }
+    .workspace:has([data-panel="tools"].active) .rail button { flex-direction:column; }
+    #toolPage { grid-column:1; grid-row:2; }
+}
+@media(max-height:540px) {
+    #toolPage[data-tool="tone"] .tool-content { display:block; }
+    .tone-list { overflow:visible; }
+}
