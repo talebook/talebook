@@ -1399,6 +1399,91 @@ paths:
                   type: integer
                 draft:
                   $ref: '#/components/schemas/AudiobookStudioDraft'
+  /api/book/{book_id}/audio-studio/tone-review:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    get:
+      tags: [user - audiobook | 有声书]
+      summary: 读取当前项目的语气分析状态和建议
+      description: 需要工作室制作及原书权限，限项目所有者或管理员。不会修改剧本。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: project
+        in: query
+        description: 省略时使用当前用户默认项目
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功或业务错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  msg:
+                    type: string
+                  status:
+                    type: string
+                    enum: [unavailable, idle, running, ready, failed]
+                  run:
+                    type: string
+                  suggestions:
+                    type: array
+                    description: 分析完成后返回原段落标识、角色、原文与可用的中文语气标签
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        tag:
+                          type: string
+                        text:
+                          type: string
+                        tags:
+                          type: array
+                          items:
+                            type: string
+    post:
+      tags: [user - audiobook | 有声书]
+      summary: 对已保存草稿启动后台语气分析，运行中复用任务，无请求体
+      description: 需要工作室制作及原书权限，限项目所有者或管理员。不会修改剧本。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: project
+        in: query
+        description: 省略时使用当前用户默认项目
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功或业务错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  msg:
+                    type: string
+                  status:
+                    type: string
+                    enum: [unavailable, idle, running, ready, failed]
+                  run:
+                    type: string
   /api/book/{book_id}/audio-studio/assets:
     parameters:
     - name: book_id

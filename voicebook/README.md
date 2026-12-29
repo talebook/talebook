@@ -221,3 +221,18 @@ tests/            单元与离线端到端测试
 可在 `book.script` 开头的 YAML 中填写「朗读提示词」，每项最多 500 个字符。手写段落提示词覆盖自动识别的段落起始语气，正文中的行内标签仍保留。GPT 和豆包 2.0 在没有段落提示词和起始语气时，依次使用角色或项目提示词。豆包 3.0 可将角色或项目提示词与自动识别的情绪标签配合使用。
 
 「段落」下的两个数字分别是章节编号、章内从 1 开始的带标签正文行序号。示例中的 1 和 2 指第 1 章的第 2 行「这里是什么地方？」。自动朗读的章节标题沿用旁白或项目提示词，不占正文序号。手工调整正文顺序后，请同步检查这些序号。
+
+### 工作室可选的 BGE 语气优化
+
+在运行 Talebook 的服务器上准备与中文分类头配套的模型目录，包含 `tuned.safetensors`、`tokenizer.json`、`config.json` 和 `selection.json` 。通用 BGE 权重不能代替本项目的分类头。建议把目录只读挂载到容器，允许服务账号读取。模型和训练语料不在仓库内。
+
+在独立的 Python 环境安装推理依赖，例如 `python -m pip install torch==2.12.0 transformers==5.10.2 tokenizers safetensors` 。为工作室服务及任务进程设置以下环境变量后重启。容器部署使用容器内路径。
+
+```sh
+export VOICEBOOK_BGE_MODEL=/models/voicebook-bge
+export VOICEBOOK_BGE_PYTHON=/opt/bge/bin/python
+```
+
+未指定解释器时用服务自身的 Python。未设置模型目录时不启动分析。单个进程按顺序执行分析，每次推理限时 30 分钟，子进程退出后释放模型内存。建议文件保存在对应项目目录的 `bge.json` 中，包含候选对白原文，请按私有书稿保护。进程异常终止后，超过 31 分钟可在「工具 → AI 语气优化」重新分析。
+
+![工作室语气建议，支持跨页勾选并手动应用](../document/audiobook-studio/tone-review.jpg)

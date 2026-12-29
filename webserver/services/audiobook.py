@@ -34,7 +34,7 @@ from sqlalchemy.orm import object_session
 from webserver import loader
 from webserver.i18n import _
 from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob, studio_project_query
-from webserver.services import audiobook_studio
+from webserver.services import audiobook_studio, studio_bge
 from webserver.services.convert import ConvertService
 
 
@@ -1374,7 +1374,14 @@ class AudiobookScheduler:
                         )
                     },
                 )
+                review = (project.draft, job.book_id, job.config) if project is not None else None
                 session.commit()
+                if review and os.getenv("VOICEBOOK_BGE_MODEL"):
+                    try:
+                        draft, book_id, config = review
+                        studio_bge.start(self.storage.studio_assets(book_id, config).parent, draft)
+                    except Exception:
+                        logging.exception("Could not schedule studio suggestions")
                 if job.mode == "advanced":
                     return
 

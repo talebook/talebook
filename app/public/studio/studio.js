@@ -2117,6 +2117,149 @@ function paragraphPanel(box) {
     }
     body.append(history);
 }
+const toolsButton = document.querySelector('[data-panel="tools"]');
+const seenKey = 'studio-tone' + storageSuffix;
+let toneReview, toneTimer, toneSeen;
+try {
+    toneSeen = localStorage.getItem(seenKey);
+} catch {
+    // Keep read state for this tab when persistent storage is blocked.
+}
+function toneBadge() {
+    const unread = toneReview?.status === 'ready' && toneReview.run !== toneSeen;
+    toolsButton.classList.toggle('has-tone-review', unread);
+    toolsButton.setAttribute('aria-label', unread ? tr('工具，AI 语气分析已完成') : tr('工具'));
+}
+async function checkToneReview(restart = false) {
+    clearTimeout(toneTimer);
+    const previous = toneReview;
+    try {
+        if (restart) {
+            if (rawDirty && !applySource()) { renderPanel(); return; }
+            await flushDraft();
+        }
+        toneReview = await api(baseApi() + '/tone-review', restart ? 'POST' : 'GET');
+        if (toneReview.status === 'running') toneTimer = setTimeout(checkToneReview, 2500);
+    } catch (error) {
+        if (restart) sayStatus(error.message);
+        toneReview = { status: 'error' };
+    }
+    if (!restart && previous?.status === 'running' && toneReview.status === 'running') return;
+    if (previous?.status === 'running' && toneReview.status === 'ready' && panel !== 'tools' && !dialog.open)
+        sayStatus(tr('工具，AI 语气分析已完成'));
+    toneBadge();
+    if (panel === 'tools') {
+        const slot = document.querySelector('#panelBody .tone-slot');
+        if (slot) {
+            slot.replaceChildren();
+            toneTool(slot);
+        }
+    }
+}
+function toneMatches() {
+    const byLine = new Map(toneReview.suggestions.map((item) => [item.id, item]));
+    const matches = [];
+    for (const c of chapterOrder) {
+        for (const line of draft[c]) {
+            const item = byLine.get(line.id);
+            if (!item || line.text.length + item.tags.join('').length > 100000 || line.locked || line.heading || line.prompt || line.take || line.recording || line.cuts?.length ||
+                line.text !== item.text || scriptTag(line) !== item.tag) continue;
+            matches.push({ line, item, c });
+        }
+    }
+    return matches;
+}
+function previewTones() {
+    if (rawDirty && !applySource()) return;
+    const matches = toneMatches();
+    const body = modal(tr('AI 语气优化'));
+    body.append(el('p', 'tool-note', tr('仅应用到未修改的对白，可撤销。')));
+    const chosen = new Set(matches.map(({ line }) => line));
+    const list = el('div', 'tone-list'), controls = el('div', 'tone-controls');
+    let page = 0;
+    const size = 50;
+    const all = button('', 'btn', () => {
+        if (chosen.size) chosen.clear();
+        else for (const { line } of matches) chosen.add(line);
+        renderPage();
+    });
+    const previous = button(tr('上一页'), 'btn', () => { page--; renderPage(); });
+    const next = button(tr('下一页'), 'btn', () => { page++; renderPage(); });
+    const position = el('span');
+    position.setAttribute('aria-live', 'polite');
+    controls.append(all);
+    if (matches.length > size) controls.append(previous, position, next);
+    body.append(controls, list);
+    const apply = action('', () => {
+        if (conflict || generating || rawDirty) return;
+        const fresh = toneMatches().filter(({ line }) => chosen.has(line));
+        closeModal();
+        if (fresh.length) editSettings(() => {
+            for (const { line, item } of fresh) updateLineText(line, item.tags.join('') + line.text);
+        });
+        document.querySelector('#panelBody .tone-tool button')?.focus();
+    }, true);
+    function sync() {
+        all.textContent = chosen.size ? tr('取消全选') : tr('全选');
+        apply.textContent = tr('应用到 {0} 段', chosen.size);
+        apply.disabled = !chosen.size || !!generating || conflict;
+    }
+    function renderPage() {
+        list.replaceChildren();
+        previous.disabled = page === 0;
+        next.disabled = (page + 1) * size >= matches.length;
+        position.textContent = (page + 1) + ' / ' + Math.ceil(matches.length / size);
+        for (const { line, item, c } of matches.slice(page * size, (page + 1) * size)) {
+            const label = el('label', 'tone-choice'), choice = el('input');
+            choice.type = 'checkbox';
+            choice.checked = chosen.has(line);
+            choice.onchange = () => {
+                if (choice.checked) chosen.add(line);
+                else chosen.delete(line);
+                sync();
+            };
+            const text = el('span');
+            text.append(el('small', null, chapterNames[c] + ' · ' + item.tag), el('strong', null, item.tags.join('')), line.text);
+            label.append(choice, text);
+            list.append(label);
+        }
+        list.scrollTop = 0;
+        sync();
+    }
+    renderPage();
+}
+function toneTool(body) {
+    const state = toneReview?.status;
+    if (!state) return;
+    const card = el('section', 'tone-tool');
+    card.append(el('strong', null, tr('AI 语气优化')));
+    const start = button(tr('开始分析'), 'btn', () => {
+        start.disabled = true;
+        checkToneReview(true);
+    });
+    if (state === 'ready') {
+        toneSeen = toneReview.run;
+        try {
+            localStorage.setItem(seenKey, toneSeen);
+        } catch {
+            // The in-memory read marker remains valid.
+        }
+        toneBadge();
+        const count = toneMatches().length;
+        card.append(el('span', 'tool-note', count ? tr('全书有 {0} 段可优化', count) : tr('分析完成，暂无可应用的建议。')));
+        if (count) card.append(button(tr('查看并应用'), 'btn primary', previewTones));
+        start.textContent = tr('重新分析');
+    } else if (state === 'running') {
+        card.append(el('span', 'tool-note', tr('正在后台分析全书，可继续编辑。')));
+    } else if (state === 'unavailable') {
+        card.append(el('span', 'tool-note', tr('服务器未配置 BGE 模型。')));
+    } else if (state === 'failed' || state === 'error') {
+        card.append(el('span', 'tool-note', tr('分析暂不可用，原剧本不受影响。')));
+    }
+    if (state !== 'running' && state !== 'unavailable') card.append(start);
+    body.append(card);
+}
+
 const studioTools = [
     [tr('优化文本'), tr('整理标点与空格，校对朗读文本'), 'tools', '#e76e24'],
     [tr('去除背景音'), tr('试听并减弱录音中的低频噪声'), 'sound', '#9255d5'],
@@ -2128,6 +2271,10 @@ function toolsPanel(box) {
     const body = el('div', 'inspector-body'),
         list = el('div', 'tools-list');
     const l = currentLines()[selected];
+    const slot = el('div', 'tone-slot');
+    slot.setAttribute('aria-live', 'polite');
+    body.append(slot);
+    toneTool(slot);
     body.append(el('small', 'tool-note', segmentLabel(currentLines(), selected) + ' · ' + speakerLabel(l)), list);
     studioTools.forEach(([title, desc, symbol, color], i) => {
         const item = button('', 'tool-row', () => openTool(i, l)),
@@ -5604,6 +5751,7 @@ async function showProject(state, fromPreview = false) {
     if (state.draft) {
         const e = installDraft(state.draft);
         hasDraft = true;
+        checkToneReview();
         await restoreAssets(e);
         await syncServer(state);
         restoreRaw();
@@ -5697,6 +5845,7 @@ async function initStudio() {
 }
 window.addEventListener('pagehide', () => {
     clearTimeout(pollTimer);
+    clearTimeout(toneTimer);
     clearTimeout(saveTimer);
     stopAudio(false);
 });
