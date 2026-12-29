@@ -4629,7 +4629,7 @@ paths:
   /api/admin/users:
     get:
       summary: 分页列出站点账号
-      description: 需要站点管理员权限。 列表包含账号状态、权限和访问时间。
+      description: page 的范围为 1 至 1000000，num 上限为 1000，非正数表示全部。非法分页参数返回 params.invalid。 需要站点管理员权限。 列表包含账号状态、权限和访问时间。
       security:
       - userCookie: []
         sessionTime: []
@@ -4702,6 +4702,7 @@ paths:
         required: false
         schema:
           type: integer
+          maximum: 1000000
           default: 1
           minimum: 1
       - name: num
@@ -4709,6 +4710,7 @@ paths:
         required: false
         schema:
           type: integer
+          maximum: 1000
           default: 20
           description: 每页条数。小于或等于 0 时返回全部。
       - name: desc
@@ -5498,7 +5500,7 @@ paths:
   /api/admin/book/list:
     get:
       summary: 分页列出书库中的书籍
-      description: 需要站点管理员权限。
+      description: page 的范围为 1 至 1000000，num 上限为 1000，非正数表示全部。非法分页参数返回 params.invalid。 需要站点管理员权限。
       security:
       - userCookie: []
         sessionTime: []
@@ -5592,6 +5594,7 @@ paths:
         required: false
         schema:
           type: integer
+          maximum: 1000000
           default: 1
           minimum: 1
       - name: num
@@ -5599,6 +5602,7 @@ paths:
         required: false
         schema:
           type: integer
+          maximum: 1000
           default: 20
           description: 每页条数。小于或等于 0 时返回全部。
       - name: desc
@@ -8925,7 +8929,7 @@ paths:
   /api/read/txt:
     get:
       summary: 读取 TXT 书籍的指定文本范围
-      description: 需要登录。
+      description: 范围参数无法解析或结束位置不是 -1 且小于起始位置时返回 params.invalid。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
@@ -8979,12 +8983,14 @@ paths:
         required: false
         schema:
           type: integer
+          minimum: 0
           default: 0
       - name: end
         in: query
         required: false
         schema:
           type: integer
+          minimum: -1
           default: -1
       tags:
       - user - book_reading | 书籍阅读
@@ -11149,11 +11155,11 @@ paths:
   /api/user/sign_up:
     post:
       summary: 注册账号并发送激活邮件
-      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。 系统等待激活邮件实际发送结果；账号保存成功但激活邮件发送失败时，账号仍以未激活状态保留，响应返回 email.server_error 与后续操作提示。
+      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。
       security: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 register.disabled、captcha.invalid、params.email.invalid、params.username.invalid、params.password.invalid、params.username.exist、params.email.exist、db.error、email.server_error。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 register.disabled、captcha.invalid、params.email.invalid、params.username.invalid、params.password.invalid、params.username.exist、params.email.exist、db.error。
           content:
             application/json:
               schema:
@@ -11299,11 +11305,11 @@ paths:
   /api/user/reset:
     post:
       summary: 使用用户名和邮箱重置密码
-      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。 先发送包含新密码的通知邮件，等待实际发送成功后才保存新密码；邮件发送失败返回 email.server_error，旧密码保持可用。
+      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。
       security: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 captcha.invalid、params.invalid、params.no_user、email.server_error、db.error。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 captcha.invalid、params.invalid、params.no_user、db.error。
           content:
             application/json:
               schema:
@@ -11474,14 +11480,14 @@ paths:
   /api/user/active/send:
     get:
       summary: 重新发送账号激活邮件
-      description: 未激活会话可重发自己的激活邮件，其他情况需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。系统等待激活邮件实际发送结果，发送失败时返回 email.server_error，账号状态不变。
+      description: 未激活会话可重发自己的激活邮件，其他情况需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login、email.server_error。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
           content:
             application/json:
               schema:
@@ -11500,14 +11506,14 @@ paths:
       - user - account | 账户
     post:
       summary: 重新发送账号激活邮件
-      description: 需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。系统等待激活邮件实际发送结果，发送失败时返回 email.server_error，账号状态不变。
+      description: 需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login、email.server_error。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
           content:
             application/json:
               schema:
@@ -14005,7 +14011,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.js_unsupported、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.js_unsupported、user.need_login。
           content:
             application/json:
               schema:
@@ -14139,7 +14145,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -14229,7 +14235,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -14297,7 +14303,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、permission.not_permit、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、permission.not_permit、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -14420,7 +14426,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、permission.not_permit、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、permission.not_permit、user.need_login。
           content:
             application/json:
               schema:
@@ -14718,7 +14724,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.js_unsupported、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.js_unsupported、user.need_login。
           content:
             application/json:
               schema:
@@ -14854,7 +14860,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -14945,7 +14951,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -15014,7 +15020,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、permission.not_permit、params.not_found、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、permission.not_permit、params.not_found、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
@@ -15140,7 +15146,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、params.not_found、permission.not_permit、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.not_found、permission.not_permit、user.need_login。
           content:
             application/json:
               schema:
@@ -15446,7 +15452,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、params.invalid、permission.not_permit、user.activation_required、venera.unsupported、source.fetch_failed、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error、permission.not_permit、user.activation_required、venera.unsupported、source.fetch_failed、user.need_login。
           content:
             application/json:
               schema:
