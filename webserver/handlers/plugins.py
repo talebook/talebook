@@ -526,7 +526,12 @@ class UserPlugins(BaseHandler):
     @auth
     def get(self):
         try:
-            ensure_builtin_installations(\n                self.session,\n                self.user_id(),\n                loader.get_settings(),\n                approve_disabled=False,\n            )
+            ensure_builtin_installations(
+                self.session,
+                self.user_id(),
+                loader.get_settings(),
+                approve_disabled=False,
+            )
             registered_plugin_keys = {provider.manifest["id"] for provider in REGISTRY.providers()}
             definitions = {item.id: item for item in self.session.query(PluginDefinition).all()}
             installations = (
