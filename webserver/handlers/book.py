@@ -1325,6 +1325,7 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         self.is_inline = self.get_argument("inline", "") == "1"
         self._quota_book_id = None
         self._quota_format = None
+        self._quota_book = None
         self._active_quota_ticket = None
         BaseHandler.initialize(self)
 
@@ -1373,9 +1374,10 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         raise web.Finish()
 
     def _charge_download_quota(self):
-        # HEAD and inline online reading (for example PDF previews) do not
-        # deliver a downloadable attachment, so only real downloads consume quota.
-        if self.request.method == "HEAD" or (self.is_inline and not self.is_opds):
+        # HEAD and true inline PDF reading previews do not consume quota. Any
+        # other inline=1 request still returns an attachment (EPUB/MOBI/TXT...)
+        # and must be counted like a normal download.
+        if self.request.method == "HEAD" or (self.is_inline and not self.is_opds and self._quota_format == "pdf"):
             return None
         if self._quota_book_id is None or not self._quota_format:
             return None
@@ -1400,24 +1402,58 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
             return
         ticket["released"] = True
         result = ticket["result"]
-        if not result.consumed:
-            return
         try:
             if ticket["kind"] == "guest":
-                GuestDownloadQuotaService.release(self.session, self.request.remote_ip, self._quota_book_id, result.day)
+                GuestDownloadQuotaService.release(
+                    self.session,
+                    self.request.remote_ip,
+                    self._quota_book_id,
+                    result.day,
+                    charge_id=result.charge_id,
+                )
             else:
                 DownloadQuotaService.release(
-                    self.session, ticket["reader_id"], self._quota_book_id, self._quota_format, result.day
+                    self.session,
+                    ticket["reader_id"],
+                    self._quota_book_id,
+                    self._quota_format,
+                    result.day,
+                    charge_id=result.charge_id,
                 )
         except Exception:
             logging.warning("[download_quota] failed to refund failed download", exc_info=True)
+
+    def _commit_download_quota(self, ticket):
+        if not ticket or ticket.get("settled") or ticket.get("released"):
+            return
+        ticket["settled"] = True
+        result = ticket["result"]
+        try:
+            if ticket["kind"] == "guest":
+                GuestDownloadQuotaService.commit(
+                    self.session,
+                    self.request.remote_ip,
+                    self._quota_book_id,
+                    result.day,
+                    charge_id=result.charge_id,
+                )
+            else:
+                DownloadQuotaService.commit(
+                    self.session,
+                    ticket["reader_id"],
+                    self._quota_book_id,
+                    self._quota_format,
+                    charge_id=result.charge_id,
+                )
+        except Exception:
+            logging.warning("[download_quota] failed to settle completed download", exc_info=True)
 
     async def get(self, path, include_body=True):
         try:
             await web.StaticFileHandler.get(self, path, include_body)
         finally:
             ticket = self._active_quota_ticket
-            if ticket is not None and not ticket.get("stream_completed"):
+            if ticket is not None and not ticket.get("settled") and not ticket.get("stream_completed"):
                 self._release_download_quota(ticket)
 
     @classmethod
@@ -1434,8 +1470,18 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
                 hasher.update(chunk)
         return hasher.hexdigest()
 
+    def _record_download(self):
+        book = self._quota_book
+        if book is None:
+            return
+        self.user_history("download_history", book)
+        self.count_increase(book["id"], count_download=1)
+
     def get_content(self, abspath, start=None, end=None):
         ticket = self._charge_download_quota()
+        # Only requests that passed quota and path validation reach this point;
+        # rejected (429) or missing (404) requests must not pollute statistics.
+        self._record_download()
         self._active_quota_ticket = ticket
         return self._stream_with_quota(abspath, start, end, ticket)
 
@@ -1445,6 +1491,7 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
             yield from web.StaticFileHandler.get_content(abspath, start, end)
             completed = True
             if ticket is not None:
+                self._commit_download_quota(ticket)
                 ticket["stream_completed"] = True
         finally:
             if ticket is not None and not completed:
@@ -1484,8 +1531,7 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         book_id = book["id"]
         self._quota_book_id = book_id
         self._quota_format = fmt
-        self.user_history("download_history", book)
-        self.count_increase(book_id, count_download=1)
+        self._quota_book = book
         if "fmt_%s" % fmt not in book:
             raise web.HTTPError(404, reason=_("%s格式无法下载" % fmt))
 

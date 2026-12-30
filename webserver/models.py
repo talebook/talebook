@@ -1658,6 +1658,8 @@ class DownloadQuotaCharge(Base, SQLAlchemyMixin):
     book_format = Column(String(32), nullable=False)
     charged_at = Column(DateTime, nullable=False)
     expires_at = Column(DateTime, nullable=False, index=True)
+    pending = Column(Integer, default=1, nullable=False)
+    committed = Column(Boolean, default=False, nullable=False)
 
 
 class GuestDownloadQuotaUsage(Base, SQLAlchemyMixin):
@@ -1684,6 +1686,8 @@ class GuestDownloadDaily(Base, SQLAlchemyMixin):
     day = Column(Date, nullable=False, index=True)
     book_id = Column(Integer, nullable=False)
     create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    pending = Column(Integer, default=1, nullable=False)
+    committed = Column(Boolean, default=False, nullable=False)
 
 
 def user_syncdb(engine):

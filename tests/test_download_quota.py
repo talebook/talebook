@@ -208,6 +208,162 @@ class TestDownloadQuotaService(QuotaTestBase):
             self.assertTrue(retried.consumed)
             self.assertEqual(retried.used, 1)
 
+    def test_reader_zero_quota_unlimited_and_does_not_record_usage(self):
+        reader = self._reader()
+        with mock.patch.dict(
+            main.CONF,
+            {"ENABLE_DOWNLOAD_QUOTA": True, "GLOBAL_DOWNLOAD_QUOTA": 0, "ENABLE_GUEST_DOWNLOAD_QUOTA": False},
+        ):
+            for book_id in (1, 2, 3):
+                result = DownloadQuotaService.charge(get_db(), reader, book_id, "epub")
+                self.assertTrue(result.allowed)
+                self.assertFalse(result.consumed)
+                self.assertEqual(result.used, 0)
+            self.assertEqual(self._usage_rows(), [])
+            self.assertEqual(get_db().query(DownloadQuotaCharge).count(), 0)
+            status = DownloadQuotaService.get_usage(get_db(), reader)
+            self.assertTrue(status.allowed)
+            self.assertEqual(status.used, 0)
+
+    def test_reader_release_does_not_refund_when_peer_attempt_succeeded(self):
+        reader = self._reader()
+        now = datetime.datetime(2026, 5, 5, 12, 0, 0)
+        with mock.patch.dict(
+            main.CONF,
+            {"ENABLE_DOWNLOAD_QUOTA": True, "GLOBAL_DOWNLOAD_QUOTA": 5, "ENABLE_GUEST_DOWNLOAD_QUOTA": False},
+        ):
+            first = DownloadQuotaService.charge(get_db(), reader, 3, "mobi", now=now)
+            second = DownloadQuotaService.charge(get_db(), reader, 3, "mobi", now=now)
+            self.assertTrue(first.consumed)
+            self.assertFalse(second.consumed)
+            self.assertEqual(first.charge_id, second.charge_id)
+
+            # First attempt fails while the deduped peer is still pending.
+            DownloadQuotaService.release(get_db(), reader.id, 3, "mobi", day=first.day, charge_id=first.charge_id, now=now)
+            self.assertEqual(self._usage_rows()[0].used, 1)
+            self.assertIsNotNone(get_db().query(DownloadQuotaCharge).filter_by(id=first.charge_id).first())
+
+            # Peer completes; later/wrong release must not refund the counted download.
+            DownloadQuotaService.commit(get_db(), reader.id, 3, "mobi", charge_id=second.charge_id, now=now)
+            DownloadQuotaService.release(get_db(), reader.id, 3, "mobi", day=second.day, charge_id=second.charge_id, now=now)
+            DownloadQuotaService.release(get_db(), reader.id, 3, "mobi", day=first.day, charge_id=999999, now=now)
+            self.assertEqual(self._usage_rows()[0].used, 1)
+            charge = get_db().query(DownloadQuotaCharge).filter_by(id=first.charge_id).first()
+            self.assertIsNotNone(charge)
+            self.assertTrue(charge.committed)
+
+    def test_guest_release_does_not_refund_when_peer_attempt_succeeded(self):
+        now = datetime.datetime(2026, 6, 4, 8, 0, 0)
+        with mock.patch.dict(
+            main.CONF,
+            {"ENABLE_GUEST_DOWNLOAD_QUOTA": True, "GUEST_DOWNLOAD_QUOTA": 5},
+        ):
+            first = GuestDownloadQuotaService.charge(get_db(), "198.51.100.11", 1, now=now)
+            second = GuestDownloadQuotaService.charge(get_db(), "198.51.100.11", 1, now=now)
+            self.assertTrue(first.consumed)
+            self.assertFalse(second.consumed)
+            self.assertEqual(first.charge_id, second.charge_id)
+
+            GuestDownloadQuotaService.release(get_db(), "198.51.100.11", 1, day=first.day, charge_id=first.charge_id, now=now)
+            self.assertEqual(self._guest_usage("198.51.100.11", first.day).used, 1)
+            self.assertIsNotNone(get_db().query(GuestDownloadDaily).filter_by(id=first.charge_id).first())
+
+            GuestDownloadQuotaService.commit(get_db(), "198.51.100.11", 1, day=second.day, charge_id=second.charge_id, now=now)
+            GuestDownloadQuotaService.release(
+                get_db(), "198.51.100.11", 1, day=second.day, charge_id=second.charge_id, now=now
+            )
+            self.assertEqual(self._guest_usage("198.51.100.11", first.day).used, 1)
+            daily = get_db().query(GuestDownloadDaily).filter_by(id=first.charge_id).first()
+            self.assertIsNotNone(daily)
+            self.assertTrue(daily.committed)
+
+    def test_webdav_download_charges_dedups_releases_and_rejects(self):
+        from wsgidav.dav_error import DAVError
+
+        from webserver.webdav.dav_provider import MyBooksDavProvider, WebDavResource
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        db_path = Path(directory.name) / "webdav_users.db"
+        engine = create_engine(
+            "sqlite:///%s" % db_path.as_posix(),
+            connect_args={"check_same_thread": False, "timeout": 30},
+        )
+        self.addCleanup(engine.dispose)
+        Base.metadata.create_all(engine)
+        sessions = sessionmaker(bind=engine)
+        with sessions.begin() as session:
+            session.add(
+                Reader(
+                    id=2,
+                    username="dav_reader",
+                    name="DAV Reader",
+                    email="dav@example.com",
+                    active=True,
+                    extra={"downloads": {"daily_quota": -1}},
+                )
+            )
+        files = []
+        for index in range(3):
+            path = Path(directory.name) / ("book%d.epub" % index)
+            path.write_bytes(b"epub-content-%d" % index)
+            files.append(str(path))
+
+        provider = MyBooksDavProvider(cache=None, get_session_func=sessions)
+        environ = {"wsgidav.auth.user_name": "dav_reader", "wsgidav.provider": provider}
+
+        def resource(book_id, path):
+            item = {"id": book_id, "title": "Book %d" % book_id, "fmt_epub": path}
+            return WebDavResource("/books/最新/%d.epub" % book_id, environ, item, None, provider)
+
+        with mock.patch.dict(
+            main.CONF,
+            {
+                "ENABLE_DOWNLOAD_QUOTA": True,
+                "GLOBAL_DOWNLOAD_QUOTA": 1,
+                "ENABLE_GUEST_DOWNLOAD_QUOTA": False,
+            },
+        ):
+            first = resource(1, files[0]).get_content()
+            self.assertEqual(first.read(), b"epub-content-0")
+            first.close()
+            with sessions() as session:
+                self.assertEqual(session.query(DownloadQuotaUsage).filter_by(reader_id=2).one().used, 1)
+
+            # Same book/format inside the window is deduplicated.
+            second = resource(1, files[0]).get_content()
+            second.seek(0)
+            self.assertEqual(second.read(), b"epub-content-0")
+            second.close()
+            with sessions() as session:
+                self.assertEqual(session.query(DownloadQuotaUsage).filter_by(reader_id=2).one().used, 1)
+
+            # Another book exceeds the quota with a clear DAV error.
+            with self.assertRaises(DAVError) as raised:
+                resource(2, files[1]).get_content()
+            self.assertEqual(getattr(raised.exception, "value", None), 429)
+
+        with mock.patch.dict(
+            main.CONF,
+            {
+                "ENABLE_DOWNLOAD_QUOTA": True,
+                "GLOBAL_DOWNLOAD_QUOTA": 2,
+                "ENABLE_GUEST_DOWNLOAD_QUOTA": False,
+            },
+        ):
+            # Failed attempt before reading releases the charge and refunds usage.
+            pending = resource(3, files[2]).get_content()
+            pending.close()
+            with sessions() as session:
+                self.assertEqual(session.query(DownloadQuotaUsage).filter_by(reader_id=2).one().used, 1)
+                self.assertEqual(session.query(DownloadQuotaCharge).filter_by(book_id=3).count(), 0)
+
+            retry = resource(3, files[2]).get_content()
+            self.assertEqual(retry.read(), b"epub-content-2")
+            retry.close()
+            with sessions() as session:
+                self.assertEqual(session.query(DownloadQuotaUsage).filter_by(reader_id=2).one().used, 2)
+
     def test_admin_is_exempt_and_does_not_touch_quota_state(self):
         admin = self._reader(1)
         with mock.patch.dict(
@@ -491,6 +647,11 @@ class TestDownloadQuotaHttp(QuotaTestBase):
             self.assertEqual(inline_read.code, 200)
             self.assertEqual(self.json("/api/book/download_quota")["used"], 2)
 
+            # Non-PDF inline=1 still returns an attachment and cannot bypass quota.
+            inline_denied = self.fetch(f"/api/book/{BID_TXT}.txt?inline=1")
+            self.assertEqual(inline_denied.code, 429)
+            self.assertEqual(self.json("/api/book/download_quota")["used"], 2)
+
             invalid = self.fetch("/api/book/999.epub")
             self.assertEqual(invalid.code, 404)
             self.assertEqual(self.json("/api/book/download_quota")["used"], 2)
@@ -591,6 +752,92 @@ class TestDownloadQuotaHttp(QuotaTestBase):
             invalid = self.fetch("/api/book/999.epub")
             self.assertEqual(invalid.code, 404)
             self.assertEqual(self._guest_usage().used, 1)
+
+    def test_reader_inline_epub_cannot_bypass_quota(self):
+        session = get_db()
+        session.add(
+            DownloadQuotaUsage(
+                reader_id=2,
+                day=site_today(),
+                used=1,
+                update_time=datetime.datetime.now(),
+            )
+        )
+        session.commit()
+        with (
+            mock.patch.dict(
+                main.CONF,
+                {"ENABLE_DOWNLOAD_QUOTA": True, "GLOBAL_DOWNLOAD_QUOTA": 1, "ENABLE_GUEST_DOWNLOAD_QUOTA": False},
+            ),
+            mock.patch.object(BaseHandler, "user_id", return_value=2),
+        ):
+            denied = self.fetch(f"/api/book/{BID_EPUB}.epub?inline=1")
+            self.assertEqual(denied.code, 429)
+            body = _json(denied)
+            self.assertEqual(body["err"], "quota.exceeded")
+            self.assertEqual(body["used"], 1)
+            self.assertEqual(body["quota"], 1)
+            self.assertEqual(self.json("/api/book/download_quota")["used"], 1)
+
+    def test_guest_inline_epub_cannot_bypass_quota(self):
+        session = get_db()
+        session.add(
+            GuestDownloadQuotaUsage(
+                ip="127.0.0.1",
+                day=site_today(),
+                used=1,
+                update_time=datetime.datetime.now(),
+            )
+        )
+        session.commit()
+        with (
+            mock.patch.dict(
+                main.CONF,
+                {
+                    "ALLOW_GUEST_DOWNLOAD": True,
+                    "ENABLE_GUEST_DOWNLOAD_QUOTA": True,
+                    "GUEST_DOWNLOAD_QUOTA": 1,
+                },
+            ),
+            mock.patch.object(BaseHandler, "user_id", return_value=None),
+        ):
+            denied = self.fetch(f"/api/book/{BID_EPUB}.epub?inline=1")
+            self.assertEqual(denied.code, 429)
+            body = _json(denied)
+            self.assertEqual(body["err"], "quota.exceeded")
+            self.assertEqual(body["scope"], "guest")
+            self.assertEqual(body["used"], 1)
+            self.assertEqual(self._guest_usage().used, 1)
+
+    def test_rejected_and_missing_downloads_do_not_update_history_or_counts(self):
+        from webserver.models import Item
+
+        session = get_db()
+        txt_item = session.query(Item).filter(Item.book_id == BID_TXT).first()
+        txt_before = txt_item.count_download if txt_item is not None else 0
+        session.commit()
+        with (
+            mock.patch.dict(
+                main.CONF,
+                {"ENABLE_DOWNLOAD_QUOTA": True, "GLOBAL_DOWNLOAD_QUOTA": 1, "ENABLE_GUEST_DOWNLOAD_QUOTA": False},
+            ),
+            mock.patch.object(BaseHandler, "user_id", return_value=2),
+        ):
+            ok = self.fetch(f"/api/book/{BID_EPUB}.epub")
+            self.assertEqual(ok.code, 200)
+            denied = self.fetch(f"/api/book/{BID_TXT}.txt")
+            self.assertEqual(denied.code, 429)
+            missing = self.fetch("/api/book/999.epub")
+            self.assertEqual(missing.code, 404)
+
+        session = get_db()
+        txt_item = session.query(Item).filter(Item.book_id == BID_TXT).first()
+        self.assertEqual(txt_item.count_download if txt_item is not None else 0, txt_before)
+        self.assertIsNone(session.query(Item).filter(Item.book_id == 999).first())
+        reader = session.query(Reader).filter(Reader.id == 2).one()
+        history = (reader.extra or {}).get("download_history", [])
+        self.assertNotIn(BID_TXT, [entry["id"] for entry in history])
+        self.assertNotIn(999, [entry["id"] for entry in history])
 
     def test_guest_quota_status_disabled(self):
         with mock.patch.object(BaseHandler, "user_id", return_value=None):

@@ -105,6 +105,7 @@ class QuotaResult:
     scope: str = "reader"
     day: datetime.date = None
     key: str = ""
+    charge_id: int = None
 
 
 def parse_reader_quota(value):
@@ -199,6 +200,8 @@ class DownloadQuotaService:
         now = now or current_time()
         today = site_today(now)
         quota = effective_reader_quota(reader)
+        if quota == DOWNLOAD_QUOTA_UNLIMITED:
+            return QuotaResult(True, 0, quota, scope="reader", day=today)
         row = session.query(DownloadQuotaUsage).filter_by(reader_id=reader.id, day=today).first()
         used = int(row.used or 0) if row is not None else 0
         allowed = quota == DOWNLOAD_QUOTA_UNLIMITED or used < quota
@@ -224,6 +227,8 @@ class DownloadQuotaService:
         maybe_prune(session, today)
 
         quota = effective_reader_quota(reader)
+        if quota == DOWNLOAD_QUOTA_UNLIMITED:
+            return QuotaResult(True, 0, quota, scope="reader", day=today)
         reader_id = reader.id
         try:
             book_id = int(book_id)
@@ -239,8 +244,9 @@ class DownloadQuotaService:
             if active is not None:
                 # Sliding window: retries/resumed segments keep the same charge alive.
                 active.expires_at = now + delta
+                active.pending = int(active.pending or 0) + 1
                 db.flush()
-                return QuotaResult(True, used, quota, consumed=False, scope="reader", day=today)
+                return QuotaResult(True, used, quota, consumed=False, scope="reader", day=today, charge_id=active.id)
             if quota != DOWNLOAD_QUOTA_UNLIMITED and used >= quota:
                 return QuotaResult(False, used, quota, consumed=False, scope="reader", day=today)
             if usage is None:
@@ -262,19 +268,46 @@ class DownloadQuotaService:
                     book_format=book_format,
                     charged_at=now,
                     expires_at=now + delta,
+                    pending=1,
+                    committed=False,
                 )
                 db.add(charge)
             else:
                 charge.charged_at = now
                 charge.expires_at = now + delta
+                charge.pending = 1
+                charge.committed = False
             db.flush()
-            return QuotaResult(True, used + 1, quota, consumed=True, scope="reader", day=today)
+            return QuotaResult(True, used + 1, quota, consumed=True, scope="reader", day=today, charge_id=charge.id)
 
         return _run_write(session, operation)
 
     @classmethod
-    def release(cls, session, reader_id, book_id, book_format, day=None, *, now=None):
-        """Refund a charge when the download failed before transfer completed."""
+    def commit(cls, session, reader_id, book_id, book_format, *, charge_id=None, now=None):
+        """Mark a started download as completed so peer failures cannot refund it."""
+        now = now or current_time()
+        try:
+            book_id = int(book_id)
+        except (TypeError, ValueError):
+            return
+        book_format = str(book_format or "").lower()
+
+        def operation(db):
+            query = db.query(DownloadQuotaCharge).filter_by(reader_id=reader_id, book_id=book_id, book_format=book_format)
+            if charge_id is not None:
+                query = query.filter(DownloadQuotaCharge.id == charge_id)
+            charge = query.with_for_update().first()
+            if charge is None:
+                return
+            charge.committed = True
+            charge.pending = max(0, int(charge.pending or 1) - 1)
+            db.flush()
+
+        _run_write(session, operation)
+
+    @classmethod
+    def release(cls, session, reader_id, book_id, book_format, day=None, *, charge_id=None, now=None):
+        """Refund a charge when this attempt failed and no peer is using it."""
         now = now or current_time()
         day = day or site_today(now)
         try:
@@ -284,9 +317,24 @@ class DownloadQuotaService:
         book_format = str(book_format or "").lower()
 
         def operation(db):
-            db.query(DownloadQuotaCharge).filter_by(reader_id=reader_id, book_id=book_id, book_format=book_format).delete(
-                synchronize_session=False
-            )
+            query = db.query(DownloadQuotaCharge).filter_by(reader_id=reader_id, book_id=book_id, book_format=book_format)
+            if charge_id is not None:
+                query = query.filter(DownloadQuotaCharge.id == charge_id)
+            charge = query.with_for_update().first()
+            if charge is None:
+                return
+            remaining = max(0, int(charge.pending or 1) - 1)
+            if remaining > 0:
+                # Another concurrent attempt (for example a deduped resume/success)
+                # still owns this window; do not refund or drop the charge.
+                charge.pending = remaining
+                db.flush()
+                return
+            if charge.committed:
+                charge.pending = 0
+                db.flush()
+                return
+            db.delete(charge)
             usage = db.query(DownloadQuotaUsage).filter_by(reader_id=reader_id, day=day).with_for_update().first()
             if usage is not None and (usage.used or 0) > 0:
                 usage.used = usage.used - 1
@@ -376,25 +424,28 @@ class GuestDownloadQuotaService:
         def operation(db):
             usage = db.query(GuestDownloadQuotaUsage).filter_by(ip=key, day=today).with_for_update().first()
             used = int(usage.used or 0) if usage is not None else 0
-            recorded = db.query(GuestDownloadDaily.id).filter_by(ip=key, day=today, book_id=book_id).first() is not None
-            if recorded:
-                return QuotaResult(True, used, quota, consumed=False, scope="guest", day=today, key=key)
+            recorded = db.query(GuestDownloadDaily).filter_by(ip=key, day=today, book_id=book_id).with_for_update().first()
+            if recorded is not None:
+                recorded.pending = int(recorded.pending or 0) + 1
+                db.flush()
+                return QuotaResult(True, used, quota, consumed=False, scope="guest", day=today, key=key, charge_id=recorded.id)
             if used >= quota:
                 return QuotaResult(False, used, quota, consumed=False, scope="guest", day=today, key=key)
-            db.add(GuestDownloadDaily(ip=key, day=today, book_id=book_id, create_time=now))
+            daily = GuestDownloadDaily(ip=key, day=today, book_id=book_id, create_time=now, pending=1, committed=False)
+            db.add(daily)
             if usage is None:
                 db.add(GuestDownloadQuotaUsage(ip=key, day=today, used=1, update_time=now))
             else:
                 usage.used = used + 1
                 usage.update_time = now
             db.flush()
-            return QuotaResult(True, used + 1, quota, consumed=True, scope="guest", day=today, key=key)
+            return QuotaResult(True, used + 1, quota, consumed=True, scope="guest", day=today, key=key, charge_id=daily.id)
 
         return _run_write(session, operation)
 
     @classmethod
-    def release(cls, session, ip, book_id, day=None, *, now=None):
-        """Remove a guest charge when the download failed before completion."""
+    def commit(cls, session, ip, book_id, day=None, *, charge_id=None, now=None):
+        """Mark a guest download as completed so peer failures cannot refund it."""
         key = normalize_guest_ip(ip)
         if not key:
             return
@@ -406,14 +457,52 @@ class GuestDownloadQuotaService:
             return
 
         def operation(db):
-            removed = (
-                db.query(GuestDownloadDaily).filter_by(ip=key, day=day, book_id=book_id).delete(synchronize_session=False)
-            )
-            if removed:
-                usage = db.query(GuestDownloadQuotaUsage).filter_by(ip=key, day=day).with_for_update().first()
-                if usage is not None and (usage.used or 0) > 0:
-                    usage.used = usage.used - 1
-                    usage.update_time = now
+            query = db.query(GuestDownloadDaily).filter_by(ip=key, day=day, book_id=book_id)
+            if charge_id is not None:
+                query = query.filter(GuestDownloadDaily.id == charge_id)
+            daily = query.with_for_update().first()
+            if daily is None:
+                return
+            daily.committed = True
+            daily.pending = max(0, int(daily.pending or 1) - 1)
+            db.flush()
+
+        _run_write(session, operation)
+
+    @classmethod
+    def release(cls, session, ip, book_id, day=None, *, charge_id=None, now=None):
+        """Remove a guest charge when this attempt failed and no peer succeeded."""
+        key = normalize_guest_ip(ip)
+        if not key:
+            return
+        now = now or current_time()
+        day = day or site_today(now)
+        try:
+            book_id = int(book_id)
+        except (TypeError, ValueError):
+            return
+
+        def operation(db):
+            query = db.query(GuestDownloadDaily).filter_by(ip=key, day=day, book_id=book_id)
+            if charge_id is not None:
+                query = query.filter(GuestDownloadDaily.id == charge_id)
+            daily = query.with_for_update().first()
+            if daily is None:
+                return
+            remaining = max(0, int(daily.pending or 1) - 1)
+            if remaining > 0:
+                daily.pending = remaining
+                db.flush()
+                return
+            if daily.committed:
+                daily.pending = 0
+                db.flush()
+                return
+            db.delete(daily)
+            usage = db.query(GuestDownloadQuotaUsage).filter_by(ip=key, day=day).with_for_update().first()
+            if usage is not None and (usage.used or 0) > 0:
+                usage.used = usage.used - 1
+                usage.update_time = now
             db.flush()
 
         _run_write(session, operation)
