@@ -320,7 +320,7 @@
                 <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
                 <tbody>
                   <tr><td>数据结构</td><td>每本书一条 <code>BookShare</code>，以 <code>status</code> 标记取消，重新创建时重置令牌与计数</td><td>满足“同一本书只有一条生效分享”，并保留取消记录供管理页审计</td><td>多行历史分享表、仅内存状态</td></tr>
-                  <tr><td>浏览器授权</td><td>签名 Cookie <code>share_grants</code> 保存各分享授权指纹与到期时间，HttpOnly、SameSite=Lax、HTTPS 下 Secure；授权命中后要求分享通过 <code>allows_grants()</code>（生效且未过期，不因次数用尽失效）</td><td>无需额外服务端会话表；指纹包含令牌与密码，修改密码、重置令牌、取消、过期或删除自动失效；次数用尽只阻止新验证，<code>is_valid()</code> 专门判断分享能否接受新访客</td><td>服务端 Session 表、localStorage 授权、将次数用尽并入 is_valid()（只阻止新访客验证）</td></tr>
+                  <tr><td>浏览器授权</td><td>签名 Cookie <code>share_grants</code> 保存各分享授权指纹与到期时间，HttpOnly、SameSite=Lax、HTTPS 下 Secure；授权命中后要求分享通过 <code>allows_grants()</code>（生效且未过期，不因次数用尽失效）</td><td>无需额外服务端会话表；指纹为 HMAC-SHA256(令牌, grant_nonce) 前 16 位，修改密码时轮换 grant_nonce，重置令牌、取消、过期或删除自动失效；次数用尽只阻止新验证，<code>is_valid()</code> 专门判断分享能否接受新访客</td><td>服务端 Session 表、localStorage 授权、将次数用尽并入 is_valid()（只阻止新访客验证）</td></tr>
                   <tr><td>次数上限原子性</td><td><code>verify</code> 用带 <code>status</code>、有效期与次数余量条件的单条 UPDATE 原子递增 <code>view_count</code>；无有效授权的浏览器首次成功验证占用 1 个名额，达到 <code>max_views</code> 后拒绝新访客，受影响行数为 0 时返回失效</td><td>并发验证不会超过 <code>max_views</code>；占用最后一个名额的验证成功且授权保持可用，避免 <code>max_views=N</code> 只有 N-1 个可用名额；已签发授权不因次数用尽吊销</td><td>Python 条件 UPDATE、仅前端限制、次数用尽只阻止新验证</td></tr>
                   <tr><td>有效期与参数</td><td><code>expire_days</code> 仅接受 0（永久）、1–3650 天，以及更新生效中分享时的 -1；创建或重新创建分享拒绝 -1，超范围或非法数值返回 <code>params.invalid</code></td><td>避免巨大天数触发溢出或隐式永久；重新创建语义明确，前端失效状态默认正数有效期</td><td>无上限整数、重置时用 -1 沿用旧有效期</td></tr>
                   <tr><td>私有书边界</td><td><code>BookShareService.create_or_update</code> 检测 <code>Item.scope=private</code> 并抛出专用错误；匿名 info/verify 在计数前检查私有与书籍存在性</td><td>管理员需先将书设为公开；避免私有书通过分享外泄及无效验证产生计数/Cookie 副作用</td><td>只在返回 payload 时过滤、依赖前端隐藏</td></tr>
@@ -448,6 +448,8 @@ POST /api/admin/share/&lt;share_id&gt;/cancel | /delete   管理员取消或删�
               <li><strong>2026-12-26：</strong>当前运行环境未安装 <code>interface-review</code> skill；大型功能的界面审查以组件测试 + Playwright 实际渲染验证替代，并在 PR 与测试结果中记录风险。</li>
               <li><strong>2026-12-27：</strong>QA 复审确认 max_views 语义为限制浏览器会话数：达到上限后仅拒绝未授权新访客，已签发授权在分享未取消/过期且授权未超 24 小时时保持可用；私有书籍创建/重新激活分享返回 <code>share.private_book</code>，前端入口与弹窗提示并禁用提交；匿名验证在计数与签发 Cookie 前校验分享有效、书籍可见与参数合法。</li>
               <li><strong>2026-12-27：</strong>QA 评审修复：只读分享 <code>?inline=1</code> 例外仅允许 PDF 内联流；验证次数改为条件 UPDATE 原子递增；<code>expire_days</code> 增加 3650 天上限并拒绝重新创建时使用 -1；前端失效状态展示重新创建引导并复制新链接。</li>
+              <li><strong>2026-12-28：</strong>授权指纹改为 HMAC-SHA256(令牌, grant_nonce) 前 16 位，修改密码时轮换 <code>grant_nonce</code>；生成随机访问密码改用 <code>crypto.getRandomValues</code>；卡片文本去除标签改为线性扫描，避免正则回溯风险。</li>
+              <li><strong>2026-12-30：</strong>同步主线并解决冲突：保留主线新增的会话版本校验辅助与 <code>unauthenticated_status</code> 选项，同时保留分享授权读取判断与 <code>book_id</code> 参数；进度接口透传 <code>book_id</code> 以保持授权按书限定。</li>
             </ol>
           </section>
         </main>
