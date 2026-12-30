@@ -209,6 +209,7 @@ export const useMainStore = defineStore('main', () => {
     setNavbar,
     increment,
     login,
+    logout,
     openLoginPrompt,
     closeLoginPrompt,
     releaseLoginRequirement,

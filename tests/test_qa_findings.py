@@ -255,9 +255,14 @@ def test_record_book_push_writes_history_and_count():
     user.extra = None
     session = mock.MagicMock()
     cache = mock.MagicMock()
+    item = mock.MagicMock(spec=Item)
+    item.count_download = 0
+    session.query.return_value.filter.return_value.one.return_value = item
     book = {"id": 5, "title": "T"}
     record_book_push(session, {}, user, cache, book, count_download=1)
     assert user.save.called
+    assert item.count_download == 1
+    assert item.save.called
     history = user.extra["push_history"]
     assert history[0]["id"] == 5
     assert history[0]["title"] == "T"

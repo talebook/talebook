@@ -831,7 +831,10 @@ class AssistantToolPermissionTests(TestWithUserLogin):
             block = text.split("location = /api/assistant/ws {")[1].split("}")[0]
             self.assertIn("proxy_http_version 1.1;", block)
             self.assertIn("proxy_set_header Upgrade $http_upgrade;", block)
-            self.assertIn('proxy_set_header Connection "upgrade";', block)
+            self.assertIn("proxy_set_header Connection $connection_upgrade;", block)
+            self.assertIn("map $http_upgrade $connection_upgrade {", text)
+            self.assertIn("proxy_buffering", block)
+            self.assertIn("proxy_read_timeout 3600s;", block)
 
     def _ctx(self, user_id=1, user=None):
         app_settings = self.get_app().settings
@@ -900,6 +903,8 @@ class AssistantToolPermissionTests(TestWithUserLogin):
         self.assertTrue(REGISTRY.get("delete_book").destructive)
         self.assertTrue(REGISTRY.get("batch_update_metadata").bulk)
 
+        from webserver.models import Item
+
         ctx = mock.MagicMock()
         ctx.require_visible.return_value = 1
         ctx.require_manage.return_value = 1
@@ -908,9 +913,24 @@ class AssistantToolPermissionTests(TestWithUserLogin):
         ctx.user.extra = {}
         ctx.settings = {"ALLOW_GUEST_PUSH": True}
         ctx.db.get_data_as_dict.return_value = [{"id": 1, "title": "百年孤独"}]
-        delete_impact = REGISTRY.get("delete_book").impact(ctx, {"book_id": 1})
-        self.assertIn("百年孤独", delete_impact)
-        self.assertIn("永久删除", delete_impact)
+        public_item = Item()
+        public_item.scope = "public"
+        private_item = Item()
+        private_item.scope = "private"
+        ctx.session.get.return_value = public_item
+        with mock.patch("webserver.services.external_index.is_external_index_book", lambda session, book_id: False):
+            delete_impact = REGISTRY.get("delete_book").impact(ctx, {"book_id": 1})
+            self.assertIn("百年孤独", delete_impact)
+            self.assertIn("回收站", delete_impact)
+            self.assertNotIn("永久删除", delete_impact)
+            ctx.session.get.return_value = private_item
+            private_impact = REGISTRY.get("delete_book").impact(ctx, {"book_id": 1})
+            self.assertIn("永久删除", private_impact)
+            self.assertIn("无法恢复", private_impact)
+        ctx.session.get.return_value = public_item
+        with mock.patch("webserver.services.external_index.is_external_index_book", lambda session, book_id: True):
+            external_impact = REGISTRY.get("delete_book").impact(ctx, {"book_id": 1})
+            self.assertIn("永久删除", external_impact)
 
         ctx.db.get_data_as_dict.return_value = [
             {"id": 1, "title": "百年孤独"},
@@ -1242,3 +1262,34 @@ class AssistantWebSocketTests(TestWithUserLogin):
 
 def events_of(events, event_type):
     return [event for event in events if event["type"] == event_type]
+
+
+class AssistantSignOutTests(TestWithUserLogin):
+    def test_sign_out_endpoint_closes_active_assistant_sockets(self):
+        from webserver.handlers.assistant import _ACTIVE_SOCKETS, register_assistant_socket
+
+        handler = mock.MagicMock()
+        handler._reader_id = 1
+        register_assistant_socket(handler)
+        self.addCleanup(lambda: _ACTIVE_SOCKETS.pop(1, None))
+
+        data = self.json("/api/user/sign_out")
+
+        self.assertEqual(data["err"], "ok")
+        handler._close_with.assert_called_once()
+        self.assertEqual(handler._close_with.call_args[0][0], 4401)
+        self.assertNotIn(1, _ACTIVE_SOCKETS)
+
+    def test_sign_out_endpoint_keeps_other_readers_sockets(self):
+        from webserver.handlers.assistant import _ACTIVE_SOCKETS, register_assistant_socket
+
+        other = mock.MagicMock()
+        other._reader_id = 2
+        register_assistant_socket(other)
+        self.addCleanup(lambda: _ACTIVE_SOCKETS.pop(2, None))
+
+        data = self.json("/api/user/sign_out")
+
+        self.assertEqual(data["err"], "ok")
+        other._close_with.assert_not_called()
+        self.assertIn(2, _ACTIVE_SOCKETS)

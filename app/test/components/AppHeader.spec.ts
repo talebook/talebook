@@ -108,6 +108,22 @@ describe('AppHeader.vue', () => {
         wrapper.unmount();
     });
 
+    it('hides the AI assistant entry after the local login state is cleared on logout', async () => {
+        storeState.user.is_login = true;
+        storeState.sys.ai_assistant_enabled = true;
+        let wrapper = mountHeader();
+        await flushPromises();
+        expect(wrapper.find('[data-testid="ai-assistant-entry"]').exists()).toBe(true);
+        wrapper.unmount();
+
+        storeState.user.is_login = false;
+        storeState.user.is_admin = false;
+        wrapper = mountHeader();
+        await flushPromises();
+        expect(wrapper.find('[data-testid="ai-assistant-entry"]').exists()).toBe(false);
+        wrapper.unmount();
+    });
+
     it('only wraps the site title text in the clickable/pointer area, not the whole title bar', () => {
         const wrapper = mountHeader();
 
