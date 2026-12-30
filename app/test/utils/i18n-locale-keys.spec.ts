@@ -49,6 +49,7 @@ const dynamicKeyPrefixes = [
     'pluginManagement.item_',
     'pluginManagement.preview_',
     'pluginManagement.run_',
+    'share.state.',
     'upgrade.error.',
     'upgrade.manageBody.',
     'upgrade.manageConfirm.',

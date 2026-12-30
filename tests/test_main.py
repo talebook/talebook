@@ -110,7 +110,7 @@ def get_db():
 def enabled_builtin_plugin(plugin_key):
     """Temporarily enable one built-in plugin for tests that exercise its runtime path."""
     from webserver.models import PluginInstallation
-    from webserver.services.plugin_runtime import ensure_runtime_installations
+    from webserver.services.plugin_runtime import ensure_runtime_installations, grant_declared_permissions_if_missing
 
     session = get_db()
     ensure_runtime_installations(session, main.CONF)
@@ -119,6 +119,7 @@ def enabled_builtin_plugin(plugin_key):
     original_status = installation.status
     installation.enabled = True
     installation.status = "active"
+    grant_declared_permissions_if_missing(session, installation, 1)
     session.commit()
     try:
         yield
@@ -179,6 +180,7 @@ class FakeHandler(BaseHandler):
         h.request = h
         h.request.headers = {}
         h.request.remote_ip = "1.2.3.4"
+        h.request.protocol = "http"
         h.rsp_headers = {}
         h._headers = h.rsp_headers
         h.rsp = None
@@ -1811,6 +1813,156 @@ class TestUserSignUp(TestWithUserLogin):
             session.commit()
 
 
+class TestBasicAuthLoginPermission(TestApp):
+    usernames = ("tb682_allowed", "tb682_revoked", "tb682_session", "tb682_admin")
+    password = "basic-auth-pass"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.delete_users()
+        session = get_db()
+        now = datetime.datetime(2020, 1, 2, 3, 4, 5)
+        permissions = {
+            "tb682_allowed": "",
+            "tb682_revoked": "L",
+            "tb682_session": "",
+            "tb682_admin": "",
+        }
+        for username, permission in permissions.items():
+            user = models.Reader(
+                username=username,
+                name=username,
+                email="%s@example.com" % username,
+                active=True,
+                admin=(username == "tb682_admin"),
+                permission=permission,
+                create_time=now,
+                update_time=now,
+                access_time=now,
+                extra={"kindle_email": ""},
+            )
+            user.set_secure_password(cls.password)
+            session.add(user)
+        session.commit()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.delete_users()
+        super().tearDownClass()
+
+    @classmethod
+    def delete_users(cls):
+        session = get_db()
+        session.query(models.Reader).filter(models.Reader.username.in_(cls.usernames)).delete(synchronize_session=False)
+        session.commit()
+
+    def auth(self, username, password=None):
+        token = "%s:%s" % (username, self.password if password is None else password)
+        return "Basic " + base64.b64encode(token.encode("utf-8")).decode("ascii")
+
+    def test_basic_auth_rejects_account_without_login_permission(self):
+        user = get_db().query(models.Reader).filter(models.Reader.username == "tb682_revoked").first()
+        self.assertFalse(user.can_login())
+
+        fake = FakeHandler()
+        fake.request.headers["Authorization"] = self.auth("tb682_revoked")
+        self.assertFalse(BaseHandler.process_auth_header(fake))
+        self.assertNotIn("user_id", fake.cookie)
+        self.assertNotIn("lt", fake.cookie)
+        self.assertNotIn("invited", fake.cookie)
+
+        rsp = self.fetch("/api/user/info", headers={"Authorization": self.auth("tb682_revoked")})
+        self.assertEqual(rsp.code, 200)
+        self.assertFalse(json.loads(rsp.body)["user"]["is_login"])
+        for header in rsp.headers.get_list("Set-Cookie"):
+            self.assertNotIn("user_id=", header)
+            self.assertNotIn("lt=", header)
+
+    def test_basic_auth_accepts_account_with_login_permission(self):
+        fake = FakeHandler()
+        fake.request.headers["Authorization"] = self.auth("tb682_allowed")
+        self.assertTrue(BaseHandler.process_auth_header(fake))
+        self.assertIn("user_id", fake.cookie)
+        self.assertIn("lt", fake.cookie)
+
+        rsp = self.fetch("/api/user/info", headers={"Authorization": self.auth("tb682_allowed")})
+        self.assertEqual(rsp.code, 200)
+        data = json.loads(rsp.body)
+        self.assertTrue(data["user"]["is_login"])
+        self.assertEqual(data["user"]["username"], "tb682_allowed")
+        cookies = rsp.headers.get_list("Set-Cookie")
+        self.assertTrue(any(header.startswith("user_id=") for header in cookies))
+        self.assertTrue(any(header.startswith("lt=") for header in cookies))
+
+    def test_sign_in_rejects_account_without_login_permission(self):
+        body = urllib.parse.urlencode({"username": "tb682_revoked", "password": self.password})
+        rsp = self.json("/api/user/sign_in", method="POST", body=body)
+        self.assertEqual(rsp["err"], "permission")
+
+    def test_revoking_login_permission_invalidates_existing_session(self):
+        user = get_db().query(models.Reader).filter(models.Reader.username == "tb682_session").first()
+        try:
+            with mock.patch.object(BaseHandler, "user_id", return_value=user.id):
+                before = self.json("/api/user/devices")
+                self.assertEqual(before["err"], "ok")
+
+                session = get_db()
+                session.get(models.Reader, user.id).set_permission("L")
+                session.commit()
+
+                after = self.json("/api/user/devices")
+                self.assertEqual(after["err"], "user.need_login")
+                info = self.json("/api/user/info")
+                self.assertFalse(info["user"]["is_login"])
+        finally:
+            session = get_db()
+            session.get(models.Reader, user.id).permission = ""
+            session.commit()
+
+    def test_revoked_cookie_does_not_authorize_private_books(self):
+        user = get_db().query(models.Reader).filter(models.Reader.username == "tb682_revoked").one()
+        fake = FakeHandler()
+        fake.admin_user = None
+        cookies = {"user_id": str(user.id).encode(), "lt": str(int(time.time())).encode()}
+        with (
+            mock.patch.object(fake, "get_secure_cookie", side_effect=cookies.get),
+            temporary_book_scope(BID_EPUB, "private", collector_id=user.id),
+        ):
+            self.assertIsNone(fake.user_id())
+            self.assertFalse(fake.can_view_book(BID_EPUB))
+            self.assertIn(BID_EPUB, fake._get_private_book_ids())
+
+    def test_revoked_admin_identity_is_not_restored_from_existing_cookie(self):
+        session = get_db()
+        admin = session.query(models.Reader).filter(models.Reader.username == "tb682_admin").first()
+        user = session.query(models.Reader).filter(models.Reader.username == "tb682_session").first()
+        fake = FakeHandler()
+        fake.admin_user = None
+        auth_cookies = {"admin_id": str(admin.id)}
+
+        with (
+            mock.patch.object(BaseHandler, "user_id", return_value=user.id),
+            mock.patch.object(
+                BaseHandler,
+                "get_secure_cookie",
+                side_effect=lambda key: auth_cookies.get(key),
+            ),
+        ):
+            self.assertEqual(BaseHandler.get_current_user(fake), user)
+            self.assertEqual(fake.admin_user.id, admin.id)
+
+            try:
+                admin.set_permission("L")
+                session.commit()
+                fake.admin_user = None
+                self.assertEqual(BaseHandler.get_current_user(fake), user)
+                self.assertIsNone(fake.admin_user)
+            finally:
+                admin.permission = ""
+                session.commit()
+
+
 class TestProcessAuthHeader(TestApp):
     username = "tb648basic"
     password = "pa:ss:word"
@@ -2201,23 +2353,55 @@ class TestJsonResponse(TestApp):
     def run_js(self, handler, func):
         asyncio.run(webserver.handlers.base.js(func)(handler))
 
-    def assertHeaders(self, headers):
+    def test_err_returns_generic_message_and_logs_exception(self):
+        f = FakeHandler()
+        f.request.headers = {"Origin": "https://evil.example"}
+        f.request.host = "talebook.example"
+        f.site_url = "http://talebook.example"
+        with mock.patch("webserver.handlers.base.logging.exception") as log_exception:
+            self.run_js(f, lambda x: self.raise_(RuntimeError("secret /srv/app/db.sqlite")))
+        self.assertEqual(f.rsp["err"], "exception")
+        self.assertEqual(f.rsp["msg"], webserver.i18n.gettext("系统异常"))
+        self.assertNotIn("RuntimeError", json.dumps(f.rsp))
+        self.assertNotIn("/srv/app", json.dumps(f.rsp))
+        log_exception.assert_called_once()
         self.assertEqual(
-            headers,
-            {
-                "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Credentials": "true",
-                "Cache-Control": "max-age=0",
-            },
+            f.rsp_headers,
+            {"Cache-Control": "max-age=0"},
         )
 
-    def test_err(self):
+    def test_cors_rejects_arbitrary_origin(self):
         f = FakeHandler()
-        with mock.patch("traceback.format_exc", return_value=""):
-            self.run_js(f, lambda x: self.raise_(RuntimeError()))
-        self.assertTrue(isinstance(f.rsp["msg"], str))
-        self.assertEqual(f.rsp["err"], "exception")
-        self.assertHeaders(f.rsp_headers)
+        f.request.headers = {"Origin": "https://evil.example"}
+        f.request.host = "talebook.example"
+        f.site_url = "http://talebook.example"
+        f.set_cors_headers()
+        self.assertEqual(f.rsp_headers, {})
+
+    def test_cors_rejects_same_host_with_different_scheme(self):
+        for scheme, other in (("https", "http"), ("http", "https")):
+            with self.subTest(scheme=scheme):
+                handler = FakeHandler()
+                handler.request.protocol = scheme
+                handler.request.host = "talebook.example"
+                handler.site_url = f"{scheme}://talebook.example/base"
+                handler.request.headers = {"Origin": f"{other}://talebook.example"}
+                handler.set_cors_headers()
+                self.assertEqual(handler.rsp_headers, {})
+
+    def test_cors_allows_only_site_origin(self):
+        f = FakeHandler()
+        f.request.headers = {"Origin": "http://talebook.example"}
+        f.request.host = "talebook.example"
+        f.site_url = "http://talebook.example/base"
+        f.set_cors_headers()
+        self.assertEqual(
+            f.rsp_headers,
+            {
+                "Access-Control-Allow-Origin": "http://talebook.example",
+                "Access-Control-Allow-Credentials": "true",
+            },
+        )
 
     def test_finish(self):
         f = FakeHandler()
@@ -2225,6 +2409,68 @@ class TestJsonResponse(TestApp):
             self.run_js(f, lambda x: self.raise_(web.Finish()))
         self.assertEqual(f.rsp, None)
         self.assertEqual(f.rsp_headers, {})
+
+
+class TestCorsHeaders(TestWithUserLogin):
+    evil_origin = "https://evil.example"
+
+    def test_api_does_not_reflect_arbitrary_origin(self):
+        response = self.fetch("/api/index", headers={"Origin": self.evil_origin})
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+        self.assertNotIn(self.evil_origin, response.body.decode("utf-8"))
+
+    def test_api_allows_only_same_origin(self):
+        origin = self.get_url("").rstrip("/")
+        response = self.fetch("/api/index", headers={"Origin": origin})
+        self.assertEqual(response.code, 200)
+        self.assertEqual(response.headers.get("Access-Control-Allow-Origin"), origin)
+        self.assertEqual(response.headers.get("Access-Control-Allow-Credentials"), "true")
+
+    def test_streaming_list_does_not_reflect_arbitrary_origin(self):
+        response = self.fetch(
+            "/api/library?stream=1", headers={"Origin": self.evil_origin}, request_timeout=60
+        )
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+
+    def test_streaming_scoped_books_does_not_reflect_arbitrary_origin(self):
+        response = self.fetch(
+            "/api/scopedbooks?stream=1", headers={"Origin": self.evil_origin}, request_timeout=60
+        )
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+
+    def test_streaming_refer_does_not_reflect_arbitrary_origin(self):
+        with mock.patch.object(webserver.handlers.book.BookRefer, "_build_search_tasks", return_value={}):
+            response = self.fetch(
+                "/api/book/1/refer?stream=1", headers={"Origin": self.evil_origin}, request_timeout=60
+            )
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+
+    def test_unhandled_exception_returns_generic_error_and_logs_traceback(self):
+        with (
+            mock.patch.object(
+                webserver.handlers.book.utils.BookFormatter,
+                "format",
+                side_effect=RuntimeError("secret /srv/app/database.db"),
+            ),
+            mock.patch("webserver.handlers.base.logging.exception") as log_exception,
+        ):
+            response = self.fetch("/api/book/1")
+        self.assertEqual(response.code, 200)
+        data = json.loads(response.body)
+        self.assertEqual(data["err"], "exception")
+        self.assertEqual(data["msg"], webserver.i18n.gettext("系统异常"))
+        self.assertNotIn("RuntimeError", response.body.decode("utf-8"))
+        self.assertNotIn("/srv/app", response.body.decode("utf-8"))
+        self.assertNotIn("Traceback", response.body.decode("utf-8"))
+        log_exception.assert_called_once()
 
 
 class TestInviteMode(TestApp):

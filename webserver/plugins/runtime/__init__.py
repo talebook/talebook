@@ -34,7 +34,6 @@ from .interfaces import (
     ReviewProvider,
     SourceProvider,
     TransformProvider,
-    ToolboxProvider,
     contract_violations,
 )
 from .protocol import (
@@ -89,7 +88,6 @@ __all__ = [
     "ToolInput",
     "ToolOutput",
     "ToolReport",
-    "ToolboxProvider",
     "TransformProvider",
     "UpstreamAuthError",
     "UpstreamError",

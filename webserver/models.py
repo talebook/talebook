@@ -154,6 +154,7 @@ class Reader(Base, SQLAlchemyMixin):
     create_time = Column(DateTime)
     update_time = Column(DateTime)
     access_time = Column(DateTime)
+    session_version = Column(Integer, default=0, nullable=False)
     extra = Column(MutableDict.as_mutable(JSONType), default={})
 
     @staticmethod
@@ -214,6 +215,7 @@ class Reader(Base, SQLAlchemyMixin):
         # 96 bits of entropy; preserve the existing 16-character password length.
         p = secrets.token_urlsafe(12)
         self.set_secure_password(p)
+        self.invalidate_sessions()
         return p
 
     def get_secure_password(self, raw_password):
@@ -236,6 +238,9 @@ class Reader(Base, SQLAlchemyMixin):
         self.salt = "__bcrypt__"
         hashed = bcrypt.hashpw(raw_password.encode("UTF-8"), bcrypt.gensalt())
         self.password = hashed.decode("UTF-8")
+
+    def invalidate_sessions(self):
+        self.session_version = int(self.session_version or 0) + 1
 
     def migrate_password(self, raw_password):
         """
@@ -1473,6 +1478,71 @@ class PluginPermission(Base, SQLAlchemyMixin):
     revoked_at = Column(DateTime)
 
 
+class BookShare(Base, SQLAlchemyMixin):
+    """管理员创建的匿名分享链接，每本书至多一条。取消为 status=0，删除为物理删除。"""
+
+    __tablename__ = "book_shares"
+
+    STATUS_ACTIVE = 1
+    STATUS_CANCELLED = 0
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    book_id = Column(Integer, nullable=False, unique=True)
+    token = Column(String(64), nullable=False, unique=True)
+    password = Column(String(32), nullable=False, default="")
+    grant_nonce = Column(String(32), nullable=False, default="")
+    allow_read = Column(Boolean, nullable=False, default=True)
+    allow_download = Column(Boolean, nullable=False, default=False)
+    expire_time = Column(DateTime, nullable=True)
+    max_views = Column(Integer, nullable=False, default=0)
+    view_count = Column(Integer, nullable=False, default=0)
+    status = Column(Integer, nullable=False, default=STATUS_ACTIVE)
+    creator_id = Column(Integer, ForeignKey("readers.id"), nullable=False)
+    create_time = Column(DateTime, nullable=False)
+    update_time = Column(DateTime, nullable=False)
+
+    __table_args__ = (Index("ix_book_shares_status", "status", "update_time"),)
+
+    def __init__(
+        self,
+        book_id,
+        token,
+        creator_id,
+        password="",
+        allow_read=True,
+        allow_download=False,
+        expire_time=None,
+        max_views=0,
+    ):
+        super(BookShare, self).__init__()
+        self.book_id = book_id
+        self.token = token
+        self.creator_id = creator_id
+        self.password = password or ""
+        self.grant_nonce = secrets.token_hex(16)
+        self.allow_read = allow_read
+        self.allow_download = allow_download
+        self.expire_time = expire_time
+        self.max_views = max_views or 0
+        self.view_count = 0
+        self.status = self.STATUS_ACTIVE
+        now = datetime.datetime.now()
+        self.create_time = now
+        self.update_time = now
+
+    def is_expired(self, now=None):
+        return self.expire_time is not None and self.expire_time <= (now or datetime.datetime.now())
+
+    def is_exhausted(self):
+        return self.max_views > 0 and self.view_count >= self.max_views
+
+    def is_valid(self, now=None):
+        return self.status == self.STATUS_ACTIVE and not self.is_expired(now) and not self.is_exhausted()
+
+    def allows_grants(self, now=None):
+        return self.status == self.STATUS_ACTIVE and not self.is_expired(now)
+
+
 class ReadingDurationEntry(Base, SQLAlchemyMixin):
     """按站点自然日记录读者在书籍上的有效阅读时长，用于幂等上报与统计。"""
 
@@ -1552,7 +1622,8 @@ class McpToken(Base, SQLAlchemyMixin):
 
 
 def user_syncdb(engine):
-    from webserver.migrate_db import ensure_studio_draft_capacity
+    from webserver.migrate_db import ensure_reader_session_version, ensure_studio_draft_capacity
 
     Base.metadata.create_all(engine)
+    ensure_reader_session_version(engine)
     ensure_studio_draft_capacity(engine)
