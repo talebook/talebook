@@ -1137,6 +1137,9 @@
       },
       "button": {
         "saveSettings": "Save Settings",
+        "moveFriendUp": "Move up",
+        "moveFriendDown": "Move down",
+        "deleteFriend": "Delete friendship link",
         "testEmail": "Test Email",
         "trashClear": "Clear Trash",
         "trashClearConfirm": "Confirm Clear",
@@ -1256,6 +1259,7 @@
         "logoInfo": "To adjust the logo, please refer to the installation documentation.",
         "opdsInfo": "OPDS (Open Publication Distribution System) is an open standard for ebook distribution. When disabled, OPDS clients will not be able to access the library.",
         "webdavInfo": "WebDAV lets clients that support the protocol (e.g. Windows File Explorer, macOS Finder, ES File Explorer) mount the library directly using the site account. When the sync folder is enabled, each user gets an isolated writable reader directory.",
+        "friendMoved": "Moved {name} to position {position} of {total}.",
         "koreaderInfo": "When enabled, the site acts as a native KOReader sync server for session, home, search, progress, reading time, reading state and annotation exchange, without an external KOSync service. When disabled, all /api/koreader/* endpoints reject requests immediately while saved data is kept.",
         "socialLoginInfo": "Enabled social networks will automatically display buttons on the login page.",
         "saveSuccess": "Saved successfully",

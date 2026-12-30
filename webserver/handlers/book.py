@@ -146,7 +146,7 @@ def readest_export_html():
     raise web.HTTPError(503, reason=_("暂时无法使用 Readest"))
 
 
-def require_online_read_permission(handler, structured=False, book_id=None):
+def require_online_read_permission(handler, structured=False, book_id=None, unauthenticated_status=None):
     """Apply the permission policy shared by /read and reader resources."""
     user = handler.current_user
     if getattr(handler, "inactive_user", None) is not None:
@@ -159,6 +159,8 @@ def require_online_read_permission(handler, structured=False, book_id=None):
     guest_like = not user or demo_mode.is_demo_restricted(CONF, user)
     if guest_like:
         if not CONF["ALLOW_GUEST_READ"] and not BookAccessService.share_read_granted(handler, book_id):
+            if unauthenticated_status is not None:
+                raise web.HTTPError(unauthenticated_status, reason=_("请先登录"))
             handler.redirect("/login")
             return False
     elif user.can_read():
@@ -810,9 +812,7 @@ class BookRefer(BaseHandler):
         if stream == "1":
             import json
 
-            origin = self.request.headers.get("origin", "*")
-            self.set_header("Access-Control-Allow-Origin", origin)
-            self.set_header("Access-Control-Allow-Credentials", "true")
+            self.set_cors_headers()
             self.set_header("Cache-Control", "max-age=0")
             self.set_header("Content-Type", "application/x-ndjson")
             self.set_header("X-Accel-Buffering", "no")
@@ -2356,24 +2356,33 @@ class TxtRead(BaseHandler):
             return
         if not require_book_captcha(self, bid, "read"):
             return
-        start = int(self.get_argument("start", "0"))
-        end = int(self.get_argument("end", "-1"))
+        try:
+            start = int(self.get_argument("start", "0"))
+            end = int(self.get_argument("end", "-1"))
+        except (TypeError, ValueError):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        if start < 0 or end < -1 or (end != -1 and end < start):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         logging.info(book)
         fpath = book.get("fmt_txt", None)
         if not fpath:
             return {"err": "format error", "msg": "非txt书籍"}
         with open(fpath, mode="rb") as file:
+            file_size = os.fstat(file.fileno()).st_size
+            if start >= file_size:
+                return {"err": "format error", "msg": "空文件"}
             # 移动文件指针到起始位置
             file.seek(start)
             if end == -1:
                 content = file.read()
             else:
                 # 读取从起始位置到结束位置的内容
-                content = file.read(end - start)
+                content = file.read(min(end, file_size) - start)
         if not content:
             return {"err": "format error", "msg": "空文件"}
         encode = get_content_encoding(content)
-        content = content.decode(encoding=encode, errors="ignore").replace("\r", "").replace("\n", "<br>")
+        # 返回纯文本（保留换行），由前端以文本节点渲染，避免原始内容进入 HTML 解析。
+        content = content.decode(encoding=encode, errors="ignore").replace("\r", "")
         return {"err": "ok", "content": content}
 
 
@@ -3010,9 +3019,7 @@ class BookScoped(BaseHandler):
             books_result = self.attach_reading_states([utils.BookFormatter(self, book).format() for book in books])
 
             if stream == "1":
-                origin = self.request.headers.get("origin", "*")
-                self.set_header("Access-Control-Allow-Origin", origin)
-                self.set_header("Access-Control-Allow-Credentials", "true")
+                self.set_cors_headers()
                 self.set_header("Cache-Control", "max-age=0")
                 self.set_header("Content-Type", "application/x-ndjson")
                 self.set_header("X-Accel-Buffering", "no")

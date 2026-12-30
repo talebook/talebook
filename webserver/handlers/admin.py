@@ -41,6 +41,23 @@ from webserver.settings import settings as DEFAULT_SETTINGS
 
 CONF = loader.get_settings()
 
+ADMIN_LIST_MAX_PAGE_SIZE = 1000
+ADMIN_LIST_MAX_PAGE = 1000000
+
+
+def parse_admin_pagination(handler):
+    """解析管理后台列表的分页参数，非法时返回 None。"""
+    try:
+        num = int(handler.get_argument("num", 20))
+        page = int(handler.get_argument("page", 1))
+    except (TypeError, ValueError):
+        return None
+    if page < 1 or page > ADMIN_LIST_MAX_PAGE or num > ADMIN_LIST_MAX_PAGE_SIZE:
+        return None
+    # 当 num <= 0 时，表示显示全部
+    return (None if num <= 0 else num), page - 1
+
+
 # 元数据源配置
 META_ALL_SOURCES = [
     "douban_v2",
@@ -78,11 +95,10 @@ class AdminUsers(BaseHandler):
         if not self.admin_user:
             return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
 
-        num = int(self.get_argument("num", 20))
-        # 当 num <= 0 时，表示显示全部
-        if num <= 0:
-            num = None
-        page = max(0, int(self.get_argument("page", 1)) - 1)
+        pagination = parse_admin_pagination(self)
+        if pagination is None:
+            return {"err": "params.invalid", "msg": _("分页参数错误")}
+        num, page = pagination
         sort = self.get_argument("sort", "access_time")
         desc = self.get_argument("desc", "desc")
         logging.debug("num=%s, page=%d, sort=%s, desc=%s" % (num, page, sort, desc))
@@ -320,8 +336,13 @@ class AdminOwnerMode(BaseHandler):
     def get(self):
         user_id = self.get_argument("user_id", None)
         if user_id and self.is_admin():
-            self.set_secure_cookie("admin_id", self.user_id())
-            self.set_secure_cookie("user_id", user_id)
+            target = self.session.get(Reader, int(user_id)) if str(user_id).isdigit() else None
+            if target:
+                admin = self.admin_user or self.current_user
+                self.set_secure_cookie("admin_id", str(admin.id))
+                self.set_secure_cookie("admin_session_version", self.session_version_claim(admin.id, admin.session_version))
+                self.set_secure_cookie("user_id", str(target.id))
+                self.set_secure_cookie("session_version", self.session_version_claim(target.id, target.session_version))
         self.redirect("/", 302)
 
 
@@ -994,11 +1015,10 @@ class AdminBookList(BaseHandler):
         if not self.admin_user:
             return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
 
-        num = int(self.get_argument("num", 20))
-        # 当 num <= 0 时，表示显示全部
-        if num <= 0:
-            num = None
-        page = max(0, int(self.get_argument("page", 1)) - 1)
+        pagination = parse_admin_pagination(self)
+        if pagination is None:
+            return {"err": "params.invalid", "msg": _("分页参数错误")}
+        num, page = pagination
         sort = self.get_argument("sort", "id")
         desc = self.get_argument("desc", "desc") == "true"
         search = self.get_argument("search", "")
