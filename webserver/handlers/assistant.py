@@ -20,26 +20,67 @@ from webserver.services.ai_assistant import (
     AssistantError,
     assistant_config_error,
     assistant_enabled,
+    assistant_limits,
     assistant_status,
+    effective_ai_settings,
     run_chat_turn,
     trim_conversation,
 )
 from webserver.services.library_tools import ToolContext, ToolError
 
 
-CONF = loader.get_settings()
 MAX_WS_MESSAGE_BYTES = 64 * 1024
 CLOSE_UNAUTHORIZED = 4401
 CLOSE_DISABLED = 4403
+
+# 按读者 ID 索引当前进程内的活跃助手连接；退出登录时据此主动吊销所有标签页。
+_ACTIVE_SOCKETS = {}
+
+
+def register_assistant_socket(handler):
+    user_id = getattr(handler, "_reader_id", None)
+    if user_id is None:
+        return
+    _ACTIVE_SOCKETS.setdefault(user_id, set()).add(handler)
+
+
+def unregister_assistant_socket(handler):
+    user_id = getattr(handler, "_reader_id", None)
+    if user_id is None:
+        return
+    sockets = _ACTIVE_SOCKETS.get(user_id)
+    if not sockets:
+        return
+    sockets.discard(handler)
+    if not sockets:
+        _ACTIVE_SOCKETS.pop(user_id, None)
+
+
+def close_user_assistant_sockets(user_id, code=CLOSE_UNAUTHORIZED, reason="signed out"):
+    """以指定关闭码断开该读者已建立的全部助手连接，返回关闭的连接数。"""
+    if user_id is None:
+        return 0
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        return 0
+    sockets = list(_ACTIVE_SOCKETS.pop(user_id, ()))
+    for handler in sockets:
+        try:
+            handler._close_with(code, reason)
+        except Exception:  # noqa: BLE001 - 单个连接关闭失败不影响退出登录
+            logging.exception("AI assistant failed to close socket on sign out")
+    return len(sockets)
 
 
 class AssistantStatus(BaseHandler):
     @js
     @auth
     def get(self):
-        if not assistant_enabled(CONF):
+        settings = effective_ai_settings(loader.get_settings(), self.session)
+        if not assistant_enabled(settings):
             return {"err": "assistant.disabled", "msg": _("站内 AI 助手未开启")}
-        return {"err": "ok", "assistant": assistant_status(CONF)}
+        return {"err": "ok", "assistant": assistant_status(settings)}
 
 
 class AssistantSocket(tornado.websocket.WebSocketHandler):
@@ -56,7 +97,7 @@ class AssistantSocket(tornado.websocket.WebSocketHandler):
     """
 
     def prepare(self):
-        if not assistant_enabled(CONF):
+        if not assistant_enabled(loader.get_settings()):
             raise web.HTTPError(403, reason="assistant disabled")
         if not self._cookie_user_id():
             raise web.HTTPError(401, reason="login required")
@@ -84,7 +125,7 @@ class AssistantSocket(tornado.websocket.WebSocketHandler):
         if not user_id:
             return None
         user = session.get(Reader, user_id)
-        if not user or not demo_mode.can_login(CONF, user):
+        if not user or not demo_mode.can_login(loader.get_settings(), user):
             return None
         return user
 
@@ -95,16 +136,17 @@ class AssistantSocket(tornado.websocket.WebSocketHandler):
         self._chat_task = None
         self._pending_confirms = {}
         self._closed = False
-        if not self._reader_id or not assistant_enabled(CONF):
+        if not self._reader_id or not assistant_enabled(loader.get_settings()):
             self.close(CLOSE_UNAUTHORIZED if not self._reader_id else CLOSE_DISABLED)
             return
+        register_assistant_socket(self)
         self._timer = tornado.ioloop.PeriodicCallback(self._check_session_alive, 2000)
         self._timer.start()
 
     def _check_session_alive(self):
         if self._closed:
             return
-        if not assistant_enabled(CONF):
+        if not assistant_enabled(loader.get_settings()):
             self._close_with(CLOSE_DISABLED, "assistant disabled")
             return
         try:
@@ -129,6 +171,7 @@ class AssistantSocket(tornado.websocket.WebSocketHandler):
 
     def on_close(self):
         self._closed = True
+        unregister_assistant_socket(self)
         if getattr(self, "_timer", None):
             self._timer.stop()
         if getattr(self, "_chat_task", None) and not self._chat_task.done():
@@ -218,12 +261,17 @@ class AssistantSocket(tornado.websocket.WebSocketHandler):
                 self._send_error("assistant.invalid", _("问题过长，请精简后重试"))
                 return
             self._conversation.append({"role": "user", "content": message})
-        config_error = assistant_config_error(CONF)
+        session = self.settings["SessionMaker"]()
+        try:
+            settings = effective_ai_settings(loader.get_settings(), session)
+        finally:
+            session.close()
+        config_error = assistant_config_error(settings)
         if config_error:
             # 未配置/未开启时直接报错，不建立外部连接，也不把问题发给任何第三方。
             self._send_error(config_error.code, config_error.message, config_error.retryable)
             return
-        self._conversation = trim_conversation(self._conversation, assistant_limits_turns())
+        self._conversation = trim_conversation(self._conversation, assistant_limits(settings)["context_turns"])
         self._chat_task = asyncio.create_task(self._run_chat_turn())
 
     def _pending_confirmation_future(self, request_id):
@@ -249,12 +297,13 @@ class AssistantSocket(tornado.websocket.WebSocketHandler):
                 self._close_with(CLOSE_UNAUTHORIZED, "login expired")
                 return
             self._send({"type": "start"})
+            settings = effective_ai_settings(loader.get_settings(), session)
             ctx = ToolContext(
                 session=session,
                 db=self.settings["legacy"],
                 cache=self.settings.get("cache") or self.settings["legacy"].new_api,
                 user=user,
-                settings=dict(CONF),
+                settings=settings,
                 site_url=self._site_url(),
             )
             try:
@@ -282,7 +331,7 @@ class AssistantSocket(tornado.websocket.WebSocketHandler):
             content = result.get("content") or ""
             if content:
                 self._conversation.append({"role": "assistant", "content": content})
-                self._conversation = trim_conversation(self._conversation, assistant_limits_turns())
+                self._conversation = trim_conversation(self._conversation, assistant_limits(settings)["context_turns"])
             self._send(
                 {
                     "type": "done",
@@ -312,12 +361,6 @@ class AssistantSocket(tornado.websocket.WebSocketHandler):
         origin_host = urlparse(origin).netloc
         request_host = self.request.headers.get("X-Forwarded-Host") or self.request.host
         return origin_host == request_host
-
-
-def assistant_limits_turns():
-    from webserver.services.ai_assistant import assistant_limits
-
-    return assistant_limits(CONF)["context_turns"]
 
 
 def routes():

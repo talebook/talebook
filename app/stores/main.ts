@@ -86,6 +86,19 @@ export const useMainStore = defineStore('main', () => {
     }
   }
 
+  function logout() {
+    // 退出登录：重置用户状态，让页头隐藏登录态并让依赖登录态的组件（如 AI 助手）关闭。
+    user.value = {
+      id: "",
+      is_admin: false,
+      can_use_audio_studio: false,
+      is_login: false,
+      nickname: "",
+      kindle_email: "",
+      avatar: "",
+    }
+  }
+
   function openLoginPrompt(options: { requiredPath?: string, hint?: string } = {}) {
     loginPrompt.value = {
       show: true,

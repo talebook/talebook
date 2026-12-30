@@ -52,6 +52,7 @@ from webserver.services.aliases import AliasService, clean_aliases, find_simplif
 from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
+from webserver.services.book_push import record_book_push
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
@@ -2481,8 +2482,7 @@ class BookSendToDevice(BaseHandler):
 
     def _send_to_kindle(self, book, book_id, mail_to):
         """通过邮件发送书籍到Kindle设备"""
-        self.user_history("push_history", book)
-        self.count_increase(book_id, count_download=1)
+        record_book_push(self.session, CONF, self.current_user, self.cache, book, count_download=1)
         runtime = PluginRuntime(self.session, CONF)
         platform = {"book": book, "user_id": self.user_id(), "site_url": self.site_url}
         try:
@@ -2695,8 +2695,7 @@ class BookSendToMail(BaseHandler):
             return {"err": "file.too_large", "msg": _("附件过大（%.1fMB），邮件附件大小不能超过50MB") % size_mb}
 
         # 记录推送历史和增加统计
-        self.user_history("push_history", book)
-        self.count_increase(book_id, count_download=1)
+        record_book_push(self.session, CONF, self.current_user, self.cache, book, count_download=1)
         logging.info("[SEND_TO_MAIL] sending book %s (%s, %s bytes) to %s", book_id, file_format, file_size, mail_to)
         MailService().send_book(self.user_id(), self.site_url, book, mail_to, file_format, file_path)
 

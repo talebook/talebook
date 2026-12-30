@@ -280,6 +280,26 @@ let socket = null;
 let socketContextReady = false;
 let openPromise = null;
 let nextMessageId = 1;
+let pingTimer = null;
+const PING_INTERVAL_MS = 30000;
+
+function startPing() {
+    if (pingTimer || !socket || socket.readyState !== 1) {
+        return;
+    }
+    pingTimer = setInterval(() => {
+        if (socket && socket.readyState === 1) {
+            socket.send(JSON.stringify({ type: 'ping' }));
+        }
+    }, PING_INTERVAL_MS);
+}
+
+function stopPing() {
+    if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+    }
+}
 
 const canSend = computed(() => draft.value.trim().length > 0 && !streaming.value);
 const showUnconfiguredBanner = computed(() => store.sys.ai_assistant_configured === false);
@@ -308,6 +328,7 @@ function socketUrl() {
 }
 
 function closeSocket() {
+    stopPing();
     socketContextReady = false;
     openPromise = null;
     if (socket) {
@@ -346,6 +367,7 @@ function ensureSocket() {
         ws.onopen = () => {
             settled = true;
             resolve(ws);
+            startPing();
         };
         ws.onmessage = (event) => {
             let data;
@@ -367,6 +389,7 @@ function ensureSocket() {
             if (socket === ws) {
                 socket = null;
             }
+            stopPing();
             openPromise = null;
             socketContextReady = false;
             if (!settled) {
@@ -428,6 +451,10 @@ function handleEvent(event) {
     }
     const current = currentAssistantMessage();
     if (event.type === 'start') {
+        return;
+    }
+    if (event.type === 'pong') {
+        // 服务端 ping 应答；对话本身不受影响。
         return;
     }
     if (event.type === 'delta') {
@@ -672,6 +699,7 @@ watch(
 
 onBeforeUnmount(() => {
     closeSocket();
+    stopPing();
 });
 
 defineExpose({ closeSocket });

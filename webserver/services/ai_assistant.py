@@ -2,7 +2,8 @@
 """站内 AI 对话助手服务。
 
 职责边界：
-- 读取现有 ``ai_*`` 兼容接口配置，未配置模型时拒绝发起外部请求。
+- 统一解析模型配置：优先插件中心 ``talebook.meta.ai`` 的实例级默认连接与加密凭据，
+  缺失时回落旧的 ``ai_*`` 兼容接口配置；未配置模型时拒绝发起外部请求。
 - 通过 ``library_tools`` 的工具注册表按问题领域筛选工具组、限制单轮工具调用次数与推理步数。
 - 复用现有权限校验（``library_access``）与业务服务，不直接拼接任何 SQL 权限判断。
 - 流式解析 OpenAI 兼容的 ``/chat/completions`` SSE 响应（含 ``tool_calls`` 分片）。
@@ -55,6 +56,88 @@ def _int_setting(settings, key, default, minimum, maximum):
 
 def assistant_enabled(settings):
     return bool(settings.get("ai_assistant_enabled", False))
+
+
+AI_PLUGIN_KEY = "talebook.meta.ai"
+
+
+def resolve_ai_config(settings, session=None):
+    """解析当前生效的模型配置，优先插件中心实例连接，缺失时回落 ``ai_*`` 旧键。
+
+    只返回 ``ai_api_url``、``ai_api_key``、``ai_model``、``ai_use_thinking`` 四个字段，
+    调用方不得把密钥写入日志或接口响应。任何插件配置读取/解密失败都回落到旧配置。
+    """
+    settings = settings or {}
+    effective = {
+        "ai_api_url": str(settings.get("ai_api_url") or "").strip(),
+        "ai_api_key": str(settings.get("ai_api_key") or "").strip(),
+        "ai_model": str(settings.get("ai_model") or "").strip(),
+        "ai_use_thinking": bool(settings.get("ai_use_thinking")),
+    }
+    if session is None:
+        return effective
+    try:
+        from webserver.models import PluginConnection, PluginInstallation, PluginSecret
+        from webserver.services.plugin_runtime import DEFAULT_CONNECTION_ROLE
+        from webserver.services.plugin_secrets import SecretCipher, SecretCipherError
+
+        installation = (
+            session.query(PluginInstallation)
+            .filter(
+                PluginInstallation.plugin_key == AI_PLUGIN_KEY,
+                PluginInstallation.enabled.is_(True),
+                PluginInstallation.status == "active",
+            )
+            .first()
+        )
+        if not isinstance(installation, PluginInstallation):
+            return effective
+        connection = (
+            session.query(PluginConnection)
+            .filter(
+                PluginConnection.installation_id == installation.id,
+                PluginConnection.owner_type == "instance",
+                PluginConnection.owner_id == 0,
+                PluginConnection.role == DEFAULT_CONNECTION_ROLE,
+                PluginConnection.enabled.is_(True),
+            )
+            .first()
+        )
+        if not isinstance(connection, PluginConnection):
+            return effective
+        config = {**dict(installation.config or {}), **dict(connection.config or {})}
+        api_url = str(config.get("api_url") or "").strip()
+        if api_url:
+            effective["ai_api_url"] = api_url
+        model = str(config.get("model") or "").strip()
+        if model:
+            effective["ai_model"] = model
+        if config.get("use_thinking") is not None:
+            effective["ai_use_thinking"] = bool(config.get("use_thinking"))
+        if connection.secret_id:
+            secret = session.get(PluginSecret, connection.secret_id)
+            if isinstance(secret, PluginSecret):
+                try:
+                    cipher = SecretCipher(settings)
+                except SecretCipherError:
+                    cipher = None
+                if cipher is not None and secret.key_id == cipher.key_id:
+                    try:
+                        credentials = cipher.decrypt(secret.ciphertext)
+                    except SecretCipherError:
+                        credentials = {}
+                    api_key = credentials.get("api_key") if isinstance(credentials, dict) else None
+                    if isinstance(api_key, str) and api_key.strip():
+                        effective["ai_api_key"] = api_key.strip()
+    except Exception:  # noqa: BLE001 - 插件配置不可用时回落到旧配置，不阻断助手
+        logging.exception("AI assistant failed to resolve plugin AI configuration")
+    return effective
+
+
+def effective_ai_settings(settings, session=None):
+    """返回叠加了统一模型配置的完整设置字典，供本次请求内的模型调用与工具使用。"""
+    settings = settings or {}
+    return {**settings, **resolve_ai_config(settings, session)}
 
 
 def ai_configured(settings):
@@ -142,20 +225,34 @@ def _parse_completion_json(raw):
         data = json.loads(raw)
     except (TypeError, ValueError):
         raise AssistantError("assistant.model_failed", _("模型返回了无法解析的内容，请稍后重试"))
+    if not isinstance(data, dict):
+        raise AssistantError("assistant.model_failed", _("模型返回了无法解析的内容，请稍后重试"))
+    if data.get("error"):
+        raise AssistantError("assistant.model_failed", _("模型调用失败，请稍后重试"), retryable=True)
     choices = data.get("choices") or []
-    choice = choices[0] if choices else {}
-    message = choice.get("message") or {}
+    if not isinstance(choices, list):
+        choices = []
+    choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+    message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
     content = message.get("content") or ""
+    if not isinstance(content, str):
+        content = ""
     tool_calls = []
-    for index, call in enumerate(message.get("tool_calls") or []):
-        function = call.get("function") or {}
-        tool_calls.append(
-            {
-                "id": str(call.get("id") or "call_%d" % index),
-                "name": str(function.get("name") or ""),
-                "arguments": function.get("arguments") or "{}",
-            }
-        )
+    raw_tool_calls = message.get("tool_calls") or []
+    if isinstance(raw_tool_calls, list):
+        for index, call in enumerate(raw_tool_calls):
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function") if isinstance(call.get("function"), dict) else {}
+            tool_calls.append(
+                {
+                    "id": str(call.get("id") or "call_%d" % index),
+                    "name": str(function.get("name") or ""),
+                    "arguments": function.get("arguments") or "{}",
+                }
+            )
+    if not content.strip() and not tool_calls:
+        raise AssistantError("assistant.model_failed", _("模型没有返回内容，请稍后重试"), retryable=True)
     return content, tool_calls
 
 
@@ -224,13 +321,15 @@ async def stream_model_chat(settings, messages, tools, on_delta):
             data = json.loads(payload)
         except (TypeError, ValueError):
             return
-        if isinstance(data, dict) and data.get("error"):
+        if not isinstance(data, dict):
+            return
+        if data.get("error"):
             finish_error = data["error"]
             return
         choices = data.get("choices") or []
-        if not choices:
+        if not isinstance(choices, list) or not choices:
             return
-        choice = choices[0] or {}
+        choice = choices[0] if isinstance(choices[0], dict) else {}
         delta = choice.get("delta") or {}
         text = delta.get("content")
         if isinstance(text, str) and text:
@@ -314,8 +413,6 @@ async def stream_model_chat(settings, messages, tools, on_delta):
             if content:
                 await emit_delta("content", content)
             return content, tool_calls
-        if not content_parts and not tool_calls_by_index:
-            raise AssistantError("assistant.model_failed", _("模型没有返回内容，请稍后重试"), retryable=True)
 
     content = "".join(content_parts)
     tool_calls = []
@@ -324,6 +421,8 @@ async def stream_model_chat(settings, messages, tools, on_delta):
         if not slot["id"]:
             slot["id"] = "call_%d" % index
         tool_calls.append(slot)
+    if not content.strip() and not tool_calls:
+        raise AssistantError("assistant.model_failed", _("模型没有返回内容，请稍后重试"), retryable=True)
     return content, tool_calls
 
 
@@ -353,7 +452,8 @@ async def run_chat_turn(ctx, conversation, emit, wait_confirm, registry=None):
     ``conversation`` 是服务器端按连接保存的消息列表（含本轮 reader 消息）。
     返回包含最终助手文本与截断信息的字典，由调用方写回会话。
     """
-    settings = ctx.settings or {}
+    raw_settings = ctx.settings or {}
+    settings = {**raw_settings, **resolve_ai_config(raw_settings, getattr(ctx, "session", None))}
     error = assistant_config_error(settings)
     if error:
         raise error

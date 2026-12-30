@@ -336,6 +336,11 @@ class SignOut(BaseHandler):
         return {"err": "ok", "msg": _("你已成功退出登录。")}
 
     def sign_out(self):
+        user_id = self.user_id()
+        if user_id is not None:
+            from webserver.handlers.assistant import close_user_assistant_sockets
+
+            close_user_assistant_sockets(user_id, reason="signed out")
         self.clear_cookie("user_id")
         self.clear_cookie("admin_id")
         self.clear_cookie("lt")
@@ -421,8 +426,9 @@ class UserInfo(BaseHandler):
                 series_count = len(db.all_series())
             last_modified = db.last_modified().strftime("%Y-%m-%d")
 
-        from webserver.services.ai_assistant import ai_configured, assistant_enabled
+        from webserver.services.ai_assistant import ai_configured, assistant_enabled, effective_ai_settings
 
+        ai_settings = effective_ai_settings(CONF, self.session)
         sidebar_html = CONF["SIDEBAR_EXTRA_HTML"]
         if sidebar_html == default_settings["SIDEBAR_EXTRA_HTML"]:
             # Prefix only the built-in logo; administrator HTML stays untouched.
@@ -468,8 +474,8 @@ class UserInfo(BaseHandler):
                 "chunk_size": utils.parse_size_safe(CONF.get("UPLOAD_CHUNK_SIZE", "4MB"), "4MB"),
             },
             "demo_mode": demo_mode.is_demo_mode(CONF),
-            "ai_assistant_enabled": assistant_enabled(CONF),
-            "ai_assistant_configured": assistant_enabled(CONF) and ai_configured(CONF),
+            "ai_assistant_enabled": assistant_enabled(ai_settings),
+            "ai_assistant_configured": assistant_enabled(ai_settings) and ai_configured(ai_settings),
         }
 
     def get_user_info(self, detail):

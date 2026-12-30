@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from webserver import demo_mode
 from webserver.models import Item, ReadingState
+from webserver.services.book_push import record_book_push
 from webserver.services.library_access import can_view_book, private_book_ids
 
 
@@ -434,10 +435,11 @@ def _normalize_metadata_args(args):
     return updates
 
 
-def _apply_metadata(ctx, book_id, updates):
+def _apply_metadata(ctx, book_id, updates, mi=None):
     from webserver.services.external_index import set_metadata_preserving_external_paths
 
-    mi = ctx.db.get_metadata(book_id, index_is_id=True)
+    if mi is None:
+        mi = ctx.db.get_metadata(book_id, index_is_id=True)
     if not mi:
         raise ToolError("无法读取书籍元数据")
     original_title = mi.title
@@ -503,11 +505,19 @@ def batch_update_metadata(ctx, args):
     tags_add, tags_remove, shared = _batch_updates(ctx, args)
     for book_id in book_ids:
         ctx.require_manage(book_id)
+    # 先一次性确认全部书籍存在且可读取，避免写到一半才发现无效 ID 留下部分修改。
+    rows = _book_rows(ctx, book_ids)
+    missing = [book_id for book_id in book_ids if book_id not in rows]
+    if missing:
+        raise ToolError("书籍不存在：ID=%d" % missing[0])
+    metadata = {}
+    for book_id in book_ids:
+        mi = ctx.db.get_metadata(book_id, index_is_id=True)
+        if not mi:
+            raise ToolError("无法读取书籍元数据：ID=%d" % book_id)
+        metadata[book_id] = mi
     updated = []
     for book_id in book_ids:
-        rows = _book_rows(ctx, [book_id])
-        if book_id not in rows:
-            raise ToolError("书籍不存在：ID=%d" % book_id)
         updates = dict(shared)
         if tags_add or tags_remove:
             current = [str(tag) for tag in (rows[book_id].get("tags") or [])]
@@ -517,7 +527,12 @@ def batch_update_metadata(ctx, args):
                 if tag not in merged:
                     merged.append(tag)
             updates["tags"] = merged
-        _apply_metadata(ctx, book_id, updates)
+        try:
+            _apply_metadata(ctx, book_id, updates, mi=metadata[book_id])
+        except ToolError as exc:
+            if updated:
+                raise ToolError("%s（已更新：%s）" % (exc, "、".join("#%d" % item for item in updated)))
+            raise
         updated.append(book_id)
     return {"updated": updated, "total": len(updated)}
 
@@ -597,6 +612,7 @@ def send_to_kindle(ctx, args):
     book, email, file_format, file_path = _send_target(ctx, args, book_id)
     from webserver.services.mail import MailService
 
+    record_book_push(ctx.session, ctx.settings or {}, ctx.user, ctx.cache, book, count_download=1)
     MailService().send_book(ctx.user_id, ctx.site_url, book, email, file_format, file_path)
     return {"status": "queued", "book_id": book_id, "title": book.get("title") or "", "email": email, "format": file_format}
 
@@ -635,10 +651,24 @@ def _impact_delete(ctx, args):
     if not ctx.user or not ctx.user.can_edit() or not ctx.user.can_delete() or not ctx.can_manage(book_id):
         raise ToolError("无权操作：需要编辑与删除权限")
     book = _book_rows(ctx, [book_id]).get(book_id) or {}
-    return "将永久删除书籍《%s》(ID=%d) 及其所有格式文件和书库记录，删除后无法恢复。" % (
-        book.get("title") or "",
-        book_id,
-    )
+    # 与 delete_book 的实际删除路径保持一致：私藏书籍与外部索引书永久删除，
+    # 其他书籍按书库删除规则进入回收站。
+    permanent = False
+    if ctx.session is not None:
+        try:
+            from webserver.services.external_index import is_external_index_book
+
+            item = ctx.session.get(Item, book_id)
+            if isinstance(item, Item):
+                permanent = item.scope == "private"
+            if not permanent:
+                permanent = bool(is_external_index_book(ctx.session, book_id))
+        except Exception:  # noqa: BLE001 - 无法判定时按永久删除提示，避免误导读者
+            permanent = True
+    title = book.get("title") or ""
+    if permanent:
+        return "将永久删除书籍《%s》(ID=%d) 及其所有格式文件和书库记录，删除后无法恢复。" % (title, book_id)
+    return "将删除书籍《%s》(ID=%d) 并移入书库回收站，可由管理员恢复。" % (title, book_id)
 
 
 def _impact_batch(ctx, args):
@@ -666,7 +696,7 @@ def _impact_batch(ctx, args):
 def _impact_send(ctx, args):
     book_id = ctx.require_visible(_book_id_arg(args))
     book, email, file_format, _path = _send_target(ctx, args, book_id)
-    return "将把《%s》(ID=%d) 以 %s 格式发送到邮箱 %s，并计入推送统计。" % (
+    return "将把《%s》(ID=%d) 以 %s 格式发送到邮箱 %s，并计入推送历史与推送统计。" % (
         book.get("title") or "",
         book_id,
         file_format.upper(),
@@ -783,7 +813,7 @@ def build_default_registry():
         ToolSpec(
             name="delete_book",
             group=GROUP_METADATA,
-            description="永久删除一本书。属于破坏性操作，需读者确认影响后才会执行。",
+            description="删除一本书（公共书移入回收站，私藏书与外部索引书永久删除）。属于破坏性操作，需读者确认影响后才会执行。",
             parameters=_object({"book_id": {"type": "integer"}}, ["book_id"]),
             handler=delete_book,
             requires_confirmation=True,
