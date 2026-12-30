@@ -201,7 +201,7 @@ class TestDownloadQuotaService(QuotaTestBase):
         ):
             charged = DownloadQuotaService.charge(get_db(), reader, 3, "mobi", now=now)
             self.assertTrue(charged.consumed)
-            DownloadQuotaService.release(get_db(), reader.id, 3, "MOBI", day=charged.day, now=now)
+            DownloadQuotaService.release(get_db(), reader.id, 3, "MOBI", day=charged.day, charge_id=charged.charge_id, now=now)
             self.assertEqual(self._usage_rows()[0].used, 0)
             retried = DownloadQuotaService.charge(get_db(), reader, 3, "mobi", now=now + datetime.timedelta(seconds=1))
             self.assertTrue(retried.allowed)
@@ -224,6 +224,51 @@ class TestDownloadQuotaService(QuotaTestBase):
             status = DownloadQuotaService.get_usage(get_db(), reader)
             self.assertTrue(status.allowed)
             self.assertEqual(status.used, 0)
+
+    def test_switching_quota_to_unlimited_does_not_settle_old_charge(self):
+        reader = self._reader()
+        now = datetime.datetime(2026, 5, 4, 12, 0, 0)
+        with mock.patch.dict(
+            main.CONF,
+            {"ENABLE_DOWNLOAD_QUOTA": True, "GLOBAL_DOWNLOAD_QUOTA": 2, "ENABLE_GUEST_DOWNLOAD_QUOTA": False},
+        ):
+            old = DownloadQuotaService.charge(get_db(), reader, 3, "mobi", now=now)
+            self.assertTrue(old.consumed)
+            self.assertIsNotNone(old.charge_id)
+
+        with mock.patch.dict(main.CONF, {"GLOBAL_DOWNLOAD_QUOTA": 0}):
+            unlimited = DownloadQuotaService.charge(get_db(), reader, 3, "mobi", now=now)
+            self.assertTrue(unlimited.allowed)
+            self.assertFalse(unlimited.consumed)
+            self.assertIsNone(unlimited.charge_id)
+            # A caller must not settle with charge_id=None (no-op in the service).
+            DownloadQuotaService.commit(get_db(), reader.id, 3, "mobi", charge_id=None, now=now)
+            DownloadQuotaService.release(get_db(), reader.id, 3, "mobi", day=old.day, charge_id=None, now=now)
+
+        charge = get_db().query(DownloadQuotaCharge).filter_by(id=old.charge_id).one()
+        self.assertEqual(charge.pending, 1)
+        self.assertFalse(charge.committed)
+        self.assertEqual(self._usage_rows()[0].used, 1)
+
+    def test_guest_switching_quota_to_unlimited_does_not_settle_old_charge(self):
+        now = datetime.datetime(2026, 6, 5, 8, 0, 0)
+        with mock.patch.dict(main.CONF, {"ENABLE_GUEST_DOWNLOAD_QUOTA": True, "GUEST_DOWNLOAD_QUOTA": 2}):
+            old = GuestDownloadQuotaService.charge(get_db(), "198.51.100.12", 1, now=now)
+            self.assertTrue(old.consumed)
+            self.assertIsNotNone(old.charge_id)
+
+        with mock.patch.dict(main.CONF, {"GUEST_DOWNLOAD_QUOTA": 0}):
+            unlimited = GuestDownloadQuotaService.charge(get_db(), "198.51.100.12", 1, now=now)
+            self.assertTrue(unlimited.allowed)
+            self.assertFalse(unlimited.consumed)
+            self.assertIsNone(unlimited.charge_id)
+            GuestDownloadQuotaService.commit(get_db(), "198.51.100.12", 1, day=old.day, charge_id=None, now=now)
+            GuestDownloadQuotaService.release(get_db(), "198.51.100.12", 1, day=old.day, charge_id=None, now=now)
+
+        daily = get_db().query(GuestDownloadDaily).filter_by(id=old.charge_id).one()
+        self.assertEqual(daily.pending, 1)
+        self.assertFalse(daily.committed)
+        self.assertEqual(self._guest_usage("198.51.100.12", old.day).used, 1)
 
     def test_reader_release_does_not_refund_when_peer_attempt_succeeded(self):
         reader = self._reader()
@@ -428,7 +473,9 @@ class TestDownloadQuotaService(QuotaTestBase):
         ):
             charged = GuestDownloadQuotaService.charge(get_db(), "198.51.100.7", 1, now=now)
             self.assertTrue(charged.consumed)
-            GuestDownloadQuotaService.release(get_db(), "198.51.100.7", 1, day=charged.day, now=now)
+            GuestDownloadQuotaService.release(
+                get_db(), "198.51.100.7", 1, day=charged.day, charge_id=charged.charge_id, now=now
+            )
             self.assertEqual(self._guest_usage("198.51.100.7", charged.day).used, 0)
             retry = GuestDownloadQuotaService.charge(get_db(), "198.51.100.7", 1, now=now + datetime.timedelta(seconds=1))
             self.assertTrue(retry.allowed)
@@ -648,7 +695,8 @@ class TestDownloadQuotaHttp(QuotaTestBase):
             self.assertEqual(self.json("/api/book/download_quota")["used"], 2)
 
             # Non-PDF inline=1 still returns an attachment and cannot bypass quota.
-            inline_denied = self.fetch(f"/api/book/{BID_TXT}.txt?inline=1")
+            # Use a book/format that has no active charge in the current window.
+            inline_denied = self.fetch(f"/api/book/{BID_MOBI}.mobi?inline=1")
             self.assertEqual(inline_denied.code, 429)
             self.assertEqual(self.json("/api/book/download_quota")["used"], 2)
 
@@ -684,6 +732,38 @@ class TestDownloadQuotaHttp(QuotaTestBase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0].used, 0)
             self.assertEqual(get_db().query(DownloadQuotaCharge).count(), 0)
+
+    def test_http_unlimited_download_failure_does_not_settle_old_charge(self):
+        from webserver.handlers.book import BookDownload
+
+        def failing_stream(self, abspath, start, end, ticket):
+            raise IOError("simulated stream failure")
+            yield b""  # pragma: no cover
+
+        session = get_db()
+        reader = session.query(Reader).filter(Reader.id == 2).one()
+        with mock.patch.dict(
+            main.CONF,
+            {"ENABLE_DOWNLOAD_QUOTA": True, "GLOBAL_DOWNLOAD_QUOTA": 2, "ENABLE_GUEST_DOWNLOAD_QUOTA": False},
+        ):
+            old = DownloadQuotaService.charge(session, reader, BID_EPUB, "epub")
+            self.assertTrue(old.consumed)
+        with (
+            mock.patch.dict(main.CONF, {"GLOBAL_DOWNLOAD_QUOTA": 0}),
+            mock.patch.object(BaseHandler, "user_id", return_value=2),
+            mock.patch.object(BookDownload, "_stream_with_quota", failing_stream),
+            mock.patch.object(DownloadQuotaService, "release", wraps=DownloadQuotaService.release) as release_mock,
+        ):
+            response = self.fetch(f"/api/book/{BID_EPUB}.epub")
+            self.assertEqual(response.code, 500)
+            self.assertEqual(release_mock.call_count, 0)
+
+        session = get_db()
+        charge = session.query(DownloadQuotaCharge).filter_by(id=old.charge_id).one()
+        self.assertEqual(charge.pending, 1)
+        self.assertFalse(charge.committed)
+        usage = session.query(DownloadQuotaUsage).filter_by(reader_id=2).one()
+        self.assertEqual(usage.used, 1)
 
     def test_reader_quota_disabled_and_admin_exemption(self):
         with mock.patch.dict(

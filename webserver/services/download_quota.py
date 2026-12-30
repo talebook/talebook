@@ -285,6 +285,8 @@ class DownloadQuotaService:
     @classmethod
     def commit(cls, session, reader_id, book_id, book_format, *, charge_id=None, now=None):
         """Mark a started download as completed so peer failures cannot refund it."""
+        if charge_id is None:
+            return
         now = now or current_time()
         try:
             book_id = int(book_id)
@@ -308,6 +310,8 @@ class DownloadQuotaService:
     @classmethod
     def release(cls, session, reader_id, book_id, book_format, day=None, *, charge_id=None, now=None):
         """Refund a charge when this attempt failed and no peer is using it."""
+        if charge_id is None:
+            return
         now = now or current_time()
         day = day or site_today(now)
         try:
@@ -446,6 +450,8 @@ class GuestDownloadQuotaService:
     @classmethod
     def commit(cls, session, ip, book_id, day=None, *, charge_id=None, now=None):
         """Mark a guest download as completed so peer failures cannot refund it."""
+        if charge_id is None:
+            return
         key = normalize_guest_ip(ip)
         if not key:
             return
@@ -472,6 +478,8 @@ class GuestDownloadQuotaService:
     @classmethod
     def release(cls, session, ip, book_id, day=None, *, charge_id=None, now=None):
         """Remove a guest charge when this attempt failed and no peer succeeded."""
+        if charge_id is None:
+            return
         key = normalize_guest_ip(ip)
         if not key:
             return

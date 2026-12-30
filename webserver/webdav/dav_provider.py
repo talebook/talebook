@@ -158,6 +158,8 @@ class WebDavResource(DAVNonCollection):
 
             message = _("今日下载次数已达上限(%d/%d)，请明天再试") % (result.used, result.quota)
             raise DAVError(429, message)
+        if result.charge_id is None:
+            return None
         return {"user_id": user_id, "result": result, "settled": False}
 
     def _settle_quota(self, ticket, success):
@@ -166,9 +168,11 @@ class WebDavResource(DAVNonCollection):
         ticket["settled"] = True
         from webserver.services.download_quota import DownloadQuotaService
 
+        result = ticket["result"]
+        if result.charge_id is None:
+            return
         session = self.provider.get_session_func()
         try:
-            result = ticket["result"]
             if success:
                 DownloadQuotaService.commit(
                     session,

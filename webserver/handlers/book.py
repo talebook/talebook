@@ -1388,6 +1388,8 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
             result = GuestDownloadQuotaService.charge(self.session, self.request.remote_ip, self._quota_book_id)
             if not result.allowed:
                 self._send_quota_exceeded(result)
+            if result.charge_id is None:
+                return None
             return {"kind": "guest", "result": result, "released": False}
         if user.is_admin() or not CONF.get("ENABLE_DOWNLOAD_QUOTA", False):
             return None
@@ -1395,6 +1397,8 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         result = DownloadQuotaService.charge(self.session, user, self._quota_book_id, self._quota_format)
         if not result.allowed:
             self._send_quota_exceeded(result)
+        if result.charge_id is None:
+            return None
         return {"kind": "reader", "reader_id": reader_id, "result": result, "released": False}
 
     def _release_download_quota(self, ticket):
@@ -1402,6 +1406,8 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
             return
         ticket["released"] = True
         result = ticket["result"]
+        if result.charge_id is None:
+            return
         try:
             if ticket["kind"] == "guest":
                 GuestDownloadQuotaService.release(
@@ -1428,6 +1434,8 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
             return
         ticket["settled"] = True
         result = ticket["result"]
+        if result.charge_id is None:
+            return
         try:
             if ticket["kind"] == "guest":
                 GuestDownloadQuotaService.commit(
