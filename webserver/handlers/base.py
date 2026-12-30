@@ -12,6 +12,7 @@ import os
 import threading
 import time
 from collections import defaultdict
+from urllib.parse import urlsplit
 
 from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import func as sql_func
@@ -73,16 +74,12 @@ def js(func):
         except web.Finish:
             return
         except Exception:
-            import traceback
-
-            logging.error(traceback.format_exc())
-            msg = 'Exception:<br><pre style="white-space:pre-wrap;word-break:keep-all">%s</pre>' % traceback.format_exc()
-            rsp = {"err": "exception", "msg": msg}
+            logging.exception("Unhandled exception in %s", getattr(func, "__name__", "handler"))
+            rsp = {"err": "exception", "msg": _("系统异常")}
         if self._finished:
             return
-        origin = self.request.headers.get("origin", "*")
-        self.set_header("Access-Control-Allow-Origin", origin)
-        self.set_header("Access-Control-Allow-Credentials", "true")
+        # @js 也用于不继承 BaseHandler 的公开接口。
+        BaseHandler.set_cors_headers(self)
         if "Cache-Control" not in self._headers:
             self.set_header("Cache-Control", "max-age=0")
         self.write(rsp)
@@ -170,9 +167,33 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         return value
 
     def get_secure_cookie(self, key):
-        if not self.cookies_cache.get(key, ""):
+        if key not in self.cookies_cache:
             self.cookies_cache[key] = super(BaseHandler, self).get_secure_cookie(key)
         return self.cookies_cache[key]
+
+    @staticmethod
+    def _cookie_text(value):
+        if value is None:
+            return ""
+        if isinstance(value, bytes):
+            return value.decode("utf-8")
+        return str(value)
+
+    @staticmethod
+    def session_version_claim(user_id, session_version):
+        return "%s:%s" % (user_id, int(session_version or 0))
+
+    def session_version_matches(self, cookie_key, user):
+        expected = self.session_version_claim(user.id, user.session_version)
+        stored = self._cookie_text(self.get_secure_cookie(cookie_key))
+        legacy = self.session_version_claim(user.id, 0)
+        return (stored or legacy) == expected
+
+    def clear_auth_cookies(self):
+        for key in ("user_id", "admin_id", "admin_session_version", "lt", "session_version"):
+            self.clear_cookie(key)
+            if hasattr(self, "cookies_cache"):
+                self.cookies_cache[key] = None
 
     def set_secure_cookie(self, key, val, expires=None):
         self.cookies_cache[key] = val
@@ -231,7 +252,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             return False
         if not demo_mode.can_login(CONF, user):
             return False
-        if demo_mode.is_demo_mode(CONF) and not user.can_login():
+        if not user.can_login():
             return False
         self.mark_invited()
         self.login_user(user)
@@ -261,6 +282,40 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             self.write({"err": "not_installed"})
             self.set_status(200)
             raise web.Finish()
+
+    def set_cors_headers(self):
+        """Emit CORS headers only for this site's own origin.
+
+        The JSON API is meant to be called same-origin. Never reflect arbitrary
+        Origin values, and never pair a wildcard origin with credentials.
+        """
+        origin = self.request.headers.get("Origin") or self.request.headers.get("origin", "")
+        if not origin:
+            return
+        try:
+            parsed = urlsplit(origin)
+        except ValueError:
+            return
+        request_host = getattr(self.request, "host", "")
+        site_url = getattr(self, "site_url", "")
+        try:
+            site_host = urlsplit(site_url).netloc if site_url else ""
+        except ValueError:
+            site_host = ""
+        allowed_hosts = {host.lower() for host in (request_host, site_host) if host}
+        if (
+            parsed.scheme in ("http", "https")
+            and parsed.scheme == getattr(self.request, "protocol", None)
+            and parsed.netloc
+            and parsed.netloc.lower() in allowed_hosts
+            and not parsed.username
+            and not parsed.password
+            and parsed.path in ("", "/")
+            and not parsed.query
+            and not parsed.fragment
+        ):
+            self.set_header("Access-Control-Allow-Origin", origin)
+            self.set_header("Access-Control-Allow-Credentials", "true")
 
     def set_hosts(self):
         # site_url为完整路径，用于发邮件等
@@ -335,18 +390,21 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         login_time = self.get_secure_cookie("lt")
         if not login_time or int(login_time) < int(time.time()) - 7 * 86400:
             return None
-        uid = self.get_secure_cookie("user_id")
-        if uid:
-            uid = uid.decode("utf-8") if isinstance(uid, bytes) else uid
-            return int(uid) if uid.isdigit() else None
-        return None
+        uid = self._cookie_text(self.get_secure_cookie("user_id"))
+        if not uid.isdigit():
+            return None
+        user = self.session.get(Reader, int(uid))
+        if not user or not self.session_version_matches("session_version", user):
+            self.clear_auth_cookies()
+            return None
+        return user.id
 
     def user_id(self):
         uid = self._session_user_id()
         if not uid:
             return None
         user = self.session.get(Reader, uid)
-        if user is not None and not user.is_active():
+        if user is None or not user.is_active() or not user.can_login() or not demo_mode.can_login(CONF, user):
             return None
         return uid
 
@@ -374,23 +432,35 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if user is not None and not user.is_active():
             self.inactive_user = user
             return None
-
+        if user is not None and not user.can_login():
+            return None
         if not demo_mode.can_login(CONF, user):
             return None
 
         self.admin_user = None
         admin_user = None
-        admin_id = self.get_secure_cookie("admin_id")
+        admin_id = self._cookie_text(self.get_secure_cookie("admin_id"))
         if admin_id and user is not None:
-            try:
-                admin_id = int(admin_id)
-            except (TypeError, ValueError):
-                admin_id = None
-            admin_user = self.session.get(Reader, admin_id) if admin_id else None
-            if admin_user is not None and not (admin_user.is_admin() and admin_user.is_active()):
-                admin_user = None
-        if admin_user is not None:
-            self.admin_user = admin_user
+            admin_user = self.session.get(Reader, int(admin_id)) if admin_id.isdigit() else None
+            if (
+                admin_user
+                and admin_user.is_admin()
+                and admin_user.is_active()
+                and admin_user.can_login()
+                and demo_mode.can_login(CONF, admin_user)
+                and self.session_version_matches("admin_session_version", admin_user)
+            ):
+                self.admin_user = admin_user
+            elif admin_user and not self.session_version_matches("admin_session_version", admin_user):
+                self.clear_auth_cookies()
+                return None
+            elif admin_user:
+                # An invalid admin proxy must not log out the valid ordinary user.
+                self.clear_cookie("admin_id")
+                self.clear_cookie("admin_session_version")
+                if hasattr(self, "cookies_cache"):
+                    self.cookies_cache["admin_id"] = None
+                    self.cookies_cache["admin_session_version"] = None
         elif user and user.is_admin():
             self.admin_user = user
         return user
@@ -408,6 +478,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         logging.info("LOGIN: %s - %d - %s" % (self.request.remote_ip, user.id, user.username))
         self.set_secure_cookie("user_id", str(user.id))
         self.set_secure_cookie("lt", str(int(time.time())))
+        self.set_secure_cookie("session_version", self.session_version_claim(user.id, user.session_version))
         if demo_mode.is_demo_restricted(CONF, user):
             return
         user.access_time = datetime.datetime.now()
@@ -902,9 +973,7 @@ class ListHandler(BaseHandler):
             count = len(all_books)
             books = all_books[start : start + delta]
 
-        origin = self.request.headers.get("origin", "*")
-        self.set_header("Access-Control-Allow-Origin", origin)
-        self.set_header("Access-Control-Allow-Credentials", "true")
+        self.set_cors_headers()
         self.set_header("Cache-Control", "max-age=0")
         self.set_header("Content-Type", "application/x-ndjson")
         self.set_header("X-Accel-Buffering", "no")

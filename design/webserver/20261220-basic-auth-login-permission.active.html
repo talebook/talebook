@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="修复 HTTP Basic 登录与会话恢复绕过账号登录能力权限（permission 中的大写 L）的问题，并补充回归测试。" />
+    <link rel="icon" href="data:," />
+    <title>HTTP Basic 登录与会话恢复校验登录权限 · ACTIVE</title>
+    <style>
+      body { max-width: 56rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.7 system-ui, sans-serif; color: #1f2937; }
+      header { margin-bottom: 1.5rem; }
+      h1 { margin: 0 0 0.4rem; font-size: 1.9rem; line-height: 1.25; }
+      h2 { margin: 0 0 0.6rem; font-size: 1.25rem; }
+      p { margin: 0 0 0.75rem; }
+      ul, ol { margin: 0.4rem 0 0.8rem 1.25rem; padding: 0; }
+      section { margin-top: 1.5rem; padding: 1.1rem 1.25rem; border: 1px solid #d7dfeb; border-radius: 12px; background: #fff; }
+      .meta { color: #5a6475; font-size: 0.92rem; }
+      code { padding: 0.08em 0.3em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; font-family: Consolas, monospace; font-size: 0.92em; }
+      pre { margin: 0.6rem 0 0; padding: 0.9rem 1rem; overflow-x: auto; border-radius: 10px; color: #eef3f8; background: #263244; font: 0.86rem/1.6 Consolas, monospace; }
+      table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+      th, td { padding: 0.45rem 0.55rem; border: 1px solid #c9d2e0; text-align: left; vertical-align: top; }
+      th { background: #f6f8fc; }
+      .pass { color: #166534; font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>HTTP Basic 登录与会话恢复校验登录权限</h1>
+        <p class="meta">2026-12-20 · webserver · ACTIVE · 需求来源：TB-682（父 issue TB-636 QA 周期复查第 14 轮，Medium）</p>
+      </header>
+
+      <section id="request">
+        <h2>1. 原始诉求</h2>
+        <p>TB-682 报告：HTTP Basic 登录在非演示模式下绕过账号的「登录」能力权限（<code>permission</code> 中的大写 <code>L</code>），并签发可复用的登录会话 Cookie；<code>get_current_user()</code> 恢复既有会话时同样未检查 <code>user.can_login()</code>。</p>
+        <p>验收要求：被撤销登录权限的账号经 Basic Auth 或普通登录均不能建立会话，既有会话也立即失效；正常账号与演示模式指定账号的 Basic Auth 不回归；<code>active=False</code> 场景由 TB-672 单独处理，本任务不覆盖。</p>
+      </section>
+
+      <section id="goals">
+        <h2>2. 目标与边界</h2>
+        <ul>
+          <li>目标：<code>BaseHandler.process_auth_header()</code> 在密码校验通过后无条件校验 <code>user.can_login()</code>，失败时不调用 <code>mark_invited()</code> / <code>login_user()</code>，不写入 <code>user_id</code>、<code>lt</code>、<code>invited</code> Cookie。</li>
+          <li>目标：<code>BaseHandler.get_current_user()</code> 恢复 <code>current_user</code> 与 <code>admin_user</code> 时校验 <code>can_login()</code>，账号登录权限被撤销后旧会话按未登录处理。</li>
+          <li>目标：普通密码登录 <code>/api/user/sign_in</code> 维持既有 <code>permission</code> 错误，演示模式与正常账号行为不变。</li>
+          <li>非目标：不修改 <code>active=False</code> 激活状态校验（TB-672）、异常 Basic Authorization 头解析（TB-648）或会话版本机制（TB-674）。</li>
+        </ul>
+      </section>
+
+      <section id="evidence">
+        <h2>3. 现状、根因与证据</h2>
+        <table>
+          <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>非演示模式下被撤销登录权限的账号仍可通过 Basic Auth</td>
+              <td><code>webserver/handlers/base.py:196-213</code>（<code>process_auth_header()</code>）</td>
+              <td><code>user.can_login()</code> 仅在 <code>demo_mode.is_demo_mode(CONF)</code> 分支内检查，非演示模式直接放行并签发会话。</td>
+            </tr>
+            <tr>
+              <td>登录权限撤销后旧会话仍有效</td>
+              <td><code>webserver/handlers/base.py:314-328</code>（<code>get_current_user()</code>）</td>
+              <td>恢复 <code>Reader</code> 后只检查 <code>demo_mode.can_login(CONF, user)</code>，未检查 <code>user.can_login()</code>；<code>admin_id</code> 恢复的管理员身份同样未检查。</td>
+            </tr>
+            <tr>
+              <td>站内登录与 WebDAV 已执行登录权限校验</td>
+              <td><code>webserver/handlers/user.py:233-234</code>、<code>webserver/webdav/auth.py:56-62</code>、<code>spec/用户.md:84</code></td>
+              <td>其他登录入口均遵守登录能力权限；Basic Auth 与统一会话恢复层是遗漏路径。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="design">
+        <h2>4. 方案</h2>
+        <ol>
+          <li>在 <code>process_auth_header()</code> 中去掉演示模式条件，密码校验通过后直接检查 <code>if not user.can_login(): return False</code>，位置保持在 <code>demo_mode.can_login()</code> 之后、<code>mark_invited()</code> / <code>login_user()</code> 之前。</li>
+          <li>在 <code>get_current_user()</code> 中恢复 <code>user</code> 后、进入 <code>admin_id</code> 分支前检查 <code>if user and not user.can_login(): return None</code>。</li>
+          <li>在 <code>admin_id</code> 分支加载管理员后，仅当该管理员仍满足 <code>can_login()</code> 时才设置 <code>admin_user</code>，避免被撤销登录权限的管理员经旧 <code>admin_id</code> Cookie 保留管理身份。</li>
+          <li>不改变 <code>webserver/handlers/user.py</code> 的普通登录逻辑与 <code>active</code> 校验；测试覆盖 Basic Auth 拒绝/成功、普通登录拒绝、既有会话失效与管理员身份失效，演示模式回归沿用 <code>tests/test_demo_mode.py</code> 既有用例。</li>
+        </ol>
+        <pre><code># webserver/handlers/base.py 关键逻辑
+if not demo_mode.can_login(CONF, user):
+    return False
+if not user.can_login():
+    return False
+
+# get_current_user()
+if user and not user.can_login():
+    return None
+if not demo_mode.can_login(CONF, user):
+    return None
+...
+admin_user = self.session.get(Reader, int(admin_id))
+if admin_user and admin_user.can_login():
+    self.admin_user = admin_user</code></pre>
+      </section>
+
+      <section id="impact">
+        <h2>5. 影响与风险</h2>
+        <ul>
+          <li>影响范围：<code>webserver/handlers/base.py</code> 的 HTTP Basic 认证与会话恢复；<code>spec/用户.md</code> 同步说明 Basic Auth 与既有会话同样受「登录」能力权限约束；无 <code>conf/swagger/definition.yaml</code> 变更（接口与数据结构不变）。</li>
+          <li>兼容性：正常账号（默认权限或小写 <code>l</code>）、演示模式指定账号与真实管理员仍可登录；仅显式撤销 <code>can_login()</code> 的账号被拒绝。</li>
+          <li>风险：已有测试若依赖被撤销登录权限账号的 <code>user_id</code> Mock 会话，会开始得到未登录结果；已核对现有 <code>set_permission</code> 测试未覆盖该场景，新增独立测试账号避免污染。</li>
+          <li>无界面影响：仅后端认证逻辑修正，不改变 HTTP 接口、数据结构、页面与交互，属纯后端改动，无大型功能本地界面审查事项；剩余风险仅为尚未在本机执行完整 Docker 测试套件。</li>
+        </ul>
+      </section>
+
+      <section id="tests">
+        <h2>6. 测试结果</h2>
+        <table>
+          <thead><tr><th>验证层</th><th>实际命令</th><th>预期 / 断言</th><th>结果</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>新增回归测试</td>
+              <td><code>calibre-debug.exe -e run_tests.py -- tests/test_main.py -q -k TestBasicAuthLoginPermission</code></td>
+              <td>5 个用例覆盖 Basic Auth 拒绝/成功、普通登录拒绝、既有会话失效、管理员身份失效</td>
+              <td class="pass">通过：5 passed, 114 deselected</td>
+            </tr>
+            <tr>
+              <td>test_main 全量回归</td>
+              <td><code>calibre-debug.exe -e run_tests.py -- tests/test_main.py -q</code></td>
+              <td>既有登录、注册、Basic Auth 与新增用例通过</td>
+              <td class="pass">通过：118 passed, 1 skipped</td>
+            </tr>
+            <tr>
+              <td>演示模式回归</td>
+              <td><code>calibre-debug.exe -e run_tests.py -- tests/test_demo_mode.py -q</code></td>
+              <td>演示模式指定账号 Basic Auth、登录与会话限制不回归</td>
+              <td class="pass">通过：15 passed</td>
+            </tr>
+            <tr>
+              <td>管理端权限与演示策略回归</td>
+              <td><code>calibre-debug.exe -e run_tests.py -- tests/test_admin.py tests/test_demo_mode_policy.py -q</code></td>
+              <td>管理员更新权限与演示策略用例通过</td>
+              <td class="pass">通过：63 passed</td>
+            </tr>
+            <tr>
+              <td>后端 lint 与格式</td>
+              <td><code>ruff check ./webserver --no-cache</code>、<code>ruff format --diff ./webserver --output-format concise --no-cache</code>、<code>ruff check tests/test_main.py --no-cache</code>、<code>ruff format --diff tests/test_main.py --output-format concise --no-cache</code></td>
+              <td>无 lint 错误且格式一致</td>
+              <td class="pass">通过：All checks passed；207 files already formatted</td>
+            </tr>
+            <tr>
+              <td>领域规格与内部方案门禁</td>
+              <td><code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code></td>
+              <td>规格结构与互链、ACTIVE 方案路径与单文件约束通过</td>
+              <td class="pass">通过：25 spec documents passed；design 检查通过</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>环境说明：本机 Python 3.12 未安装 Calibre 扩展模块，且原工作树路径过长会触发 Calibre 书库路径 89 字符上限，因此将工作树复制到短路径后，通过临时 <code>run_tests.py</code> 包装脚本在项目本地 Windows 运行时 <code>calibre-debug.exe</code>（内嵌 Python 3.11）中执行 <code>pytest</code>，并挂载仓库依赖目录与已安装测试依赖。未在本任务中执行完整 Docker 测试套件（<code>make test</code> / <code>make pytest</code>），剩余风险为其他未运行模块的集成回归；本次认证相关及邻近测试已通过。</p>
+      </section>
+    </main>
+  </body>
+</html>
