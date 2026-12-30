@@ -1650,9 +1650,7 @@ class DownloadQuotaCharge(Base, SQLAlchemyMixin):
     """Window record that makes resume/segment/retry downloads count only once."""
 
     __tablename__ = "download_quota_charges"
-    __table_args__ = (
-        UniqueConstraint("reader_id", "book_id", "book_format", name="uq_download_quota_charge_key"),
-    )
+    __table_args__ = (UniqueConstraint("reader_id", "book_id", "book_format", name="uq_download_quota_charge_key"),)
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     reader_id = Column(Integer, ForeignKey("readers.id"), nullable=False, index=True)
@@ -1679,9 +1677,7 @@ class GuestDownloadDaily(Base, SQLAlchemyMixin):
     """One guest-downloaded book for an IP (IPv6 grouped by /64) and site day."""
 
     __tablename__ = "guest_download_daily"
-    __table_args__ = (
-        UniqueConstraint("ip", "day", "book_id", name="uq_guest_download_daily_ip_day_book"),
-    )
+    __table_args__ = (UniqueConstraint("ip", "day", "book_id", name="uq_guest_download_daily_ip_day_book"),)
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     ip = Column(String(64), nullable=False, index=True)

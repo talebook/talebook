@@ -199,11 +199,7 @@ class DownloadQuotaService:
         now = now or current_time()
         today = site_today(now)
         quota = effective_reader_quota(reader)
-        row = (
-            session.query(DownloadQuotaUsage)
-            .filter_by(reader_id=reader.id, day=today)
-            .first()
-        )
+        row = session.query(DownloadQuotaUsage).filter_by(reader_id=reader.id, day=today).first()
         used = int(row.used or 0) if row is not None else 0
         allowed = quota == DOWNLOAD_QUOTA_UNLIMITED or used < quota
         if not allowed and book_id is not None and book_format:
@@ -238,12 +234,7 @@ class DownloadQuotaService:
 
         def operation(db):
             active = cls._active_charge(db, reader_id, book_id, book_format, now, lock=True)
-            usage = (
-                db.query(DownloadQuotaUsage)
-                .filter_by(reader_id=reader_id, day=today)
-                .with_for_update()
-                .first()
-            )
+            usage = db.query(DownloadQuotaUsage).filter_by(reader_id=reader_id, day=today).with_for_update().first()
             used = int(usage.used or 0) if usage is not None else 0
             if active is not None:
                 # Sliding window: retries/resumed segments keep the same charge alive.
@@ -293,15 +284,10 @@ class DownloadQuotaService:
         book_format = str(book_format or "").lower()
 
         def operation(db):
-            db.query(DownloadQuotaCharge).filter_by(
-                reader_id=reader_id, book_id=book_id, book_format=book_format
-            ).delete(synchronize_session=False)
-            usage = (
-                db.query(DownloadQuotaUsage)
-                .filter_by(reader_id=reader_id, day=day)
-                .with_for_update()
-                .first()
+            db.query(DownloadQuotaCharge).filter_by(reader_id=reader_id, book_id=book_id, book_format=book_format).delete(
+                synchronize_session=False
             )
+            usage = db.query(DownloadQuotaUsage).filter_by(reader_id=reader_id, day=day).with_for_update().first()
             if usage is not None and (usage.used or 0) > 0:
                 usage.used = usage.used - 1
                 usage.update_time = now
@@ -365,10 +351,7 @@ class GuestDownloadQuotaService:
             parsed_book = None
         if parsed_book is not None:
             recorded = (
-                session.query(GuestDownloadDaily.id)
-                .filter_by(ip=key, day=today, book_id=parsed_book)
-                .first()
-                is not None
+                session.query(GuestDownloadDaily.id).filter_by(ip=key, day=today, book_id=parsed_book).first() is not None
             )
             if recorded:
                 return QuotaResult(True, used, quota, scope="guest", day=today, key=key)
@@ -391,19 +374,9 @@ class GuestDownloadQuotaService:
             return QuotaResult(True, 0, quota, scope="guest", day=today, key=key)
 
         def operation(db):
-            usage = (
-                db.query(GuestDownloadQuotaUsage)
-                .filter_by(ip=key, day=today)
-                .with_for_update()
-                .first()
-            )
+            usage = db.query(GuestDownloadQuotaUsage).filter_by(ip=key, day=today).with_for_update().first()
             used = int(usage.used or 0) if usage is not None else 0
-            recorded = (
-                db.query(GuestDownloadDaily.id)
-                .filter_by(ip=key, day=today, book_id=book_id)
-                .first()
-                is not None
-            )
+            recorded = db.query(GuestDownloadDaily.id).filter_by(ip=key, day=today, book_id=book_id).first() is not None
             if recorded:
                 return QuotaResult(True, used, quota, consumed=False, scope="guest", day=today, key=key)
             if used >= quota:
@@ -434,17 +407,10 @@ class GuestDownloadQuotaService:
 
         def operation(db):
             removed = (
-                db.query(GuestDownloadDaily)
-                .filter_by(ip=key, day=day, book_id=book_id)
-                .delete(synchronize_session=False)
+                db.query(GuestDownloadDaily).filter_by(ip=key, day=day, book_id=book_id).delete(synchronize_session=False)
             )
             if removed:
-                usage = (
-                    db.query(GuestDownloadQuotaUsage)
-                    .filter_by(ip=key, day=day)
-                    .with_for_update()
-                    .first()
-                )
+                usage = db.query(GuestDownloadQuotaUsage).filter_by(ip=key, day=day).with_for_update().first()
                 if usage is not None and (usage.used or 0) > 0:
                     usage.used = usage.used - 1
                     usage.update_time = now

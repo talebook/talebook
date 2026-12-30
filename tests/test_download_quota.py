@@ -155,9 +155,7 @@ class TestDownloadQuotaService(QuotaTestBase):
             self.assertTrue(after_window.consumed)
             self.assertEqual(after_window.used, 3)
 
-            exceeded = DownloadQuotaService.charge(
-                get_db(), reader, 9, "epub", now=start + datetime.timedelta(minutes=150)
-            )
+            exceeded = DownloadQuotaService.charge(get_db(), reader, 9, "epub", now=start + datetime.timedelta(minutes=150))
             self.assertFalse(exceeded.allowed)
             self.assertEqual(exceeded.used, 3)
             self.assertEqual(exceeded.quota, 3)
@@ -165,14 +163,10 @@ class TestDownloadQuotaService(QuotaTestBase):
             self.assertEqual(self._usage_rows()[0].used, 3)
 
             # Same book/format dedup still lets an in-window retry through at the limit.
-            at_limit = DownloadQuotaService.charge(
-                get_db(), reader, 1, "epub", now=start + datetime.timedelta(minutes=150)
-            )
+            at_limit = DownloadQuotaService.charge(get_db(), reader, 1, "epub", now=start + datetime.timedelta(minutes=150))
             self.assertTrue(at_limit.allowed)
             self.assertFalse(at_limit.consumed)
-            status = DownloadQuotaService.get_usage(
-                get_db(), reader, 1, "epub", now=start + datetime.timedelta(minutes=150)
-            )
+            status = DownloadQuotaService.get_usage(get_db(), reader, 1, "epub", now=start + datetime.timedelta(minutes=150))
             self.assertTrue(status.allowed)
             self.assertEqual(status.used, 3)
 
@@ -311,9 +305,7 @@ class TestDownloadQuotaService(QuotaTestBase):
             [
                 DownloadQuotaUsage(reader_id=2, day=old_day, used=5, update_time=old_time),
                 DownloadQuotaUsage(reader_id=2, day=today, used=1, update_time=now),
-                DownloadQuotaCharge(
-                    reader_id=2, book_id=1, book_format="epub", charged_at=old_time, expires_at=old_time
-                ),
+                DownloadQuotaCharge(reader_id=2, book_id=1, book_format="epub", charged_at=old_time, expires_at=old_time),
                 DownloadQuotaCharge(reader_id=2, book_id=2, book_format="epub", charged_at=now, expires_at=now),
                 GuestDownloadQuotaUsage(ip="203.0.113.1", day=old_day, used=5, update_time=old_time),
                 GuestDownloadQuotaUsage(ip="203.0.113.1", day=today, used=1, update_time=now),
@@ -408,7 +400,9 @@ class TestDownloadQuotaConcurrency(QuotaTestBase):
         ):
 
             def action(session, index):
-                return GuestDownloadQuotaService.charge(session, "198.51.100.20", index + 1, now=datetime.datetime(2026, 8, 2, 9))
+                return GuestDownloadQuotaService.charge(
+                    session, "198.51.100.20", index + 1, now=datetime.datetime(2026, 8, 2, 9)
+                )
 
             results = self._run_concurrent_charges(sessions, 8, action)
         self.assertEqual(sum(1 for result in results if result.allowed), 2)
@@ -697,13 +691,9 @@ class TestDownloadQuotaHttp(QuotaTestBase):
 
                     for key in ("ENABLE_DOWNLOAD_QUOTA", "ENABLE_GUEST_DOWNLOAD_QUOTA"):
                         for invalid in ("true", 1, None):
-                            response = self.json(
-                                "/api/admin/settings", method="POST", body=json.dumps({key: invalid})
-                            )
+                            response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: invalid}))
                             self.assertEqual(response["err"], "params.%s" % key.lower())
                     for key in ("GLOBAL_DOWNLOAD_QUOTA", "GUEST_DOWNLOAD_QUOTA"):
                         for invalid in (-1, 100001, True, 1.5, "abc", None):
-                            response = self.json(
-                                "/api/admin/settings", method="POST", body=json.dumps({key: invalid})
-                            )
+                            response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: invalid}))
                             self.assertEqual(response["err"], "params.%s" % key.lower())

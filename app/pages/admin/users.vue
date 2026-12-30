@@ -74,9 +74,12 @@
         <v-dialog
             v-model="showAddDialog"
             max-width="500px"
+            aria-labelledby="add-user-dialog-title"
         >
             <v-card>
-                <v-card-title> {{ t('admin.users.button.addUser') }} </v-card-title>
+                <v-card-title id="add-user-dialog-title">
+                    {{ t('admin.users.button.addUser') }}
+                </v-card-title>
                 <v-card-text>
                     <v-form
                         ref="addUserForm"
@@ -305,9 +308,15 @@
         <v-dialog
             v-model="showQuotaDialog"
             max-width="460px"
+            aria-labelledby="download-quota-dialog-title"
         >
             <v-card>
-                <v-card-title> {{ t('admin.users.message.quotaDialogTitle', { username: quotaForm.username }) }} </v-card-title>
+                <v-card-title
+                    id="download-quota-dialog-title"
+                    class="text-wrap"
+                >
+                    {{ t('admin.users.message.quotaDialogTitle', { username: quotaForm.username }) }}
+                </v-card-title>
                 <v-card-text>
                     <p class="text-body-2 text-medium-emphasis mb-4">
                         {{ t('admin.users.message.quotaDialogHint') }}

@@ -759,7 +759,7 @@ const cards = computed(() => [
         subtitle: t('admin.settings.message.downloadQuotaInfo'),
         fields: [
             {
-                icon: 'mdi-account-download',
+                icon: 'mdi-account-arrow-down',
                 key: 'ENABLE_DOWNLOAD_QUOTA',
                 label: t('admin.settings.label.enableDownloadQuota'),
                 type: 'checkbox',
