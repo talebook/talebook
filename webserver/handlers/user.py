@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
+import asyncio
 import datetime
 import hashlib
 import json
@@ -18,7 +19,7 @@ from webserver import demo_mode, loader, utils
 from webserver.base_path import public_url
 from webserver.handlers.base import BaseHandler, auth, js, reader_identity_error
 from webserver.handlers.captcha import check_captcha
-from webserver.i18n import _
+from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import Device, Message, Reader, is_duplicate_key_error
 from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.services.mail import MailService
@@ -39,10 +40,12 @@ class Done(BaseHandler):
         user_id = self.get_secure_cookie("user_id")
         user = self.session.query(Reader).get(int(user_id)) if user_id else None
         if not user:
-            return
+            return None
+        if not user.is_active():
+            return user
         socials = user.social_auth.all()
         if not socials:
-            return
+            return None
 
         si = socials[0]
         user.check_and_update(si)
@@ -53,26 +56,45 @@ class Done(BaseHandler):
 
     def get(self):
         user = self.update_userinfo()
+        if not user:
+            raise web.HTTPError(403, reason=_("请先登录"))
         if not demo_mode.can_login(CONF, user):
             raise web.HTTPError(403, reason=_("演示模式仅允许指定账号登录"))
         if not user:
             raise web.HTTPError(403, reason=_("请先登录"))
+        if not user.is_active():
+            raise web.HTTPError(403, reason=_("账号尚未激活"))
         if not user.can_login():
             raise web.HTTPError(403, reason=_("无权登录"))
         self.login_user(user)
         url = self.get_secure_cookie(COOKIE_REDIRECT)
         self.clear_cookie(COOKIE_REDIRECT)
-        if not url:
-            url = "/"
-        self.redirect(url)
+        redirect = self.get_query_argument("redirect", "")
+        if redirect.startswith("/") and not redirect.startswith("//") and not re.search(r"[\\\x00-\x1f\x7f]", redirect):
+            return self.redirect(redirect)
+        return self.redirect(url or "/")
 
 
 class UserUpdate(BaseHandler):
     @js
+    @auth
     def post(self):
-        data = tornado.escape.json_decode(self.request.body)
+        try:
+            data = tornado.escape.json_decode(self.request.body)
+        except Exception:
+            return {"err": "params.invalid", "msg": _("参数无效")}
+        if not isinstance(data, dict):
+            return {"err": "params.invalid", "msg": _("参数无效")}
+
+        fields = {}
+        for key in ("nickname", "password0", "password1", "password2", "kindle_email"):
+            value = data.get(key, "")
+            if not isinstance(value, str):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+            fields[key] = value
+
         user = self.current_user
-        nickname = data.get("nickname", "")
+        nickname = fields["nickname"]
         if nickname:
             nickname = nickname.strip()
             if len(nickname) > 0:
@@ -80,17 +102,20 @@ class UserUpdate(BaseHandler):
                     return {"err": "params.nickname.invald", "msg": _("昵称无效")}
                 user.name = nickname
 
-        p0 = data.get("password0", "").strip()
-        p1 = data.get("password1", "").strip()
-        p2 = data.get("password2", "").strip()
+        p0 = fields["password0"].strip()
+        p1 = fields["password1"].strip()
+        p2 = fields["password2"].strip()
+        password_changed = False
         if len(p0) > 0:
             if user.get_secure_password(p0) != user.password:
                 return {"err": "params.password.error", "msg": _("密码错误")}
             if p1 != p2 or len(p1) < 8 or len(p1) > 20 or not re.match(Reader.RE_PASSWORD, p1):
                 return {"err": "params.password.invalid", "msg": _("密码无效")}
             user.set_secure_password(p1)
+            user.invalidate_sessions()
+            password_changed = True
 
-        ke = data.get("kindle_email", "").strip()
+        ke = fields["kindle_email"].strip()
         if len(ke) > 0:
             if not Reader.is_valid_email(ke):
                 return {"err": "params.email.invalid", "msg": _("Kindle地址无效")}
@@ -98,6 +123,8 @@ class UserUpdate(BaseHandler):
 
         try:
             user.save()
+            if password_changed:
+                self.set_secure_cookie("session_version", self.session_version_claim(user.id, user.session_version))
             self.add_msg("success", _("Settings saved."))
             return {"err": "ok"}
         except:
@@ -105,7 +132,7 @@ class UserUpdate(BaseHandler):
 
 
 class SignUp(BaseHandler):
-    def send_active_email(self, user):
+    async def send_active_email(self, user):
         code = user.issue_activation_code()
         if not code:
             return
@@ -120,10 +147,10 @@ class SignUp(BaseHandler):
         mail_from = CONF["smtp_username"]
         mail_body = CONF["SIGNUP_MAIL_CONTENT"] % args
         self.session.commit()
-        MailService().send_mail(mail_from, mail_to, mail_subject, mail_body)
+        await asyncio.to_thread(MailService().send_mail, mail_from, mail_to, mail_subject, mail_body)
 
     @js
-    def post(self):
+    async def post(self):
         # 检查是否允许注册
         if not CONF["ALLOW_REGISTER"]:
             return {"err": "register.disabled", "msg": _("注册功能已关闭")}
@@ -176,15 +203,30 @@ class SignUp(BaseHandler):
                     return reader_identity_error(field)
             logging.exception("Unable to save registered reader")
             return {"err": "db.error", "msg": _("系统异常，请重试或更换注册信息")}
-        self.send_active_email(user)
+        try:
+            await self.send_active_email(user)
+        except Exception:
+            logging.exception("Unable to send activation email to new reader %s", user.username)
+            return {
+                "err": "email.server_error",
+                "msg": _("账号已创建，但激活邮件发送失败，请稍后重发激活邮件或联系管理员"),
+            }
         return {"err": "ok"}
 
 
 class UserSendActive(SignUp):
     @js
-    @auth
-    def get(self):
-        self.send_active_email(self.current_user)
+    async def get(self):
+        # An inactive account may resend its own activation email even though it
+        # cannot pass @auth or use any other protected endpoint.
+        user = self.current_user or getattr(self, "inactive_user", None)
+        if not user:
+            return {"err": "user.need_login", "msg": _("请先登录")}
+        try:
+            await self.send_active_email(user)
+        except Exception:
+            logging.exception("Unable to resend activation email to reader %s", user.username)
+            return {"err": "email.server_error", "msg": _("激活邮件发送失败，请稍后重试或联系管理员")}
         return {"err": "ok"}
 
     def post(self):
@@ -248,6 +290,8 @@ class SignIn(BaseHandler):
             return {"err": "demo.account_only", "msg": _("演示模式仅允许指定账号登录")}
         if user.get_secure_password(password) != user.password:
             return {"err": "params.invalid", "msg": _("用户名或密码错误")}
+        if not user.is_active():
+            return {"err": "user.activation_required", "msg": _("账号尚未激活")}
         if not user.can_login():
             return {"err": "permission", "msg": _("无权登录")}
         logging.debug("PERM = %s", user.permission)
@@ -263,7 +307,7 @@ class SignIn(BaseHandler):
 
 class UserReset(BaseHandler):
     @js
-    def post(self):
+    async def post(self):
         # 检查人机验证
         passed, msg = check_captcha(self, "reset")
         if not passed:
@@ -277,18 +321,10 @@ class UserReset(BaseHandler):
         if not user:
             return {"err": "params.no_user", "msg": _("无此用户")}
 
+        old_password = user.password
+        old_salt = user.salt
         new_password = user.reset_password()
 
-        # 先保存到数据库，确保密码不会丢失
-        try:
-            user.save()
-        except Exception:
-            import traceback
-
-            logging.error(traceback.format_exc())
-            return {"err": "db.error", "msg": _("系统繁忙")}
-
-        # 再发送通知邮件
         args = {
             "site_title": CONF["site_title"],
             "username": user.username,
@@ -299,16 +335,21 @@ class UserReset(BaseHandler):
         mail_from = CONF["smtp_username"]
         mail_body = CONF["RESET_MAIL_CONTENT"] % args
 
+        # 等待真实发送结果后再保存新密码，避免发送失败时旧密码失效且新密码未知
         try:
-            MailService().send_mail(mail_from, mail_to, mail_subject, mail_body)
+            await asyncio.to_thread(MailService().send_mail, mail_from, mail_to, mail_subject, mail_body)
         except Exception:
-            import traceback
+            logging.exception("Unable to send password reset email to reader %s", user.username)
+            user.password = old_password
+            user.salt = old_salt
+            return {"err": "email.server_error", "msg": _("邮件发送失败，密码未重置，请稍后重试")}
 
-            logging.error(traceback.format_exc())
-            return {
-                "err": "ok",
-                "msg": _("密码已重置，但邮件发送失败，请联系管理员或重新请求重置"),
-            }
+        try:
+            user.save()
+        except Exception:
+            logging.exception("Unable to save reset password for reader %s", user.username)
+            self.session.rollback()
+            return {"err": "db.error", "msg": _("系统繁忙")}
 
         self.add_msg("success", _("你刚刚重置了密码"))
         return {"err": "ok"}
@@ -316,15 +357,14 @@ class UserReset(BaseHandler):
 
 class SignOut(BaseHandler):
     @js
-    @auth
     def get(self):
+        if not self.current_user and getattr(self, "inactive_user", None) is None:
+            return {"err": "user.need_login", "msg": _("请先登录")}
         self.sign_out()
         return {"err": "ok", "msg": _("你已成功退出登录。")}
 
     def sign_out(self):
-        self.clear_cookie("user_id")
-        self.clear_cookie("admin_id")
-        self.clear_cookie("lt")
+        self.clear_auth_cookies()
 
 
 class UserMessages(BaseHandler):
@@ -435,6 +475,8 @@ class UserInfo(BaseHandler):
             "main_page_require_login": CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False),
             "opds_enabled": CONF.get("OPDS_ENABLED", True),
             "webdav_enabled": CONF.get("ENABLE_WEBDAV_SERVICE", True),
+            "ai_enabled": CONF.get("AI_ENABLED", False) is True,
+            "mcp_enabled": CONF.get("AI_ENABLED", False) is True,
             "FEEDBACK_URL": CONF["FEEDBACK_URL"],
             "allow": {
                 "register": CONF["ALLOW_REGISTER"] and not demo_mode.is_demo_mode(CONF),
@@ -530,6 +572,14 @@ class UserInfo(BaseHandler):
         return rsp
 
 
+class SiteLocale(web.RequestHandler):
+    @js
+    def get(self):
+        self.set_header("Cache-Control", "no-store")
+        locale = CONF.get("site_default_locale")
+        return {"err": "ok", "site_default_locale": locale if locale in UI_LANGUAGES else ""}
+
+
 class Welcome(BaseHandler):
     def should_be_invited(self):
         pass
@@ -587,6 +637,16 @@ class UserDevices(BaseHandler):
             )
         return {"err": "ok", "devices": result, "device_types": device_types}
 
+    def _zero_port_device_types(self):
+        """返回默认端口为 0 的设备类型（如 Kindle 邮箱推送）。"""
+        providers = PluginRuntime(self.session, CONF).registry.providers()
+        return {
+            (provider.manifest.get("ui") or {}).get("device_type")
+            for provider in providers
+            if PUSH_CAPABILITY in (provider.manifest.get("capabilities") or [])
+            and (provider.manifest.get("ui") or {}).get("default_port") == 0
+        } - {None, ""}
+
     @js
     @auth
     def post(self):
@@ -596,23 +656,59 @@ class UserDevices(BaseHandler):
         except Exception:
             return {"err": "params.invalid", "msg": _("参数无效")}
 
-        devices_data = data.get("devices", [])
-        if not isinstance(devices_data, list):
+        if not isinstance(data, dict):
             return {"err": "params.invalid", "msg": _("参数无效")}
 
-        # Replace all existing devices for this user
+        devices_data = data.get("devices", [])
+        if not isinstance(devices_data, list) or len(devices_data) > 50:
+            return {"err": "params.invalid", "msg": _("参数无效")}
+
+        zero_port_types = self._zero_port_device_types()
+        validated_devices = []
+        for d in devices_data:
+            if not isinstance(d, dict):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+
+            fields = {}
+            for key, default, max_length in (
+                ("name", "", 64),
+                ("type", "duokan", 32),
+                ("ip", "", 128),
+                ("schema", "http", 8),
+                ("mailbox", "", 256),
+            ):
+                value = d.get(key, default)
+                if not isinstance(value, str) or len(value) > max_length:
+                    return {"err": "params.invalid", "msg": _("参数无效")}
+                fields[key] = value
+
+            raw_port = d.get("port", 12121)
+            if isinstance(raw_port, bool) or not isinstance(raw_port, (int, str)):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+            try:
+                port = int(raw_port)
+            except (TypeError, ValueError):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+            min_port = 0 if fields["type"].lower() in zero_port_types else 1
+            if not min_port <= port <= 65535:
+                return {"err": "params.invalid", "msg": _("参数无效")}
+
+            validated_devices.append(
+                {
+                    "name": fields["name"],
+                    "device_type": fields["type"],
+                    "ip": fields["ip"],
+                    "port": port,
+                    "schema": fields["schema"],
+                    "mailbox": fields["mailbox"],
+                }
+            )
+
+        # Replace all existing devices for this user only after every item passes validation
         self.session.query(Device).filter(Device.reader_id == user_id).delete()
         result = []
-        for d in devices_data:
-            device = Device(
-                reader_id=user_id,
-                name=d.get("name", ""),
-                device_type=d.get("type", "duokan"),
-                ip=d.get("ip", ""),
-                port=int(d.get("port", 12121)),
-                schema=d.get("schema", "http"),
-                mailbox=d.get("mailbox", ""),
-            )
+        for fields in validated_devices:
+            device = Device(reader_id=user_id, **fields)
             self.session.add(device)
             result.append(device.to_dict())
         try:
@@ -626,6 +722,7 @@ class UserDevices(BaseHandler):
 
 def routes():
     return [
+        (r"/api/site/locale", SiteLocale),
         (r"/api/welcome", Welcome),
         (r"/api/user/info", UserInfo),
         (r"/api/user/messages", UserMessages),

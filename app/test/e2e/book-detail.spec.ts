@@ -57,6 +57,13 @@ test.describe('Book Detail Page', () => {
         });
     }
 
+    test('offers WebP alongside the existing cover formats in the edit page', async ({ page }) => {
+        await page.goto(`/book/${bookId}/edit`);
+        const picker = page.locator('input[type="file"]');
+        await expect(picker).toHaveAttribute('accept', /image\/jpeg, image\/png, image\/gif, image\/webp/);
+        await expect(page.getByText('支持 JPG、PNG、GIF、WebP 格式，大小不超过 5 MB')).toBeVisible({ timeout: 15_000 });
+    });
+
     test('manages and opens linked editions', async ({ page }, testInfo) => {
         const second = books.find(book => book.id !== bookId);
         const candidate = {
@@ -177,6 +184,25 @@ test.describe('Book Detail Page', () => {
         await formatChip.focus();
         await page.keyboard.press('Enter');
         await expect(dialog).toBeVisible();
+    });
+
+    test('returns guests to the book page when downloading requires login', async ({ page, request }) => {
+        await request.post(`${mockApiUrl}/_test/reset`, { data: { installed: true, loggedIn: false } });
+        await page.route('**/api/user/info', async route => {
+            const response = await route.fetch();
+            const data = await response.json();
+            data.sys.allow.download = false;
+            await route.fulfill({ response, json: data });
+        });
+        const source = `/book/${bookId}?from=search#formats`;
+        await page.goto(source);
+        await page.getByTestId('book-format-epub').click();
+        await page.getByTestId('book-download-dialog').getByRole('link', { name: /^epub/i }).click();
+
+        await expect(page).toHaveURL(url =>
+            url.pathname === '/login' && url.searchParams.get('redirect') === source,
+        );
+        await expect(page.locator('.login-container')).toBeVisible();
     });
 
     test('uses the requested four-zone order with one canonical action per task', async ({ page }) => {
@@ -328,7 +354,7 @@ test.describe('Book Detail Page', () => {
         }
     });
 
-    test('keeps the three reading choices for guests and opens the login prompt after a click', async ({ page, request }) => {
+    test('takes guests to sign in from a reading choice', async ({ page, request }) => {
         await request.post(`${mockApiUrl}/_test/reset`, {
             data: { installed: true, loggedIn: false },
         });
@@ -356,10 +382,10 @@ test.describe('Book Detail Page', () => {
         await expect(page.getByTestId('metadata-shelf-action')).toHaveCount(0);
 
         await page.getByTestId('metadata-reading-option-finished').click();
-        const prompt = page.locator('.login-prompt .v-overlay__content');
-        await expect(prompt).toBeVisible();
-        await expect(page.getByTestId('login-prompt-hint')).toHaveText('登录后即可将书籍加入书架并设置阅读状态。');
-        await expect(page).toHaveURL(new RegExp(`/book/${bookId}$`));
+        await expect(page).toHaveURL(url =>
+            url.pathname === '/login' && url.searchParams.get('redirect') === `/book/${bookId}`,
+        );
+        await expect(page.locator('.login-container')).toBeVisible();
         expect(stateWrites).toEqual([]);
     });
 
@@ -692,10 +718,12 @@ test.describe('Book Detail Page', () => {
 
         const toolAction = page.getByRole('link', { name: 'TXT 编码修复' });
         await expect(toolAction).toBeVisible();
+        const detail = page.waitForResponse(response => new URL(response.url()).pathname === `/api/book/${bookId}`);
         await toolAction.click();
 
         await expect(page).toHaveURL(`/plugins/txt-fixer?book_id=${bookId}`);
-        await expect(page.getByText(/测试书 — 测试作者/)).toBeVisible();
+        expect((await (await detail).json()).book.id).toBe(bookId);
+        await expect(page.getByText(`${apiBook.book.title} — ${apiBook.book.authors.join(', ')} [EPUB/TXT]`, { exact: true })).toBeVisible();
     });
 
     test('shows EPUB conversion routes without unavailable routes', async ({ page }) => {

@@ -103,19 +103,6 @@
       },
     } : guestProgressCallbacks()
 
-    // 轮询登录态，直到登录成功或读者关掉登录窗口。
-    async function waitForLogin(popup) {
-      while (true) {
-        await new Promise(resolve => setTimeout(resolve, 1500))
-        try {
-          const data = await (await fetch(`${API}/user/info`, { credentials: 'same-origin' })).json()
-          const user = data.user || {}
-          if (data.err === 'ok' && user.is_login) return true
-        } catch (error) { /* 网络抖动时继续等待 */ }
-        if (popup.closed) return false
-      }
-    }
-
     function query(params) {
       const search = new URLSearchParams()
       Object.entries(params).forEach(([key, value]) => {
@@ -138,18 +125,10 @@
       async user() {
         return READER
       },
-      // 登录后重新加载阅读页，从账号自己的位置继续。
+      // 登录后以当前读者身份重新打开阅读页。
       async login() {
-        const popup = window.open("{{BASE_PATH}}/login?next=" + encodeURIComponent("{{BASE_PATH}}/"), 'talebook-login')
-        if (!popup) {
-          // 浏览器拦截了弹窗时退回到当前页跳转。
-          window.location.href = "{{BASE_PATH}}/login?next=" + encodeURIComponent(window.location.pathname + window.location.search)
-          return
-        }
-        if (await waitForLogin(popup)) {
-          if (!popup.closed) popup.close()
-          window.location.reload()
-        }
+        const { pathname, search, hash } = window.location
+        window.location.assign("{{BASE_PATH}}/login?" + new URLSearchParams({ redirect: pathname + search + hash }))
       },
       // 正文标记：当前读者在本章的划线与评论。
       async load({ chapter }) {

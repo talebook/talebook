@@ -26,10 +26,12 @@ from webserver.services.booktools import (
     pick_format,
     resolve_book,
 )
+from webserver.services.metadata_search import filter_library_book_ids
 from webserver.services.plugin_runtime import PluginRuntime, PluginRuntimeError, ensure_builtin_installations
 
 
 TRANSFORM_CAPABILITY = "integrations.tool"
+BOOK_OPTION_FORMATS = ("EPUB", "TXT")
 
 
 class BookToolsError(RuntimeError):
@@ -71,7 +73,7 @@ def _tool_backup_dir():
 
 def _book_option(book):
     formats = [fmt.upper() for fmt in (book.get("available_formats") or [])]
-    usable = [fmt for fmt in ("EPUB", "TXT") if fmt in formats]
+    usable = [fmt for fmt in BOOK_OPTION_FORMATS if fmt in formats]
     return {
         "id": book["id"],
         "title": book.get("title") or "",
@@ -121,23 +123,20 @@ class UserBookToolsBooks(BaseHandler):
             matches = bool(item["formats"]) and (not format_filter or format_filter in item["formats"])
             return {"err": "ok", "books": [item] if matches else [], "total": int(matches)}
 
-        keyword = (self.get_argument("query", "") or "").strip().lower()
-        items = []
-        for book in self.get_books():
-            item = _book_option(book)
-            if not item["formats"] or (format_filter and format_filter not in item["formats"]):
-                continue
-            if keyword:
-                haystack = "%s %s" % (item["title"], " ".join(item["authors"]))
-                if keyword not in haystack.lower():
-                    continue
-            items.append(item)
+        ids = filter_library_book_ids(
+            self.cache,
+            self.books_by_id(),
+            formats=[format_filter] if format_filter else BOOK_OPTION_FORMATS,
+            query=self.get_argument("query", ""),
+        )
+        items = [_book_option(book) for book in self.get_books(ids=set(ids))] if ids else []
+        items = [item for item in items if item["formats"]]
         items.sort(key=lambda item: item["timestamp"], reverse=True)
         return {"err": "ok", "books": items[:100], "total": len(items)}
 
 
 class AdminBookToolActions(BaseHandler):
-    """返回当前书籍可用的实例级 Tool 动作，前端无需识别具体插件。"""
+    """兼容已发布的书籍工具菜单查询。"""
 
     @js
     @is_admin
@@ -145,28 +144,16 @@ class AdminBookToolActions(BaseHandler):
         try:
             book_id = _tool_book_id({"book_id": self.get_argument("book_id", "")})
             book = _tool_resolve_book(self, book_id)
-            book_formats = {fmt.upper() for fmt in (book.get("available_formats") or [])}
+            book_formats = book.get("available_formats") or ()
             settings = loader.get_settings()
             ensure_builtin_installations(self.session, self.user_id(), settings)
             runtime = PluginRuntime(self.session, settings)
-            actions = []
-            for provider in runtime.enabled_providers(TRANSFORM_CAPABILITY):
-                supported_formats = set(getattr(provider, "supported_formats", ()) or ())
-                if supported_formats and not supported_formats.intersection(book_formats):
-                    continue
-                manifest = provider.manifest
-                ui = manifest.get("ui") or {}
-                route = ui.get("manage_route")
-                if not route:
-                    continue
-                actions.append(
-                    {
-                        "plugin_key": manifest["id"],
-                        "name": manifest["name"],
-                        "icon": ui.get("icon") or "mdi-puzzle-outline",
-                        "route": route,
-                    }
-                )
+            plugins = runtime.discover_plugins(TRANSFORM_CAPABILITY, book_formats=book_formats)
+            actions = [
+                {field: plugin[field] for field in ("plugin_key", "name", "icon", "route")}
+                for plugin in plugins
+                if plugin["route"]
+            ]
             return {"err": "ok", "actions": actions}
         except (BookToolsError, RuntimeError, TypeError, ValueError) as exc:
             return _tool_error(exc)
@@ -252,10 +239,19 @@ def _sync_book_meta(db, book_id, updates):
         logging.warning("[booktools] Failed to update metadata for book_id=%d: %s", book_id, err)
 
 
+def _check_tool_admin(handler, provider):
+    if getattr(provider, "admin_only", False) and not handler.admin_user:
+        return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
+    return None
+
+
 def tool_describe(handler, plugin_key, _req):
     """exec 动作 tool.describe：支持格式、写回方式与插件自述的选项（预设、方向等）。"""
     try:
         _runtime, _connection, provider = _tool_runtime(handler, plugin_key)
+        denied = _check_tool_admin(handler, provider)
+        if denied:
+            return denied
         return {
             "err": "ok",
             "plugin_key": plugin_key,
@@ -273,6 +269,9 @@ def tool_preview(handler, plugin_key, req):
     try:
         params = _tool_params(req)
         runtime, connection, provider = _tool_runtime(handler, plugin_key)
+        denied = _check_tool_admin(handler, provider)
+        if denied:
+            return denied
         book_ids = _tool_book_ids(provider, req)
         books = [_tool_resolve_book(handler, book_id) for book_id in book_ids]
         if getattr(provider, "preview_contains_content", True):
@@ -304,6 +303,9 @@ def tool_run(handler, plugin_key, req):
     try:
         params = _tool_params(req)
         runtime, connection, provider = _tool_runtime(handler, plugin_key)
+        denied = _check_tool_admin(handler, provider)
+        if denied:
+            return denied
         book_ids = _tool_book_ids(provider, req)
         book_id = book_ids[0]
         is_merge = len(book_ids) > 1

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>按文件夹归为丛书 · ACTIVE</title>
+    <style>
+      body { margin: 0; background: #f6f7fb; color: #1f2937; font: 1rem/1.7 system-ui, sans-serif; }
+      main { max-width: 52rem; margin: auto; padding: 1.5rem; }
+      code { overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>按文件夹归为丛书</h1>
+      <p>2026-12-08 · webserver · ACTIVE · TB-601 · <a href="https://github.com/talebook/talebook/issues/942">GitHub #942</a></p>
+      <h2>原始诉求</h2>
+      <p>按文件夹整理好的图书，导入后可以在 Talebook 的丛书页面一组一组地浏览。</p>
+      <h2>目标</h2>
+      <p>管理员可在导入设置中开启归类。手动扫描和自动监控导入的新书共用现有丛书字段、列表和详情。</p>
+      <h2>方案</h2>
+      <ul>
+        <li>默认关闭。扫描登记时保存根目录以下的相对目录名。例如 <code>文学/文集/第一册.epub</code> 对应「文学 / 文集」。直属扫描根目录的文件没有目录丛书。</li>
+        <li>复制、移动和仅索引入库时，只有新书且文件没有丛书信息才使用该名称。文件自带的丛书及卷号优先，目录丛书的卷号由 Calibre 按默认规则分配。给已有书目追加格式时保留书目的丛书。</li>
+        <li>导入后自动补全优先保留已保存的丛书及卷号。已有书目不做批量回填，旧扫描记录没有可用的相对目录时正常导入。</li>
+        <li>在写入 Calibre 时给目录派生名称末尾的数字方括号加一层外括号。例如「Shelf / Collection [2]」写为「Shelf / Collection [[2]]」。已有多层括号的同类名称也加一层，确保能从丛书名还原括号层数。文件自带的丛书保留原有处理。</li>
+      </ul>
+      <h2>影响范围</h2>
+      <p>导入设置、扫描与入库、元数据自动补全、<code>spec/书库.md</code> 和 <code>spec/元数据.md</code>。</p>
+      <h2>测试结果</h2>
+      <ul>
+        <li><code>python -m pytest tests/test_scan_folder_series.py -q --tb=short</code> 通过 9 项。使用 SQLite 和 Calibre 写入替身，覆盖三种导入方式、手动扫描、自动轮询与文件事件、同名子目录、原有丛书、旧扫描记录以及自动补全。</li>
+        <li><code>npm run build</code> 和 <code>npm run lint</code> 通过。改动页面通过零告警 ESLint 检查。以 Edge、生产构建和模拟 API 运行 <code>admin-imports.spec.ts</code> 的 3 个用例，均通过。</li>
+        <li>Ruff 检查、Ruff 格式校验和领域规格校验通过。</li>
+        <li>合入 <code>master</code> 的 <code>42d2b8c5</code> 后，在本机 Windows 容器的真实 Calibre 书库中，以 <code>tests/windows/server-tests.ps1</code> 运行丛书相关回归，13 项通过。修复前复制和仅索引均复现编号目录合并。修复后两种模式均验证了单层和多层方括号目录的独立分组、默认卷号、书目查询、文件自带丛书和卷号，以及书籍文件位置。</li>
+        <li>合并后的 <code>playwright.library.config.ts</code> 保留主分支与本 PR 的用例。使用生产构建、Edge 和独立模拟 API 端口运行，11 个文件的 72 项用例均通过，包括导入设置和两个编号丛书链接。TXT 阅读器用例使用套件配置的模拟 API 地址重置状态。</li>
+        <li>额外抽跑 PDF 上传与少量扫描用例时，预置业务库的 <code>items.book_id</code> 与 Calibre 新书 ID 冲突。只运行原有普通目录丛书与 PDF 用例时也复现该夹具冲突。</li>
+      </ul>
+      <h3>界面审查</h3>
+      <p>按 interface-review 的 full 模式对照 <code>origin/master</code> 审查本分支，范围涵盖导入设置及其响应数据、文案和丛书显示入口。检查了桌面保存与重开回显、目录检测和选择，以及 320 像素时的提示换行、键盘焦点、开关和保存按钮。控件使用 Vuetify 的现有样式和主题色。最终复测未发现新增的高或中等级问题。</p>
+    </main>
+  </body>
+</html>

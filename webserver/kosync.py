@@ -1,6 +1,7 @@
 """Bounded KOSync transport, independent of the book database."""
 
 import asyncio
+import ipaddress
 import json
 import re
 from urllib.parse import urlsplit
@@ -143,6 +144,47 @@ def validate_payload(payload):
     return base, endpoint, method, headers, encoded
 
 
+def is_public_address(address):
+    """Return whether a resolved socket address is a routable public IP.
+
+    KOSync's server-side proxy must never connect to loopback, LAN, cloud
+    metadata or other non-public targets. Reject malformed values as well so
+    callers fail closed.
+    """
+    if not isinstance(address, str):
+        raise KOSyncError("KOSync server resolved to an invalid address")
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        raise KOSyncError("KOSync server resolved to an invalid address") from None
+    if isinstance(ip, ipaddress.IPv6Address):
+        embedded = ip.ipv4_mapped or ip.sixtofour
+        if embedded is not None:
+            return is_public_address(str(embedded))
+    return bool(
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_unspecified
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not getattr(ip, "is_site_local", False)
+    )
+
+
+def validate_resolved_addresses(addresses):
+    if not addresses:
+        raise KOSyncError("KOSync server could not be resolved")
+    for address in addresses:
+        try:
+            host = address[1][0]
+        except (IndexError, TypeError):
+            raise KOSyncError("KOSync server resolved to an invalid address") from None
+        if not is_public_address(host):
+            raise KOSyncError("KOSync server must resolve to a public address")
+
+
 class PinnedResolver(Resolver):
     def initialize(self, hostname, port, addresses):
         self.hostname, self.port, self.addresses = hostname, port, addresses
@@ -167,8 +209,7 @@ async def proxy_request(payload):
         raise KOSyncError("KOSync server could not be resolved") from None
     finally:
         resolver.close()
-    if not addresses:
-        raise KOSyncError("KOSync server could not be resolved")
+    validate_resolved_addresses(addresses)
     pinned = PinnedResolver(hostname=parsed.hostname, port=port, addresses=addresses)
     client = SimpleAsyncHTTPClient(
         force_instance=True, resolver=pinned, max_buffer_size=MAX_RESPONSE_BYTES, max_body_size=MAX_RESPONSE_BYTES

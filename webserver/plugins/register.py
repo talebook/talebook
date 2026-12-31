@@ -18,6 +18,7 @@ from webserver.plugins.push.duokan import PROVIDER as DUOKAN_PROVIDER
 from webserver.plugins.push.hanwang import PROVIDER as HANWANG_PROVIDER
 from webserver.plugins.push.ireader import PROVIDER as IREADER_PROVIDER
 from webserver.plugins.push.kindle import PROVIDER as KINDLE_PROVIDER
+from webserver.plugins.push.koreader import PROVIDER as KOREADER_PROVIDER
 from webserver.plugins.push.purelibro import PROVIDER as PURELIBRO_PROVIDER
 from webserver.plugins.review.anilist import PROVIDER as ANILIST_PROVIDER
 from webserver.plugins.review.bangumi import PROVIDER as BANGUMI_PROVIDER
@@ -38,6 +39,7 @@ from webserver.plugins.source.venera import PROVIDER as VENERA_PROVIDER
 from webserver.plugins.source.watch_folder import PROVIDER as WATCH_FOLDER_PROVIDER
 from webserver.plugins.source.webdav import PROVIDER as WEBDAV_PROVIDER
 from webserver.plugins.tool.epub_beautify.provider import PROVIDER as EPUB_BEAUTIFY_PROVIDER
+from webserver.plugins.tool.epub_repair.provider import PROVIDER as EPUB_REPAIR_PROVIDER
 from webserver.plugins.tool.epub_merge_provider import PROVIDER as EPUB_MERGE_PROVIDER
 from webserver.plugins.tool.text_replace.provider import PROVIDER as TEXT_REPLACE_PROVIDER
 from webserver.plugins.tool.txt_fixer.provider import PROVIDER as TXT_FIXER_PROVIDER
@@ -84,6 +86,7 @@ TOOL_PROVIDERS = (
     ZH_CONVERTER_PROVIDER,
     TXT_FIXER_PROVIDER,
     EPUB_BEAUTIFY_PROVIDER,
+    EPUB_REPAIR_PROVIDER,
     EPUB_MERGE_PROVIDER,
 )
 PUSH_PROVIDERS = (
@@ -94,6 +97,7 @@ PUSH_PROVIDERS = (
     IREADER_PROVIDER,
     DANGDANG_PROVIDER,
     PURELIBRO_PROVIDER,
+    KOREADER_PROVIDER,
 )
 COMBO_PROVIDERS = (WEREAD_PROVIDER, OPEN_LIBRARY_PROVIDER)
 
