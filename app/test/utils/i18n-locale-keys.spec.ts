@@ -27,6 +27,8 @@ const dynamicKeyPrefixes = [
     'admin.imports.email.errors.',
     'admin.reviews.status.',
     'reviews.status.',
+    'annotationMerge.',
+    'annotationMerge.runStats.',
     'audiobook.chapterStatus_',
     'audiobook.connection_',
     'audiobook.editionAction_',

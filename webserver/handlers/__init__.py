@@ -9,6 +9,7 @@ def routes():
 
     from . import (
         admin,
+        annotation_merge,
         annotations,
         audiobook,
         audiobook_studio,
@@ -47,6 +48,7 @@ def routes():
     routes += reading_progress.routes()
     routes += annotations.routes()
     routes += book_review.routes()
+    routes += annotation_merge.routes()
     routes += book_versions.routes()
     routes += kosync.routes()
     routes += comic.routes()
