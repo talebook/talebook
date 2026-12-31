@@ -893,8 +893,14 @@ class TestDownloadQuotaHttp(QuotaTestBase):
         from webserver.models import Item
 
         session = get_db()
+        reader = session.query(Reader).filter(Reader.id == 2).one()
+        extra = dict(reader.extra or {})
+        extra.pop("download_history", None)
+        reader.extra = extra
         txt_item = session.query(Item).filter(Item.book_id == BID_TXT).first()
         txt_before = txt_item.count_download if txt_item is not None else 0
+        existing_ids = [row[0] for row in session.query(Item.book_id).all()]
+        missing_book_id = max(existing_ids or [0]) + 1000
         session.commit()
         with (
             mock.patch.dict(
@@ -907,17 +913,17 @@ class TestDownloadQuotaHttp(QuotaTestBase):
             self.assertEqual(ok.code, 200)
             denied = self.fetch(f"/api/book/{BID_TXT}.txt")
             self.assertEqual(denied.code, 429)
-            missing = self.fetch("/api/book/999.epub")
+            missing = self.fetch(f"/api/book/{missing_book_id}.epub")
             self.assertEqual(missing.code, 404)
 
         session = get_db()
         txt_item = session.query(Item).filter(Item.book_id == BID_TXT).first()
         self.assertEqual(txt_item.count_download if txt_item is not None else 0, txt_before)
-        self.assertIsNone(session.query(Item).filter(Item.book_id == 999).first())
+        self.assertIsNone(session.query(Item).filter(Item.book_id == missing_book_id).first())
         reader = session.query(Reader).filter(Reader.id == 2).one()
         history = (reader.extra or {}).get("download_history", [])
         self.assertNotIn(BID_TXT, [entry["id"] for entry in history])
-        self.assertNotIn(999, [entry["id"] for entry in history])
+        self.assertNotIn(missing_book_id, [entry["id"] for entry in history])
 
     def test_guest_quota_status_disabled(self):
         with mock.patch.object(BaseHandler, "user_id", return_value=None):
