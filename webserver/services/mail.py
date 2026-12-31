@@ -78,7 +78,8 @@ class MailService(AsyncService):
             password=password,
         )
 
-    @AsyncService.register_service
+    # 账号邮件需要同步获知发送结果：失败时返回错误，重置密码失败时保留旧密码。
+    # 调用方通过线程池等待结果，避免阻塞事件循环；send_book 仍走异步队列。
     def send_mail(self, sender, to, subject, body, attachment_data=None, attachment_name=None, **kwargs):
         return self.do_send_mail(sender, to, subject, body, attachment_data, attachment_name, **kwargs)
 

@@ -16,6 +16,7 @@ def routes():
         booksource_admin,
         captcha,
         comic,
+        epub_repair,
         files,
         koreader,
         kosync,
@@ -28,6 +29,7 @@ def routes():
         plugins,
         reading_progress,
         scan,
+        share,
         theme,
         upgrade,
         user,
@@ -40,11 +42,13 @@ def routes():
     routes += scan.routes()
     routes += opds.routes()
     routes += book.routes()
+    routes += share.routes()
     routes += reading_progress.routes()
     routes += annotations.routes()
     routes += book_versions.routes()
     routes += kosync.routes()
     routes += comic.routes()
+    routes += epub_repair.routes()
     routes += user.routes()
     routes += wap.routes()
     routes += meta.routes()
