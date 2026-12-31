@@ -142,7 +142,7 @@ class AdminShareListHandler(BaseHandler, ShareHandlerMixin):
         }
 
 
-class ShareInfoHandler(BaseHandler, ShareHandlerMixin):
+class ShareInfoBaseHandler(BaseHandler, ShareHandlerMixin):
     def _payload(self, share, granted):
         if BookShareService.is_private_book(share.book_id, db=self.session):
             return None
@@ -177,6 +177,8 @@ class ShareInfoHandler(BaseHandler, ShareHandlerMixin):
         # 次数用尽拒绝新验证，但已签发的浏览器授权在分享未取消、未过期时仍可用。
         return share.is_valid() or (granted and share.allows_grants())
 
+
+class ShareInfoHandler(ShareInfoBaseHandler):
     @js
     def get(self, token):
         if not BookAccessService.share_link_enabled():
@@ -188,7 +190,7 @@ class ShareInfoHandler(BaseHandler, ShareHandlerMixin):
         return self._payload(share, granted) or _invalid()
 
 
-class ShareVerifyHandler(ShareInfoHandler):
+class ShareVerifyHandler(ShareInfoBaseHandler):
     @js
     def post(self, token):
         if not BookAccessService.share_link_enabled():
