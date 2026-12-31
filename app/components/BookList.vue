@@ -76,7 +76,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAsyncData, useNuxtApp } from 'nuxt/app';
 import { useMainStore } from '@/stores/main';
@@ -141,10 +141,15 @@ const seriesWarnings = computed(() => {
     return { duplicates, missingCount };
 });
 
-// Calculate page from query
-if (route.query.start) {
-    page.value = 1 + Math.floor(parseInt(route.query.start) / page_size.value);
-}
+// Keep the selected page synchronized with the route query (sort changes remove start).
+const pageFromQuery = () => {
+    const start = parseInt(route.query.start, 10);
+    return Number.isFinite(start) && start > 0 ? 1 + Math.floor(start / page_size.value) : 1;
+};
+page.value = pageFromQuery();
+watch(() => route.query.start, () => {
+    page.value = pageFromQuery();
+});
 
 const page_cnt = computed(() => {
     return total.value > 0 ? Math.max(1, Math.ceil(total.value / page_size.value)) : 0;
@@ -166,6 +171,7 @@ const change_sort = (value) => {
         query.sort = value;
     }
     delete query.start;
+    page.value = 1;
     router.push({ query });
 };
 

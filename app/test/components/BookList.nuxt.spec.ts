@@ -129,4 +129,30 @@ describe('BookList.vue', () => {
         expect(pushMock).toHaveBeenCalledWith({ query: { sort: 'title' } });
         wrapper.unmount();
     });
+
+    it('resets the selected page to one when the sort changes', async () => {
+        routeState.fullPath = '/series/%E9%AD%94%E6%88%92?start=60';
+        routeState.path = '/series/%E9%AD%94%E6%88%92';
+        routeState.params = { meta: 'series', name: '魔戒' };
+        routeState.query = { start: '60' };
+        asyncDataState.value = {
+            err: 'ok',
+            title: '"魔戒"丛书包含的书籍',
+            total: 180,
+            sort: 'series_index',
+            books: [{ id: 1, title: '魔戒同盟', img: '/get/cover/1.jpg', comments: 'first', series: '魔戒', series_index: 1 }],
+        };
+        const wrapper = mount(
+            { components: { BookList }, template: '<v-app><BookList /></v-app>' },
+            { global: { plugins: [vuetify], mocks: { $t: translation } } },
+        );
+        await flushPromises();
+
+        expect(wrapper.find('.v-pagination__item--is-active').text()).toBe('2');
+        await wrapper.findAll('[data-testid="series-sort-toggle"] button')[1].trigger('click');
+        await flushPromises();
+        expect(pushMock).toHaveBeenCalledWith({ query: { sort: 'title' } });
+        expect(wrapper.find('.v-pagination__item--is-active').text()).toBe('1');
+        wrapper.unmount();
+    });
 });
