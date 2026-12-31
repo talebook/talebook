@@ -427,7 +427,8 @@
     "libraryBrowse": "书库浏览",
     "audiobooks": "有声书",
     "readBooks": "已读书目",
-    "shares": "分享管理"
+    "shares": "分享管理",
+    "reviewModeration": "书评审核"
   },
   "navigationSections": {
     "libraryLocalDescription": "浏览、筛选和管理已收藏到 Talebook 的本地书籍。",
@@ -773,7 +774,8 @@
     "noUnreadRecommendations": "暂无未读书籍推荐",
     "noUnreadRecommendationsHint": "可以浏览书库，或在书籍详情中更新阅读状态",
     "newReleases": "新书推荐",
-    "browseByCategory": "分类浏览"
+    "browseByCategory": "分类浏览",
+    "recentReviews": "近期读者推荐"
   },
   "counts": {
     "books": "{count} 本书籍",
@@ -1148,7 +1150,8 @@
         "trashManagement": "回收站管理",
         "updateCheck": "检查更新",
         "databaseManagement": "数据库管理",
-        "calibreLibrary": "Calibre 书库"
+        "calibreLibrary": "Calibre 书库",
+        "aiAssistantSettings": "站内 AI 助手"
       },
       "group": {
         "site": "站点",
@@ -1186,6 +1189,10 @@
         "inviteCode": "访问码",
         "inviteMessage": "提示语",
         "allowAudioStudio": "允许普通用户使用有声书工作室，制作并发布有权阅读的书籍",
+        "aiAssistantEnabled": "开启站内 AI 对话助手（模型凭据沿用插件中心的 AI 配置）",
+        "aiAssistantMaxToolCalls": "单轮最多工具调用次数（1-20）",
+        "aiAssistantMaxSteps": "单轮最多推理步数（1-10）",
+        "aiAssistantContextTurns": "保留最近对话轮数（1-20）",
         "allowRegister": "允许访客注册账号（邮箱或社交账号）",
         "activationEmailTitle": "激活邮件标题",
         "activationEmailContent": "激活邮件正文",
@@ -1253,7 +1260,8 @@
         "dbPort": "端口",
         "dbName": "数据库名",
         "dbUser": "数据库用户名",
-        "dbPass": "数据库密码"
+        "dbPass": "数据库密码",
+        "reviewRequiresApproval": "新书评需要管理员审核"
       },
       "option": {
         "ssl": "SSL",
@@ -1362,7 +1370,8 @@
         "permissionDelete": "删除",
         "permissionPush": "推送",
         "permissionRead": "阅读",
-        "demoAccountLocked": "演示模式下该账号操作已锁定"
+        "demoAccountLocked": "演示模式下该账号操作已锁定",
+        "allowReview": "允许发表书评"
       },
       "placeholder": {
         "username": "请输入用户名，小写字母开头",
@@ -1396,7 +1405,9 @@
         "action": "操作",
         "modifyPermission": "修改用户权限",
         "enabled": "已允许",
-        "disable": "关闭"
+        "disable": "关闭",
+        "disableReview": "禁止发表书评",
+        "enableReview": "允许发表书评"
       },
       "actions": {},
       "permissions": {}
@@ -1418,6 +1429,50 @@
         "noLogs": "暂无日志内容",
         "loadError": "加载日志失败",
         "allFiltered": "当前筛选条件下暂无日志内容"
+      }
+    },
+    "reviews": {
+      "title": "书评审核",
+      "subtitle": "通过、隐藏、恢复或物理删除读者书评。",
+      "refresh": "刷新",
+      "loading": "正在加载书评",
+      "loadError": "加载书评失败",
+      "empty": "暂无符合条件的书评",
+      "filterLabel": "按审核状态筛选",
+      "filter": {
+        "all": "全部",
+        "pending": "待审核",
+        "approved": "已通过",
+        "hidden": "已隐藏"
+      },
+      "status": {
+        "pending": "待审核",
+        "approved": "已通过",
+        "hidden": "已隐藏"
+      },
+      "total": "共 {count} 条",
+      "bookId": "书籍 ID {id}",
+      "ratingValue": "{rating} / 10 分",
+      "noComment": "未填写书评内容",
+      "createdAt": "首次提交",
+      "updatedAt": "最近更新",
+      "prevStatus": "隐藏前状态：{status}",
+      "paginationLabel": "书评列表分页",
+      "action": {
+        "approve": "通过",
+        "hide": "隐藏",
+        "restore": "恢复",
+        "delete": "物理删除",
+        "deleteTitle": "物理删除书评",
+        "deleteConfirm": "此操作会永久删除该读者的书评及其投票记录，且无法恢复。",
+        "confirmDelete": "确认删除"
+      },
+      "messages": {
+        "approved": "书评已通过",
+        "hidden": "书评已隐藏",
+        "restored": "书评已恢复",
+        "deleted": "书评已物理删除",
+        "actionFailed": "操作失败，请重试"
       }
     }
   },
@@ -2621,6 +2676,37 @@
     "history": "管理历史版本",
     "closeHistory": "关闭"
   },
+  "aiAssistant": {
+    "open": "打开 AI 助手",
+    "title": "AI 阅读助手",
+    "subtitle": "基于当前书库与你的权限回答问题",
+    "emptyTitle": "有什么可以帮你？",
+    "emptyHint": "可以问我书库里有什么书、收藏与阅读状态，或帮你整理书籍信息。",
+    "you": "你",
+    "assistant": "助手",
+    "inputPlaceholder": "输入问题，按 Enter 发送",
+    "send": "发送",
+    "retry": "重试上一条",
+    "copy": "复制回答",
+    "copied": "已复制",
+    "thinking": "正在思考…",
+    "unconfiguredHint": "管理员尚未配置 AI 模型，当前无法发起对话。",
+    "confirmationTitle": "该操作需要你确认",
+    "confirmApprove": "确认执行",
+    "confirmCancel": "取消",
+    "toolRunning": "执行中",
+    "toolDone": "已完成",
+    "toolError": "失败",
+    "toolCancelled": "已取消",
+    "toolPending": "等待确认",
+    "errors": {
+      "network": "网络连接已断开，请检查网络后重试。",
+      "loginRequired": "登录状态已失效，请重新登录。",
+      "disabled": "站内 AI 助手已关闭。",
+      "toolFailed": "工具执行失败，请稍后重试。",
+      "generic": "助手处理失败，请稍后重试。"
+    }
+  },
   "share": {
     "entry": "外部分享",
     "dialogTitle": "外部分享链接",
@@ -2865,5 +2951,54 @@
     "bottleUpdated": "短留言已更新。",
     "bottleDeleted": "短留言已删除。",
     "bottleRollbackHint": "生成前可直接编辑或删除留言；生成后可在“任务记录”回滚对应的派生书籍。"
+  },
+  "reviews": {
+    "title": "读者书评",
+    "refresh": "刷新书评",
+    "loading": "正在加载书评",
+    "loadError": "加载书评失败，请稍后重试",
+    "empty": "还没有读者书评",
+    "listLabel": "读者书评列表",
+    "anonymous": "匿名读者",
+    "own": "我的书评",
+    "noRating": "暂无评分",
+    "starsLabel": "评分 {rating} 分，相当于 {stars} 星",
+    "ratingValue": "{rating} / 10 分",
+    "edit": "编辑",
+    "delete": "删除",
+    "deleteTitle": "删除我的书评",
+    "deleteConfirm": "删除后你的评分和书评将不再公开展示，你之后仍可重新提交。",
+    "loginPrompt": "登录后可以为这本书评分并写下书评。",
+    "status": {
+      "pending": "待审核",
+      "approved": "已通过",
+      "hidden": "已隐藏"
+    },
+    "stats": {
+      "ratingCount": "{count} 人评分",
+      "readingCount": "在读",
+      "finishedCount": "读完",
+      "favoriteCount": "收藏",
+      "recommendCount": "推荐"
+    },
+    "form": {
+      "title": "写书评",
+      "editTitle": "编辑我的书评",
+      "editingHint": "正在编辑已有书评",
+      "ratingLabel": "评分（0 表示最低，10 表示最高）",
+      "commentLabel": "书评内容（可选）",
+      "commentPlaceholder": "分享你的阅读感受...",
+      "commentHint": "{count} / {max} 字",
+      "submit": "提交书评",
+      "update": "更新书评",
+      "cancel": "取消编辑",
+      "invalidRating": "请选择 0 到 10 之间的整数评分。",
+      "commentTooLong": "书评内容不能超过 {max} 字。",
+      "failed": "提交书评失败，请稍后重试。",
+      "success": "书评已提交。",
+      "hiddenNotice": "该评价已被管理员隐藏。修改或重新提交后仍保持隐藏，需管理员通过或恢复后才会重新公开。",
+      "deleteFailed": "删除书评失败，请稍后重试。",
+      "deleted": "书评已删除。"
+    }
   }
 }
