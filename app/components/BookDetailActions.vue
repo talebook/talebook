@@ -77,6 +77,7 @@
                     </v-icon>
                     {{ t('audiobook.title') }}
                 </v-btn>
+                <slot name="reader-actions" />
                 <v-btn
                     v-if="book.can_create_audiobook"
                     :to="`/audio-studio/${book.id}?create=1`"

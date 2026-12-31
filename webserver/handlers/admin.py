@@ -19,7 +19,7 @@ from webserver.constants import DOWNLOAD_FILENAME_FORMATS
 from webserver.handlers.admin_opds_sources import AdminOpdsSources
 from webserver.handlers.base import BaseHandler, auth, is_admin, js, reader_identity_error
 from webserver.i18n import UI_LANGUAGES, _
-from webserver.models import BookShare, Item, Reader, ScanFile, is_duplicate_key_error
+from webserver.models import BookShare, Item, PersonalBookList, PersonalBookListEntry, Reader, ScanFile, is_duplicate_key_error
 from webserver.services.aliases import AliasService
 from webserver.services.autofill import AutoFillService
 from webserver.services.batch_convert import BatchConvertService
@@ -263,6 +263,13 @@ class AdminUsers(BaseHandler):
             if self.user_id() == user.id:
                 return {"err": "params.user.invalid", "msg": _("不允许删除自己")}
 
+            # SQLite 默认不启用外键级联；显式清理个人书单与条目，避免 reader ID 复用后旧书单泄露。
+            list_ids = [row[0] for row in self.session.query(PersonalBookList.id).filter_by(reader_id=user.id)]
+            if list_ids:
+                self.session.query(PersonalBookListEntry).filter(PersonalBookListEntry.list_id.in_(list_ids)).delete(
+                    synchronize_session=False
+                )
+            self.session.query(PersonalBookList).filter_by(reader_id=user.id).delete(synchronize_session=False)
             self.session.query(Reader).filter(Reader.id == user.id).delete()
             self.session.commit()
             return {"err": "ok", "msg": _("删除成功")}
