@@ -14,10 +14,11 @@ def setUpModule():
 
 
 class TestInviteCors(TestApp):
-    origin = "http://127.0.0.1:3010"
+    foreign_origin = "http://127.0.0.1:3010"
 
     def setUp(self):
         super().setUp()
+        self.origin = self.get_url("").rstrip("/")
         self.conf = loader.get_settings()
         patch = mock.patch.dict(
             self.conf,
@@ -43,14 +44,22 @@ class TestInviteCors(TestApp):
         self.assertEqual(json.loads(response.body), {"err": "not_invited"})
         self.assert_cors(response)
         self.assertNotIn("Set-Cookie", response.headers)
+        foreign = self.fetch("/api/user/info", headers={"Origin": self.foreign_origin})
+        self.assertEqual(json.loads(foreign.body), {"err": "not_invited"})
+        self.assert_no_cors(foreign)
 
-    def test_invite_denial_keeps_existing_origin_fallback_and_reflection(self):
-        for origin in (None, self.origin, "https://client.example"):
+    def test_invite_denial_keeps_same_origin_cors_and_rejects_cross_origin(self):
+        response = self.fetch("/api/index", headers={"Origin": self.origin})
+        self.assertEqual(json.loads(response.body), {"err": "not_invited"})
+        self.assert_cors(response)
+        response = self.fetch("/api/index")
+        self.assertEqual(json.loads(response.body), {"err": "not_invited"})
+        self.assert_no_cors(response)
+        for origin in (self.foreign_origin, "https://client.example"):
             with self.subTest(origin=origin):
-                headers = {"Origin": origin} if origin else {}
-                response = self.fetch("/api/index", headers=headers)
+                response = self.fetch("/api/index", headers={"Origin": origin})
                 self.assertEqual(json.loads(response.body), {"err": "not_invited"})
-                self.assert_cors(response, origin or "*")
+                self.assert_no_cors(response)
 
     def test_uninvited_admin_read_and_save_do_not_reach_configuration(self):
         before = dict(self.conf)
@@ -73,6 +82,9 @@ class TestInviteCors(TestApp):
         response = self.fetch("/api/welcome", headers={"Origin": self.origin})
         self.assertEqual(json.loads(response.body)["err"], "ok")
         self.assert_cors(response)
+        foreign = self.fetch("/api/welcome", headers={"Origin": self.foreign_origin})
+        self.assertEqual(json.loads(foreign.body)["err"], "ok")
+        self.assert_no_cors(foreign)
         response = self.fetch("/api/welcome", method="POST", body="invite_code=wrong", headers={"Origin": self.origin})
         self.assertEqual(json.loads(response.body)["err"], "params.invalid")
         self.assert_cors(response)
@@ -117,8 +129,11 @@ class TestInviteCors(TestApp):
     def test_invite_disabled_success_preserves_existing_cors(self):
         with mock.patch.dict(self.conf, {"INVITE_MODE": False}):
             response = self.fetch("/api/user/info", headers={"Origin": self.origin})
+            foreign = self.fetch("/api/user/info", headers={"Origin": self.foreign_origin})
         self.assertEqual(json.loads(response.body)["err"], "ok")
         self.assert_cors(response)
+        self.assertEqual(json.loads(foreign.body)["err"], "ok")
+        self.assert_no_cors(foreign)
 
     def test_raw_protocol_invite_denials_keep_401_without_cors(self):
         for path in ("/opds/", "/api/book/1.epub", "/get/cover/1.jpg"):
