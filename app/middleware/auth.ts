@@ -1,4 +1,5 @@
 import { useMainStore } from '@/stores/main';
+import { loginLocation } from '@/utils/login-redirect';
 
 export default defineNuxtRouteMiddleware(async (to) => {
     const store = useMainStore();
@@ -6,11 +7,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
         try {
             await store.loadUserInfo();
         } catch {
-            // The login prompt is the safe fallback when the session check fails.
+            // Continue to sign-in when the session cannot be confirmed.
         }
     }
     if (!store.user.is_login) {
-        // 留在目标页面，用全页蒙版和登录浮窗代替跳转登录页；页面内容在登录后才渲染。
-        store.openLoginPrompt({ requiredPath: to.path });
+        return navigateTo(loginLocation(to.fullPath));
     }
 });

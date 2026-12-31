@@ -171,6 +171,7 @@ class TestReadestEmbed(TestWithUserLogin):
         self.assertEqual(json.loads(inactive.body)["err"], "user.activation_required")
 
     def test_guest_setting_applies_to_bootstrap_and_resource(self):
+        reader_path = f"/read/{BID_EPUB}?reader=readest&chapter=one%26two"
         with mock.patch.dict(CONF, {"ALLOW_GUEST_READ": False}):
             with mock.patch.object(BaseHandler, "get_current_user", return_value=None):
                 bootstrap = self.fetch(
@@ -178,12 +179,14 @@ class TestReadestEmbed(TestWithUserLogin):
                     follow_redirects=False,
                 )
                 resource = self.fetch("/read/resource/%d.epub" % BID_EPUB, follow_redirects=False)
-                reader = self.fetch("/read/%d?reader=readest" % BID_EPUB, follow_redirects=False)
+                reader = self.fetch(reader_path, follow_redirects=False)
         self.assertEqual(bootstrap.code, 302)
         self.assertEqual(resource.code, 302)
         self.assertEqual(bootstrap.headers["Location"], "/login")
         self.assertEqual(reader.code, 302)
-        self.assertEqual(reader.headers["Location"], "/login")
+        location = urllib.parse.urlsplit(reader.headers["Location"])
+        self.assertEqual(location.path, "/login")
+        self.assertEqual(urllib.parse.parse_qs(location.query), {"redirect": [reader_path]})
 
     def test_guest_can_open_readest_without_kosync_capability(self):
         with mock.patch.dict(CONF, {"ALLOW_GUEST_READ": True}):

@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Talebook 内部方案模板：用于记录原始诉求、目标边界、实现方案、风险与测试结果。" />
+    <link rel="icon" href="data:," />
+    <title>为登录读者提供复用书库工具注册表的站内 AI 对话助手 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#evidence"><span class="rail-index">04</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">08</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <header class="hero">
+        <h1>为登录读者提供复用书库工具注册表的站内 AI 对话助手</h1>
+        <p class="sub">让已登录读者在页头打开流式多轮对话，由管理员配置的 OpenAI 兼容模型按问题领域筛选书库工具，并在现有权限与书籍可见性校验下完成找书、阅读状态、元数据、书单与送书；敏感操作先展示影响并由读者确认。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-26</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：webserver、app、conf/swagger、spec/站内AI助手.md、spec/系统设置.md、spec/索引.md</span>
+          <span class="chip">需求来源：TB-708（父工单 TB-625）</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“在 talebook/talebook 中提供登录后可用的站内 AI 对话助手：通过流式连接进行多轮对话，助手按问题领域筛选相关书库工具（复用书库 MCP/内部工具注册），完成找书、查阅读状态、补全元数据、整理书单和送书等操作，并向界面展示工具调用状态。”——TB-708</div>
+            <p>小队长补充约束：直接复用现有书库 MCP/内部工具注册与权限校验，不为助手另建一套工具接口；若 TB-707 的 MCP 工具层尚未合入，先基于现有工具注册抽象实现，并说明与 TB-707 的衔接点。当前 TB-707 的 <code>webserver/mcp/</code> 仍在其分支未合入本分支，因此本工单在 <code>webserver/services/library_tools.py</code> 以独立<code>LibraryToolRegistry</code> 注册抽象实现，待 TB-707 合入后替换工具 handler 即可。</p>
+          </section>
+
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul>
+                <li>登录读者可从页头打开助手并进行多轮流式对话；保留最近若干轮上下文，支持重试最后一条与复制回答。</li>
+                <li>每轮按问题领域筛选工具组，所有工具调用经过统一注册表并复用现有权限与书籍可见性校验。</li>
+                <li>每轮限制工具调用次数与推理步数，超限返回已有部分结果和继续/缩小范围提示。</li>
+                <li>删除、批量修改、送书等敏感操作先展示影响并获得明确确认。</li>
+                <li>未配置模型、模型失败、工具失败、网络断开有明确提示且不泄露密钥；模块关闭时入口、接口与连接全部拒绝。</li>
+              </ul></article>
+              <article class="choice"><h3>非目标</h3><ul>
+                <li>不新建独立的模型配置中心；沿用现有 <code>ai_api_url</code>、<code>ai_model</code>、<code>ai_api_key</code>、<code>ai_use_thinking</code>。</li>
+                <li>不持久化对话记录；关闭连接即结束上下文。</li>
+                <li>不在本工单实现 TB-707 的 MCP HTTP 入口、token 管理或 JSON-RPC 协议。</li>
+                <li>不引入特定供应商 SDK，不把对话发送到未配置的第三方服务。</li>
+              </ul></article>
+            </div>
+          </section>
+
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <p>以读者能完成的任务为行，说明不同角色与入口的覆盖关系。</p>
+            <div class="matrix-legend" aria-label="功能矩阵图例">
+              <span class="matrix-yes">支持</span>
+              <span class="matrix-conditional">条件支持</span>
+              <span class="matrix-no">不支持 / 不在范围</span>
+            </div>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>用户任务 / 功能</th><th>游客</th><th>登录读者</th><th>管理员</th><th>Web</th><th>移动端</th><th>API / 协议</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">助手入口</th>
+                    <td><strong>打开助手并多轮对话</strong><br /><span class="matrix-note">页头机器人入口，流式显示回答，支持重试/复制</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td>模块开启且登录时入口可见；未登录或模块关闭不显示；退出登录/关闭模块连接关闭</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">工具调用</th>
+                    <td><strong>按问题领域筛选工具并展示调用状态</strong><br /><span class="matrix-note">找书、阅读状态、元数据、推送、书库工具组</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td>每轮只暴露相关工具组；工具执行与上限均经过注册表；界面展示运行/成功/失败/取消状态</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">权限</th>
+                    <td><strong>按现有规则访问书籍与执行写操作</strong><br /><span class="matrix-note">私藏可见性、编辑/删除/推送权限</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">条件</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td>他人私藏书在搜索/详情/状态/推送中不可见；无权修改时返回明确错误</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">敏感操作</th>
+                    <td><strong>删除/批量修改/送书前确认影响</strong><br /><span class="matrix-note">展示影响说明，同意后才执行</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">条件</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td>未确认/拒绝/超时不执行；取消后返回未执行说明；API 返回 <code>confirmation_required</code></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">管理员配置</th>
+                    <td><strong>开启助手并限制上限</strong><br /><span class="matrix-note">总开关、工具调用次数、推理步数、上下文轮数</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td>默认关闭；范围 1–20/1–10/1–20 校验；关闭后握手 403、状态接口返回错误、入口隐藏</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="evidence" class="card">
+            <h2>4. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>已有统一模型配置字段</td><td><code>webserver/settings.py</code> 的 <code>ai_api_url</code>、<code>ai_model</code>、<code>ai_api_key</code>、<code>ai_use_thinking</code></td><td>助手直接复用，不新增凭据字段</td></tr>
+                  <tr><td>书籍可见性判断原先分散在 handler</td><td><code>webserver/handlers/base.py</code> 的 <code>can_view_book()</code>、<code>_get_private_book_ids()</code></td><td>抽取到 <code>webserver/services/library_access.py</code>，HTTP handler 与工具共用同一实现</td></tr>
+                  <tr><td>TB-707 的 MCP 工具层尚未合入</td><td>TB-707 分支含 <code>webserver/mcp/tools.py</code>，本分支尚未包含</td><td>本工单以 <code>LibraryToolRegistry</code> 建立注册抽象；合入后可替换 handler 或注册其工具，不改助手筛选/上限/确认流程</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>本工单验证基于本地后端与前端单测；浏览器端真实模型请求与完整页面渲染未在本地启动服务验证，已在测试结果中注明剩余风险。</div>
+          </section>
+
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+<p>评审补充：所有书籍工具只接受正整数编号，逐本检查书库记录与可见性。俄语动词参与工具组选择。邮件工具返回入队状态，不能据此断言送达。三套 Nginx 配置仅在助手会话路径转发 WebSocket 升级头。</p>
+            <div class="callout good"><strong>方案结论：</strong>后端新增 <code>webserver/services/ai_assistant.py</code> 负责模型配置校验、OpenAI 兼容 SSE 流式解析、单轮工具/步数上限和敏感操作确认；<code>webserver/services/library_tools.py</code> 以 <code>LibraryToolRegistry</code> 注册内置工具，所有工具通过 <code>ToolContext</code> 复用 <code>library_access</code> 权限与现有业务服务；<code>webserver/handlers/assistant.py</code> 提供登录态/模块开关保护的状态接口与同源 WebSocket 会话；前端新增 <code>AiAssistantDialog.vue</code> 并在页头及管理后台接入。</div>
+
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>WebSocket 握手</b><p>校验模块开关、登录 cookie 与会话有效性，并检查同源 Origin</p></article>
+              <article class="step"><span class="label">Guard</span><b>配置与工具筛选</b><p>确认模型可配置后按问题关键词筛选工具组，裁剪最近上下文与上限</p></article>
+              <article class="step"><span class="label">Core</span><b>流式推理与执行</b><p>解析 SSE 增量与 tool_calls；权限校验后将结果回填模型，敏感操作等待确认</p></article>
+              <article class="step"><span class="label">Output</span><b>事件与部分结果</b><p>推送 start/delta/tool_status/confirmation_required/done/error；超限返回已有结果与提示</p></article>
+            </div>
+
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>工具注册与 TB-707 衔接</td><td><code>LibraryToolRegistry</code> + <code>ToolSpec</code> 独立注册抽象；后续替换 handler 或注册 TB-707 工具</td><td>TB-707 未合入时保持可交付且不复制权限逻辑；字段与 OpenAI function schema 直接兼容</td><td>不直接引用未合入分支代码；不在本工单实现 MCP HTTP 协议与 token</td></tr>
+                  <tr><td>权限共享</td><td>抽取 <code>library_access.py</code> 的 <code>can_view_book()</code>/<code>private_book_ids()</code> 供 handler 与工具共用</td><td>避免第二套可见性规则，测试覆盖他人私藏不可见</td><td>不在工具内重复 SQL 权限判断</td></tr>
+                  <tr><td>模型调用</td><td>OpenAI 兼容 <code>/chat/completions</code>；支持 SSE 流与非流 JSON 响应；仅对已配置地址发起请求</td><td>复用现有配置，不绑定供应商；本机回环免密钥方便本地模型，其余地址要求密钥</td><td>不引入供应商 SDK；不把默认公共端点无密钥视为已配置</td></tr>
+                  <tr><td>敏感操作</td><td>在工具注册上声明 <code>requires_confirmation</code>/<code>destructive</code>/<code>bulk</code> 与 <code>impact</code> 回调，执行前发 <code>confirmation_required</code> 并等待确认</td><td>确认逻辑集中，未确认/拒绝/超时均不执行</td><td>不靠系统提示约束模型自行确认</td></tr>
+                  <tr><td>会话与上下文</td><td>按 WebSocket 连接保存在内存，裁剪最近 <code>ai_assistant_context_turns</code> 轮</td><td>无持久化需求，关闭连接即清理；避免无界上下文</td><td>不落库、不跨连接共享</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <pre aria-label="客户端消息示例"><code>{"type":"chat","message":"帮我找三体"}
+{"type":"confirm","request_id":"...","approved":true}
+{"type":"retry"}  // 重新发送最近一条读者问题</code></pre>
+          </section>
+
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p><code>webserver/services/ai_assistant.py</code>、<code>library_tools.py</code>、<code>library_access.py</code>、<code>handlers/assistant.py</code>、<code>handlers/base.py</code>、<code>handlers/user.py</code>、<code>handlers/admin.py</code>、<code>settings.py</code>；前端 <code>AiAssistantDialog.vue</code>、<code>AppHeader.vue</code>、<code>GeneralSettingsContent.vue</code>、三份 i18n 与组件测试；API 文档 <code>conf/swagger/definition.yaml</code>；规格文档 <code>spec/站内AI助手.md</code>、<code>spec/系统设置.md</code>、<code>spec/索引.md</code>。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>既有 <code>can_view_book()</code>/<code>_get_private_book_ids()</code> 对 handler 的语义不变；现有模型配置字段与插件工具接口不变；对话不写数据库，不影响现有书库数据；不改变 TB-707 相关接口契约。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>模型/工具上游失败或输出超长 → 已通过统一错误转换、结果截断与单轮上限缓解，测试覆盖错误脱敏与部分结果；工具权限绕过 → 通过共享 <code>library_access</code> 与 <code>require_manage()</code> 覆盖，测试覆盖他人私藏、无权修改、演示只读；WebSocket 跨站/失效登录 → 同源 Origin 校验、周期性会话校验与 4401/4403 关闭码，测试覆盖握手拒绝与登录过期。剩余风险：真实浏览器与真实模型服务联调未执行。</div>
+            <div class="callout"><strong>回滚：</strong>代码回退本 PR 即可；新配置字段有默认值，关闭总开关即禁用入口和接口，不需要数据迁移；对话状态仅在内存，重启即清空。</div>
+          </section>
+
+          <section id="tests" class="card">
+            <h2>7. 测试计划与结果</h2>
+<p>评审回归在禁网容器执行 python3 -m pytest -q tests/test_ai_assistant.py tests/test_nginx_large_response.py tests/test_swagger.py，54 项通过。三套代理配置检查了升级指令，未实测线上握手、外部模型和邮件送达。make lint-py、make check-spec 和 make check-design 通过。</p>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>后端单元 / 集成</td><td><code>calibre-debug -e tmp_run_tests.py -- tests/test_ai_assistant.py -q</code>（短路径检出版本）</td><td>WebSocket 鉴权/模块开关/工具筛选/工具与步数上限/敏感确认/错误脱敏/权限可见性/管理设置共 40 项</td><td class="verified">40 passed</td></tr>
+                  <tr><td>前端组件</td><td><code>npx vitest run test/components/AiAssistantDialog.spec.ts test/components/AppHeader.spec.ts</code></td><td>入口显示条件、对话框多轮/重试/复制/确认/错误/断开与卸载关闭连接等 18 项</td><td class="verified">18 passed</td></tr>
+                  <tr><td>规格与方案门禁</td><td><code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code></td><td>spec 结构与索引、design HTML 结构与单文件资源约束均通过</td><td class="verified">26 spec passed；design passed</td></tr>
+                  <tr><td>API 文档测试</td><td><code>calibre-debug -e run_tests.py -- tests/test_swagger.py -q</code>（短路径检出版本，与 test_ai_assistant 合计 42 项）</td><td>Swagger 新增/变更接口定义有效</td><td class="verified">2 passed（合计 42 passed）</td></tr>
+                  <tr><td>关联回归</td><td><code>calibre-debug -e run_tests.py -- tests/test_admin.py -q</code></td><td>管理设置与现有后台行为不回归</td><td class="verified">55 passed</td></tr>
+                  <tr><td>实际渲染 / 运行</td><td>未启动完整前后端服务与真实模型端点</td><td>页头入口、对话框交互与真实模型流程</td><td class="pending">受限未执行（剩余风险已记录）</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout good"><strong>测试结果说明：</strong>后端与前端自动化测试已在本地全部通过；<code>check_spec.py</code> 与 <code>check_design_docs.py</code> 已验证；完整浏览器渲染与真实模型联调未执行，交由 QA 环境复核。</div>
+          </section>
+
+          <section id="decisions" class="card">
+            <h2>8. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-26：</strong>按工单约束复用现有 <code>ai_*</code> 模型配置，不新增凭据字段；助手与工具权限共享 <code>library_access</code>。</li>
+              <li><strong>2026-12-26：</strong>TB-707 MCP 工具层尚未合入，本工单以 <code>LibraryToolRegistry</code> 注册抽象落地；衔接点：合入后可把 <code>webserver/mcp/tools.py</code> 的 <code>tool_*</code> 实现接入 <code>ToolSpec.handler</code>（或由注册表适配为 MCP tool descriptor），保留助手工具组筛选、上限、确认与事件流不变。</li>
+              <li><strong>2026-12-26：</strong>敏感操作确认在服务端工具层强制，不仅依赖系统提示。</li>
+            </ol>
+          </section>
+        </main>
+
+      </div>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-26</footer>
+    </div>
+
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          // 保留第一节作为页首默认项，遇到还未进入阅读区的章节就停止查找。
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          // 一帧内只测量一次章节位置，合并滚动和窗口尺寸变化。
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>
