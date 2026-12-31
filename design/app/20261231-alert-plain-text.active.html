@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>告警弹窗纯文本渲染与异常响应收敛 · ACTIVE</title>
+<style>
+body { margin: 2rem auto; max-width: 54rem; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header><h1>告警弹窗纯文本渲染与异常响应收敛</h1><p>2026-12-31 · app / webserver · ACTIVE · TB-666 / PR #1202</p></header>
+<main>
+<h2>1. 原始诉求</h2>
+<p>全局告警弹窗使用 <code>v-html</code> 渲染后端消息与前端拼接文案，存在把服务端内容当 HTML 执行的风险；同时 <code>/api/rating/&lt;name&gt;</code> 对非数字名称直接抛 <code>ValueError</code>，前端收到带 HTML <code>&lt;br&gt;</code>/<code>&lt;pre&gt;</code> 标签的异常消息。</p>
+<h2>2. 目标与边界</h2>
+<ul>
+<li>告警弹窗消息始终按纯文本渲染并保留换行；不再使用 <code>v-html</code>。</li>
+<li>服务器启动失败的诊断页链接保持可点击，但作为独立字段单独渲染安全链接，不拼入消息 HTML。</li>
+<li>后端 <code>@js</code> 统一异常消息改为换行纯文本，不再包含 <code>&lt;br&gt;</code>/<code>&lt;pre&gt;</code> 标签。</li>
+<li><code>/api/rating/&lt;name&gt;</code> 非整数名称返回 <code>params.invalid</code>，不回显请求输入；合法评分查询保持不变。</li>
+<li>同步更新 <code>spec/用户.md</code> 与 <code>spec/元数据.md</code>，不修改其他接口与弹窗交互流程。</li>
+</ul>
+<h2>3. 方案</h2>
+<ol>
+<li><code>app/layouts/default.vue</code> 与 <code>blank.vue</code> 用文本插值渲染 <code>store.alert.msg</code>，设置 <code>white-space: pre-wrap</code>；新增 <code>store.alert.link</code>，使用绑定 <code>:href</code> 的 <code>&lt;a target="_blank" rel="noopener noreferrer"&gt;</code> 单独渲染诊断链接。</li>
+<li><code>resolveStatusAlert()</code> 在启动失败时返回 <code>{type, msg, link}</code>，<code>showAlert</code> 把 link 传给 store；消息正文不再包含链接文本或 HTML。</li>
+<li><code>webserver/handlers/base.py</code> 的异常信封改为 <code>Exception:\n&lt;traceback&gt;</code> 纯文本。</li>
+<li><code>MetaBooks</code> 的 rating 分支捕获名称整数解析失败并返回 <code>params.invalid</code>。</li>
+</ol>
+<h2>4. 测试结果</h2>
+<ul>
+<li><code>npx vitest run test/components/AlertMessage.spec.ts test/plugins/talebook.nuxt.spec.ts</code>：13 项通过；覆盖恶意 HTML 不执行、多行 pre-wrap、诊断链接独立渲染且带安全属性、启动失败 link 与消息分离。</li>
+<li><code>tests/test_main.py::TestJsonResponse::test_err</code> 增加断言：统一异常消息包含换行且不含 <code>&lt;br</code>/<code>&lt;pre</code> 标签（依赖 Calibre 的测试在 CI 执行）。</li>
+<li><code>tests/test_meta_rating.py</code> 覆盖非数字与 HTML 片段评分名返回 <code>params.invalid</code> 且不回显原始输入。</li>
+<li><code>python scripts/check_spec.py</code> 与方案文档校验通过。</li>
+</ul>
+<h2>5. 决策记录</h2>
+<ul>
+<li><strong>2026-12-31：</strong>诊断链接不复用消息 HTML，改为结构化 link 字段，既保留入口可用性，也避免为单个链接重新开放 <code>v-html</code>。</li>
+</ul>
+</main>
+</body>
+</html>
