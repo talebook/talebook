@@ -137,6 +137,14 @@
                             hide-details
                         />
 
+                        <v-checkbox
+                            v-model="newUser.allow_review"
+                            :label="t('admin.users.label.allowReview')"
+                            color="primary"
+                            hide-details
+                            data-testid="new-user-allow-review"
+                        />
+
                         <!-- 权限设置 -->
                         <v-divider class="my-4" />
                         <h3 class="mb-2">
@@ -435,6 +443,24 @@
                             <v-list-item-title> {{ t('admin.users.user.activateAccount') }} </v-list-item-title>
                         </v-list-item>
                         <v-list-item
+                            v-if="item.allow_review !== false"
+                            @click="
+                                setuser(item.id, { allow_review: false });
+                                item.allow_review = false;
+                            "
+                        >
+                            <v-list-item-title> {{ t('admin.users.user.disableReview') }} </v-list-item-title>
+                        </v-list-item>
+                        <v-list-item
+                            v-else
+                            @click="
+                                setuser(item.id, { allow_review: true });
+                                item.allow_review = true;
+                            "
+                        >
+                            <v-list-item-title> {{ t('admin.users.user.enableReview') }} </v-list-item-title>
+                        </v-list-item>
+                        <v-list-item
                             v-if="item.is_admin"
                             @click="
                                 setuser(item.id, { admin: false });
@@ -520,6 +546,7 @@ const newUser = ref({
     email: '',
     admin: false,
     active: true,
+    allow_review: true,
     permissions: {
         can_login: true,
         can_upload: false,
@@ -685,6 +712,7 @@ const resetForm = () => {
         email: '',
         admin: false,
         active: true,
+        allow_review: true,
         permissions: {
             can_login: true,
             can_upload: false,
@@ -710,6 +738,7 @@ const addUser = async () => {
         email: newUser.value.email,
         admin: newUser.value.admin,
         active: newUser.value.active,
+        allow_review: newUser.value.allow_review,
         permission: permissionsToString(newUser.value.permissions),
     };
 

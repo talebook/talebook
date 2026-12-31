@@ -134,6 +134,7 @@ class AdminUsers(BaseHandler):
                 "is_active": user.is_active(),
                 "is_admin": user.is_admin(),
                 "is_demo": demo_mode.is_demo_user(CONF, user),
+                "allow_review": True if user.allow_review is None else bool(user.allow_review),
                 "extra": user.public_extra(),
                 "provider": user.social_auth[0].provider
                 if hasattr(user, "social_auth") and user.social_auth.count()
@@ -203,6 +204,10 @@ class AdminUsers(BaseHandler):
             user.email = email
             user.admin = data.get("admin", False)
             user.active = data.get("active", True)
+            allow_review = data.get("allow_review", True)
+            if not isinstance(allow_review, bool):
+                return {"err": "params.invalid", "msg": _("允许发表书评参数错误")}
+            user.allow_review = allow_review
             user.create_time = datetime.datetime.now()
             user.update_time = datetime.datetime.now()
             user.access_time = datetime.datetime.now()
@@ -235,9 +240,13 @@ class AdminUsers(BaseHandler):
         del data["id"]
         if not data:
             return {"err": "params.fields.invalid", "msg": _("用户配置项参数错误")}
+        if "allow_review" in data and not isinstance(data["allow_review"], bool):
+            return {"err": "params.invalid", "msg": _("允许发表书评参数错误")}
         user = self.session.query(Reader).filter(Reader.id == uid).first()
         if not user:
             return {"err": "params.user.not_exist", "msg": _("用户ID错误")}
+        if "allow_review" in data:
+            user.allow_review = data["allow_review"]
         if "active" in data:
             user.active = data["active"]
 
@@ -549,6 +558,8 @@ class AdminSettings(BaseHandler):
                     "err": "params.%s" % key,
                     "msg": _("参数 %s 必须是 %d 到 %d 之间的整数") % (key, minimum, maximum),
                 }
+        if "REVIEW_REQUIRES_APPROVAL" in data and type(data["REVIEW_REQUIRES_APPROVAL"]) is not bool:
+            return {"err": "params.review_requires_approval", "msg": _("书评审核开关需要布尔值")}
 
         if "AUDIOBOOK_BACKUP_RETENTION" in data:
             try:
@@ -665,6 +676,7 @@ class AdminSettings(BaseHandler):
             "ai_assistant_max_tool_calls",
             "ai_assistant_max_steps",
             "ai_assistant_context_turns",
+            "REVIEW_REQUIRES_APPROVAL",
             "AI_ENABLED",
         ]
 
