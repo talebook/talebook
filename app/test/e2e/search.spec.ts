@@ -28,3 +28,25 @@ test.describe('Search Page', () => {
         await expect(page.getByText(books[0].title).first()).toBeVisible();
     });
 });
+
+test('advanced drawer composes filters, renders removable chips, and restores the view from URL', async ({ page, request }) => {
+    await request.post('http://127.0.0.1:8080/_test/reset', { data: { installed: true } });
+    await page.goto('/search');
+
+    await page.getByTestId('advanced-open').click();
+    await page.getByTestId('advanced-value-0').locator('input').fill('童话');
+    await page.getByTestId('advanced-apply').click();
+
+    await expect.poll(() => new URL(page.url()).searchParams.get('filters')).toBeTruthy();
+    await expect(page.getByTestId('search-chip-0')).toContainText('书名包含“童话”');
+    await expect(page.getByText(books[2].title).first()).toBeVisible();
+
+    const restoredUrl = page.url();
+    await page.goto(restoredUrl);
+    await expect(page.getByTestId('search-chip-0')).toContainText('书名包含“童话”');
+    await expect(page.getByText(books[2].title).first()).toBeVisible();
+
+    await page.getByTestId('search-chip-0').locator('.v-chip__close').click();
+    await expect.poll(() => new URL(page.url()).searchParams.get('filters')).toBeNull();
+    await expect(page.getByTestId('search-chip-0')).toHaveCount(0);
+});
