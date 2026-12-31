@@ -21,6 +21,7 @@ def routes():
         comic,
         epub_repair,
         files,
+        format_pruning,
         koreader,
         kosync,
         mcp,
@@ -65,6 +66,7 @@ def routes():
     routes += audiobook_studio.routes()
     routes += plugins.routes()
     routes += plugin_exec.routes()
+    routes += format_pruning.routes()
     routes += assistant.routes()
     captcha_routes = captcha.routes()
     routes += captcha_routes
