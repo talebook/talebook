@@ -39,6 +39,7 @@
 
 <script setup>
 import { withBasePath } from '@/utils/base-path';
+import { useNuxtApp, useHead } from 'nuxt/app';
 import { useMainStore } from '@/stores/main';
 import { ref, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
