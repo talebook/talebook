@@ -1,5 +1,5 @@
 // @vitest-environment nuxt
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { mockNuxtImport } from '@nuxt/test-utils/runtime';
 import { createVuetify } from 'vuetify';
 import * as components from 'vuetify/components';
@@ -26,6 +26,8 @@ const { pushMock, routeState, storeState } = vi.hoisted(() => ({
             friends: [],
             show_sidebar_sys: false,
             show_network_library: true,
+            ai_assistant_enabled: false,
+            ai_assistant_configured: false,
         },
         user: {
             is_login: false,
@@ -42,18 +44,28 @@ vi.mock('@/stores/main', () => ({
     useMainStore: () => storeState,
 }));
 
-mockNuxtImport('useRouter', () => {
-    return () => ({ push: pushMock });
+mockNuxtImport('useRouter', (original) => {
+    return () => ({ ...(original() || {}), push: pushMock });
 });
 
-mockNuxtImport('useRoute', () => {
-    return () => routeState;
+mockNuxtImport('useRoute', (original) => {
+    return () => ({ ...(original() || {}), ...routeState });
 });
 
 const vuetify = createVuetify({ components, directives });
 global.ResizeObserver = require('resize-observer-polyfill');
+(globalThis as Record<string, unknown>).visualViewport = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    width: 1024,
+    height: 768,
+    scale: 1,
+    offsetLeft: 0,
+    offsetTop: 0,
+};
 
 import AppHeader from '@/components/AppHeader.vue';
+import AiAssistantDialog from '@/components/AiAssistantDialog.vue';
 
 function mountHeader() {
     return mount(
@@ -66,9 +78,50 @@ describe('AppHeader.vue', () => {
     beforeEach(() => {
         pushMock.mockReset();
         storeState.sys.show_network_library = true;
+        storeState.sys.ai_assistant_enabled = false;
+        storeState.sys.ai_assistant_configured = false;
         storeState.user.is_login = false;
         storeState.user.is_admin = false;
         routeState.path = '/';
+    });
+
+    it('shows the AI assistant entry only for signed-in users when the module is enabled', async () => {
+        let wrapper = mountHeader();
+        expect(wrapper.find('[data-testid="ai-assistant-entry"]').exists()).toBe(false);
+        wrapper.unmount();
+
+        storeState.user.is_login = true;
+        wrapper = mountHeader();
+        await flushPromises();
+        expect(wrapper.find('[data-testid="ai-assistant-entry"]').exists()).toBe(false);
+        wrapper.unmount();
+
+        storeState.sys.ai_assistant_enabled = true;
+        wrapper = mountHeader();
+        await flushPromises();
+        const entry = wrapper.find('[data-testid="ai-assistant-entry"]');
+        expect(entry.exists()).toBe(true);
+        expect(entry.attributes('aria-label')).toBe('aiAssistant.open');
+
+        await entry.trigger('click');
+        expect(wrapper.findComponent(AiAssistantDialog).props('modelValue')).toBe(true);
+        wrapper.unmount();
+    });
+
+    it('hides the AI assistant entry after the local login state is cleared on logout', async () => {
+        storeState.user.is_login = true;
+        storeState.sys.ai_assistant_enabled = true;
+        let wrapper = mountHeader();
+        await flushPromises();
+        expect(wrapper.find('[data-testid="ai-assistant-entry"]').exists()).toBe(true);
+        wrapper.unmount();
+
+        storeState.user.is_login = false;
+        storeState.user.is_admin = false;
+        wrapper = mountHeader();
+        await flushPromises();
+        expect(wrapper.find('[data-testid="ai-assistant-entry"]').exists()).toBe(false);
+        wrapper.unmount();
     });
 
     it('only wraps the site title text in the clickable/pointer area, not the whole title bar', () => {

@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import func as sql_func
 from tornado import escape, web
+from tornado.httputil import url_concat
 
 from webserver import demo_mode, loader, utils
 from webserver.base_path import BASE_PATH, PublicPathMixin, public_url
@@ -130,6 +131,14 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
     _path_to_env = {}
     # 添加一个锁来保护数据库连接的访问
     _db_lock = threading.Lock()
+
+    def redirect_to_login(self, source_path=None):
+        login_url = self.get_login_url()
+        # A signed-in demo account can still be subject to guest permissions.
+        if not self.current_user:
+            source_path = self.request.uri if source_path is None else source_path
+            login_url = url_concat(login_url, {"redirect": BASE_PATH + source_path})
+        return self.redirect(login_url)
 
     def write_error(self, status_code, **kwargs):
         exc_info = kwargs.get("exc_info")
@@ -582,7 +591,9 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if not env:
             logging.debug("create template env for [%s]" % template_path)
             _loader = FileSystemLoader(template_path)
-            env = Environment(loader=_loader)
+            # 所有模板都是输出到浏览器的 HTML，统一开启自动转义，避免书籍标题等
+            # 用户可控内容被直接当作 HTML/JS 注入（Jinja2 默认不转义）。
+            env = Environment(loader=_loader, autoescape=True)
             env.filters["day"] = day_format
             env.filters["website"] = website_format
             # env.globals['gettext'] = _
@@ -649,30 +660,15 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
 
     def can_view_book(self, book_id):
         """返回当前访问者是否有权查看指定图书。"""
-        if self.is_admin():
-            return True
+        from webserver.services.library_access import can_view_book
 
-        item = self.session.get(Item, int(book_id))
-        if not item or item.scope != "private":
-            return True
-
-        user_id = self.user_id()
-        return bool(user_id and item.collector_id == user_id)
+        return can_view_book(self.session, book_id, self.user_id(), self.is_admin())
 
     def _get_private_book_ids(self):
         """返回当前用户无权查看的 scope=private 书籍 ID 集合"""
-        if self.is_admin():
-            return set()
+        from webserver.services.library_access import private_book_ids
 
-        user_id = self.user_id()
-        if user_id:
-            return set(
-                item.book_id
-                for item in self.session.query(Item)
-                .filter(Item.scope == "private", Item.collector_id.is_distinct_from(user_id))
-                .all()
-            )
-        return set(item.book_id for item in self.session.query(Item).filter(Item.scope == "private").all())
+        return private_book_ids(self.session, self.user_id(), self.is_admin())
 
     def can_use_audio_studio(self):
         return self.is_admin() or bool(

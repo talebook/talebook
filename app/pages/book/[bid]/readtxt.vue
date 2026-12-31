@@ -187,7 +187,7 @@
             <template v-else>
                 <v-btn
                     class="px-xs-1 login-btn mr-4"
-                    @click="mainStore.openLoginPrompt()"
+                    :to="loginLocation(route.fullPath)"
                     color="#304ffe"
                     variant="elevated"
                 >
@@ -281,6 +281,7 @@
 
 <script setup>
 import { withBasePath } from '@/utils/base-path';
+import { loginLocation } from '@/utils/login-redirect';
 import { ref, reactive, onMounted, onUnmounted, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
