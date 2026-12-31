@@ -398,3 +398,12 @@ html:not(:lang(zh)) .role-form .role-attributes { grid-template-columns: minmax(
     #toolPage[data-tool="tone"] .tool-content { display:block; }
     .tone-list { overflow:visible; }
 }
+
+.effect-filters{padding:12px 14px 0}
+.effect-filters input{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:white;font:inherit}
+.effect-list{padding:0 10px 12px}
+.effect-row{display:grid;grid-template-columns:32px 1fr auto 32px;align-items:center;gap:6px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+.effect-row .icon-btn{width:32px;height:32px;border-radius:50%}
+.effect-row button:first-child{background:#eeeef0}
+.effect-row button:hover,.effect-row button[aria-pressed=true]{background:var(--ink);color:white}
+.effect-row small{font:12px system-ui;font-variant-numeric:tabular-nums;color:var(--muted)}

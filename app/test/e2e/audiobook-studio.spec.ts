@@ -1034,3 +1034,57 @@ test('AI call details poll only while open, keep expanded rows and paginate by c
     await page.waitForTimeout(1700);
     expect(seen).toHaveLength(count);
 });
+
+test('sound library previews without edits and inserts a reusable clip at the playhead', async ({ page }) => {
+    let uploads = 0;
+    page.on('request', req => { if (req.url().endsWith('/assets')) uploads++; });
+    const { f, state } = await auditionProject(page);
+    await f.locator('[data-panel="sfx"]').click();
+    const search = f.getByRole('searchbox', { name: '搜索音效' });
+    await search.fill('敲门');
+    await f.locator('#effectCategory').selectOption({ label: '自然环境' });
+    await expect(f.getByText('没有匹配的音效')).toBeVisible();
+    await f.locator('#effectCategory').selectOption({ label: '门窗家具' });
+    await f.getByRole('button', { name: '试听敲门' }).click();
+    await f.getByRole('button', { name: '停止 敲门' }).click();
+    expect(uploads).toBe(0);
+    await expect(f.locator('.track-row')).toHaveCount(1);
+    await f.locator('.ruler-scale').click({ position: { x: 40, y: 5 } });
+    const add = f.locator('#effect-knock');
+    await add.click();
+    await expect(f.locator('.track-row')).toHaveCount(2);
+    await expect(search).toHaveValue('敲门');
+    await f.locator('#saveDraft').click();
+    const tracks = () => state.draft.chapters[0].tracks;
+    await expect.poll(tracks).toMatchObject([{ label: '敲门', kind: '音效', file: 'knock.wav', start: expect.any(Number) }]);
+    expect(tracks()[0]).not.toMatchObject({ start: 0 });
+    await add.click();
+    await expect.poll(tracks).toHaveLength(2);
+    expect(uploads).toBe(1);
+    await f.locator('#undo').click();
+    await expect.poll(tracks).toHaveLength(1);
+});
+
+test('sound library retries a failed load and cancels insertion when the panel changes', async ({ page }) => {
+    const { f } = await auditionProject(page);
+    await f.locator('[data-panel="sfx"]').click();
+    const add = f.locator('#effect-knock');
+    await page.route('**/effects/knock.wav', route => route.abort(), { times: 1 });
+    await add.click();
+    await expect(f.locator('#toast')).toHaveText('音频无法读取');
+    let resume!: () => void;
+    const pending = new Promise<void>(resolve => { resume = resolve; });
+    await page.route('**/effects/knock.wav', async route => {
+        await pending;
+        await route.continue();
+    }, { times: 1 });
+    await add.click();
+    await expect(add).toBeDisabled();
+    await f.locator('[data-panel="tools"]').click();
+    const loaded = page.waitForResponse('**/effects/knock.wav');
+    resume();
+    await loaded;
+    await f.locator('[data-panel="sfx"]').click();
+    await add.click();
+    await expect(f.locator('.track-row')).toHaveCount(2);
+});

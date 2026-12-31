@@ -1,3 +1,4 @@
+import { effects } from './effects.js';
 'use strict';
 import { api, navigate, projectId, projectKey, initialScreen, assetUrl, realVoices } from './api.js';
 import { toEditor, toDocument, roleProfile, narrationPrompt, cuePrompt } from './document.js';
@@ -1716,29 +1717,10 @@ function roleDetail(box, r) {
         if (!number.value || !number.validity.valid) number.value = volume.value;
     };
     stability.oninput = () => paint(stability);
-    async function audition(id, control) {
-        const wasPlaying = control && playback?.sampleButton === control;
-        stopAudio();
-        if (wasPlaying) return;
-        const token = playToken;
-        playback = { kind: 'sample', sampleButton: control };
-        if (control) {
-            control.setAttribute('aria-pressed', 'true');
-            control.replaceChildren(icon('stop'), control.dataset.sample ? '' : tr('停止'));
-            control.setAttribute('aria-label', tr('停止角色试听'));
-        }
-        try {
-            await unlockAudio();
-            const b = await voiceSample(id, r);
-            if (playToken === token)
-                await sound(shapeDelivery(b, +stability.value), 0, null, null, token, +volume.value / 100,
-                    speechRate(speed.querySelector('select').value));
-        } catch (e) {
-            if (playToken === token) {
-                stopAudio();
-                sayStatus(e.message);
-            }
-        }
+    function audition(id, control) {
+        return auditionSample(control, tr('停止角色试听'),
+            async () => shapeDelivery(await voiceSample(id, r), +stability.value),
+            +volume.value / 100, speechRate(speed.querySelector('select').value));
     }
     function pickVoice(suggested) {
         const body = modal(suggested ? tr('按描述选择音色') : tr('选择角色音色')),
@@ -2573,6 +2555,97 @@ function recordingTool(body, l, apply) {
         { once: true },
     );
 }
+async function auditionSample(control, stopLabel, load, level, speed) {
+    const wasPlaying = control && playback?.sampleButton === control;
+    stopAudio();
+    if (wasPlaying) return;
+    const token = playToken;
+    playback = { kind: 'sample', sampleButton: control };
+    if (control) {
+        control.setAttribute('aria-pressed', 'true');
+        control.replaceChildren(icon('stop'), control.dataset.sample ? '' : tr('停止'));
+        control.setAttribute('aria-label', stopLabel);
+    }
+    try {
+        await unlockAudio();
+        await sound(await load(), 0, null, null, token, level, speed);
+    } catch (e) {
+        if (playToken === token) {
+            stopAudio();
+            sayStatus(e.message);
+        }
+    }
+}
+
+let effectQuery = '', effectCategory = 0;
+function effectsPanel(box) {
+    const categories = [...new Set(effects.map((item) => item.category))];
+    const count = el('span');
+    count.setAttribute('role', 'status');
+    const title = el('div', 'pane-title', tr('音效库'));
+    title.append(count);
+    const filters = el('div', 'effect-filters');
+    const search = el('input');
+    search.type = 'search';
+    search.placeholder = tr('搜索音效');
+    search.setAttribute('aria-label', search.placeholder);
+    search.value = effectQuery;
+    const category = makeSelect(tr('分类'), [tr('全部分类'), ...categories.map((c) => tr(c))], effectCategory, (i) => {
+        effectCategory = i;
+        show();
+    }, 'effectCategory');
+    const list = el('div', 'effect-list');
+    search.oninput = () => {
+        effectQuery = search.value;
+        show();
+    };
+    filters.append(search, category);
+    box.append(title, filters, list);
+    function show() {
+        if (playback?.sampleButton) stopAudio(false);
+        list.replaceChildren();
+        const query = effectQuery.trim().toLowerCase();
+        const matches = effects.filter((item) =>
+            (!effectCategory || item.category === categories[effectCategory - 1]) &&
+            [tr(item.label), item.label, item.id].some((value) => value.toLowerCase().includes(query)));
+        count.textContent = matches.length + ' / ' + effects.length;
+        if (!matches.length) list.append(el('p', 'remain', tr('没有匹配的音效')));
+        for (const { id, label, duration } of matches) {
+            const name = tr(label);
+            const load = () => decodeUrl('./effects/' + id + '.wav');
+            const row = el('div', 'effect-row');
+            const play = button('', 'icon-btn', () =>
+                auditionSample(play, tr('停止') + ' ' + name, load, 0.45, 1), 'play');
+            play.dataset.sample = name;
+            play.setAttribute('aria-label', tr('试听') + (locale === 'zh-CN' ? '' : ' ') + name);
+            play.setAttribute('aria-pressed', 'false');
+            const add = button('', 'icon-btn', async () => {
+                if (trackLimit()) return;
+                const start = cursor;
+                add.disabled = true;
+                try {
+                    const buffer = await load();
+                    if (!add.isConnected || dialog.open) return;
+                    const key = 'effect:' + id;
+                    if (!mediaNames.has(key)) mediaNames.set(key, uniqueMediaName(id + '.wav'));
+                    appendTrack('sfx', key, buffer, name, start);
+                    byId('effect-' + id)?.focus({ preventScroll: true });
+                    sayStatus(tr('已添加音效「{0}」', name));
+                } catch {
+                    sayStatus(tr('音频无法读取'));
+                } finally {
+                    add.disabled = false;
+                }
+            }, 'plus');
+            add.id = 'effect-' + id;
+            add.title = tr('在播放头添加「{0}」', name);
+            add.setAttribute('aria-label', add.title);
+            row.append(play, el('span', null, name), el('small', null, duration.toFixed(2) + ' s'), add);
+            list.append(row);
+        }
+    }
+    show();
+}
 function renderPanel() {
     if (playback?.sampleButton) stopAudio(false);
     if (byId('roleMenu').matches(':popover-open')) byId('roleMenu').hidePopover();
@@ -2599,14 +2672,15 @@ function renderPanel() {
         else roleDetail(box, detailRole);
         return;
     }
-    const title = el('div', 'pane-title', panel === 'sfx' ? tr('音效库') : tr('音乐库'));
+    if (panel === 'sfx') return effectsPanel(box);
+    const title = el('div', 'pane-title', tr('音乐库'));
     title.append(el('span', null, tr('待开发')));
     const section = el('section', 'panel-section');
     section.append(
         el(
             'p',
             'remain',
-            tr('可在时间轴添加{0}，导入本地音频或使用示例素材。', panel === 'sfx' ? tr('音效轨') : tr('音乐轨')),
+            tr('可在时间轴添加{0}，导入本地音频或使用示例素材。', tr('音乐轨')),
         ),
     );
     box.append(title, section);
@@ -3578,7 +3652,35 @@ async function importMedia(file) {
     files.set(key, buffer);
     return { key, buffer };
 }
+function trackLimit() {
+    if (mix[chapter].tracks.length < 32) return false;
+    sayStatus(tr('每章最多支持 32 个附加片段'));
+    return true;
+}
+function appendTrack(kind, asset, buf, label, start) {
+    if (trackLimit()) return;
+    const root = kind === 'sfx' ? '音效' : '音乐',
+        id = nextId++;
+    remember();
+    files.set(asset, buf);
+    const n = mix[chapter].tracks.filter((t) => t.type === kind).length + 1;
+    mix[chapter].tracks.push({
+        id,
+        type: kind,
+        name: root + ' ' + n,
+        asset,
+        label,
+        start,
+        offset: 0,
+        length: buf.duration,
+        volume: kind === 'music' ? 0.22 : 0.45,
+        muted: false,
+    });
+    if (dialog.open) closeModal();
+    invalidateMix();
+}
 function addTrack() {
+    if (trackLimit()) return;
     const body = modal(tr('添加音轨')),
         type = makeSelect(tr('类型'), [tr('音效轨'), tr('音乐轨')], 0, () => setDefaults(), 'trackType'),
         choice = el('div', 'chooser');
@@ -3587,26 +3689,8 @@ function addTrack() {
     input.accept = 'audio/*';
     input.hidden = true;
     function append(asset, buf, label) {
-        const kind = byId('trackType').value === '0' ? 'sfx' : 'music',
-            root = kind === 'sfx' ? '音效' : '音乐',
-            id = nextId++;
-        remember();
-        files.set(asset, buf);
-        const n = mix[chapter].tracks.filter((t) => t.type === kind).length + 1;
-        mix[chapter].tracks.push({
-            id,
-            type: kind,
-            name: root + ' ' + n,
-            asset,
-            label,
-            start: Math.round(cursor * 10) / 10,
-            offset: 0,
-            length: buf.duration,
-            volume: kind === 'music' ? 0.22 : 0.45,
-            muted: false,
-        });
-        closeModal();
-        invalidateMix();
+        const kind = byId('trackType').value === '0' ? 'sfx' : 'music';
+        appendTrack(kind, asset, buf, label, Math.round(cursor * 10) / 10);
     }
     const demo = button(
         '',
@@ -3664,6 +3748,7 @@ function editTrack(t, main) {
             invalidateMix();
         });
         action(tr('复制轨道'), () => {
+            if (trackLimit()) return;
             remember();
             mix[chapter].tracks.push({ ...t, id: nextId++, name: t.name + ' 副本', start: t.start + t.length });
             closeModal();
