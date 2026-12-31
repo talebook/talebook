@@ -325,7 +325,9 @@
     "addedBy": "Добавил",
     "addedAt": "Дата добавления",
     "adminActions": "Управление администратора",
-    "annotationMerge": "Объединение заметок и сообщений"
+    "annotationMerge": "Объединение заметок и сообщений",
+    "setSole": "Сделать личной",
+    "readingStateLoginHint": "Войдите, чтобы добавить книгу на полку и задать статус чтения."
   },
   "authorAliases": {
     "manage": "Управление вариантами имени автора",
@@ -660,7 +662,8 @@
       "invalidEmailFormat": "Неверный формат электронной почты",
       "passwordsNotSame": "Пароли не совпадают",
       "activationEmailSent": "Письмо активации отправлено!",
-      "scopedBooks": "Мои личные книги"
+      "scopedBooks": "Мои личные книги",
+      "currentPasswordRequired": "Введите текущий пароль"
     },
     "basicInfo": "Основные сведения",
     "deviceMgt": "Устройства для чтения",
