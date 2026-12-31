@@ -26,7 +26,8 @@ from webserver.i18n import UI_LANGUAGES, _, choose_language, set_language
 # import social_tornado.handlers
 from webserver.models import Item, Message, Reader, ReadingState
 from webserver.services.book_merge import unsupported_merge_book_ids
-from webserver.services.external_index import is_external_index_format
+from webserver.services.external_index import external_index_format_paths, is_external_index_format
+from webserver.services.file_metadata import write_book_metadata
 from webserver.services.metadata_search import search_books, supports_simplified_keywords
 
 
