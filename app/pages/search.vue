@@ -1,6 +1,5 @@
-
 <template>
-    <BookList />
+    <BookList search-mode />
 </template>
 
 <script setup>

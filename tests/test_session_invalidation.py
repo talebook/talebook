@@ -246,8 +246,8 @@ class TestSessionInvalidation(AsyncHTTPTestCase):
         with engine.begin() as conn:
             conn.exec_driver_sql("ALTER TABLE readers DROP COLUMN session_version")
             conn.exec_driver_sql(
-                "INSERT INTO readers (username, name, email, active, admin, permission, extra) "
-                "VALUES ('legacy_user', 'Legacy', 'legacy@example.com', 1, 0, '', '{}')"
+                "INSERT INTO readers (username, name, email, active, admin, permission, extra, allow_review) "
+                "VALUES ('legacy_user', 'Legacy', 'legacy@example.com', 1, 0, '', '{}', 1)"
             )
 
         with engine.connect() as conn:

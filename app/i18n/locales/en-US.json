@@ -422,7 +422,8 @@
     "libraryBrowse": "Browse Library",
     "audiobooks": "Audiobooks",
     "readBooks": "Read Books",
-    "shares": "Shares"
+    "shares": "Shares",
+    "reviewModeration": "Review moderation"
   },
   "navigationSections": {
     "libraryLocalDescription": "Browse, filter, and manage books saved in your local Talebook library.",
@@ -768,7 +769,8 @@
     "noUnreadRecommendations": "No unread recommendations available",
     "noUnreadRecommendationsHint": "Browse the library or update your reading status on a book's details page",
     "newReleases": "New Releases",
-    "browseByCategory": "Browse by Category"
+    "browseByCategory": "Browse by Category",
+    "recentReviews": "Recent reader reviews"
   },
   "counts": {
     "books": "{count} books",
@@ -822,34 +824,6 @@
     "noteUseAccount": "Sign in with your registered account instead of anonymous access.",
     "closedTitle": "WebDAV Disabled",
     "closedMessage": "The WebDAV service is currently disabled. Contact the administrator to enable WebDAV."
-  },
-  "kobo": {
-    "title": "Kobo Sync",
-    "description": "Push your library to a Kobo reader and sync reading progress, highlights, annotations and notes in both directions.",
-    "active": "Enabled",
-    "disabled": "Kobo Sync is disabled by the administrator.",
-    "intro": "Generate a personal sync address for this account, then configure it on your Kobo device. The address contains account credentials; keep it private.",
-    "generate": "Generate sync address",
-    "generated": "Kobo sync address generated",
-    "generateFailed": "Could not generate the Kobo sync address",
-    "loadFailed": "Could not load the Kobo sync address. Please try again.",
-    "retry": "Retry",
-    "setupHint": "Connect the Kobo to a computer, edit .kobo/Kobo/Kobo eReader.conf and add the following under [ApplicationPreferences]:",
-    "steps": {
-      "findConfig": "Connect the Kobo over USB and find .kobo/Kobo/Kobo eReader.conf.",
-      "addEndpoint": "Add the api_endpoint setting under [ApplicationPreferences] and save the file.",
-      "reconnect": "Disconnect the device and reconnect to the network to let Kobo sync the library."
-    },
-    "notesHint": "Only EPUB books are pushed; highlights, annotations, notes and reading positions created on the Kobo sync back to Talebook.",
-    "reset": "Reset sync address",
-    "resetTitle": "Reset Kobo sync address",
-    "resetConfirm": "Resetting invalidates the old address immediately. Connected Kobo devices must be configured with the new address.",
-    "resetDone": "Kobo sync address reset",
-    "resetFailed": "Could not reset the Kobo sync address",
-    "copy": "Copy address",
-    "copied": "Sync address copied",
-    "copyFailed": "Copy failed; select the address manually",
-    "deviceCount": "{count} Kobo device(s) registered"
   },
   "welcomePage": {
     "inputTitle": "Enter access password",
@@ -1157,6 +1131,7 @@
         "updateCheck": "Check for Updates",
         "databaseManagement": "Database Management",
         "calibreLibrary": "Calibre Library",
+        "aiAssistantSettings": "In-site AI Assistant",
         "koboSettings": "Kobo Sync Settings"
       },
       "group": {
@@ -1195,6 +1170,10 @@
         "inviteCode": "Access code",
         "inviteMessage": "Invitation message",
         "allowAudioStudio": "Allow readers to create and publish audiobooks for books they can read",
+        "aiAssistantEnabled": "Enable the in-site AI chat assistant (model credentials use the AI configuration in Plugin Center)",
+        "aiAssistantMaxToolCalls": "Maximum tool calls per turn (1-20)",
+        "aiAssistantMaxSteps": "Maximum reasoning steps per turn (1-10)",
+        "aiAssistantContextTurns": "Recent conversation turns kept (1-20)",
         "allowRegister": "Allow visitor registration (email or social account)",
         "activationEmailTitle": "Activation email title",
         "activationEmailContent": "Activation email content",
@@ -1263,6 +1242,7 @@
         "dbName": "Database Name",
         "dbUser": "Database Username",
         "dbPass": "Database Password",
+        "reviewRequiresApproval": "Require approval for new reviews",
         "koboEnabled": "Enable Kobo Sync"
       },
       "option": {
@@ -1373,7 +1353,8 @@
         "permissionDelete": "Delete",
         "permissionPush": "Push",
         "permissionRead": "Read",
-        "demoAccountLocked": "Actions are locked for this account in demo mode"
+        "demoAccountLocked": "Actions are locked for this account in demo mode",
+        "allowReview": "Allow writing reviews"
       },
       "placeholder": {
         "username": "Please enter username, starting with lowercase letters",
@@ -1392,7 +1373,9 @@
         "setAdmin": "Set as admin",
         "deleteUser": "Delete user immediately",
         "disabled": "Disabled",
-        "enable": "Enable"
+        "enable": "Enable",
+        "disableReview": "Disallow reviews",
+        "enableReview": "Allow reviews"
       },
       "message": {
         "guestPermissionSaved": "Guest permissions saved successfully!",
@@ -1439,6 +1422,50 @@
         "noLogs": "No log content available",
         "loadError": "Failed to load logs",
         "allFiltered": "No log lines match the current filter"
+      }
+    },
+    "reviews": {
+      "title": "Review moderation",
+      "subtitle": "Approve, hide, restore, or permanently delete reader reviews.",
+      "refresh": "Refresh",
+      "loading": "Loading reviews",
+      "loadError": "Failed to load reviews",
+      "empty": "No reviews match this filter",
+      "filterLabel": "Filter by moderation status",
+      "filter": {
+        "all": "All",
+        "pending": "Pending",
+        "approved": "Approved",
+        "hidden": "Hidden"
+      },
+      "status": {
+        "pending": "Pending review",
+        "approved": "Approved",
+        "hidden": "Hidden"
+      },
+      "total": "Total: {count}",
+      "bookId": "Book ID {id}",
+      "ratingValue": "{rating} / 10",
+      "noComment": "No written review",
+      "createdAt": "Submitted",
+      "updatedAt": "Updated",
+      "prevStatus": "Previous status: {status}",
+      "paginationLabel": "Review list pages",
+      "action": {
+        "approve": "Approve",
+        "hide": "Hide",
+        "restore": "Restore",
+        "delete": "Delete permanently",
+        "deleteTitle": "Permanently delete review",
+        "deleteConfirm": "This permanently deletes the reader's review and its vote records and cannot be undone.",
+        "confirmDelete": "Delete permanently"
+      },
+      "messages": {
+        "approved": "Review approved",
+        "hidden": "Review hidden",
+        "restored": "Review restored",
+        "deleted": "Review permanently deleted",
+        "actionFailed": "Action failed. Please try again."
       }
     }
   },
@@ -2646,6 +2673,37 @@
     "history": "Manage version history",
     "closeHistory": "Close"
   },
+  "aiAssistant": {
+    "open": "Open AI assistant",
+    "title": "AI Reading Assistant",
+    "subtitle": "Answers based on this library and your permissions",
+    "emptyTitle": "What can I help you with?",
+    "emptyHint": "Ask about books in the library, your favorites and reading progress, or help organizing book metadata.",
+    "you": "You",
+    "assistant": "Assistant",
+    "inputPlaceholder": "Type a question and press Enter to send",
+    "send": "Send",
+    "retry": "Retry last message",
+    "copy": "Copy answer",
+    "copied": "Copied",
+    "thinking": "Thinking…",
+    "unconfiguredHint": "No AI model is configured yet, so conversations are unavailable.",
+    "confirmationTitle": "This operation needs your confirmation",
+    "confirmApprove": "Confirm and run",
+    "confirmCancel": "Cancel",
+    "toolRunning": "Running",
+    "toolDone": "Done",
+    "toolError": "Failed",
+    "toolCancelled": "Cancelled",
+    "toolPending": "Awaiting confirmation",
+    "errors": {
+      "network": "Network connection lost. Check your connection and retry.",
+      "loginRequired": "Your login has expired. Please sign in again.",
+      "disabled": "The in-site AI assistant is turned off.",
+      "toolFailed": "The tool failed. Please retry later.",
+      "generic": "The assistant failed to process the request. Please retry later."
+    }
+  },
   "share": {
     "entry": "External Share",
     "dialogTitle": "Share Link",
@@ -2726,6 +2784,63 @@
       "downloadFormats": "Download formats",
       "expiresAt": "Expires {time}",
       "neverExpires": "Never expires"
+    }
+  },
+  "searchAdvanced": {
+    "activeConditions": "Active filters",
+    "open": "Advanced filters",
+    "sortLabel": "Sort",
+    "sortRelevance": "Relevance",
+    "sortTitle": "Title",
+    "sortAuthor": "Author",
+    "sortTag": "Tag",
+    "sortPublisher": "Publisher",
+    "sortSeries": "Series",
+    "sortFormat": "Format",
+    "sortRating": "Rating",
+    "sortPubdate": "Published date",
+    "sortTimestamp": "Added date",
+    "sortId": "ID",
+    "orderAsc": "Ascending",
+    "orderDesc": "Descending",
+    "copyLink": "Copy link",
+    "copied": "Link copied",
+    "title": "Advanced filters",
+    "subtitle": "Combine field conditions; put nested or regular expression queries in the search box.",
+    "close": "Close advanced filters",
+    "errorsTitle": "Invalid search conditions",
+    "matchLabel": "Match",
+    "matchAll": "Match all",
+    "matchAny": "Match any",
+    "field": "Field",
+    "operator": "Operator",
+    "value": "Value",
+    "min": "Minimum",
+    "max": "Maximum",
+    "dateFrom": "From date",
+    "dateTo": "To date",
+    "exclude": "Exclude",
+    "removeCondition": "Remove condition",
+    "addCondition": "Add condition",
+    "reset": "Clear conditions",
+    "apply": "Apply filters",
+    "textContains": "Contains",
+    "textExact": "Exact",
+    "errorInvalid": "Invalid condition. Check it and try again.",
+    "errorValueRequired": "Enter a filter value",
+    "errorRangeRequired": "Enter at least one range bound",
+    "errorRatingRange": "Rating must be an integer from 0 to 5",
+    "errorRangeOrder": "The range start cannot exceed the end",
+    "errorDateRange": "Use the YYYY-MM-DD date format",
+    "fields": {
+      "title": "Title",
+      "author": "Author",
+      "tag": "Tag",
+      "publisher": "Publisher",
+      "series": "Series",
+      "format": "Format",
+      "rating": "Rating",
+      "pubdate": "Published date"
     }
   },
   "annotationMerge": {
@@ -2890,5 +3005,82 @@
     "bottleUpdated": "Short message updated.",
     "bottleDeleted": "Short message deleted.",
     "bottleRollbackHint": "Before generation, edit or delete messages directly; after generation, roll back the derived book from Task history."
+  },
+  "reviews": {
+    "title": "Reader reviews",
+    "refresh": "Refresh reviews",
+    "loading": "Loading reviews",
+    "loadError": "Failed to load reviews. Please try again later.",
+    "empty": "No reader reviews yet",
+    "listLabel": "Reader review list",
+    "anonymous": "Anonymous reader",
+    "own": "My review",
+    "noRating": "No rating yet",
+    "starsLabel": "Rated {rating} out of 10, {stars} stars",
+    "ratingValue": "{rating} / 10",
+    "edit": "Edit",
+    "delete": "Delete",
+    "deleteTitle": "Delete my review",
+    "deleteConfirm": "Your rating and review will no longer be shown publicly. You can submit a new review later.",
+    "loginPrompt": "Sign in to rate this book and write a review.",
+    "status": {
+      "pending": "Pending review",
+      "approved": "Approved",
+      "hidden": "Hidden"
+    },
+    "stats": {
+      "ratingCount": "Ratings: {count}",
+      "readingCount": "Reading",
+      "finishedCount": "Finished",
+      "favoriteCount": "Favorites",
+      "recommendCount": "Recommendations"
+    },
+    "form": {
+      "title": "Write a review",
+      "editTitle": "Edit my review",
+      "editingHint": "Editing your existing review",
+      "ratingLabel": "Rating (0 is lowest, 10 is highest)",
+      "commentLabel": "Review (optional)",
+      "commentPlaceholder": "Share your thoughts about this book...",
+      "commentHint": "{count} / {max} characters",
+      "submit": "Submit review",
+      "update": "Update review",
+      "cancel": "Cancel editing",
+      "invalidRating": "Choose a whole-number rating from 0 to 10.",
+      "commentTooLong": "Review must be {max} characters or fewer.",
+      "failed": "Failed to submit review. Please try again later.",
+      "success": "Review submitted.",
+      "hiddenNotice": "This review was hidden by a moderator. Editing or resubmitting keeps it hidden until a moderator approves or restores it.",
+      "deleteFailed": "Failed to delete review. Please try again later.",
+      "deleted": "Review deleted."
+    }
+  },
+  "kobo": {
+    "title": "Kobo Sync",
+    "description": "Push your library to a Kobo reader and sync reading progress, highlights, annotations and notes in both directions.",
+    "active": "Enabled",
+    "disabled": "Kobo Sync is disabled by the administrator.",
+    "intro": "Generate a personal sync address for this account, then configure it on your Kobo device. The address contains account credentials; keep it private.",
+    "generate": "Generate sync address",
+    "generated": "Kobo sync address generated",
+    "generateFailed": "Could not generate the Kobo sync address",
+    "loadFailed": "Could not load the Kobo sync address. Please try again.",
+    "retry": "Retry",
+    "setupHint": "Connect the Kobo to a computer, edit .kobo/Kobo/Kobo eReader.conf and add the following under [ApplicationPreferences]:",
+    "steps": {
+      "findConfig": "Connect the Kobo over USB and find .kobo/Kobo/Kobo eReader.conf.",
+      "addEndpoint": "Add the api_endpoint setting under [ApplicationPreferences] and save the file.",
+      "reconnect": "Disconnect the device and reconnect to the network to let Kobo sync the library."
+    },
+    "notesHint": "Only EPUB books are pushed; highlights, annotations, notes and reading positions created on the Kobo sync back to Talebook.",
+    "reset": "Reset sync address",
+    "resetTitle": "Reset Kobo sync address",
+    "resetConfirm": "Resetting invalidates the old address immediately. Connected Kobo devices must be configured with the new address.",
+    "resetDone": "Kobo sync address reset",
+    "resetFailed": "Could not reset the Kobo sync address",
+    "copy": "Copy address",
+    "copied": "Sync address copied",
+    "copyFailed": "Copy failed; select the address manually",
+    "deviceCount": "{count} Kobo device(s) registered"
   }
 }
