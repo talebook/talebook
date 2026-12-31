@@ -23,6 +23,7 @@ code { overflow-wrap: anywhere; }
 <li><code>tests/test_reader_template_escape.py</code> 新增 11 项：模板环境开启自动转义，<code>creader</code>/<code>readium</code>/<code>readest_error</code> 标题转义且不执行注入标签，<code>reader_user_json</code> JSON 字面量不被转义，显式 <code>| e</code> 与 <code>wap.html</code> 的 <code>autoescape</code> 块不重复转义，<code>online-comic-reader.html</code> 的 JSON 消息不被 HTML 转义，阅读页 CSP 包含 nonce 且错误页禁止脚本。</li>
 <li>本地以项目 Calibre 8.5 内置 Python 3.11 执行相关回归共 107 项通过：<code>tests/test_reader_template_escape.py</code> 11 项，<code>tests/test_comic_reader_host.py</code> 4 项，<code>tests/test_readest_embed.py</code>、<code>tests/test_annotations.py</code>、<code>tests/test_wap.py</code>、<code>tests/test_comic_reader.py</code> 合计 85 项（其中 <code>test_readest_embed.py</code> 新增的 CSP 响应头断言随该文件用例通过），<code>tests/test_main.py</code> 的阅读路由用例 7 项。补充断言后再单独复跑两条阅读页 CSP 用例与新增模板用例 13 项通过。</li>
 <li>运行 <code>ruff check</code> 与 <code>ruff format --diff</code> 通过；<code>python scripts/check_design_docs.py</code> 校验通过。</li>
+<li>Codex review 修复：<code>readium.html</code> 的初始化脚本同样带 CSP nonce；<code>READER_CSP</code> 为配置的 <code>static_host</code> 增加来源白名单，允许其脚本、样式、字体、图片、媒体与连接资源。新增回归覆盖双内联脚本 nonce 与 static_host CSP，运行 <code>pytest -q tests/test_reader_template_escape.py</code> 共 12 项通过。</li>
 </ul>
 </main>
 </body>

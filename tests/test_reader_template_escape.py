@@ -70,7 +70,7 @@ def test_readium_escapes_book_title_and_marks_inline_script():
     )
 
     assert_escaped(html)
-    assert 'nonce="nonce-readium"' in html
+    assert html.count('nonce="nonce-readium"') == 2
 
 
 def test_readest_error_escapes_title_message_and_error():
@@ -183,6 +183,29 @@ def test_render_epub_sets_nonce_csp_for_reader_templates(viewer):
     assert f"script-src 'self' 'nonce-{nonce}'" in csp
     assert "object-src 'none'" in csp
     assert "frame-ancestors 'self'" in csp
+
+
+def test_render_epub_allows_configured_static_host_in_reader_csp():
+    from types import SimpleNamespace
+
+    from webserver.handlers.book import BookRead
+
+    handler = object.__new__(BookRead)
+    headers = {}
+    handler.set_header = lambda name, value: headers.__setitem__(name, value)
+    handler._reader_user_json = lambda: '{"id": 1, "nickname": "测试"}'
+    handler.html_page = mock.Mock(return_value="rendered")
+    handler.cdn_url = "https://cdn.example"
+    handler.request = SimpleNamespace(protocol="https")
+
+    with mock.patch.dict("webserver.handlers.book.CONF", {"static_host": "cdn.example"}):
+        result = BookRead.render_epub(handler, {"id": 7, "title": "Book"}, True, None, "readium.html")
+
+    assert result == "rendered"
+    csp = headers["Content-Security-Policy"]
+    assert "script-src 'self' 'nonce-" in csp and " blob: https://cdn.example" in csp
+    assert "style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com https://cdn.example" in csp
+    assert "img-src 'self' data: blob: https: http: https://cdn.example" in csp
 
 
 def test_readest_error_csp_blocks_scripts():

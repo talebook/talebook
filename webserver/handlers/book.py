@@ -1899,13 +1899,13 @@ def candle_reader_version():
 
 
 READER_CSP = (
-    "default-src 'self'; "
-    "script-src 'self' 'nonce-{nonce}' blob:; "
-    "style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com; "
-    "font-src 'self' data: blob: https://fonts.gstatic.com; "
-    "img-src 'self' data: blob: https: http:; "
-    "media-src 'self' data: blob:; "
-    "connect-src 'self' https://fonts.gstatic.com; "
+    "default-src 'self'{static_host}; "
+    "script-src 'self' 'nonce-{nonce}' blob:{static_host}; "
+    "style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com{static_host}; "
+    "font-src 'self' data: blob: https://fonts.gstatic.com{static_host}; "
+    "img-src 'self' data: blob: https: http:{static_host}; "
+    "media-src 'self' data: blob:{static_host}; "
+    "connect-src 'self' https://fonts.gstatic.com{static_host}; "
     "frame-src 'self' blob: data:; "
     "worker-src 'self' blob:; "
     "object-src 'none'; "
@@ -1917,6 +1917,20 @@ READER_CSP_TEMPLATES = {"book/creader.html", "book/readium.html", "book/epubjs.h
 READEST_ERROR_CSP = (
     "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 )
+
+
+def _reader_static_host_source(handler):
+    host = str(CONF.get("static_host") or "").strip().rstrip("/")
+    if not host:
+        return ""
+    if "://" not in host:
+        cdn_url = str(getattr(handler, "cdn_url", "") or "").rstrip("/")
+        if cdn_url.startswith(("http://", "https://")):
+            host = cdn_url
+        else:
+            protocol = getattr(getattr(handler, "request", None), "protocol", None) or "http"
+            host = "%s://%s" % (protocol, host)
+    return " " + host
 
 
 class BookRead(BaseHandler):
@@ -1936,7 +1950,10 @@ class BookRead(BaseHandler):
         template = "book/" + (viewer or CONF["EPUB_VIEWER"])
         csp_nonce = os.urandom(16).hex()
         if template in READER_CSP_TEMPLATES:
-            self.set_header("Content-Security-Policy", READER_CSP.format(nonce=csp_nonce))
+            self.set_header(
+                "Content-Security-Policy",
+                READER_CSP.format(nonce=csp_nonce, static_host=_reader_static_host_source(self)),
+            )
         return self.html_page(
             template,
             {
