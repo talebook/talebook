@@ -11,6 +11,17 @@
                     :loading="converting_book"
                     @confirm="confirm_conversion"
                 />
+                <AnnotationMergeDialog
+                    v-model="dialog_annotation_merge"
+                    :book="book"
+                    @created="handle_annotation_merge_created"
+                />
+
+                <BookShareDialog
+                    v-if="book.id > 0"
+                    v-model="dialog_share"
+                    :book="book"
+                />
 
                 <!-- Send to Device Dialog -->
                 <v-dialog
@@ -140,8 +151,9 @@
                                 <v-list-item
                                     v-for="file in book.files"
                                     :key="'file-'+file.format"
-                                    target="_blank"
-                                    :href="file.href"
+                                    :target="downloadNeedsLogin ? undefined : '_blank'"
+                                    :href="downloadNeedsLogin ? undefined : file.href"
+                                    :to="downloadNeedsLogin ? loginLocation(route.fullPath) : undefined"
                                 >
                                     <template #prepend>
                                         <v-avatar color="primary">
@@ -829,6 +841,8 @@
                     :has-mixed-media-formats="hasMixedMediaFormats"
                     :book-tool-actions="bookToolActions"
                     :setting-media-type="setting_media_type"
+                    :can-share="!!store.user.is_admin"
+                    :is-admin="Boolean(store.user.is_admin)"
                     @download="dialog_download = true"
                     @send-to-device="dialog_send_to_device = true"
                     @save-meta="save_meta_to_file"
@@ -839,7 +853,15 @@
                     @set-media-type="set_media_type"
                     @get-refer="get_refer"
                     @set-scope="set_scope"
+                    @share="dialog_share = true"
                     @delete-book="delete_book"
+                    @annotation-merge="dialog_annotation_merge = true"
+                />
+
+                <BookVersions
+                    v-if="book.id"
+                    :key="book.id"
+                    :book="book"
                 />
 
                 <!-- Zone 4: Introduction and annotations -->
@@ -859,15 +881,22 @@
                     </h2>
                     <div class="book-introduction__body">
                         <div
-                            v-if="book.id > 0 && book.comments && book.comments !== '暂无简介'"
+                            v-if="book.id > 0 && safeBookComments && safeBookComments !== '暂无简介'"
                             class="book-comments"
-                            v-html="book.comments"
+                            v-html="safeBookComments"
                         />
                         <p v-else-if="book.id > 0">
                             {{ t('book.viewDetails') }}
                         </p>
                     </div>
                 </section>
+
+                <BookReviewPanel
+                    v-if="book.id > 0"
+                    class="book-reviews"
+                    :book-id="book.id"
+                    :is-login="Boolean(store.user?.is_login)"
+                />
 
                 <AnnotationPanel
                     v-if="book.id > 0 && store.user.is_login"
@@ -883,6 +912,7 @@
 
 <script setup>
 import { withBasePath } from '@/utils/base-path';
+import { loginLocation } from '@/utils/login-redirect';
 import { ref, computed, watch, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
@@ -891,9 +921,14 @@ import { useMainStore } from '@/stores/main';
 import BookCards_Small from '~/components/BookCards_Small.vue';
 import BookConvertDialog from '~/components/BookConvertDialog.vue';
 import BookDetailActions from '~/components/BookDetailActions.vue';
+import BookReviewPanel from '~/components/BookReviewPanel.vue';
+import BookShareDialog from '~/components/BookShareDialog.vue';
+import AnnotationMergeDialog from '~/components/AnnotationMergeDialog.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
+import BookVersions from '~/components/BookVersions.vue';
 import { READING_STATE, useBookReadingState } from '~/composables/useBookReadingState';
 import { readerPathForBook } from '~/utils/comic-reader';
+import { sanitizeBookComments } from '~/utils/safe-html';
 
 const route = useRoute();
 const router = useRouter();
@@ -933,6 +968,7 @@ const book = ref({
     media_type_locked: false,
     online_readable: null
 });
+const safeBookComments = computed(() => sanitizeBookComments(book.value.comments));
 const hasBookLabels = computed(() => (
     book.value.tags?.some(Boolean)
     || (book.value.media_type && book.value.media_type !== 'unknown')
@@ -941,32 +977,46 @@ const hasBookLabels = computed(() => (
 const bookProvenanceText = computed(() => (
     [book.value.collector, book.value.timestamp].filter(Boolean).join(' @ ')
 ));
-const bookToolActions = ref([]);
+const discoveredBookToolActions = ref([]);
 
-async function loadBookToolActions(currentBookId, isAdmin) {
-    if (!currentBookId || !isAdmin) {
-        bookToolActions.value = [];
-        return;
-    }
-    try {
-        const response = await $backend(`/plugins/tools/book-actions?book_id=${encodeURIComponent(currentBookId)}`);
-        bookToolActions.value = response.err === 'ok' ? (response.actions || []) : [];
-    } catch {
-        bookToolActions.value = [];
-    }
-}
+// 路由和图书详情分别刷新，待两者同步后再显示工具链接。
+const bookToolActions = computed(() => (
+    store.user.is_admin && routeBookId.value && Number(book.value.id) === Number(routeBookId.value)
+        ? discoveredBookToolActions.value
+        : []
+));
 
 watch(
     [routeBookId, () => store.user.is_admin],
-    ([currentBookId, isAdmin]) => loadBookToolActions(currentBookId, isAdmin),
-    { immediate: true },
+    async ([currentBookId, isAdmin], _previous, onCleanup) => {
+        discoveredBookToolActions.value = [];
+        if (!currentBookId || !isAdmin) return;
+
+        const controller = new AbortController();
+        onCleanup(() => controller.abort());
+        try {
+            const response = await $backend(
+                `/plugins/list?capability=integrations.tool&book_id=${encodeURIComponent(currentBookId)}`,
+                { signal: controller.signal, silent: true },
+            );
+            if (!controller.signal.aborted && response.err === 'ok') {
+                discoveredBookToolActions.value = (response.plugins ?? []).filter(plugin => plugin.route);
+            }
+        } catch {
+            // 工具目录不可用时仍显示图书详情和其它操作。
+        }
+    },
+    { immediate: true, flush: 'sync' },
 );
 
 // Dialogs
 const dialog_download = ref(false);
+const downloadNeedsLogin = computed(() => !store.user.is_login && store.sys.allow?.download === false);
 const dialog_send_to_device = ref(false);
 const dialog_refer = ref(false);
 const dialog_convert = ref(false);
+const dialog_share = ref(false);
+const dialog_annotation_merge = ref(false);
 const converting_book = ref(false);
 const conversion_options = ref([]);
 
@@ -1366,6 +1416,14 @@ const show_conversion_dialog = () => {
     dialog_convert.value = true;
 };
 
+const handle_annotation_merge_created = async () => {
+    try {
+        await refresh();
+    } catch {
+        // 刷新失败不影响弹窗中已经展示的结果
+    }
+};
+
 watch(() => route.query.convert, (target) => {
     if (target === 'epub') dialog_convert.value = true;
 }, { immediate: true });
@@ -1611,7 +1669,7 @@ const applyReadingState = async (newState) => {
 
 const selectReadingOption = async (newState) => {
     if (!store.user.is_login) {
-        store.openLoginPrompt({ hint: t('book.readingStateLoginHint') });
+        await router.push(loginLocation(route.fullPath));
         return;
     }
     if (readingStateLoading.value || isReadingOptionSelected(newState)) {

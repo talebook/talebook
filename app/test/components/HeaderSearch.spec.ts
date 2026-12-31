@@ -14,8 +14,25 @@ vi.mock('#i18n', () => ({
 }));
 
 const { backend, push } = vi.hoisted(() => ({ backend: vi.fn(), push: vi.fn() }));
-mockNuxtImport('useNuxtApp', () => () => ({ $backend: backend }));
-mockNuxtImport('useRouter', () => () => ({ push }));
+mockNuxtImport('useNuxtApp', (original) => {
+    const proxies = new WeakMap<object, unknown>();
+    return () => {
+        const app = original();
+        if (!app) return app;
+        let proxy = proxies.get(app);
+        if (!proxy) {
+            proxy = new Proxy(app, {
+                get(target, prop) {
+                    if (prop === '$backend') return backend;
+                    return Reflect.get(target, prop, target);
+                },
+            });
+            proxies.set(app, proxy);
+        }
+        return proxy;
+    };
+});
+mockNuxtImport('useRouter', (original) => () => ({ ...(original() || {}), push }));
 
 function mountSearch() {
     return mount({

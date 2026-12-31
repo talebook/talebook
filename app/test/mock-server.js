@@ -13,6 +13,8 @@ const MOCK_DIR = path.join(__dirname, 'e2e/mocks');
 // State
 let isInstalled = true;
 let isLoggedIn = true;
+let unreadMessages = [];
+let nextMessageId = 1;
 let isAdmin = true;
 let allowAudioStudio = true;
 const canUseAudioStudio = () => isLoggedIn && (isAdmin || allowAudioStudio);
@@ -20,6 +22,7 @@ let inviteMode = false;
 let isInvited = true;
 let demoMode = false;
 let showNetworkLibrary = true;
+let friendLinks = [];
 let mainPageRequireLogin = false;
 let networkSourceState = 'ready';
 let indexOverride = null;
@@ -58,6 +61,7 @@ let importSettings = {
   scan_upload_path: '/mock/scan/dir',
   import_mode: 'copy',
   auto_watch_enabled: false,
+  series_from_folder: false,
   directory_check: {
     status: 'ok',
     path: '/mock/scan/dir',
@@ -149,6 +153,8 @@ const listThemes = () => builtinThemes.map(theme => ({
   active: activeThemeName === theme.name,
 }));
 
+let siteDefaultLocale = '';
+
 const accessControlEnvelope = () => {
   if (!isInstalled) return { err: 'not_installed', msg: 'System not installed' };
   if (inviteMode && !isInvited) return { err: 'not_invited' };
@@ -176,12 +182,16 @@ router.post('/_test/reset', eventHandler(async (event) => {
     isInstalled = true;
   }
   isLoggedIn = body?.loggedIn !== false;
+  unreadMessages = [];
+  nextMessageId = 1;
   isAdmin = body?.admin !== false;
   allowAudioStudio = body?.allowAudioStudio !== false;
   inviteMode = !!body?.inviteMode;
   isInvited = body?.invited !== false;
+  siteDefaultLocale = '';
   demoMode = !!(body && body.demoMode);
   showNetworkLibrary = body?.showNetworkLibrary !== false;
+  friendLinks = body?.friendLinks ?? [];
   mainPageRequireLogin = body?.mainPageRequireLogin === true;
   networkSourceState = body?.networkSourceState || 'ready';
   indexOverride = body?.indexData || null;
@@ -225,6 +235,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
     scan_upload_path: '/mock/scan/dir',
     import_mode: 'copy',
     auto_watch_enabled: false,
+    series_from_folder: false,
     directory_check: {
       status: 'ok',
       path: '/mock/scan/dir',
@@ -917,7 +928,7 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
     formats: 3,
     version: '1.0.0',
     users: 5,
-    friends: [],
+    friends: friendLinks,
     show_network_library: showNetworkLibrary,
     main_page_require_login: mainPageRequireLogin,
     opds_enabled: true,
@@ -959,11 +970,31 @@ router.get('/api/captcha/config', eventHandler(() => ({
   config: { enabled: false, scenes: {} },
 })));
 
+router.post('/api/user/update', eventHandler(() => {
+  const denied = accessControlEnvelope() || (!isLoggedIn && { err: 'user.need_login', msg: '请先登录' });
+  if (denied) return denied;
+  unreadMessages.push({
+    id: nextMessageId++,
+    title: '',
+    status: 'success',
+    create_time: '2026-12-11 12:00:00',
+    data: { message: 'Settings saved.' },
+  });
+  return { err: 'ok' };
+}));
+
 router.get('/api/user/messages', eventHandler(() => accessControlEnvelope() || ({
   err: 'ok',
-  total: 0,
-  messages: []
+  messages: isLoggedIn ? unreadMessages : [],
 })));
+
+router.post('/api/user/messages', eventHandler(async (event) => {
+  const denied = accessControlEnvelope() || (!isLoggedIn && { err: 'user.need_login', msg: '请先登录' });
+  if (denied) return denied;
+  const { id } = await readBody(event);
+  unreadMessages = unreadMessages.filter(message => message.id !== id);
+  return { err: 'ok' };
+}));
 
 const mockBookCover = `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="240" viewBox="0 0 180 240">
   <defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#23384a"/><stop offset="1" stop-color="#bd752e"/></linearGradient></defs>
@@ -987,6 +1018,8 @@ router.get('/api/index', eventHandler(() => {
   return indexOverride || readJson('api_index.json') || { err: 'error', msg: 'mock not found' };
 }));
 
+router.get('/api/site/locale', eventHandler(() => ({ err: 'ok', site_default_locale: siteDefaultLocale })));
+
 router.get('/api/welcome', eventHandler(() => {
   if (!inviteMode || isInvited) return { err: 'free', msg: 'No invitation required' };
   return { err: 'ok', msg: '', welcome: '请输入访问码' };
@@ -996,6 +1029,7 @@ router.post('/api/admin/install', eventHandler(async (event) => {
   const body = await readBody(event); // or parse multipart/form-data if needed
   // Simple mock
   isInstalled = true;
+  siteDefaultLocale = body?.site_default_locale ?? '';
   return { err: 'ok', msg: 'Install success' };
 }));
 
@@ -1011,11 +1045,12 @@ router.get('/api/admin/settings', eventHandler(() => ({
   ],
   settings: {
     site_title: 'Talebook Mock',
+    site_default_locale: siteDefaultLocale,
     ALLOW_REGISTER: true,
     SHOW_NETWORK_LIBRARY: showNetworkLibrary,
     MAIN_PAGE_REQUIRE_LOGIN: mainPageRequireLogin,
     SOCIALS: [],
-    FRIENDS: [],
+    FRIENDS: friendLinks,
     smtp_server: 'smtp.example.com',
     smtp_username: 'user',
     smtp_password: 'password',
@@ -1023,14 +1058,21 @@ router.get('/api/admin/settings', eventHandler(() => ({
     ALLOW_AUDIOBOOK_STUDIO: allowAudioStudio,
     AUDIOBOOK_BACKUP_RETENTION: 3,
     DOWNLOAD_FILENAME_FORMAT: 'id-title',
+    ENABLE_KOREADER_SERVICE: true,
   }
 })));
 
 router.post('/api/admin/settings', eventHandler(async (event) => {
   const body = await readBody(event);
+  if (body?.site_default_locale !== undefined) {
+    siteDefaultLocale = body.site_default_locale;
+  }
   if (body?.ALLOW_AUDIOBOOK_STUDIO !== undefined) allowAudioStudio = body.ALLOW_AUDIOBOOK_STUDIO;
   if (body?.SHOW_NETWORK_LIBRARY !== undefined) {
     showNetworkLibrary = body.SHOW_NETWORK_LIBRARY !== false;
+  }
+  if (Array.isArray(body?.FRIENDS)) {
+    friendLinks = body.FRIENDS;
   }
   if (body?.MAIN_PAGE_REQUIRE_LOGIN !== undefined) {
     mainPageRequireLogin = body.MAIN_PAGE_REQUIRE_LOGIN === true;
@@ -1241,6 +1283,16 @@ app.use('/api/admin/scan/list', eventHandler(() => ({
   ]
 })));
 
+router.get('/api/admin/import/email/settings', eventHandler(() => ({
+    err: 'ok',
+    settings: { enabled: false, host: '', port: 993, username: '', has_password: false, pulling: false, queue_revision: 0 },
+})));
+
+router.get('/api/admin/import/task', eventHandler(() => ({
+    err: 'ok',
+    task: { active: false, cancelled: false, kind: '', processed: 0, failed: 0 },
+})));
+
 router.get('/api/admin/import/settings', eventHandler(() => ({
   err: 'ok',
   settings: importSettings
@@ -1253,6 +1305,7 @@ router.post('/api/admin/import/settings', eventHandler(async (event) => {
     scan_upload_path: body.scan_upload_path,
     import_mode: body.import_mode,
     auto_watch_enabled: !!body.auto_watch_enabled,
+    series_from_folder: body.series_from_folder ?? importSettings.series_from_folder,
     directory_check: {
       status: 'ok',
       path: body.scan_upload_path,
@@ -1328,6 +1381,11 @@ router.get('/api/admin/import/watch/status', eventHandler(() => ({
   watch_status: importSettings.watch_status
 })));
 
+router.get('/api/admin/import/task', eventHandler(() => ({
+  err: 'ok',
+  task: { active: false, kind: null, cancelled: false, processed: 0, failed: 0 }
+})));
+
 router.post('/api/admin/scan/run', eventHandler(() => ({
   err: 'ok',
   msg: 'Scan started'
@@ -1360,15 +1418,32 @@ router.get('/api/recent', eventHandler(() => {
 }));
 
 router.get('/api/library', eventHandler((event) => {
+  const params = getQuery(event);
+  const query = String(params.query || '').trim().toLowerCase();
+  const title = String(params.title || '').trim().toLowerCase();
+  const formats = [params.format ?? ''].flat().flatMap(value => value.split(','))
+    .map(value => value.trim().toUpperCase()).filter(value => value && value !== '全部');
   const data = readJson('api_recent.json') || { title: '本地书库', total: 0, books: [] };
   const books = (data.books || []).map((book, index) => ({
     ...book,
+    available_formats: (book.available_formats || []).map(value => value.toUpperCase()),
     state: { read_state: index === 0 ? 2 : 0 },
-  }));
-  if (getQuery(event).stream !== '1') return { err: 'ok', total: books.length, books };
+  })).filter(book => {
+    const bookTitle = book.title.toLowerCase();
+    const matchesQuery = `${book.title} ${book.authors.join(' ')}`.toLowerCase().includes(query);
+    return matchesQuery && bookTitle.includes(title)
+      && (!formats.length || formats.some(format => book.available_formats.includes(format)));
+  });
+  const start = Math.max(0, Number.parseInt(params.start, 10) || 0);
+  const size = Number.parseInt(params.size, 10);
+  const stream = params.stream === '1';
+  const pageSize = stream || Number.isNaN(size) ? 60 : Math.min(60, Math.max(1, size));
+  const meta = { err: 'ok', title: '本地书库', total: books.length };
+  const page = books.slice(start, start + pageSize);
+  if (!stream) return { ...meta, books: page };
   const lines = [
-    JSON.stringify({ err: 'ok', title: '本地书库', total: books.length }),
-    ...books.map(book => JSON.stringify(book)),
+    JSON.stringify(meta),
+    ...page.map(book => JSON.stringify(book)),
   ];
   return new Response(`${lines.join('\n')}\n`, {
     headers: { 'Content-Type': 'application/x-ndjson' },
@@ -1519,6 +1594,31 @@ router.post('/api/book/:id/readstate', eventHandler(async (event) => {
     err: 'ok',
     msg: 'Reading state updated',
   };
+}));
+
+// Book detail pages load the public review summary/list for every visitor and
+// the current reader's review for signed-in users. Keep these endpoints
+// successful in the shared browser mock so unrelated detail-page tests do not
+// open the global HTTP error dialog on an unhandled 404.
+router.get('/api/book/:id/social-stats', eventHandler(() => ({
+  err: 'ok',
+  rating_average: null,
+  rating_count: 0,
+  reading_count: 0,
+  finished_count: 0,
+  favorite_count: 0,
+  recommend_count: 0,
+})));
+
+router.get('/api/book/:id/reviews', eventHandler(() => ({
+  err: 'ok',
+  reviews: [],
+  total: 0,
+})));
+
+router.get('/api/book/:id/review', eventHandler(() => {
+  if (!isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
+  return { err: 'ok', review: null };
 }));
 
 router.get('/api/user/devices', eventHandler(() => {
@@ -1757,20 +1857,6 @@ router.get('/api/plugins/tools/books', eventHandler(() => ({
   books: [{ id: 1, title: '测试书', authors: ['测试作者'], formats: ['EPUB', 'TXT'] }],
 })));
 
-router.get('/api/plugins/tools/book-actions', eventHandler((event) => {
-  const bookId = Number(getQuery(event).book_id || 0);
-  const installation = pluginInstallations.find(item => item.plugin_key === 'talebook.tool.txt-fixer');
-  const actions = installation?.enabled && installation.status === 'active' && bookId === 1
-    ? [{
-        plugin_key: 'talebook.tool.txt-fixer',
-        name: 'TXT 编码修复',
-        icon: 'mdi-file-restore-outline',
-        route: '/plugins/txt-fixer',
-      }]
-    : [];
-  return { err: 'ok', actions };
-}));
-
 async function mockWereadFeature(pluginKey, action, body) {
   if (pluginKey !== 'talebook.combo.weread') return { err: 'plugin.feature_not_supported', msg: 'Plugin feature is not supported' };
   if (body?.credentials?.api_key) wereadConfigured = true;
@@ -1869,6 +1955,10 @@ router.post('/api/book/:id/media_type', eventHandler(async (event) => {
     media_type_locked: true,
   };
 }));
+
+router.get('/api/book/:id/versions', eventHandler(() => ({
+  err: 'ok', can_edit: false, version_type: null, versions: [],
+})));
 
 router.get('/api/book/:id', eventHandler((event) => {
   const id = getRouterParam(event, 'id');
@@ -2148,6 +2238,45 @@ let pluginConnections = pluginInstallations
 let opdsServiceEnabled = true;
 let pluginMetadataPreferences = { auto_fill_meta: false, auto_fill_keep_cover: false };
 let globalPluginDevices = [];
+
+const toolInputFormats = { 'talebook.tool.txt-fixer': ['TXT'] };
+
+function findCatalogPlugins({ capability, book_id: bookId }, requiresBook = false) {
+  if (!isLoggedIn) return { err: 'user.need_login' };
+  if (!isAdmin) return { err: 'permission.not_admin' };
+
+  let bookFormats;
+  if (bookId !== undefined || requiresBook) {
+    if (!/^\d+$/.test(bookId) || Number(bookId) <= 0) return { err: 'params.invalid' };
+    const data = readJson(`api_book_${Number(bookId)}.json`);
+    if (!data?.book) return { err: 'book.not_found' };
+    bookFormats = new Set((data.book.files || []).map(file => file.format.toUpperCase()));
+  }
+
+  const plugins = pluginInstallations
+    .filter(installation => installation.enabled && installation.status === 'active')
+    .map(installation => installation.definition)
+    .filter(definition => !capability || definition.capabilities.includes(capability))
+    .filter(definition => !bookFormats || toolInputFormats[definition.plugin_key]?.some(format => bookFormats.has(format)))
+    .map(definition => ({
+      plugin_key: definition.plugin_key,
+      name: definition.name,
+      capabilities: definition.capabilities,
+      icon: definition.ui?.icon || 'mdi-puzzle-outline',
+      route: definition.ui?.manage_route || null,
+    }));
+  return { err: 'ok', plugins };
+}
+
+router.get('/api/plugins/list', eventHandler(event => findCatalogPlugins(getQuery(event))));
+
+router.get('/api/plugins/tools/book-actions', eventHandler((event) => {
+  const result = findCatalogPlugins({ capability: 'integrations.tool', book_id: getQuery(event).book_id }, true);
+  if (['params.invalid', 'book.not_found'].includes(result.err)) return { err: 'booktools.failed' };
+  if (result.err !== 'ok') return result;
+  const actions = result.plugins.filter(plugin => plugin.route).map(({ plugin_key, name, icon, route }) => ({ plugin_key, name, icon, route }));
+  return { err: 'ok', actions };
+}));
 
 router.get('/api/admin/plugins', eventHandler(() => ({
   err: 'ok',

@@ -41,21 +41,17 @@ export const useMainStore = defineStore('main', () => {
     show_network_library: true,
     main_page_require_login: false,
     upload: {
+      max_books: 10,
       chunk_enabled: true,
       chunk_threshold: 8 * 1024 * 1024,
       chunk_size: 4 * 1024 * 1024,
     },
   })
   const messages = ref<any[]>([])
+  let messagesRevision = 0
 
-  // 登录浮窗：任何页面需要登录时，在当前页面上叠加全页蒙版和登录表单，而不是跳转登录页。
-  // requiredPath 是本身需要登录的页面路径：停留在该页面时内容在登录前不渲染，取消时离开该页面；
-  // authEpoch 在登录成功后递增，用于让当前页面重新挂载、以登录身份重新加载内容。
-  const loginPrompt = ref({
-    show: false,
-    requiredPath: '',
-    hint: '',
-  })
+  // 主动打开的登录浮窗通过 authEpoch 在登录后重新加载当前页。
+  const loginPrompt = ref({ show: false })
   const authEpoch = ref(0)
 
   const site_title = ref("首页")
@@ -84,29 +80,18 @@ export const useMainStore = defineStore('main', () => {
     }
   }
 
-  function openLoginPrompt(options: { requiredPath?: string, hint?: string } = {}) {
-    loginPrompt.value = {
-      show: true,
-      requiredPath: options.requiredPath || loginPrompt.value.requiredPath,
-      hint: options.hint || loginPrompt.value.hint,
-    }
+  function openLoginPrompt() {
+    loginPrompt.value.show = true
     // 未登录引发的页面错误提示会盖在登录浮窗上，登录浮窗出现时先收起它。
     alert.value.show = false
   }
 
-  // 只关闭浮窗；requiredPath 保留到离开该页面的导航完成，避免导航途中先渲染出需要登录的页面。
   function closeLoginPrompt() {
-    loginPrompt.value = { ...loginPrompt.value, show: false, hint: '' }
-  }
-
-  function releaseLoginRequirement(path: string) {
-    if (loginPrompt.value.requiredPath && loginPrompt.value.requiredPath !== path) {
-      loginPrompt.value = { ...loginPrompt.value, requiredPath: '' }
-    }
+    loginPrompt.value.show = false
   }
 
   function completeLogin() {
-    loginPrompt.value = { show: false, requiredPath: '', hint: '' }
+    closeLoginPrompt()
     authEpoch.value++
   }
 
@@ -137,10 +122,11 @@ export const useMainStore = defineStore('main', () => {
     return rsp
   }
 
-  async function loadMessages() {
+  async function loadMessages(options?: { silent?: boolean, signal?: AbortSignal }) {
     const { $backend } = useNuxtApp()
-    const rsp = await $backend('/user/messages')
-    if (rsp.err == 'ok') {
+    const revision = ++messagesRevision
+    const rsp = await $backend('/user/messages', { ...options, cache: 'no-store' })
+    if (revision === messagesRevision && rsp.err === 'ok') {
       messages.value = rsp.messages
     }
     return rsp
@@ -151,14 +137,16 @@ export const useMainStore = defineStore('main', () => {
     return userRsp
   }
 
-  async function hideMessage(idx: number, msgid: unknown) {
+  async function hideMessage(id: unknown) {
     const { $backend } = useNuxtApp()
     const rsp = await $backend('/user/messages', {
       method: 'POST',
-      body: JSON.stringify({ id: msgid }),
+      body: JSON.stringify({ id }),
     })
-    if (rsp.err == 'ok') {
-      messages.value.splice(idx, 1)
+    if (rsp.err === 'ok') {
+      // 读请求可能在确认之前取得了旧快照。
+      messagesRevision++
+      messages.value = messages.value.filter(message => message.id !== id)
     }
     return rsp
   }
@@ -193,7 +181,6 @@ export const useMainStore = defineStore('main', () => {
     login,
     openLoginPrompt,
     closeLoginPrompt,
-    releaseLoginRequirement,
     completeLogin,
     setAlert,
     closeAlert,

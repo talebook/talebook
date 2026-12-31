@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Talebook 内部方案：单本书外部分享链接" />
+    <link rel="icon" href="data:," />
+    <title>单本书外部分享链接</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+      .failed { color: var(--red); font-weight: 800; }
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) { .chip { width: fit-content; } }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#evidence"><span class="rail-index">04</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">08</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <header class="hero">
+        <h1>单本书外部分享链接</h1>
+        <p class="sub">让管理员为单本书签发可控、可收回的匿名访问入口，同时保持访问密码、有效期、次数上限、浏览器授权与在线阅读/下载权限边界清晰。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-26</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：分享接口、阅读/下载授权、书籍删除清理、前端书籍详情/管理后台/分享落地页、spec/分享链接.md、spec/索引.md</span>
+          <span class="chip">需求来源：TB-706</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“管理员需要为单本书创建外部分享链接：可设置允许在线阅读、允许下载、有效期、最大访问次数与访问密码；匿名访客打开链接后按权限在线阅读或下载；同一浏览器 24 小时内重复访问只计 1 次；取消或过期后链接立即失效，次数用完后拒绝新访客验证、已占用名额的浏览器授权保持可用；管理后台提供统一分享管理页与可下载的分享卡片。”</div>
+            <p>TB-706 要求实现完整闭环：书籍详情页管理入口、分享设置弹窗、匿名分享落地页、分享管理页、分享卡片、后端服务/接口测试，并同步 Swagger 定义与领域规格。外部参考实现仅作为交互与文案参考；Talebook 的权限模型、Calibre 书库可见范围、Nuxt 4 + Vue 3 前端架构与模块门控体系不同，因此按 Talebook 现有架构重新适配，不引入无关的 BookList 共享阅读或模块门控。</p>
+          </section>
+
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended">
+                <h3>目标</h3>
+                <ul>
+                  <li>管理员可在书籍详情页创建/修改/取消分享，并在管理后台统一查看、复制、取消、删除分享。</li>
+                  <li>匿名访客只能看到书名、作者、简介、有效期与已授权操作；密码错误 5 次锁定 10 分钟；浏览器授权 24 小时且同浏览器重复访问不重复计数。</li>
+                  <li>取消、过期、删除书籍或已取消/过期/次数用尽后重新创建会生成新令牌，使旧链接与旧授权立即失效；次数用尽只拒绝未授权新访客验证，已占用名额的浏览器授权在 24 小时有效期内且分享未取消、未过期时仍可正常访问。</li>
+                  <li>分享授权不绕过书籍可见范围，不改变站点游客全局权限；私有书籍不能创建或重新激活分享，已有分享在书籍设为私有后对匿名访客不可见。</li>
+                  <li>日志与匿名响应不泄露明文密码、内部路径或未授权文件列表。</li>
+                  <li>分享卡片为可下载 PNG，包含封面、书名、作者、站点名、简介与二维码。</li>
+                </ul>
+              </article>
+              <article class="choice">
+                <h3>非目标</h3>
+                <ul>
+                  <li>不实现 BookList 级别的共享阅读、访客书单或 BookVisit 统计。</li>
+                  <li>不引入参考实现中的模块门控（<code>MODULE_SHARED_READING</code>、<code>ModuleGateMixin</code>）和 <code>base.formatter.BookFormatter</code>。</li>
+                  <li>不新增分享审批、多用户协作、下载次数单独统计或邮件通知。</li>
+                  <li>不改变现有阅读器/下载器协议与现有全局游客权限语义。</li>
+                </ul>
+              </article>
+            </div>
+          </section>
+
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <p>以下以用户能完成的任务为行，区分管理员、匿名访客与已有浏览器授权的访客。</p>
+            <div class="matrix-legend" aria-label="功能矩阵图例">
+              <span class="matrix-yes">支持</span>
+              <span class="matrix-conditional">条件支持</span>
+              <span class="matrix-no">不支持 / 不在范围</span>
+            </div>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>用户任务 / 功能</th><th>管理员</th><th>匿名访客</th><th>已有授权浏览器</th><th>Web</th><th>API / 协议</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">分享设置</th>
+                    <td><strong>为单本书创建、修改或取消分享</strong><br /><span class="matrix-note">入口只对管理员显示</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">管理接口</span></td>
+                    <td>公开书籍至少开启阅读或下载之一；同一本书只有一条记录；取消或过期后旧授权立即失效；有效期最长 3650 天；私有书籍拒绝创建或重新激活；max_views 限制浏览器会话数，达到上限仅拒绝新访客验证，已占用名额的授权保持可用</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">匿名访问</th>
+                    <td><strong>打开分享链接并解锁书籍</strong><br /><span class="matrix-note">按设置显示密码表单、阅读或下载</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">按分享状态</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">免重复验证</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">公开接口</span></td>
+                    <td>5 次错误锁定 10 分钟；次数用尽仅拒绝未授权新访客，已授权浏览器仍可查询、阅读与下载；失效、私有书、已删除或参数不合法时在计数与签发授权前拒绝；不返回未授权文件</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">权限边界</th>
+                    <td><strong>在线阅读或下载被分享的书籍</strong><br /><span class="matrix-note">沿用现有阅读器与下载安全头</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">需有效授权且分享未取消、未过期</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">按分享权限</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">阅读/下载链路</span></td>
+                    <td>分享授权独立于全局游客权限；不绕过私有书可见性；只读分享仅覆盖在线阅读器与 PDF 内联预览，非 PDF 内联流仍需下载权限；不暴露未授权格式</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">分享管理</th>
+                    <td><strong>分页查看全部分享并收回</strong><br /><span class="matrix-note">复制链接、取消、删除</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">管理接口</span></td>
+                    <td>非管理员重定向首页；列表展示权限、有效期、次数与状态；删除书籍自动清理分享</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">分享卡片</th>
+                    <td><strong>预览并下载 PNG 分享卡片</strong><br /><span class="matrix-note">带封面、书名、作者、二维码</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td>二维码指向生效分享链接，未创建时指向书籍阅读地址；封面失败有占位</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="evidence" class="card">
+            <h2>4. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>阅读与下载入口由 <code>BookRead</code>、<code>BookDownload</code>、阅读器资源处理器共享权限判断</td><td><code>webserver/handlers/book.py</code>、<code>webserver/handlers/files.py</code>、<code>webserver/handlers/base.py</code></td><td>分享授权应在统一权限判断层接入，避免绕过现有登录、私有书可见性与下载安全头</td></tr>
+                  <tr><td>外部参考实现包含模块门控、共享书单与 Vue 2 组件</td><td>本仓库前端为 Nuxt 4 + Vue 3 + Vuetify 3</td><td>只参考权限与交互语义，不照搬模块体系或组件实现</td></tr>
+                  <tr><td>书籍删除存在 Calibre 删除与回收站永久删除两条路径</td><td><code>webserver/handlers/book.py</code>、<code>webserver/handlers/admin.py</code></td><td>两条路径都需要清理分享记录，否则会留下孤儿分享</td></tr>
+                  <tr><td>现有富文本简介可能包含 HTML</td><td><code>webserver/utils.py</code> 的 <code>BookFormatter</code></td><td>分享卡片与落地页对简介做纯文本处理，避免渲染任意 HTML</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>评审修订 <code>max_views</code> 语义为限制浏览器会话数：每个无有效授权的浏览器首次成功验证占用 1 个名额，占用最后一个名额的验证必须成功可用；达到上限后仅拒绝未授权新访客的验证与信息请求，已签发授权在 24 小时有效期内且分享未取消、未过期、未删除时仍可打开落地页、在线阅读与下载；取消、过期或删除立即吊销授权。私有书籍不能创建或重新激活分享；匿名验证在计数与签发授权前完成分享状态、书籍可见性与参数校验。相关行为由服务层、并发测试与 HTTP 集成测试覆盖。</div>
+          </section>
+
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>在业务库新增 <code>book_shares</code> 表，每本书最多一条 <code>BookShare</code> 记录；<code>BookShareService</code> 负责创建/更新/取消/删除、状态推导、密码验证、失败锁定与浏览器授权 Cookie；<code>BookAccessService</code> 在现有阅读与下载权限判断中识别分享授权但不绕过私有书可见性；<code>webserver/handlers/share.py</code> 提供 4 个管理员接口与 2 个匿名接口；前端在书籍详情页管理菜单增加管理员入口，提供分享设置弹窗、分享管理页、落地页与 PNG 分享卡片。</div>
+
+            <div class="flow" aria-label="匿名访客验证流程">
+              <article class="step"><span class="label">Input</span><b>打开分享链接</b><p>匿名访客访问落地页，前端请求分享公开信息；不携带任何内部路径。</p></article>
+              <article class="step"><span class="label">Guard</span><b>校验状态、可见性与授权</b><p>检查功能开关、取消/过期状态、书籍是否私有或已删除，以及当前浏览器授权 Cookie；次数用尽时无有效授权的新访客直接拒绝，且拒绝发生在任何计数或 Cookie 之前。</p></article>
+              <article class="step"><span class="label">Core</span><b>参数校验、密码验证与原子计数</b><p>无有效授权时先校验请求参数；合法后校验密码，失败累计 5 次锁定 10 分钟；成功且无有效授权时以带状态、有效期与次数余量条件的 UPDATE 原子递增访问次数（不超过 max_views）并签发 24 小时授权；占用最后名额的验证同样成功且授权保持可用。</p></article>
+              <article class="step"><span class="label">Output</span><b>按权限展示</b><p>仅返回书名、作者、有效期与已授权操作；持有有效授权的浏览器可查询书籍编号与允许下载格式；阅读与下载请求在真实资源处理器再次校验。</p></article>
+            </div>
+
+            <h3>关键设计决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>数据结构</td><td>每本书一条 <code>BookShare</code>，以 <code>status</code> 标记取消，重新创建时重置令牌与计数</td><td>满足“同一本书只有一条生效分享”，并保留取消记录供管理页审计</td><td>多行历史分享表、仅内存状态</td></tr>
+                  <tr><td>浏览器授权</td><td>签名 Cookie <code>share_grants</code> 保存各分享授权指纹与到期时间，HttpOnly、SameSite=Lax、HTTPS 下 Secure；授权命中后要求分享通过 <code>allows_grants()</code>（生效且未过期，不因次数用尽失效）</td><td>无需额外服务端会话表；指纹为 HMAC-SHA256(令牌, grant_nonce) 前 16 位，修改密码时轮换 grant_nonce，重置令牌、取消、过期或删除自动失效；次数用尽只阻止新验证，<code>is_valid()</code> 专门判断分享能否接受新访客</td><td>服务端 Session 表、localStorage 授权、将次数用尽并入 is_valid()（只阻止新访客验证）</td></tr>
+                  <tr><td>次数上限原子性</td><td><code>verify</code> 用带 <code>status</code>、有效期与次数余量条件的单条 UPDATE 原子递增 <code>view_count</code>；无有效授权的浏览器首次成功验证占用 1 个名额，达到 <code>max_views</code> 后拒绝新访客，受影响行数为 0 时返回失效</td><td>并发验证不会超过 <code>max_views</code>；占用最后一个名额的验证成功且授权保持可用，避免 <code>max_views=N</code> 只有 N-1 个可用名额；已签发授权不因次数用尽吊销</td><td>Python 条件 UPDATE、仅前端限制、次数用尽只阻止新验证</td></tr>
+                  <tr><td>有效期与参数</td><td><code>expire_days</code> 仅接受 0（永久）、1–3650 天，以及更新生效中分享时的 -1；创建或重新创建分享拒绝 -1，超范围或非法数值返回 <code>params.invalid</code></td><td>避免巨大天数触发溢出或隐式永久；重新创建语义明确，前端失效状态默认正数有效期</td><td>无上限整数、重置时用 -1 沿用旧有效期</td></tr>
+                  <tr><td>私有书边界</td><td><code>BookShareService.create_or_update</code> 检测 <code>Item.scope=private</code> 并抛出专用错误；匿名 info/verify 在计数前检查私有与书籍存在性</td><td>管理员需先将书设为公开；避免私有书通过分享外泄及无效验证产生计数/Cookie 副作用</td><td>只在返回 payload 时过滤、依赖前端隐藏</td></tr>
+                  <tr><td>失败锁定</td><td>进程内按（来源 IP、分享令牌）计数，5 次失败锁定 600 秒</td><td>实现简单且满足单实例部署的密码爆破防护；不写日志避免泄露尝试内容</td><td>持久化失败表、按账号锁定</td></tr>
+                  <tr><td>权限接入</td><td>在现有阅读/下载权限判断中增加分享授权分支，真实资源请求实时检查分享状态；<code>?inline=1</code> 的只读分享例外仅允许 PDF 内联流，其他格式按下载权限校验</td><td>复用现有阅读器、下载安全头与格式校验，避免另建一套文件服务，同时堵住只读分享下载非 PDF 的绕过</td><td>复制一套分享专用阅读/下载接口</td></tr>
+                  <tr><td>前端落地页</td><td>独立 <code>/s/&lt;token&gt;</code> 空白布局页面，未设密码自动验证一次，有密码显示表单</td><td>匿名访客不受主站导航与登录弹窗干扰，交互路径最短</td><td>复用主站布局与弹窗</td></tr>
+                  <tr><td>分享卡片</td><td>前端 Canvas 绘制 480px 宽 PNG，二维码使用 <code>qrcode</code> 生成</td><td>无需后端图像依赖，卡片样式与站点主题一致，可即时预览与下载</td><td>后端 Pillow 渲染、外部二维码服务</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3>分享状态与授权生命周期</h3>
+            <div class="table-wrap" role="region" aria-label="分享状态与授权生命周期" tabindex="0">
+              <table>
+                <thead><tr><th>事件</th><th>分享记录</th><th>已有浏览器授权</th><th>新访客验证</th></tr></thead>
+                <tbody>
+                  <tr><td>创建</td><td>生成随机令牌，状态生效中</td><td>无</td><td>按密码与次数规则验证</td></tr>
+                  <tr><td>修改（保持有效期）</td><td>令牌不变；修改密码会改变授权指纹</td><td>未改密码时保留；改密码后失效</td><td>按新权限与密码验证</td></tr>
+                  <tr><td>取消</td><td><code>status=0</code></td><td>立即失效</td><td>返回链接失效</td></tr>
+                  <tr><td>过期</td><td>保留记录，状态派生为已过期</td><td>立即失效</td><td>返回链接失效</td></tr>
+                  <tr><td>次数用尽</td><td>保留记录，状态派生为次数已用完</td><td>保留（分享未取消/过期且授权未超 24 小时时仍可用）</td><td>拒绝未授权新访客（share.invalid，不计数）</td></tr>
+                  <tr><td>书籍变为私有</td><td>保留记录，匿名访问不可见</td><td>立即失效</td><td>返回链接失效；不能保存修改或重新激活</td></tr>
+                  <tr><td>取消/过期/用尽后重新保存</td><td>生成新令牌、次数归零、恢复生效；私有书拒绝</td><td>指纹变化，旧授权失效</td><td>按新分享验证</td></tr>
+                  <tr><td>删除分享或删除书籍</td><td>记录物理删除</td><td>立即失效</td><td>返回链接失效</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3>接口契约</h3>
+            <pre><code>GET  /api/share/&lt;token&gt;              匿名读取；返回 err/site_title/title/author/comments/img/thumb/
+                                              allow_read/allow_download/readable/need_password/granted/expire_time
+POST /api/share/&lt;token&gt;/verify       请求体 {"password": "..."}；无效/私有/已删除/参数不合法时不计数、不写 Cookie；
+                                              成功后原子计数（不超过 max_views）并写 share_grants Cookie，返回
+                                              book_id 与 files（仅 allow_download 时）；次数用尽仅拒绝未授权新访客，已签发授权在分享未取消/过期时仍可用
+GET  /api/admin/share/book/&lt;book_id&gt; 管理员读取或创建/修改：allow_read、allow_download、
+                                              expire_days（-1 仅更新生效中保持 / 0 永久 / 1–3650）、max_views、password；
+                                              私有书返回 share.private_book
+GET  /api/admin/shares               管理员分页：start、limit、sort、desc → {err, total, shares}
+POST /api/admin/share/&lt;share_id&gt;/cancel | /delete   管理员取消或删除分享并吊销旧授权
+阅读/下载：只读分享仅允许在线阅读器与 PDF 内联流；非 PDF 的 ?inline=1 请求仍需下载授权</code></pre>
+          </section>
+
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended">
+                <h3>影响范围</h3>
+                <p><strong>产品规格：</strong>新增并同步更新 <code>spec/分享链接.md</code> 与 <code>spec/索引.md</code>（收录）。<br />
+                <strong>后端：</strong>新增 <code>BookShare</code> 模型、分享服务与 6 个路由；修改阅读/下载权限判断与书籍删除清理；更新 <code>conf/swagger/definition.yaml</code>。<br />
+                <strong>前端：</strong>新增分享设置弹窗、分享卡片组件与工具、分享管理页、<code>/s/&lt;token&gt;</code> 落地页；书籍详情页管理菜单、管理后台导航与三套 locale 文案。<br />
+                <strong>依赖：</strong>新增 <code>qrcode@^1.5.4</code>。<br />
+                <strong>数据：</strong>新增 <code>book_shares</code> 表，启动时自动建表，无需手写迁移。</p>
+              </article>
+              <article class="choice">
+                <h3>保持不变</h3>
+                <p>现有登录/会话 Cookie、全局游客权限（<code>ALLOW_GUEST_READ</code>、<code>ALLOW_GUEST_DOWNLOAD</code>）、私有书可见性规则、阅读器与下载响应安全头、Calibre 书目存储、现有书籍删除流程和其他外部访问协议均不改变。分享授权只对当前分享令牌指向的单本书生效。</p>
+              </article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>① 失败锁定保存在进程内存，多实例部署时各实例独立计数，重启后清零；缓解：单实例默认部署已满足需求，锁定不影响已授权浏览器，后续如需多实例可迁移到共享存储。② 分享授权接入现有阅读/下载链路，若遗漏某个分支可能导致已授权访客无法阅读下载或越权；缓解：服务层 + 并发与 HTTP 集成测试覆盖 EPUB/PDF/TXT 阅读和下载、只读分享 <code>?inline=1</code> 边界、次数用尽后的新访客被拒与已签发授权保持可用，并回归现有权限测试。③ 分享落地页与卡片生成依赖前端浏览器能力（Canvas、剪贴板），非安全上下文复制退回到 <code>execCommand</code>；缓解：工具函数测试与实际浏览器渲染验证。④ 删除书籍清理分别位于 Calibre 删除与回收站永久删除路径，遗漏路径会产生孤儿分享；缓解：两条路径均增加清理与缓存失效逻辑。⑤ 本次无法使用 <code>interface-review</code> skill 与 Chrome DevTools MCP，改以组件测试、Playwright 实际渲染截图与人工检查替代；缓解：在测试结果中如实记录未执行的审查项与剩余风险。</div>
+            <div class="callout"><strong>回滚：</strong>代码回滚即可恢复原行为；新增的 <code>book_shares</code> 表与其中的分享记录不影响既有功能，回滚后可保留或手动清理，无数据迁移需求。<code>ENABLE_SHARE_LINK</code> 可在运行时配置中设为关闭以快速停用匿名分享入口（管理接口与授权判断均会返回禁用/拒绝）。</div>
+          </section>
+
+          <section id="tests" class="card">
+            <h2>7. 测试计划与结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <td>后端服务单元</td>
+                    <td><code>calibre-debug.exe -e run_tb_pytest.py -- tests/test_book_share_service.py -q</code></td>
+                    <td>创建/更新、密码验证与 5 次锁定、有效期边界（含 3650 天上限与重建拒绝 -1）、私有书拒绝、次数上限与并发原子计数、次数用尽仅拒绝未授权新访客、已签发授权保持可用、取消/删除清理、无权拒绝</td>
+                    <td class="verified">通过（42 项）</td>
+                  </tr>
+                  <tr>
+                    <td>后端 HTTP 集成</td>
+                    <td><code>calibre-debug.exe -e run_tb_pytest.py -- tests/test_book_share.py -q</code></td>
+                    <td>管理员/匿名接口、Cookie 属性、权限与只读分享 PDF 内联/非 PDF inline 边界、私有/已删除/参数非法验证零副作用、次数用尽后已签发授权保持可用、新访客被拒</td>
+                    <td class="verified">通过（17 项）</td>
+                  </tr>
+                  <tr>
+                    <td>Swagger 与回归</td>
+                    <td><code>calibre-debug.exe -e run_tb_pytest.py -- tests/test_swagger.py tests/test_main.py tests/test_book_captcha.py tests/test_book_write_permissions.py tests/test_admin.py -q</code></td>
+                    <td>Swagger 定义合法且路径覆盖；阅读、下载、权限、管理接口回归通过</td>
+                    <td class="verified">通过（192 项，1 项既有跳过）</td>
+                  </tr>
+                  <tr>
+                    <td>前端组件/工具测试</td>
+                    <td><code>npx vitest run --maxWorkers=1</code> 分文件执行 <code>test/components/BookShareDialog.spec.ts</code>（8）、<code>BookDetailActions.spec.ts</code>（5）、<code>ShareLanding.spec.ts</code>（5）、<code>AdminShares.spec.ts</code>（3）、<code>test/utils/bookShare.spec.ts</code>（4）</td>
+                    <td>弹窗加载/创建/更新/取消/卡片下载、失效（过期/次数用尽）状态重新创建并复制新链接、私有书提示与禁用、落地页无密码自动验证/密码错误与锁定/权限过滤/失效与重试、管理页分页与操作/非管理员重定向、剪贴板与卡片文件名、管理员分享入口与私有提示</td>
+                    <td class="verified">通过（25 项）</td>
+                  </tr>
+                  <tr>
+                    <td>实际渲染验证</td>
+                    <td>Playwright Chromium（mock API）访问 <code>/s/&lt;token&gt;</code>、<code>/admin/shares</code>、书籍详情分享弹窗</td>
+                    <td>验证桌面与移动视口真实渲染、三态页面、弹窗与卡片预览截图</td>
+                    <td>跳过（本轮未提供可用浏览器渲染环境，组件测试与卡片工具测试覆盖）</td>
+                  </tr>
+                  <tr>
+                    <td>界面审查 skill</td>
+                    <td><code>interface-review</code>（full 模式）</td>
+                    <td>审查当前分支相对默认分支的全部前端变更，无 HIGH/MEDIUM 问题</td>
+                    <td>受限（环境未安装该 skill；已完成 eslint、vitest 与人工代码检查）</td>
+                  </tr>
+                  <tr>
+                    <td>质量门禁</td>
+                    <td><code>ruff check ./webserver --no-cache</code>、<code>ruff format --diff ./webserver</code>、<code>npx eslint --ext .js,.vue,.ts,.tsx . --quiet</code>、<code>python scripts/check_design_docs.py</code>、<code>python scripts/check_spec.py</code></td>
+                    <td>后端与前端 lint 通过，方案与规格门禁通过</td>
+                    <td class="verified">通过</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout good"><strong>验证结论：</strong>后端分享服务/接口测试、相关回归测试、前端组件与工具测试、eslint、方案与规格门禁均已在本轮本地环境执行并通过；浏览器实际渲染与外部界面审查 skill 因环境限制标记为跳过或受限，已在风险中记录。</div>
+          </section>
+
+          <section id="decisions" class="card">
+            <h2>8. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-26：</strong>按 Talebook 架构适配参考实现，不引入模块门控、BookList 共享阅读与 BookVisit；分享只作用于单本书。</li>
+              <li><strong>2026-12-26：</strong>分享授权通过 <code>BookAccessService</code> 接入现有阅读/下载权限判断，独立于全局游客权限，但不绕过私有书可见范围；私有书籍不能创建或重新激活分享。</li>
+              <li><strong>2026-12-26：</strong>取消、过期、删除书籍或修改密码/重置令牌后立即吊销旧授权；次数用尽不吊销已签发授权，仅拒绝未授权新访客验证（is_valid() 判断能否接受新验证，allows_grants() 判断已签发授权是否有效）。</li>
+              <li><strong>2026-12-26：</strong>取消分享使用 <code>status=0</code> 保留记录；已取消、已过期或次数用尽的分享再次保存时生成新令牌并重置计数；删除分享记录与删除书籍时物理清理分享记录。</li>
+              <li><strong>2026-12-26：</strong>前端使用空白布局落地页 <code>/s/&lt;token&gt;</code>，未设密码自动验证一次；卡片使用 Canvas 生成 PNG 并加入作者信息。</li>
+              <li><strong>2026-12-26：</strong>当前运行环境未安装 <code>interface-review</code> skill；大型功能的界面审查以组件测试 + Playwright 实际渲染验证替代，并在 PR 与测试结果中记录风险。</li>
+              <li><strong>2026-12-27：</strong>QA 复审确认 max_views 语义为限制浏览器会话数：达到上限后仅拒绝未授权新访客，已签发授权在分享未取消/过期且授权未超 24 小时时保持可用；私有书籍创建/重新激活分享返回 <code>share.private_book</code>，前端入口与弹窗提示并禁用提交；匿名验证在计数与签发 Cookie 前校验分享有效、书籍可见与参数合法。</li>
+              <li><strong>2026-12-27：</strong>QA 评审修复：只读分享 <code>?inline=1</code> 例外仅允许 PDF 内联流；验证次数改为条件 UPDATE 原子递增；<code>expire_days</code> 增加 3650 天上限并拒绝重新创建时使用 -1；前端失效状态展示重新创建引导并复制新链接。</li>
+              <li><strong>2026-12-28：</strong>授权指纹改为 HMAC-SHA256(令牌, grant_nonce) 前 16 位，修改密码时轮换 <code>grant_nonce</code>；生成随机访问密码改用 <code>crypto.getRandomValues</code>；卡片文本去除标签改为线性扫描，避免正则回溯风险。</li>
+              <li><strong>2026-12-30：</strong>同步主线并解决冲突：保留主线新增的会话版本校验辅助与 <code>unauthenticated_status</code> 选项，同时保留分享授权读取判断与 <code>book_id</code> 参数；进度接口透传 <code>book_id</code> 以保持授权按书限定。</li>
+            </ol>
+          </section>
+        </main>
+      </div>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-26</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          requestAnimationFrame(syncCurrentSection);
+        };
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>

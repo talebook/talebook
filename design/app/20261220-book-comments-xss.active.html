@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="修复书籍简介 book.comments 未经 HTML 清洗直接 v-html 渲染导致的存储型 XSS。" />
+    <link rel="icon" href="data:," />
+    <title>书籍简介 XSS 安全清洗 · ACTIVE</title>
+    <style>
+      :root { color-scheme: light; --bg: #f4f6fa; --panel: #fff; --ink: #1f2937; --muted: #5b6778; --line: #d5deea; --accent: #b55a14; --accent-soft: #fff3e6; --safe: #1f7a53; --safe-soft: #e7f5ee; --danger: #a43d3d; --danger-soft: #fdecec; --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; }
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: var(--bg); font: 15px/1.7 var(--sans); }
+      a { color: #315f91; text-underline-offset: 3px; }
+      code { padding: .1em .34em; border-radius: 4px; background: #eef2f7; font: .9em var(--mono); overflow-wrap: anywhere; }
+      .page { width: min(1080px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 10px 26px rgba(15, 23, 42, .07); }
+      .hero { padding: 30px 32px; margin-bottom: 18px; border-left: 8px solid var(--danger); }
+      h1 { margin: 0 0 10px; font-size: clamp(28px, 4vw, 42px); line-height: 1.15; }
+      .lead { max-width: 780px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+      .chip { display: inline-flex; align-items: center; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.active { color: var(--safe); background: var(--safe-soft); }
+      .card { margin-bottom: 18px; padding: 24px 28px; }
+      h2 { margin: 0 0 14px; font-size: 22px; }
+      h3 { margin: 20px 0 8px; font-size: 16px; }
+      p, ul, ol { margin: 9px 0; }
+      li + li { margin-top: 6px; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+      .panel { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: #fbfcfd; }
+      .panel h3 { margin-top: 0; }
+      .callout { margin-top: 14px; padding: 14px 16px; border-left: 4px solid var(--accent); background: var(--accent-soft); }
+      .callout.good { border-color: var(--safe); background: var(--safe-soft); }
+      .callout.danger { border-color: var(--danger); background: var(--danger-soft); }
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #455868; background: #eef5ff; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      .verified { color: var(--safe); font-weight: 800; }
+      pre { padding: 14px 16px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 12px; font: 13px/1.6 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero { padding: 22px 18px; }
+        .card { padding: 20px 18px; }
+        .grid { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <h1>书籍简介 XSS 安全清洗</h1>
+        <p class="lead">书籍简介 <code>book.comments</code> 在写入与输出时按白名单清洗 HTML，前端在 <code>v-html</code> 渲染前再次清洗，消除书库卡片与书籍详情页的存储型 XSS。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：app、webserver</span>
+          <span class="chip">影响范围：书籍简介写入/输出、卡片列表、书籍详情页、回归测试</span>
+          <span class="chip">需求来源：TB-636 第二轮 QA 排查 / TB-651</span>
+        </div>
+      </header>
+
+      <main>
+        <section class="card">
+          <h2>1. 原始诉求</h2>
+          <div class="callout danger">TB-651：后端 <code>SimpleBookFormatter</code> 原样返回 <code>book.comments</code>，前端 <code>BookCards.vue</code>、<code>BookCards_Small.vue</code> 与 <code>pages/book/[bid]/index.vue</code> 使用 <code>v-html="book.comments"</code>；<code>BookEdit</code>、在线书源保存与电子书上传 metadata 都可写入任意 HTML，普通登录用户默认可以编辑书籍。</div>
+          <p>任意能编辑简介、上传带 metadata 的电子书或保存在线书源的用户可以写入 <code>&lt;img onerror&gt;</code>、<code>&lt;svg onload&gt;</code>、<code>&lt;script&gt;</code> 等内容，访客和其他读者打开书库列表或详情页即执行脚本。验收要求：恶意 payload 在详情页和列表视图均安全展示且不执行脚本；Calibre 常见 HTML 排版保持正常；补充前后端回归测试。</p>
+        </section>
+
+        <section class="card">
+          <h2>2. 目标与边界</h2>
+          <div class="grid">
+            <article class="panel">
+              <h3>目标</h3>
+              <ul>
+                <li>服务端在写入和输出 <code>comments</code> 前做白名单 HTML 清洗，历史已入库数据在读取时同样被清洗。</li>
+                <li>前端使用共享清洗函数后再 <code>v-html</code>，覆盖书库卡片列表与书籍详情页，作为纵深防御。</li>
+                <li>保留 Calibre 常见排版：<code>p</code>、<code>br</code>、<code>strong</code>、<code>em</code>、<code>b</code>、<code>i</code>、<code>ul</code>/<code>ol</code>/<code>li</code>、<code>blockquote</code>、<code>a href</code> 等。</li>
+                <li>补齐前后端回归测试并更新 <code>spec/元数据.md</code> 。</li>
+              </ul>
+            </article>
+            <article class="panel">
+              <h3>非目标</h3>
+              <ul>
+                <li>不改书籍标题、作者、标签或封面的清洗逻辑。</li>
+                <li>不改阅读器模板转义或 TXT/在线书源阅读器入口。</li>
+                <li>不引入新的后端或前端依赖：复用现有 <code>bs4</code>、<code>ultrahtml</code> 与 <code>entities</code>。</li>
+                <li>不改变 <code>comments</code> 的接口字段与编辑/上传流程语义。</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>3. 方案</h2>
+          <h3>3.1 后端白名单清洗</h3>
+          <p>在 <code>webserver/utils.py</code> 新增 <code>sanitize_book_comments()</code>，使用 <code>BeautifulSoup(..., "html.parser")</code> 遍历节点：整体移除 <code>script</code>/<code>style</code>/<code>iframe</code>/<code>svg</code>/<code>math</code>/<code>form</code>/<code>img</code>/<code>template</code> 等危险标签；未知标签保留文本并解包；允许标签仅保留基础排版标签，<code>a</code> 仅保留 <code>http</code>/<code>https</code> 的 <code>href</code> 并追加 <code>rel="noopener noreferrer nofollow"</code>，其他属性和事件属性一律移除。普通文本与实体不重复转义。</p>
+          <ul>
+            <li>输出清洗：<code>SimpleBookFormatter.format()</code> 返回前调用，覆盖 <code>BookFormatter</code>、列表、详情、历史卡片与 WAP/OPDS 等所有消费者。</li>
+            <li>写入清洗：<code>BookEdit</code> 的 <code>comments</code> 字段、<code>BookUploadBase.import_uploaded_book()</code> 读取到的上传 metadata、<code>save_service._build_metadata()</code> 的在线书源简介。</li>
+          </ul>
+          <h3>3.2 前端白名单清洗</h3>
+          <p>在 <code>app/utils/safe-html.ts</code> 新增 <code>sanitizeBookComments()</code>，基于已有的 <code>ultrahtml</code> 解析 AST 和 <code>entities</code> 解码实体，仅重建白名单标签与安全属性，文本与属性值统一 HTML 转义；同一套规则在 SSR 与浏览器中运行。组件在渲染前清洗：<code>BookCards.vue</code> 与 <code>BookCards_Small.vue</code> 在 <code>render_books</code> 中清洗 <code>comments</code>，详情页用 <code>safeBookComments</code> computed 渲染。</p>
+          <div class="callout good"><strong>兼容性：</strong>Calibre 常见 <code>&lt;p&gt;</code>、<code>&lt;br&gt;</code>、加粗、斜体、列表、引用和 http/https 链接保持原样；历史恶意内容在读取时被剥离，不需要数据库迁移；前后端清洗幂等。</div>
+        </section>
+
+        <section class="card">
+          <h2>4. 影响范围、风险与回滚</h2>
+          <div class="grid">
+            <article class="panel">
+              <h3>影响范围</h3>
+              <p>后端 <code>webserver/utils.py</code>、<code>webserver/handlers/book.py</code>、<code>webserver/services/booksource/save_service.py</code>；前端 <code>app/utils/safe-html.ts</code>、<code>app/components/BookCards.vue</code>、<code>app/components/BookCards_Small.vue</code>、<code>app/pages/book/[bid]/index.vue</code>；测试、方案与 <code>spec/元数据.md</code> 。</p>
+            </article>
+            <article class="panel">
+              <h3>风险与回滚</h3>
+              <p>被剥离的 <code>img</code>/<code>style</code>/<code>class</code> 等格式化内容不再展示，这是安全白名单的预期取舍；纯文本和常见排版不受影响。可整体回滚本次提交，无数据库迁移、配置变更或依赖升级。</p>
+            </article>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>5. 测试计划与结果</h2>
+          <div class="table-wrap" role="region" aria-label="测试结果" tabindex="0">
+            <table>
+              <thead><tr><th>验证层</th><th>实际命令或检查</th><th>关键断言</th><th>结果</th></tr></thead>
+              <tbody>
+                <tr><td>后端单元与接口回归</td><td><code>pytest -q tests/test_book_comments_xss.py</code></td><td>恶意 payload 被移除；常见 Calibre HTML 保留；纯文本与实体不双重转义；<code>BookEdit</code> 写入被清洗；历史已入库 payload 在详情与列表响应中被清洗；在线保存 metadata 被清洗。</td><td class="verified">通过：7 passed（Windows Calibre Python 3.11 环境）。</td></tr>
+                <tr><td>后端相关回归</td><td><code>pytest -q tests/test_utils.py tests/test_windows_compat.py tests/test_user_history_cards.py tests/test_refer_candidates.py tests/test_autofill.py tests/test_booksource_metadata.py tests/test_biquge.py tests/test_tomato_novel.py tests/test_book_write_permissions.py</code></td><td>既有序列化、历史卡片、元数据读取与写入权限测试不回归。</td><td class="verified">通过：与新增测试共 115 passed。</td></tr>
+                <tr><td>前端单元与组件测试</td><td><code>cd app &amp;&amp; npx vitest run test/utils/safe-html.spec.ts test/components/BookCommentsXss.spec.ts test/components/BookCards.nuxt.spec.ts</code></td><td>清洗函数移除危险标签与不安全链接；<code>BookCards</code> / <code>BookCards_Small</code> 渲染安全排版且无 <code>img</code>/<code>svg</code>/<code>script</code> 节点与事件属性。</td><td class="verified">通过：19 passed（含既有 BookCards 回归）。</td></tr>
+                <tr><td>前端 lint 与构建</td><td><code>cd app &amp;&amp; npm run lint</code>；<code>npm run build</code>；<code>ruff check / ruff format</code> 检查改动 Python 文件</td><td>无新增 ESLint 错误；Nuxt 生产构建成功；改动 Python 文件通过 ruff 检查与格式化。</td><td class="verified">通过：ESLint 0 errors；构建成功；ruff 检查改动文件无问题。</td></tr>
+                <tr><td>浏览器 E2E 回归</td><td><code>cd app &amp;&amp; npx playwright test -c playwright.library.config.ts book-comments-xss.spec.ts</code></td><td>首页书库卡片列表（SSR）与书籍详情页（客户端导航）渲染含 payload 的简介，页面保留安全排版、无注入节点且未执行脚本。</td><td class="verified">通过：2 passed（Chromium + 生产构建 + mock server）。</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout good"><strong>验证范围：</strong>后端 pytest（Windows Calibre Python 3.11）、前端 Vitest、Nuxt 生产构建与 Chromium E2E 均已实际执行；E2E 覆盖首页书库卡片列表的 SSR 渲染与书籍详情页的客户端导航渲染。</div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

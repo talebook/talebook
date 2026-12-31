@@ -9,7 +9,10 @@
                 sm="8"
                 md="4"
             >
-                <LoginForm @success="onLoginSuccess" />
+                <LoginForm
+                    :return-to="postLoginPath"
+                    @success="onLoginSuccess"
+                />
             </v-col>
         </v-row>
     </div>
@@ -17,21 +20,17 @@
 
 <script setup>
 import { computed, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
 import { useMainStore } from '@/stores/main';
+import { loginReturnPath } from '@/utils/login-redirect';
 import { useI18n } from 'vue-i18n';
 import LoginForm from '~/components/LoginForm.vue';
 
-const router = useRouter();
 const route = useRoute();
 const store = useMainStore();
 const { t } = useI18n();
 const { $backend } = useNuxtApp();
 
-const postLoginPath = computed(() => {
-    const next = route.query.next;
-    return typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') ? next : '/';
-});
+const postLoginPath = computed(() => loginReturnPath(route.query.redirect ?? route.query.next, route.hash));
 
 // 控制是否显示导航栏（可作为开关使用）
 const showNavbar = true; // 后期可通过配置或环境变量控制
@@ -43,7 +42,7 @@ onMounted(async () => {
         const rsp = await $backend('/user/info');
         store.login(rsp);
         if (rsp.user && rsp.user.is_login) {
-            router.replace(postLoginPath.value);
+            onLoginSuccess();
         }
     } catch (e) {
         // ignore error
@@ -52,7 +51,8 @@ onMounted(async () => {
 
 const onLoginSuccess = () => {
     store.setNavbar(true);
-    router.push(postLoginPath.value);
+    // The target can also be a reader page served directly by the backend.
+    window.location.replace(postLoginPath.value);
 };
 
 useHead(() => ({

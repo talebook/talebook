@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>同一作品的版本关联</title>
+    <style>body { max-width: 48rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.7 system-ui, sans-serif; }</style>
+</head>
+<body>
+<main>
+    <h1>同一作品的版本关联</h1>
+    <p>2026-12-13 · webserver / app · ACTIVE · TB-627</p>
+    <h2>原始诉求</h2>
+    <p>书库已有原版、译本和再版时，编辑者可以手动关联，读者可以在详情页找到有权访问的其他版本。</p>
+    <h2>目标</h2>
+    <p>编辑权限控制关联、修改类型和解除。书目、文件与阅读状态继续按原书籍 ID 管理。</p>
+    <h2>方案</h2>
+    <p>参考 #1084 原型的作品、版本和格式分层，在 Talebook 侧记录书籍 UUID、ID、分组 ID 和版本类型。仅在手动关联时写入记录，允许多个同类版本。</p>
+    <p>首次关联时指定两本书的类型。已有分组可加入未分组的书、修改类型和移出单个版本。组间调整通过先移出再加入完成。只剩一本时保留该成员与类型。</p>
+    <p>写操作要求对两本书都有编辑权限。列表只返回当前读者可见且仍在库的书。搜索复用书库检索并按资格筛选。版本跳转走书籍详情入口。</p>
+    <p>版本处理器和表独立命名，沿用既有建表流程。影响书籍详情、Swagger 定义与 <code>spec/书籍.md</code>。</p>
+    <p>MySQL 首次关联对缺失主键读锁可能产生间隙锁死锁。版本写入口捕获错误 1213，回滚并重新执行权限检查、锁定、读取和写入，最多尝试三次。争用持续时返回明确的重试提示。</p>
+    <h2>测试结果</h2>
+    <ul>
+        <li><code>pytest -q tests/test_book_versions.py tests/test_swagger.py</code> 通过 4 项。覆盖已有 SQLite 库建表、两个登录账号及游客的可见范围、搜索候选、写入授权、改型、解除和阅读状态保留。</li>
+        <li>Playwright 在本地 Nuxt 和模拟书库 API 上通过 1 项。覆盖搜索、类型选择、链接跳转、解除、键盘打开对话框、关闭后焦点恢复与 320 像素宽度检查。生成桌面管理和移动端列表截图。</li>
+        <li>Ruff、ESLint 和领域规格检查通过。对相对 <code>origin/master</code> 的完整改动执行界面审查，检查书籍详情与管理弹窗的标签、键盘、加载、空结果、错误与窄屏状态。补齐对话框焦点恢复后重跑浏览器用例。</li>
+        <li>TB-628 当前工作树的 7 个重叠文件均通过三方合并检查。两个功能使用各自的 API 和业务表，均通过现有建表流程启动。</li>
+        <li>QA 复验在 MySQL 8.4.13 的 REPEATABLE READ 上同步两组首次关联的读锁，捕获一次真实 1213 死锁。重试后四个成员均存在，两个作品分组独立。另测连续争用时返回可重试错误。版本关联、读者标识与 Swagger 回归共 22 项通过。</li>
+        <li>Calibre 8.5 Windows 内置 Python 使用 <code>optimize=2</code>，早期测试夹具放在 <code>assert</code> 表达式里的写入请求被省略。显式发出请求后，分别用真实 Calibre 书库搭配 SQLite 和 MySQL 8.4.13 联调。每次追踪都固定使用各自的书库、后端进程和业务库，观察到 API 解除译本后 2 条成员，浏览器重新关联后 3 条，刷新和 5 种访问身份跳转后仍为 3 条。Linux 生产镜像待验证。</li>
+    </ul>
+</main>
+</body>
+</html>

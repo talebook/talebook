@@ -52,7 +52,7 @@ def test_creader_escapes_book_title_and_keeps_json_literal_intact():
     )
 
     assert_escaped(html)
-    assert f"let READER = {reader_user_json}" in html
+    assert f"const READER = {reader_user_json}" in html
     assert 'nonce="nonce-creader"' in html
 
 

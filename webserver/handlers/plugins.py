@@ -10,6 +10,7 @@ from webserver.handlers import plugin_booktools
 from webserver.handlers.base import BaseHandler, auth, is_admin, js
 from webserver.handlers.plugins_common import body as _body
 from webserver.handlers.plugins_common import error as _error
+from webserver.i18n import _
 from webserver.models import (
     PluginConnection,
     PluginDefinition,
@@ -30,6 +31,7 @@ from webserver.services.plugin_runtime import (
     PluginRuntime,
     PluginRuntimeError,
     ensure_builtin_installations,
+    grant_declared_permissions_if_missing,
     install_builtin,
     rotate_connection_secret,
     save_connection,
@@ -225,15 +227,19 @@ def _prepare_action_run(handler, connection, action):
         raise
 
 
-def _active_user_installation(session, plugin_key, user_id):
+def _active_user_installation(session, plugin_key, user_id, settings=None):
     provider = REGISTRY.get(plugin_key)
     manifest = PluginManifest.validate(provider.manifest)
     if "user" not in manifest.raw["connection_owners"]:
         raise PluginRuntimeError("plugin.owner_forbidden", "This plugin does not support user connections")
+    ensure_builtin_installations(
+        session,
+        user_id,
+        settings if settings is not None else loader.get_settings(),
+        approve_disabled=False,
+    )
     installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == plugin_key).first()
-    if installation is None:
-        installation = install_builtin(session, plugin_key, user_id)
-    if not installation.enabled or installation.status != "active":
+    if installation is None or not installation.enabled or installation.status != "active":
         raise PluginRuntimeError("plugin.installation_disabled", "Plugin installation is disabled")
     return manifest, installation
 
@@ -330,6 +336,8 @@ class AdminPluginInstallationState(BaseHandler):
             if installation is None:
                 raise PluginRuntimeError("plugin.installation_missing", "Plugin installation was not found")
             installation.enabled = req["enabled"]
+            if req["enabled"]:
+                grant_declared_permissions_if_missing(self.session, installation, self.user_id())
             self.session.commit()
             definition = self.session.get(PluginDefinition, installation.definition_id)
             return {"err": "ok", "installation": installation.to_public_dict(definition)}
@@ -518,7 +526,12 @@ class UserPlugins(BaseHandler):
     @auth
     def get(self):
         try:
-            ensure_builtin_installations(self.session, self.user_id(), loader.get_settings())
+            ensure_builtin_installations(
+                self.session,
+                self.user_id(),
+                loader.get_settings(),
+                approve_disabled=False,
+            )
             registered_plugin_keys = {provider.manifest["id"] for provider in REGISTRY.providers()}
             definitions = {item.id: item for item in self.session.query(PluginDefinition).all()}
             installations = (
@@ -573,6 +586,35 @@ class UserPlugins(BaseHandler):
                 plugins.append(public)
             return {"err": "ok", "plugins": plugins}
         except (PluginRuntimeError, SecretCipherError, TypeError, ValueError) as exc:
+            return _error(exc)
+
+
+class PluginList(BaseHandler):
+    @js
+    @is_admin
+    def get(self):
+        self.set_header("Cache-Control", "private, no-store")
+        capability = self.get_argument("capability", "") or None
+        book_id = self.get_argument("book_id", None)
+        book_formats = None
+        if book_id is not None:
+            try:
+                book_id = int(book_id)
+            except ValueError:
+                return {"err": "params.invalid", "msg": _("参数错误")}
+            if not 0 < book_id < 2**63:
+                return {"err": "params.invalid", "msg": _("参数错误")}
+            book = self.get_book(book_id, raise_exception=False)
+            if not book:
+                return {"err": "book.not_found", "msg": _("书籍不存在")}
+            book_formats = book.get("available_formats") or ()
+
+        settings = loader.get_settings()
+        try:
+            ensure_builtin_installations(self.session, self.user_id(), settings)
+            plugins = PluginRuntime(self.session, settings).discover_plugins(capability, book_formats=book_formats)
+            return {"err": "ok", "plugins": plugins}
+        except PluginRuntimeError as exc:
             return _error(exc)
 
 
@@ -954,6 +996,7 @@ def routes():
         (r"/api/admin/plugins/runs", AdminPluginRuns),
         (r"/api/admin/plugins/runs/([0-9]+)", AdminPluginRunDetail),
         (r"/api/plugins", UserPlugins),
+        (r"/api/plugins/list", PluginList),
         (r"/api/plugins/connections", UserPluginConnections),
         (r"/api/plugins/connections/([0-9]+)/(test|preview|run|retry|rollback)", UserPluginAction),
         (r"/api/plugins/runs", UserPluginRuns),
