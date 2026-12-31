@@ -3117,6 +3117,7 @@ class BookFavorite(BaseHandler):
             self.session.add(reading_state)
         reading_state.set_favorite(favorite_status)
         self.session.commit()
+        BookReviewService.invalidate_stats(book_id)
         action = "收藏" if favorite_status else "取消收藏"
         return {"err": "ok", "msg": _("%s成功") % action}
 
