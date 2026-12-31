@@ -35,7 +35,7 @@ describe('local MDI icons', () => {
 
     it('registers every mdi icon name used by production source', () => {
         // Built-in tools send icon names through the API, not Vue templates.
-        const roots = ['app.vue', 'components', 'layouts', 'pages', '../webserver/plugins/tool'];
+        const roots = ['app.vue', 'components', 'composables', 'layouts', 'pages', '../webserver/plugins/tool'];
         const used = new Set<string>();
 
         for (const root of roots) {

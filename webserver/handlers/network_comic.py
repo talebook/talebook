@@ -143,7 +143,7 @@ class OnlineComicReader(NetworkBaseHandler):
         if getattr(self, "inactive_user", None) is not None:
             raise tornado.web.HTTPError(403)
         if not user:
-            return self.redirect(public_url("/login"))
+            return self.redirect_to_login()
         if not user.is_active() or not user.can_read():
             raise tornado.web.HTTPError(403)
         source = self.get_source(self.get_argument("source_id", ""))
