@@ -54,6 +54,7 @@ from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
 from webserver.services.book_access_service import BookAccessService
+from webserver.services.book_reviews import BookReviewService, serialize_review
 from webserver.services.book_share_service import BookShareService
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
@@ -146,7 +147,14 @@ def readest_export_html():
     raise web.HTTPError(503, reason=_("暂时无法使用 Readest"))
 
 
-def require_online_read_permission(handler, structured=False, book_id=None, unauthenticated_status=None):
+def require_online_read_permission(
+    handler,
+    structured=False,
+    book_id=None,
+    unauthenticated_status=None,
+    *,
+    reader_page=False,
+):
     """Apply the permission policy shared by /read and reader resources."""
     user = handler.current_user
     if getattr(handler, "inactive_user", None) is not None:
@@ -161,7 +169,10 @@ def require_online_read_permission(handler, structured=False, book_id=None, unau
         if not CONF["ALLOW_GUEST_READ"] and not BookAccessService.share_read_granted(handler, book_id):
             if unauthenticated_status is not None:
                 raise web.HTTPError(unauthenticated_status, reason=_("请先登录"))
-            handler.redirect("/login")
+            if reader_page:
+                handler.redirect_to_login()
+            else:
+                handler.redirect("/login")
             return False
     elif user.can_read():
         if not user.is_active():
@@ -224,13 +235,35 @@ class Index(BaseHandler):
             new_books = self.get_books(ids=new_ids, check_permission=False) if new_ids else []
             new_books.sort(key=lambda book: order[book["id"]])
 
+        recent_rows = BookReviewService.recent_recommendations(self.session, ids, limit=10)
+        recent_reviews = []
+        if recent_rows:
+            readers = BookReviewService.readers_by_id(self.session, recent_rows)
+            review_book_ids = [row.book_id for row in recent_rows]
+            recent_books = {book["id"]: book for book in self.get_books(ids=review_book_ids, check_permission=False)}
+            for row in recent_rows:
+                book = recent_books.get(row.book_id)
+                if not book:
+                    continue
+                formatted = self.fmt(book)
+                review = serialize_review(self.site_url, row, readers.get(row.reader_id))
+                review["book"] = {
+                    "id": formatted["id"],
+                    "title": formatted["title"],
+                    "author": formatted["author"],
+                    "img": formatted["img"],
+                }
+                recent_reviews.append(review)
+
         return {
             "visible_books_count": len(ids),
             "recommendations_enabled": cnt_random > 0,
             "random_books_count": len(random_books),
             "new_books_count": len(new_books),
+            "recent_reviews_count": len(recent_reviews),
             "random_books": self.attach_reading_states([self.fmt(b) for b in random_books]),
             "new_books": self.attach_reading_states([self.fmt(b) for b in new_books]),
+            "recent_reviews": recent_reviews,
         }
 
 
@@ -1311,7 +1344,8 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
             if code == "not_login":
                 if self.is_opds:
                     return self.send_error_of_not_invited()
-                return self.redirect("/login")
+                book_id = self.path_args[0].partition(".")[0]
+                return self.redirect_to_login(f"/book/{book_id}")
             raise web.HTTPError(403, reason=reason)
 
     def parse_url_path(self, url_path: str) -> str:
@@ -1806,8 +1840,10 @@ class BookUploadBase(BaseHandler):
         else:
             book_id = self.db.import_book(mi, [fpath])
             self.user_history("upload_history", {"id": book_id, "title": mi.title})
-            item = Item()
-            item.book_id = book_id
+            item = self.session.query(Item).filter(Item.book_id == book_id).first()
+            if item is None:
+                item = Item()
+                item.book_id = book_id
             item.collector_id = self.user_id()
             item.media_type = analysis.media_type
             try:
@@ -2143,7 +2179,7 @@ class BookRead(BaseHandler):
 
     def get(self, id):
         guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
-        if not require_online_read_permission(self, book_id=id):
+        if not require_online_read_permission(self, book_id=id, reader_page=True):
             return
 
         book = self.get_book_or_404(id)
@@ -2186,7 +2222,7 @@ class BookRead(BaseHandler):
             # PDF类书籍需要检查下载权限。
             if guest_like:
                 if not CONF["ALLOW_GUEST_DOWNLOAD"] and not BookAccessService.share_read_granted(self, book_id):
-                    return self.redirect("/login")
+                    return self.redirect_to_login()
             elif not self.current_user.can_save():
                 raise web.HTTPError(403, reason=_("无权在线阅读PDF类书籍"))
 
@@ -3070,6 +3106,7 @@ class BookFavorite(BaseHandler):
             self.session.add(reading_state)
         reading_state.set_favorite(favorite_status)
         self.session.commit()
+        BookReviewService.invalidate_stats(book_id)
         action = "收藏" if favorite_status else "取消收藏"
         return {"err": "ok", "msg": _("%s成功") % action}
 
@@ -3234,6 +3271,7 @@ class BookReadingState(BaseHandler):
         if download is not None:
             reading_state.set_download(download)
         self.session.commit()
+        BookReviewService.invalidate_stats(book_id)
         state_names = {0: "未读", 1: "在读", 2: "已读完"}
         return {"err": "ok", "msg": _("阅读状态已设置为：%s") % state_names[read_state]}
 
