@@ -144,8 +144,8 @@ def build_metadata(item, isbn=None, copy_image=False):
     mi.provider_value = item.get("url", "")
     mi.website = item.get("url", "")
 
-    if isbn:
-        mi.isbn = isbn
+    if item.get("isbn"):
+        mi.isbn = item["isbn"]
 
     description = item.get("description", "")
     if description:

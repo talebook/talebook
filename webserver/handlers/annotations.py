@@ -424,14 +424,19 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
                 return {"err": "annotation.id_conflict", "msg": _("笔记幂等标识已被其他记录占用")}
 
         created = annotation is None
+        was_public = not created and not annotation.is_private
         now = datetime.datetime.now()
         if created:
+            is_private = _as_bool(data.get("is_private", True))
+            if annotation_type == "highlight":
+                # 划线固定私有，忽略客户端传入的公开请求。
+                is_private = True
             annotation = Annotation(
                 reader_id=owner_id,
                 book_id=book_id,
                 client_id=client_id,
                 annotation_type=annotation_type,
-                is_private=_as_bool(data.get("is_private", True)),
+                is_private=is_private,
             )
             if reply_root is not None:
                 annotation.root_id = reply_root.id
@@ -500,14 +505,26 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
                 values.update({"cfi": None, "range_cfi": None, "chapter": root.chapter if root else "", "quote_text": ""})
             if created or not source_name:
                 values["is_private"] = _as_bool(data.get("is_private", annotation.is_private))
+            if annotation_type == "highlight":
+                # 划线固定私有：新建、幂等更新或类型切换为划线的最终状态都必须私有。
+                values["is_private"] = True
             for field, value in values.items():
                 if getattr(annotation, field) != value:
                     setattr(annotation, field, value)
                     content_changed = True
+        if annotation.annotation_type == "highlight" and not annotation.is_private:
+            annotation.is_private = True
+            content_changed = True
         if not source_name and not created and content_changed:
             annotation.user_modified_at = now
             _mark_plugin_records_locally_modified(self.session, annotation.id, now)
         annotation.update_time = now
+        remote = []
+        if was_public and annotation.is_private:
+            # 改为私有（含类型切换为划线）：外部副本必须撤回，私有内容永不外发。
+            # 外部来源删除主评论时会级联删除其下回复；回复的映射在本地一并解除。
+            remote = self._detach_remote_copies([annotation])
+            self._detach_remote_copies(self._descendants(annotation))
 
         try:
             self.session.commit()
@@ -515,6 +532,8 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
             self.session.rollback()
             return {"err": "annotation.id_conflict", "msg": _("笔记幂等标识已被其他记录占用")}
 
+        if remote:
+            AnnotationSyncService().delete_remote(remote)
         sync_enqueued = bool(not annotation.is_private and content_changed and self._is_publicly_visible(annotation))
         if sync_enqueued:
             AnnotationSyncService().sync_annotation(
@@ -581,9 +600,13 @@ class BookAnnotationItem(AnnotationHandlerMixin, BaseHandler):
         if annotation.root_id is not None:
             # 回复只能改正文。
             mutable = {"content"}
-        elif annotation.annotation_type == "highlight":
-            # 划线固定私有。
-            mutable.discard("is_private")
+        else:
+            final_type = data.get("annotation_type", annotation.annotation_type)
+            if final_type not in ANNOTATION_TYPES:
+                return {"err": "params.invalid", "msg": _("笔记类型错误")}
+            if final_type == "highlight":
+                # 划线固定私有：无论当前类型是什么，改为或保持划线时都不能公开。
+                mutable.discard("is_private")
         changed = False
         for field in mutable:
             if field not in data:
@@ -606,6 +629,9 @@ class BookAnnotationItem(AnnotationHandlerMixin, BaseHandler):
             if getattr(annotation, field) != value:
                 setattr(annotation, field, value)
                 changed = True
+        if annotation.annotation_type == "highlight" and not annotation.is_private:
+            annotation.is_private = True
+            changed = True
         if changed:
             now = datetime.datetime.now()
             annotation.user_modified_at = now

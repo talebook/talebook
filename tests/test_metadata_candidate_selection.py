@@ -47,7 +47,7 @@ def test_neodb_replays_original_query_to_retrieve_selected_record():
         assert provider.get_metadata(record["provider_value"], None)["title"] == "Remote title"
 
     assert search.call_args_list == [
-        mock.call("Original title", max_count=1),
+        mock.call("Original title", max_count=neodb.SEARCH_MAX_COUNT),
         mock.call("Original title", max_count=10),
     ]
     assert build.call_args.kwargs["copy_image"] is True
