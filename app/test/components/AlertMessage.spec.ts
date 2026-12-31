@@ -33,16 +33,24 @@ const themeRuntime = {
     externalFooter: ref(false),
 };
 
-vi.mock('nuxt/app', () => ({
-    useRouter: () => ({ push: routerPush }),
-    useRoute: () => ({ meta: {}, path: '/' }),
-    useHead: () => {},
-}));
+vi.mock('nuxt/app', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('nuxt/app')>();
+    return {
+        ...actual,
+        useRouter: () => ({ push: routerPush }),
+        useRoute: () => ({ meta: {}, path: '/' }),
+        useHead: () => {},
+    };
+});
 
-vi.mock('vue-router', () => ({
-    useRouter: () => ({ push: routerPush }),
-    useRoute: () => ({ meta: {}, path: '/' }),
-}));
+vi.mock('vue-router', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('vue-router')>();
+    return {
+        ...actual,
+        useRouter: () => ({ ...(actual.useRouter() || {}), push: routerPush }),
+        useRoute: () => ({ ...(actual.useRoute() || {}), meta: {}, path: '/' }),
+    };
+});
 
 vi.mock('@/stores/main', () => ({
     useMainStore: () => storeState,
