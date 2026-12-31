@@ -151,6 +151,7 @@ class Reader(Base, SQLAlchemyMixin):
     admin = Column(Boolean, default=False)
     active = Column(Boolean, default=True)
     permission = Column(String(100), default="")
+    allow_review = Column(Boolean, default=True, nullable=False)
     create_time = Column(DateTime)
     update_time = Column(DateTime)
     access_time = Column(DateTime)
@@ -733,6 +734,11 @@ class Annotation(Base, SQLAlchemyMixin):
     root_id = Column(Integer, nullable=True, index=True)
     reply_to_id = Column(Integer, nullable=True)
     thread_id = Column(Integer, nullable=True, index=True)
+    # 书评扩展字段：rating 非空即表示该行是书评，仅书评接口读写。
+    rating = Column(Integer, nullable=True)
+    review_status = Column(String(16), nullable=True)
+    review_prev_status = Column(String(16), nullable=True)
+    deleted_at = Column(DateTime, nullable=True)
     user_modified_at = Column(DateTime, nullable=True)
     create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
     update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
@@ -1752,8 +1758,13 @@ class McpToken(Base, SQLAlchemyMixin):
 
 
 def user_syncdb(engine):
-    from webserver.migrate_db import ensure_reader_session_version, ensure_studio_draft_capacity
+    from webserver.migrate_db import (
+        ensure_book_review_columns,
+        ensure_reader_session_version,
+        ensure_studio_draft_capacity,
+    )
 
     Base.metadata.create_all(engine)
     ensure_reader_session_version(engine)
+    ensure_book_review_columns(engine)
     ensure_studio_draft_capacity(engine)

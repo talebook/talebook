@@ -1596,6 +1596,31 @@ router.post('/api/book/:id/readstate', eventHandler(async (event) => {
   };
 }));
 
+// Book detail pages load the public review summary/list for every visitor and
+// the current reader's review for signed-in users. Keep these endpoints
+// successful in the shared browser mock so unrelated detail-page tests do not
+// open the global HTTP error dialog on an unhandled 404.
+router.get('/api/book/:id/social-stats', eventHandler(() => ({
+  err: 'ok',
+  rating_average: null,
+  rating_count: 0,
+  reading_count: 0,
+  finished_count: 0,
+  favorite_count: 0,
+  recommend_count: 0,
+})));
+
+router.get('/api/book/:id/reviews', eventHandler(() => ({
+  err: 'ok',
+  reviews: [],
+  total: 0,
+})));
+
+router.get('/api/book/:id/review', eventHandler(() => {
+  if (!isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
+  return { err: 'ok', review: null };
+}));
+
 router.get('/api/user/devices', eventHandler(() => {
   const defaultPorts = { boox: 8085 };
   const deviceTypes = pluginInstallations
