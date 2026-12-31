@@ -182,7 +182,14 @@ it('ships distinct short mono effects at the studio sample rate with accurate du
         const pcm = new Int16Array(wav.buffer, wav.byteOffset + 44, (wav.length - 44) / 2);
         expect(pcm.length / 24000).toBeCloseTo(duration, 2);
         expect(duration).toBeGreaterThanOrEqual(0.1);
-        expect(duration).toBeLessThanOrEqual(2);
+        const sustained = ['bird', 'cat', 'dog', 'crow', 'fire'].includes(id);
+        expect(duration).toBeLessThanOrEqual(sustained ? 5 : 2);
+        if (sustained) {
+            const audible = (sample: number) => Math.abs(sample) > 1000;
+            expect(pcm.subarray(0, 24000).some(audible), id).toBe(true);
+            expect(pcm.subarray(36000).some(audible), id).toBe(true);
+            expect(duration).toBeGreaterThan(2);
+        }
         expect(pcm.some(sample => Math.abs(sample) > 2000)).toBe(true);
         expect(pcm.every(sample => Math.abs(sample) < 32767)).toBe(true);
         sounds.add(wav.toString('base64'));
