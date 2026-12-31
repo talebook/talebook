@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>可解释高级搜索 MVP · ACTIVE</title>
+    <style>
+      :root {
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%); font-family: var(--sans); line-height: 1.7; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+      .page { width: min(1080px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 10px 28px rgba(15, 23, 42, .07); }
+      .hero { margin-bottom: 18px; padding: 28px 30px; }
+      h1 { margin: 0 0 10px; font-size: clamp(28px, 4vw, 40px); line-height: 1.15; }
+      h2 { margin: 0 0 14px; font-size: 22px; }
+      h3 { margin: 20px 0 8px; font-size: 16px; }
+      p, li { color: #283548; font-size: 14px; }
+      .sub { color: var(--muted); font-size: 16px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+      .chip { display: inline-flex; align-items: center; min-height: 30px; padding: 4px 10px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .card { margin-bottom: 18px; padding: 24px 26px; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+      .choice { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 12px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .table-wrap { margin-top: 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      th, td { padding: 10px 11px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      tr:last-child td { border-bottom: 0; }
+      th:last-child, td:last-child { border-right: 0; }
+      pre { margin: 12px 0 0; padding: 14px 16px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 12px; font: 13px/1.6 var(--mono); }
+      .verified { color: var(--green); font-weight: 800; }
+      .limited { color: #9a5c09; font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+      @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } .card { padding: 20px 18px; } .hero { padding: 22px 18px; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <h1>可解释高级搜索 MVP · ACTIVE</h1>
+        <p class="sub">在现有 Calibre 查询引擎之上增加字段白名单编译、字段级错误、人类可读条件、可删除标签与 URL 可复现的 `/search` 高级筛选。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-31</span>
+          <span class="chip">所属模块：webserver + app</span>
+          <span class="chip">影响范围：`spec/书库.md`、`/api/search`、`/api/search/fields`、`/search` 页面</span>
+          <span class="chip">需求来源：TB-717 / TB-153 调研结论</span>
+        </div>
+      </header>
+
+      <section id="request" class="card">
+        <h2>1. 原始诉求</h2>
+        <div class="callout warn">“在 `talebook/talebook` 中实现可解释高级搜索 MVP（承接 TB-153 调研结论）。服务端编译查询时使用字段白名单并转义用户值，非法输入返回字段级结构化错误，不把 `name` 原样透传给 Calibre；响应包含规范查询、人类可读条件与命中数。首版不引入 Meilisearch/Elasticsearch 等重依赖，raw 输入与复杂嵌套/正则保持兼容。”</div>
+        <p>现有 `/api/search` 仅把 `name` 交给 Calibre，无结构化错误、无解释、前端也没有可组合、可分享的 `/search` 视图。本次只在现有引擎上补齐构造、解释与复现查询的 MVP。</p>
+      </section>
+
+      <section id="goals" class="card">
+        <h2>2. 目标与边界</h2>
+        <div class="grid">
+          <article class="choice recommended">
+            <h3>目标</h3>
+            <ul>
+              <li>服务端单一编译器编译结构化条件与经校验的原始查询，字段白名单、值转义、字段级结构化错误。</li>
+              <li>`/search` 提供高级筛选抽屉、AND/OR、包含/排除、文本包含/精确、评分与日期区间。</li>
+              <li>结果页展示可删除条件标签；条件、排序与分页偏移写入 URL，复制 URL 恢复同一视图。</li>
+              <li>响应包含实际执行且可直接回放的 `canonical_query`、`human_readable`、结构化 `clauses`、`hit_count` 与结果。</li>
+            </ul>
+          </article>
+          <article class="choice">
+            <h3>非目标</h3>
+            <ul>
+              <li>不引入 Meilisearch、Elasticsearch 或额外搜索服务。</li>
+              <li>不做命名保存视图、智能书架、自定义字段或模糊匹配。</li>
+              <li>不改变 OPDS/WAP/WebDAV 的既有查询语义。</li>
+              <li>不在可视化构建器中生成嵌套、正则或比较语法；这些留在 raw 输入。</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <section id="feature-matrix" class="card">
+        <h2>3. 产品功能矩阵</h2>
+        <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+          <table>
+            <thead><tr><th>功能域</th><th>用户任务</th><th>游客</th><th>登录用户</th><th>管理员</th><th>Web</th><th>API</th><th>验收口径</th></tr></thead>
+            <tbody>
+              <tr><td>高级筛选</td><td>组合 title/author/tag/publisher/series/format/rating/pubdate 条件</td><td>支持</td><td>支持</td><td>支持</td><td>支持</td><td>支持</td><td>抽屉可打开，AND/OR 与包含/排除组合生效，非法值显示字段级错误</td></tr>
+              <tr><td>可解释结果</td><td>查看规范查询、人类可读条件与命中数</td><td>支持</td><td>支持</td><td>支持</td><td>支持</td><td>支持</td><td>响应含规范查询、条件解释与命中数；可见性过滤同时作用于结果与命中数</td></tr>
+              <tr><td>URL 视图</td><td>复制 URL 恢复条件、排序与页码</td><td>支持</td><td>支持</td><td>支持</td><td>支持</td><td>—</td><td>条件、排序、页码写入 URL；chips 可删除并同步 URL</td></tr>
+              <tr><td>raw 兼容</td><td>复杂嵌套、正则与旧 `name` 查询</td><td>支持</td><td>支持</td><td>支持</td><td>支持</td><td>支持</td><td>旧关键词/嵌套/正则行为保持，畸形语法与未知字段返回结构化错误</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="evidence" class="card">
+        <h2>4. 现状、根因与证据</h2>
+        <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+          <table>
+            <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+            <tbody>
+              <tr><td>`/api/search` 直接透传 `name`</td><td>`webserver/handlers/book.py` 的 `SearchBook`（改造前）</td><td>缺少字段校验、解释与结构化错误</td></tr>
+              <tr><td>`/search` 只是裸列表</td><td>`app/pages/search.vue`、`app/components/BookList.vue`（改造前）</td><td>无法组合条件、删除条件或复现视图</td></tr>
+              <tr><td>TB-153 调研结论</td><td>父工单结论：复用 Calibre 的可解释查询构建器 + URL 可复现视图</td><td>不做保存视图与外部搜索集群</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout"><strong>事实与假设：</strong>本机未安装 Calibre 且 Docker 守护进程不可用，Calibre 集成测试未在本地执行，留给 CI 的 `tests/test_search_advanced.py` 验证；纯编译器单元测试与前端组件测试已在本地通过。</div>
+      </section>
+
+      <section id="design" class="card">
+        <h2>5. 方案</h2>
+        <div class="callout good"><strong>方案结论：</strong>新增 `webserver/services/search_query.py` 作为唯一查询编译器。结构化请求 `filters` 按字段白名单校验并转义后编译为 Calibre query；原始 `name` 经分词、字段白名单、长度/深度/引号配对校验后规范化；`/api/search` 返回规范查询、条件列表、人类可读说明与命中数；`/search` 通过 URL 中的 `filters`/`sort`/`order`/`start` 驱动 UI 与 chips。</div>
+        <h3>结构化协议与编译规则</h3>
+        <pre><code>{
+  "schema_version": 1,
+  "match": "all | any",
+  "clauses": [
+    {"field": "title", "op": "contains | exact", "value": "童话", "negate": false},
+    {"field": "rating", "op": "range", "min": 4, "max": 5, "negate": false},
+    {"field": "pubdate", "op": "range", "min": "2018", "max": "2020-03", "negate": false}
+  ]
+}</code></pre>
+        <ul>
+          <li>白名单字段映射 Calibre lookup：`title`→`title`、`author`→`authors`、`tag`→`tags`、`format`→`formats` 等；未知字段返回 `field.unsupported`。</li>
+          <li>文本值转义反斜杠与双引号；包含与关键词通过前导反斜杠中和 Calibre 值级修饰符（`=`、`~`、`^`、`\`），生成 `field:"\\value"`；精确生成 `field:"=value"`；排除使用 `not (...)`。</li>
+          <li>评分范围按 Calibre 整星语义使用 0–5 星整数，生成 `rating:>=min` / `rating:<=max`（即实际执行并可 raw 回放的查询）；日期支持 `YYYY`、`YYYY-MM`、`YYYY-MM-DD` 并补齐起止边界。</li>
+          <li>结构化模式下的 `name` 只作为转义后的关键词短语，不再以原始语法透传；仅当未提供 `filters` 时按 raw 兼容模式校验并保留嵌套/正则。</li>
+          <li>错误统一为 `err: params.search.invalid` 与 `errors: [{path, code, message, field?, clause_index?}]`；编译失败时不调用 Calibre。</li>
+          <li>`hit_count` 与列表均应用私藏书可见性过滤；排序字段、方向经白名单校验后作用于全量命中再分页。</li>
+        </ul>
+        <h3>前端交互</h3>
+        <ul>
+          <li>`app/components/SearchAdvancedPanel.vue` 负责抽屉、字段/运算符/值编辑、match 切换、排除、排序、复制链接与错误展示；字段能力来自 `/api/search/fields`，加载失败时回退内置字段列表。</li>
+          <li>`app/components/BookList.vue` 在 `searchMode` 下渲染 chips 与搜索工具条；应用/删除条件或修改排序时重建 URL query 并清除 `start`；非法响应保留抽屉并展示字段级错误。</li>
+          <li>`app/pages/search.vue` 以 `search-mode` 启用上述能力；`app/test/mock-server.js` 同步支持字段清单与结构化筛选以用于 E2E。</li>
+        </ul>
+      </section>
+
+      <section id="impact" class="card">
+        <h2>6. 影响范围、风险与回滚</h2>
+        <div class="grid">
+          <article class="choice recommended">
+            <h3>影响范围</h3>
+            <p>后端新增 `webserver/services/search_query.py`，修改 `webserver/handlers/book.py`、`conf/swagger/definition.yaml`、`spec/书库.md`；前端新增 `app/components/SearchAdvancedPanel.vue`，修改 `BookList.vue`、`pages/search.vue`、三份 locale 与 mock server；新增后端/前端测试。</p>
+          </article>
+          <article class="choice">
+            <h3>保持不变</h3>
+            <p>OPDS、WAP、WebDAV、书库页筛选与既有 `/api/search?name=...` 普通关键词行为；不新增数据表或外部服务依赖。</p>
+          </article>
+        </div>
+        <div class="callout danger"><strong>主要风险：</strong>raw 语法由 Calibre 解释，校验层无法覆盖所有值级语法（如比较值类型错误），此类输入仍可能由 Calibre 报错；缓解方式是结构化路径全量校验、raw 校验长度/深度/引号/字段白名单，并在 CI 集成测试覆盖嵌套与正则路径。</div>
+        <div class="callout"><strong>回滚：</strong>整份 PR 可回滚；无数据库迁移、无持久化数据变更，回滚后旧 `/api/search?name=` 与前端页面恢复原行为。</div>
+      </section>
+
+      <section id="tests" class="card">
+        <h2>7. 测试计划与结果</h2>
+        <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+          <table>
+            <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+            <tbody>
+              <tr><td>后端编译器单元测试</td><td><code>pytest -q tests/test_search_query.py</code></td><td>白名单、转义、AND/OR、范围、日期边界、raw 嵌套/正则与字段级错误</td><td class="verified">23 passed</td></tr>
+              <tr><td>后端集成测试</td><td><code>pytest -q tests/test_search_advanced.py</code>（需 Calibre，本地未执行）</td><td>`/api/search` 与 `/api/search/fields` 契约、命中数、可见性、排序与排序错误</td><td class="limited">受环境限制未执行：本机无 Calibre、Docker daemon 不可用；由 CI 校验</td></tr>
+              <tr><td>Swagger 校验</td><td><code>pytest -q tests/test_swagger.py</code></td><td>定义可解析且与路由约定一致</td><td class="verified">2 passed</td></tr>
+              <tr><td>前端组件测试</td><td><code>cd app &amp;&amp; npx vitest run test/components/</code></td><td>抽屉表单、字段校验、错误展示、chips 删除、URL 查询构造、排序与兼容回归；含本地图标注册检查</td><td class="verified">206 passed</td></tr>
+              <tr><td>前端 lint</td><td><code>cd app &amp;&amp; npx eslint components/SearchAdvancedPanel.vue components/BookList.vue pages/search.vue</code></td><td>无错误</td><td class="verified">通过</td></tr>
+              <tr><td>实际渲染 / E2E</td><td><code>PORT=8080 node test/mock-server.js</code> + <code>API_URL=http://127.0.0.1:8080 npx nuxt dev --port 3000 --host 127.0.0.1</code> + <code>npx playwright test test/e2e/search.spec.ts</code></td><td>原有搜索页回归；打开抽屉、应用条件、URL 恢复与删除 chip</td><td class="verified">2 passed（Chromium 实际渲染，mock API）</td></tr>
+              <tr><td>质量门禁</td><td><code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code></td><td>规格与方案文档校验通过</td><td class="verified">check_spec 30 passed；check_design 279 passed</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout warn"><strong>环境说明：</strong>Calibre 集成测试未在本地执行，原因是本机无 Calibre 且 Docker daemon 不可用，已记录原因与风险并由 CI 校验；浏览器验证使用 Chromium Playwright 与短生命周期 mock API（未使用 Chrome DevTools MCP，因为当前环境未提供该工具），本地已完成实际渲染与交互校验。</div>
+      </section>
+
+      <section id="decisions" class="card">
+        <h2>8. 决策记录</h2>
+        <ol>
+          <li><strong>2026-12-31：</strong>使用查询协议文档中的一个 `filters` JSON 承载 MVP 条件，避免个性化字段 DSL；复杂嵌套/正则保留在 `name` raw 输入。</li>
+          <li><strong>2026-12-31：</strong>结构化模式下的 `name` 按字面量转义，避免绕过字段白名单；raw 模式仅校验后规范化，保持旧行为。</li>
+          <li><strong>2026-12-31：</strong>不引入外部搜索服务与保存视图，字段能力清单由服务端 `/api/search/fields` 提供。</li>
+        </ol>
+      </section>
+
+      <footer>Talebook internal design · webserver + app · ACTIVE · 2026-12-31</footer>
+    </div>
+  </body>
+</html>
