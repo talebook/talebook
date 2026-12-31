@@ -204,7 +204,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             if hasattr(self, "cookies_cache"):
                 self.cookies_cache[key] = None
 
-    def set_secure_cookie(self, key, val, expires=None):
+    def set_secure_cookie(self, key, val, expires=None, **kwargs):
         self.cookies_cache[key] = val
         if expires:
             # Tornado 使用 expires_days 参数，需要转换为天数
@@ -212,9 +212,9 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
 
             now = datetime.datetime.now()
             expires_days = (expires - now).total_seconds() / 86400
-            super(BaseHandler, self).set_secure_cookie(key, val, expires_days=expires_days)
+            super(BaseHandler, self).set_secure_cookie(key, val, expires_days=expires_days, **kwargs)
         else:
-            super(BaseHandler, self).set_secure_cookie(key, val)
+            super(BaseHandler, self).set_secure_cookie(key, val, **kwargs)
         return None
 
     def head(self, *args, **kwargs):

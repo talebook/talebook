@@ -14,6 +14,7 @@ from webserver.handlers.base import BaseHandler
 from webserver.handlers.book import require_online_read_permission
 from webserver.handlers.captcha import require_book_captcha
 from webserver.i18n import _
+from webserver.services.book_access_service import BookAccessService
 from webserver.services.convert import ConvertService
 from webserver.services.external_index import read_book_cover
 
@@ -262,7 +263,7 @@ class ProgressHandler(BaseHandler):
         book_id = int(id)
         # 与在线阅读共用同一权限口径：匿名访客受 ALLOW_GUEST_READ 限制（本接口是纯文本
         # 资源，拒绝时直接返回 401 而不是跳转登录页），登录用户须有阅读权限且已激活。
-        if not require_online_read_permission(self, unauthenticated_status=401):
+        if not require_online_read_permission(self, book_id=book_id, unauthenticated_status=401):
             return
         # 转换日志还要求书籍可见：私有书籍仅其所有者与管理员可见，不存在与不可见都
         # 统一返回 404，避免探测。阅读页（book/readium.html）靠这个接口展示转换进度。
@@ -290,7 +291,7 @@ class EpubReader(BaseHandler):
             raise web.HTTPError(403, reason=_("无权在线阅读，请先登录注册邮箱激活账号。"))
         guest_like = not user or demo_mode.is_demo_restricted(CONF, user)
         if guest_like:
-            if not CONF["ALLOW_GUEST_READ"]:
+            if not CONF["ALLOW_GUEST_READ"] and not BookAccessService.share_read_granted(self, bid):
                 return self.redirect("/login")
         elif user.can_read():
             if not user.is_active():

@@ -19,6 +19,7 @@ class BackgroundTask:
     SERVICE_TYPE_AI_FILL = "ai_fill"  # AI 更新
     SERVICE_TYPE_TITLE_SORT_UPDATE = "title_sort_update"  # 更新拼音书名
     SERVICE_TYPE_ONLINE_SAVE = "online_save"  # 网络小说保存到本地
+    SERVICE_TYPE_EPUB_REPAIR = "epub_repair"  # EPUB 结构修复
 
     # 任务状态
     STATUS_RUNNING = "running"  # 运行中

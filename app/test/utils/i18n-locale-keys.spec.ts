@@ -25,6 +25,8 @@ const excludedDirectories = new Set([
 // at least one translated key in every locale.
 const dynamicKeyPrefixes = [
     'admin.imports.email.errors.',
+    'annotationMerge.',
+    'annotationMerge.runStats.',
     'audiobook.chapterStatus_',
     'audiobook.connection_',
     'audiobook.editionAction_',
@@ -36,6 +38,7 @@ const dynamicKeyPrefixes = [
     'audiobook.planStatus_',
     'audiobook.status_',
     'audiobook.waitReason_',
+    'bookTools.epubRepair.',
     'bookTools.zhConverter.directions.',
     'bookVersions.types.',
     'booksource.config_',
@@ -49,6 +52,7 @@ const dynamicKeyPrefixes = [
     'pluginManagement.item_',
     'pluginManagement.preview_',
     'pluginManagement.run_',
+    'share.state.',
     'upgrade.error.',
     'upgrade.manageBody.',
     'upgrade.manageConfirm.',

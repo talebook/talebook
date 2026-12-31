@@ -110,7 +110,7 @@ def get_db():
 def enabled_builtin_plugin(plugin_key):
     """Temporarily enable one built-in plugin for tests that exercise its runtime path."""
     from webserver.models import PluginInstallation
-    from webserver.services.plugin_runtime import ensure_runtime_installations
+    from webserver.services.plugin_runtime import ensure_runtime_installations, grant_declared_permissions_if_missing
 
     session = get_db()
     ensure_runtime_installations(session, main.CONF)
@@ -119,6 +119,7 @@ def enabled_builtin_plugin(plugin_key):
     original_status = installation.status
     installation.enabled = True
     installation.status = "active"
+    grant_declared_permissions_if_missing(session, installation, 1)
     session.commit()
     try:
         yield
