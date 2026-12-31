@@ -1650,6 +1650,12 @@ class LibraryBook(ListHandler):
         return self.render_book_list([], ids=ids, title=title, sort_by_id=True)
 
 
+class SearchFields(BaseHandler):
+    @js
+    def get(self):
+        return describe_fields()
+
+
 class SearchSuggestions(BaseHandler):
     @js
     async def get(self):
@@ -1670,17 +1676,58 @@ class SearchSuggestions(BaseHandler):
 class SearchBook(ListHandler):
     @js
     async def get(self):
-        name = self.get_argument("name", "")
-        if not name.strip():
+        name = self.get_argument("name", "").strip()
+        filters = self.get_argument("filters", "")
+        sort = self.get_argument("sort", "")
+        order = self.get_argument("order", "")
+        if not name and not filters.strip():
             return {"err": "params.invalid", "msg": _("请输入搜索关键字")}
 
-        title = _("搜索：%(name)s") % {"name": name}
-        ids = await self.find_ids(name)
-        return self.render_book_list([], ids=ids, title=title)
+        compiled = compile_search_request(name=name, filters=filters, sort=sort, order=order)
+        if compiled["errors"]:
+            return {"err": "params.search.invalid", "msg": _("搜索条件有误"), "errors": compiled["errors"]}
 
-    async def find_ids(self, name):
+        canonical = compiled["canonical_query"]
+        keyword = compiled["keyword"]
+        if compiled["mode"] == "structured":
+            ids = set(await self.search_library(canonical))
+            if keyword:
+                ids = self.sort_ids_by_title_relevance(ids, keyword)
+            else:
+                ids = sorted(ids, reverse=True)
+        else:
+            ids = await self.find_ids(name, query=canonical)
+        if compiled["sort"]:
+            ids = self.sort_ids_by_field(ids, compiled["sort"], compiled["order"])
+
+        display = name if name else compiled["human_readable"]
+        title = _("搜索：%(name)s") % {"name": display}
+        rendered = self.render_book_list([], ids=ids, title=title)
+        search_meta = {
+            "mode": compiled["mode"],
+            "schema_version": 1,
+            "canonical_query": canonical,
+            "human_readable": compiled["human_readable"],
+            "match": compiled["match"],
+            "keyword": compiled["keyword"],
+            "raw_query": compiled["raw_query"],
+            "clauses": compiled["clauses"],
+            "filters": compiled["filters"],
+            "sort": compiled["sort"],
+            "order": compiled["order"],
+            "hit_count": rendered["total"],
+        }
+        rendered["canonical_query"] = canonical
+        rendered["human_readable"] = compiled["human_readable"]
+        rendered["clauses"] = compiled["clauses"]
+        rendered["hit_count"] = rendered["total"]
+        rendered["search"] = search_meta
+        return rendered
+
+    async def find_ids(self, name, query=None):
+        search_query = query if query is not None else name
         simplified = self.use_simplified_keywords(name)
-        ids = set(await self.search_library(name))
+        ids = set(await self.search_library(search_query))
         if simplified:
             title_alias_ids, author_names = await asyncio.to_thread(
                 find_simplified_alias_matches, self.settings["SessionMaker"], name
@@ -1695,6 +1742,38 @@ class SearchBook(ListHandler):
             if author_id:
                 ids.update(self.db.get_books_for_category("authors", author_id))
         return self.sort_ids_by_title_relevance(ids, name, title_alias_ids=title_alias_ids, simplified=simplified)
+
+    def sort_ids_by_field(self, ids, field, order):
+        calibre_field = SORT_FIELDS[field]["calibre"]
+
+        def value_for(book_id):
+            if field == "id":
+                return book_id
+            value = self.cache.field_for(calibre_field, book_id)
+            if isinstance(value, (list, tuple)):
+                value = " ".join(str(item) for item in value)
+            if value is None or value == "":
+                return None
+            if isinstance(value, datetime.datetime):
+                return value.timestamp()
+            if field == "rating":
+                try:
+                    return float(value)
+                except (TypeError, ValueError):
+                    return None
+            return str(value).casefold()
+
+        present = []
+        missing = []
+        for book_id in ids:
+            value = value_for(book_id)
+            if value is None:
+                missing.append(book_id)
+            else:
+                present.append((value, book_id))
+        present.sort(key=lambda item: (item[0], item[1]), reverse=(order == "desc"))
+        missing.sort(reverse=True)
+        return [book_id for _, book_id in present] + missing
 
     def sort_ids_by_title_relevance(self, ids, keyword, title_alias_ids=None, *, simplified=False):
         """calibre 的 cache.search() 返回的是未排序的匹配集合，书名命中和简介、标签等其他字段
@@ -3565,6 +3644,7 @@ def routes():
     return [
         (r"/api/index", Index),
         (r"/api/search", SearchBook),
+        (r"/api/search/fields", SearchFields),
         (r"/api/search/suggestions", SearchSuggestions),
         (r"/api/recent", RecentBook),
         (r"/api/library", LibraryBook),
