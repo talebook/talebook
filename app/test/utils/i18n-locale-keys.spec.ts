@@ -50,6 +50,7 @@ const dynamicKeyPrefixes = [
     'pluginManagement.item_',
     'pluginManagement.preview_',
     'pluginManagement.run_',
+    'searchAdvanced.fields.',
     'share.state.',
     'upgrade.error.',
     'upgrade.manageBody.',
