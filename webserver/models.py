@@ -151,6 +151,7 @@ class Reader(Base, SQLAlchemyMixin):
     admin = Column(Boolean, default=False)
     active = Column(Boolean, default=True)
     permission = Column(String(100), default="")
+    allow_review = Column(Boolean, default=True, nullable=False)
     create_time = Column(DateTime)
     update_time = Column(DateTime)
     access_time = Column(DateTime)
