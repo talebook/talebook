@@ -95,6 +95,11 @@ from webserver.services.metadata_search import (
 )
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
+from webserver.services.search_query import (
+    SORT_FIELDS,
+    compile_search_request,
+    describe_fields,
+)
 
 
 # 调用方按能力找插件，不认识任何具体 plugin_key。
