@@ -325,7 +325,8 @@
     "addedBy": "Added by",
     "addedAt": "Added at",
     "adminActions": "Administrator controls",
-    "annotationMerge": "Merge annotations and messages"
+    "annotationMerge": "Merge annotations and messages",
+    "readingStateLoginHint": "Sign in to add this book to your shelf and set its reading status."
   },
   "authorAliases": {
     "manage": "Manage author aliases",
@@ -851,6 +852,14 @@
         "refresh": "Refresh",
         "autoUpdateBookInfo": "Auto Update Book Info...",
         "bulkDelete": "Delete Selected"
+      },
+      "writeMeta": {
+        "action": "Write metadata in bulk",
+        "confirm": "Write the current library metadata to the EPUB, AZW3, and PDF files of the {count} selected books. This overwrites the metadata already in those files.",
+        "submit": "Write to files",
+        "progress": "Writing metadata. Processed {done} of {total} books.",
+        "summary": "Succeeded {succeeded}, partially succeeded {partial}, failed {failed}, unconfirmed {unconfirmed}.",
+        "unconfirmed": "No result was received from the server. The write could not be confirmed."
       },
       "label": {
         "search": "Search",

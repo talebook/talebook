@@ -30,6 +30,7 @@ export const useMainStore = defineStore('main', () => {
     msg: "",
     type: "",
     show: false,
+    link: null as null | { href: string; label: string },
   })
 
   const sys = ref({
@@ -80,19 +81,6 @@ export const useMainStore = defineStore('main', () => {
     }
   }
 
-  function logout() {
-    // 退出登录：重置用户状态，让页头隐藏登录态并让依赖登录态的组件（如 AI 助手）关闭。
-    user.value = {
-      id: "",
-      is_admin: false,
-      can_use_audio_studio: false,
-      is_login: false,
-      nickname: "",
-      kindle_email: "",
-      avatar: "",
-    }
-  }
-
   function openLoginPrompt() {
     loginPrompt.value.show = true
     // 未登录引发的页面错误提示会盖在登录浮窗上，登录浮窗出现时先收起它。
@@ -114,6 +102,7 @@ export const useMainStore = defineStore('main', () => {
     alert.value.to = v.to
     alert.value.type = v.type
     alert.value.msg = v.msg
+    alert.value.link = v.link || null
     alert.value.show = true
   }
 
@@ -192,7 +181,6 @@ export const useMainStore = defineStore('main', () => {
     setNavbar,
     increment,
     login,
-    logout,
     openLoginPrompt,
     closeLoginPrompt,
     completeLogin,
