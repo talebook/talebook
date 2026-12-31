@@ -187,6 +187,8 @@ class Index(BaseHandler):
 
     @js
     def get(self):
+        if not self.can_view_books():
+            return {"visible_books_count": 0, "recommendations_enabled": False, "random_books_count": 0, "new_books_count": 0, "recent_reviews_count": 0, "random_books": [], "new_books": [], "recent_reviews": []}
         if CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False) and not self.current_user:
             return {"err": "user.need_login", "msg": _("请先登录")}
 
@@ -1403,6 +1405,8 @@ class BookNav(ListHandler):
 class RecentBook(ListHandler):
     @js
     def get(self):
+        if not self.can_view_books():
+            return self.render_book_list([], ids=[], title=_("新书推荐"), sort_by_id=True)
         title = _("新书推荐")
         ids = self.books_by_id()
         return self.render_book_list([], ids=ids, title=title, sort_by_id=True)
@@ -1416,8 +1420,9 @@ class LibraryBook(ListHandler):
 
     @js
     async def get(self):
+        if not self.can_view_books():
+            return self.render_book_list([], ids=[], title=_("书库"), sort_by_id=True)
         title = _("书库")
-        stream = self.get_argument("stream", None)
         ids = self.books_by_id()
         for field in ("publisher", "author", "tag"):
             value = self.get_argument(field, "")
@@ -1584,6 +1589,8 @@ class SearchBook(ListHandler):
 class HotBook(ListHandler):
     @js
     def get(self):
+        if not self.can_view_books():
+            return self.render_book_list([], ids=[], title=_("热度榜单"))
         title = _("热度榜单")
         user_id = self.user_id()
 
