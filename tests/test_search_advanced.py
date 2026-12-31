@@ -77,7 +77,7 @@ class AdvancedSearchTest(TestAppWithoutLogin):
         ids = {book["id"] for book in excluded["books"]}
         self.assertNotIn(BID_MOBI, ids)
         self.assertIn(1, ids)
-        self.assertTrue(excluded["canonical_query"].startswith('not (title:"童话") and '))
+        self.assertTrue(excluded["canonical_query"].startswith('not (title:"\\\\童话") and '))
         self.assertIn("排除：书名包含“童话”", excluded["human_readable"])
 
     def test_rating_and_pubdate_ranges(self):
