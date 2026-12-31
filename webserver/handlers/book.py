@@ -3271,6 +3271,7 @@ class BookReadingState(BaseHandler):
         if download is not None:
             reading_state.set_download(download)
         self.session.commit()
+        BookReviewService.invalidate_stats(book_id)
         state_names = {0: "未读", 1: "在读", 2: "已读完"}
         return {"err": "ok", "msg": _("阅读状态已设置为：%s") % state_names[read_state]}
 
