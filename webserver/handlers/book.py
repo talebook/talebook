@@ -3106,10 +3106,54 @@ class BookReadingState(BaseHandler):
 
 
 class BookReadingStats(BaseHandler):
-    def _visible_reading_states(self, states):
-        """过滤已删除以及当前用户无权查看的私有书对应的阅读状态。"""
+    READING_STATS_ID_CHUNK_SIZE = 400
+
+    def _visible_book_ids(self):
         private_book_ids = self._get_private_book_ids()
-        return [state for state in states if state.book_id not in private_book_ids and self.cache.has_id(state.book_id)]
+        return [book_id for book_id in self.cache.all_book_ids() if book_id not in private_book_ids]
+
+    def _id_chunks(self, book_ids):
+        size = self.READING_STATS_ID_CHUNK_SIZE
+        for start in range(0, len(book_ids), size):
+            yield book_ids[start : start + size]
+
+    def _filter_month(self, query, month):
+        if not month:
+            return query
+        from sqlalchemy import extract
+
+        year, current_month = month
+        return query.filter(
+            extract("year", ReadingState.read_date) == year,
+            extract("month", ReadingState.read_date) == current_month,
+        )
+
+    def _count_visible_states(self, book_ids, read_state, month=None):
+        from sqlalchemy import func
+
+        user_id = self.user_id()
+        total = 0
+        for chunk in self._id_chunks(book_ids):
+            query = self.session.query(func.count(ReadingState.book_id)).filter(
+                ReadingState.reader_id == user_id,
+                ReadingState.read_state == read_state,
+                ReadingState.book_id.in_(chunk),
+            )
+            total += self._filter_month(query, month).scalar() or 0
+        return total
+
+    def _limited_visible_states(self, book_ids, read_state, limit=12, month=None):
+        user_id = self.user_id()
+        rows = []
+        for chunk in self._id_chunks(book_ids):
+            query = self.session.query(ReadingState).filter(
+                ReadingState.reader_id == user_id,
+                ReadingState.read_state == read_state,
+                ReadingState.book_id.in_(chunk),
+            )
+            rows.extend(self._filter_month(query, month).order_by(ReadingState.read_date.desc()).limit(limit).all())
+        rows.sort(key=lambda state: (state.read_date is not None, state.read_date), reverse=True)
+        return rows[:limit]
 
     def _format_reading_states(self, states):
         books = []
@@ -3125,58 +3169,21 @@ class BookReadingStats(BaseHandler):
     @js
     @auth
     def get(self):
-        from sqlalchemy import extract
-
-        user_id = self.user_id()
         now = datetime.datetime.now()
         current_year = now.year
         current_month = now.month
+        month = (current_year, current_month)
+        visible_book_ids = self._visible_book_ids()
 
-        reading_states = (
-            self.session.query(ReadingState)
-            .filter(ReadingState.reader_id == user_id, ReadingState.read_state == 1)
-            .order_by(ReadingState.read_date.desc())
-            .all()
-        )
-        read_done_states = (
-            self.session.query(ReadingState)
-            .filter(ReadingState.reader_id == user_id, ReadingState.read_state == 2)
-            .order_by(ReadingState.read_date.desc())
-            .all()
-        )
-        month_reading_states = (
-            self.session.query(ReadingState)
-            .filter(
-                ReadingState.reader_id == user_id,
-                ReadingState.read_state == 1,
-                extract("year", ReadingState.read_date) == current_year,
-                extract("month", ReadingState.read_date) == current_month,
-            )
-            .all()
-        )
-        month_read_done_states = (
-            self.session.query(ReadingState)
-            .filter(
-                ReadingState.reader_id == user_id,
-                ReadingState.read_state == 2,
-                extract("year", ReadingState.read_date) == current_year,
-                extract("month", ReadingState.read_date) == current_month,
-            )
-            .order_by(ReadingState.read_date.desc())
-            .all()
-        )
+        total_reading = self._count_visible_states(visible_book_ids, 1)
+        total_read_done = self._count_visible_states(visible_book_ids, 2)
+        month_reading = self._count_visible_states(visible_book_ids, 1, month)
+        month_read_done = self._count_visible_states(visible_book_ids, 2, month)
 
-        visible_reading_states = self._visible_reading_states(reading_states)
-        visible_read_done_states = self._visible_reading_states(read_done_states)
-        visible_month_read_done_states = self._visible_reading_states(month_read_done_states)
-
-        total_reading = len(visible_reading_states)
-        total_read_done = len(visible_read_done_states)
-        month_reading = len(self._visible_reading_states(month_reading_states))
-        month_read_done = len(visible_month_read_done_states)
-
-        month_read_done_books = self._format_reading_states(visible_month_read_done_states[:12])
-        current_reading_books = self._format_reading_states(visible_reading_states[:12])
+        month_read_done_books = self._format_reading_states(
+            self._limited_visible_states(visible_book_ids, 2, limit=12, month=month)
+        )
+        current_reading_books = self._format_reading_states(self._limited_visible_states(visible_book_ids, 1, limit=12))
 
         return {
             "err": "ok",

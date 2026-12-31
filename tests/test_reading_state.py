@@ -518,6 +518,23 @@ class TestReadingStatsVisibility(TestWithUserLogin):
                     self.assertEqual(len(returned_ids), 12)
                     self.assertEqual(returned_ids, expected_ids)
 
+    def test_stats_aggregate_across_small_id_chunks(self):
+        book_ids = sorted(self._app.settings["cache"].all_book_ids())[:5]
+        now = datetime.datetime.now()
+        with temporary_reader_states():
+            self._clear_states()
+            for index, book_id in enumerate(book_ids):
+                self._seed_state(book_id, 1 if index < 3 else 2, now - datetime.timedelta(minutes=index))
+            with mock.patch("webserver.handlers.book.BookReadingStats.READING_STATS_ID_CHUNK_SIZE", 1):
+                d = self.json("/api/reading/stats")
+            self.assertEqual(d["err"], "ok")
+            self.assertEqual(d["stats"]["total_reading"], 3)
+            self.assertEqual(d["stats"]["total_read_done"], 2)
+            self.assertEqual(d["stats"]["month_reading"], 3)
+            self.assertEqual(d["stats"]["month_read_done"], 2)
+            self.assertEqual([book["id"] for book in d["current_reading_books"]], book_ids[:3])
+            self.assertEqual([book["id"] for book in d["month_read_done_books"]], book_ids[3:5])
+
 
 class TestBookDetailWithReadingState(TestWithUserLogin):
     def test_book_detail_no_state(self):
