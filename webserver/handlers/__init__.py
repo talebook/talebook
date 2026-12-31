@@ -15,6 +15,7 @@ def routes():
         audiobook,
         audiobook_studio,
         book,
+        book_lists,
         book_review,
         booksource_admin,
         captcha,
@@ -45,6 +46,7 @@ def routes():
     routes += scan.routes()
     routes += opds.routes()
     routes += book.routes()
+    routes += book_lists.routes()
     routes += share.routes()
     routes += reading_progress.routes()
     routes += annotations.routes()
