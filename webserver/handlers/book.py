@@ -54,8 +54,8 @@ from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
 from webserver.services.book_access_service import BookAccessService
-from webserver.services.book_share_service import BookShareService
 from webserver.services.book_reviews import BookReviewService, serialize_review
+from webserver.services.book_share_service import BookShareService
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
