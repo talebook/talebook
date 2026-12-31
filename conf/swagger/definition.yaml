@@ -22824,6 +22824,48 @@ paths:
                 theme: {}
       tags:
       - user - theme | 主题
+  /get/progress/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 读取书籍转换进度日志
+      description: 返回该书籍的转换命令输出纯文本，其中出现的站点配置值已替换为 XXX。匿名访客仅在 ALLOW_GUEST_READ 开启时可访问；登录用户须具有在线阅读权限且账号已激活。书籍不存在或当前访问者不可见时返回 404。
+      security:
+      - {}
+      - userCookie: []
+        sessionTime: []
+      responses:
+        '200':
+          description: 已擦除敏感配置值的转换日志文本。
+          headers:
+            Cache-Control:
+              description: 始终为 no-store，避免转换日志被缓存。
+              schema:
+                type: string
+                example: no-store
+            X-Content-Type-Options:
+              description: 始终为 nosniff。
+              schema:
+                type: string
+                example: nosniff
+          content:
+            text/plain:
+              schema:
+                type: string
+        '401':
+          description: 站点关闭游客阅读时，匿名访客（及受演示模式限制的访问者）需要登录。
+        '403':
+          description: 已登录用户缺少在线阅读权限，或账号尚未激活。
+        '404':
+          description: 书籍不存在、当前访问者不可见，或转换进度日志不存在。
+      tags:
+      - user - book_reading | 书籍阅读
   /api/mcp:
     post:
       summary: MCP JSON-RPC 2.0 工具入口
@@ -23109,6 +23151,512 @@ paths:
                     $ref: '#/components/schemas/McpTokenInfo'
       tags:
       - user - mcp | MCP 工具接口
+  /api/admin/share/book/{book_id}:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 查看指定书籍的外部分享设置
+      description: 需要站点管理员权限。每本书最多一条分享记录，未创建时 share 为 null。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  share:
+                    type: object
+                    nullable: true
+                    properties:
+                      id:
+                        type: integer
+                      book_id:
+                        type: integer
+                      token:
+                        type: string
+                      path:
+                        type: string
+                        example: /s/abc123
+                      password:
+                        type: string
+                        description: 管理员查看接口返回，匿名接口不返回。
+                      allow_read:
+                        type: boolean
+                      allow_download:
+                        type: boolean
+                      expire_time:
+                        type: string
+                        nullable: true
+                      max_views:
+                        type: integer
+                      view_count:
+                        type: integer
+                      status:
+                        type: integer
+                        enum:
+                        - 0
+                        - 1
+                      state:
+                        type: string
+                        enum:
+                        - active
+                        - expired
+                        - exhausted
+                        - cancelled
+                      create_time:
+                        type: string
+                        nullable: true
+                      update_time:
+                        type: string
+                        nullable: true
+                example:
+                  err: ok
+                  msg: ''
+                  share: null
+      tags:
+      - admin - share | 分享管理
+    post:
+      summary: 创建或更新指定书籍的外部分享链接
+      description: 需要站点管理员权限。只允许读写权限至少开启一项；同一本书重复保存为更新，取消、过期或次数用尽的记录重新启用时会生成新令牌并清空浏览次数。私有书籍不能创建或重新激活分享，返回 share.private_book；有效期须为 0（永久）、1 到 3650 天，或更新生效中分享时用 -1 保持原有效期，超出范围或重新创建时使用 -1 返回 params.invalid。max_views 为 0 表示不限，正数限制可使用该分享的浏览器会话数：每个无有效授权的浏览器首次成功验证占用 1 个名额，达到上限后拒绝新访客验证，已占用名额的浏览器授权在有效期内仍可使用。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                allow_read:
+                  type: boolean
+                  default: true
+                allow_download:
+                  type: boolean
+                  default: false
+                expire_days:
+                  type: integer
+                  description: 0 永久，1 到 3650 从现在起的天数；更新生效中分享时 -1 保持原有效期，创建或重新激活分享时不能使用 -1。
+                  minimum: -1
+                  maximum: 3650
+                  default: 0
+                max_views:
+                  type: integer
+                  minimum: 0
+                  default: 0
+                  description: 最大访问次数（0 表示不限），按无有效授权的浏览器首次成功验证计数；达到上限后仅拒绝新访客验证，不吊销已签发且在有效期内的浏览器授权。
+                password:
+                  type: string
+                  maxLength: 32
+                  description: 空字符串表示不设密码。
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、params.book.invalid、share.private_book、share.disabled、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  share:
+                    type: object
+                    nullable: true
+                    properties:
+                      id:
+                        type: integer
+                      book_id:
+                        type: integer
+                      token:
+                        type: string
+                      path:
+                        type: string
+                        example: /s/abc123
+                      password:
+                        type: string
+                        description: 管理员查看接口返回，匿名接口不返回。
+                      allow_read:
+                        type: boolean
+                      allow_download:
+                        type: boolean
+                      expire_time:
+                        type: string
+                        nullable: true
+                      max_views:
+                        type: integer
+                      view_count:
+                        type: integer
+                      status:
+                        type: integer
+                        enum:
+                        - 0
+                        - 1
+                      state:
+                        type: string
+                        enum:
+                        - active
+                        - expired
+                        - exhausted
+                        - cancelled
+                      create_time:
+                        type: string
+                        nullable: true
+                      update_time:
+                        type: string
+                        nullable: true
+                example:
+                  err: ok
+                  msg: ''
+                  share: null
+      tags:
+      - admin - share | 分享管理
+  /api/admin/share/{share_id}/cancel:
+    parameters:
+    - name: share_id
+      in: path
+      required: true
+      description: 分享记录 ID。
+      schema:
+        type: integer
+        minimum: 1
+    post:
+      summary: 取消外部分享链接
+      description: 需要站点管理员权限。取消后链接与已签发的浏览器授权立即失效。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 share.not_found、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+      tags:
+      - admin - share | 分享管理
+  /api/admin/share/{share_id}/delete:
+    parameters:
+    - name: share_id
+      in: path
+      required: true
+      description: 分享记录 ID。
+      schema:
+        type: integer
+        minimum: 1
+    post:
+      summary: 删除外部分享记录
+      description: 需要站点管理员权限。物理删除记录，链接与浏览器授权立即失效。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 share.not_found、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+      tags:
+      - admin - share | 分享管理
+  /api/admin/shares:
+    get:
+      summary: 分页列出外部分享记录
+      description: 需要站点管理员权限。可按权限、状态、有效期或更新时间排序。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: start
+        in: query
+        required: false
+        description: 分页起始偏移。
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - name: limit
+        in: query
+        required: false
+        description: 每页数量，最大 100。
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 10
+      - name: sort
+        in: query
+        required: false
+        description: 排序字段：permissions、state、expire_time、update_time。
+        schema:
+          type: string
+          enum:
+          - permissions
+          - state
+          - expire_time
+          - update_time
+      - name: desc
+        in: query
+        required: false
+        description: 是否倒序，默认 true。
+        schema:
+          type: boolean
+          default: true
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  total:
+                    type: integer
+                  shares:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        book_id:
+                          type: integer
+                        token:
+                          type: string
+                        path:
+                          type: string
+                          example: /s/abc123
+                        password:
+                          type: string
+                          description: 管理员查看接口返回，匿名接口不返回。
+                        allow_read:
+                          type: boolean
+                        allow_download:
+                          type: boolean
+                        expire_time:
+                          type: string
+                          nullable: true
+                        max_views:
+                          type: integer
+                        view_count:
+                          type: integer
+                        status:
+                          type: integer
+                          enum:
+                          - 0
+                          - 1
+                        state:
+                          type: string
+                          enum:
+                          - active
+                          - expired
+                          - exhausted
+                          - cancelled
+                        create_time:
+                          type: string
+                          nullable: true
+                        update_time:
+                          type: string
+                          nullable: true
+                        title:
+                          type: string
+                        thumb:
+                          type: string
+      tags:
+      - admin - share | 分享管理
+  /api/share/{token}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 分享令牌。
+      schema:
+        type: string
+    get:
+      summary: 匿名读取分享书籍的公开信息
+      description: 访客可访问。链接不存在、书籍为私有或已删除、已取消或已过期时返回 err=share.invalid；次数用尽时未持有有效浏览器授权的访客也返回 share.invalid。次数用尽不吊销已签发的浏览器授权：在分享未取消、未过期且持有有效授权时返回 book_id 与允许下载的文件列表；不返回密码或内部路径。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 share.invalid。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  site_title:
+                    type: string
+                  title:
+                    type: string
+                  author:
+                    type: string
+                  comments:
+                    type: string
+                  img:
+                    type: string
+                  thumb:
+                    type: string
+                  allow_read:
+                    type: boolean
+                  allow_download:
+                    type: boolean
+                  readable:
+                    type: boolean
+                    description: 书籍是否包含可在在线阅读器中打开的格式。
+                  need_password:
+                    type: boolean
+                  granted:
+                    type: boolean
+                  expire_time:
+                    type: string
+                    nullable: true
+                  book_id:
+                    type: integer
+                    description: 仅在已授权访问时返回。
+                  files:
+                    type: array
+                    description: 仅在已授权且允许下载时返回。
+                    items:
+                      type: object
+                example:
+                  err: ok
+                  site_title: Talebook
+                  title: 示例书籍
+                  author: 示例作者
+                  allow_read: true
+                  allow_download: false
+                  readable: true
+                  need_password: true
+                  granted: false
+                  expire_time: null
+      tags:
+      - user - share | 分享链接
+  /api/share/{token}/verify:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 分享令牌。
+      schema:
+        type: string
+    post:
+      summary: 校验分享密码并签发浏览器访问授权
+      description: 访客可访问。未设置密码时直接签发。连续 5 次密码错误后同一来源在 10 分钟内不能重试。授权写入 HttpOnly 的 share_grants cookie，同一浏览器 24 小时内重复阅读、下载或验证不重复计数。只有分享未取消、未过期、未达访问次数上限，书籍公开可见且请求参数合法时才会原子地增加浏览次数并签发授权；已持有有效授权的浏览器在次数用尽后仍可复用授权且不增加次数。新访客在次数用尽、链接取消/过期或书籍私有、已删除、参数不合法时在计数与下发 cookie 之前被拒绝，不产生副作用；已签发授权在分享过期或取消后立即失效。
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password:
+                  type: string
+                  maxLength: 32
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、share.invalid、share.bad_password、share.locked。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  site_title:
+                    type: string
+                  title:
+                    type: string
+                  author:
+                    type: string
+                  comments:
+                    type: string
+                  img:
+                    type: string
+                  thumb:
+                    type: string
+                  allow_read:
+                    type: boolean
+                  allow_download:
+                    type: boolean
+                  readable:
+                    type: boolean
+                    description: 书籍是否包含可在在线阅读器中打开的格式。
+                  need_password:
+                    type: boolean
+                  granted:
+                    type: boolean
+                  expire_time:
+                    type: string
+                    nullable: true
+                  book_id:
+                    type: integer
+                    description: 仅在已授权访问时返回。
+                  files:
+                    type: array
+                    description: 仅在已授权且允许下载时返回。
+                    items:
+                      type: object
+                example:
+                  err: ok
+                  site_title: Talebook
+                  title: 示例书籍
+                  author: 示例作者
+                  allow_read: true
+                  allow_download: false
+                  readable: true
+                  need_password: true
+                  granted: false
+                  expire_time: null
+      tags:
+      - user - share | 分享链接
+
+
 components:
   parameters:
     AudiobookStudioProject:

@@ -357,6 +357,13 @@ class TestReaderIdentityEndpoints(AsyncHTTPTestCase):
         self.enterContext(patch.object(loader.SettingsLoader, "set_store_path", return_value=str(settings_dir)))
         return settings_dir / "auto.py"
 
+    def test_site_locale_does_not_reflect_cross_origin(self):
+        response = self.fetch("/api/site/locale", headers={"Origin": "https://other.example"})
+        assert response.code == 200
+        assert json.loads(response.body)["err"] == "ok"
+        assert "Access-Control-Allow-Origin" not in response.headers
+        assert "Access-Control-Allow-Credentials" not in response.headers
+
     def get_site_locale(self):
         response = self.fetch("/api/site/locale")
         assert response.code == 200
