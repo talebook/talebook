@@ -24,6 +24,7 @@ const excludedDirectories = new Set([
 // codebase must match one of these prefixes, and each prefix must resolve to
 // at least one translated key in every locale.
 const dynamicKeyPrefixes = [
+    'admin.discovery.state.',
     'admin.imports.email.errors.',
     'audiobook.chapterStatus_',
     'audiobook.connection_',

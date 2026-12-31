@@ -148,7 +148,7 @@ let timer;
 let disposed = false;
 const refresh = async () => {
     try {
-        const rsp = await $backend('/admin/discovery');
+        const rsp = await $backend('/admin/discovery', { silent: true, quietMaintenance: true });
         if (disposed) return;
         if (rsp.err !== 'ok') throw new Error('discovery status');
         // 轮询只刷新服务端生效值和运行状态，保留设置页中还未保存的端点草稿。

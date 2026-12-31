@@ -41,7 +41,7 @@ describe('LAN discovery settings', () => {
         expect(wrapper.find('img').exists()).toBe(false);
         await wrapper.find('input[type=checkbox]').setValue(true);
         expect(wrapper.emitted('update:modelValue')?.[0]?.[0]).toMatchObject({ LAN_DISCOVERY_ENABLED: true });
-        expect(backend.mock.calls).toEqual([['/admin/discovery']]);
+        expect(backend.mock.calls).toEqual([['/admin/discovery', { silent: true, quietMaintenance: true }]]);
         expect(wrapper.text()).toContain('admin.discovery.state.disabled');
     });
     it('locks manual overrides and distinguishes saved intent from publishing errors', async () => {
