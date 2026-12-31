@@ -225,8 +225,8 @@ class BaseUploader:
             return "application/pdf"
         return "application/octet-stream"
 
-    def post(self, url, resolver=None, **kwargs):
-        """设备上传的唯一 POST 出口。
+    def _request(self, method, url, resolver=None, **kwargs):
+        """设备请求的统一出口。
 
         - 目标地址在这里解析并校验，连接固定到本次校验通过的 IP 列表，
           不让 requests/urllib3 再次解析主机名（防 DNS 重绑定）；
@@ -240,13 +240,21 @@ class BaseUploader:
         session.mount("http://", adapter)
         session.mount("https://", adapter)
         try:
-            response = session.post(url, allow_redirects=False, **kwargs)
+            response = getattr(session, method)(url, allow_redirects=False, **kwargs)
         finally:
             session.close()
         if 300 <= response.status_code < 400:
             raise UpstreamError("Device returned an unexpected redirect", error_type="redirect")
         response.raise_for_status()
         return response
+
+    def post(self, url, resolver=None, **kwargs):
+        """设备上传的 POST 出口，走 :meth:`_request` 的地址固定与禁重定向策略。"""
+        return self._request("post", url, resolver=resolver, **kwargs)
+
+    def patch(self, url, resolver=None, **kwargs):
+        """设备上传的 PATCH 出口（如 tus 分片写入），走同一套地址固定策略。"""
+        return self._request("patch", url, resolver=resolver, **kwargs)
 
     def handle_exception(self, exc, server_url=None):
         if isinstance(exc, DeviceAddressBlocked):

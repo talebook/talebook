@@ -25,6 +25,7 @@ from webserver.plugins.push.dangdang import DangdangUploader
 from webserver.plugins.push.duokan import DuokanUploader
 from webserver.plugins.push.hanwang import HanwangUploader
 from webserver.plugins.push.ireader import IReaderUploader
+from webserver.plugins.push.koreader import KoreaderUploader
 from webserver.plugins.push.purelibro import PureLibroUploader
 from webserver.plugins.runtime.protocol import UpstreamError
 
@@ -251,6 +252,7 @@ def test_upload_post_rejects_redirect_responses(book_file):
         DuokanUploader,
         HanwangUploader,
         IReaderUploader,
+        KoreaderUploader,
         PureLibroUploader,
     ],
 )
