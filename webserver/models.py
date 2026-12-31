@@ -1640,8 +1640,13 @@ class McpToken(Base, SQLAlchemyMixin):
 
 
 def user_syncdb(engine):
-    from webserver.migrate_db import ensure_reader_session_version, ensure_studio_draft_capacity
+    from webserver.migrate_db import (
+        ensure_book_review_columns,
+        ensure_reader_session_version,
+        ensure_studio_draft_capacity,
+    )
 
     Base.metadata.create_all(engine)
     ensure_reader_session_version(engine)
+    ensure_book_review_columns(engine)
     ensure_studio_draft_capacity(engine)

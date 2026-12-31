@@ -96,7 +96,9 @@ class TestBookReviewMigration(unittest.TestCase):
         engine = create_engine("sqlite://")
         models.Base.metadata.create_all(engine)
         with engine.begin() as conn:
-            conn.exec_driver_sql("INSERT INTO readers (id, username, allow_review) VALUES (1, 'legacy', 1)")
+            conn.exec_driver_sql(
+                "INSERT INTO readers (id, username, allow_review, session_version) VALUES (1, 'legacy', 1, 0)"
+            )
             conn.exec_driver_sql("ALTER TABLE readers DROP COLUMN allow_review")
             for column in ("rating", "review_status", "review_prev_status", "deleted_at"):
                 conn.exec_driver_sql("ALTER TABLE annotations DROP COLUMN %s" % column)
@@ -111,6 +113,37 @@ class TestBookReviewMigration(unittest.TestCase):
         with engine.connect() as conn:
             value = conn.exec_driver_sql("SELECT allow_review FROM readers WHERE id = 1").scalar()
         self.assertEqual(bool(value), True)
+
+    def test_syncdb_adds_review_columns_to_existing_tables(self):
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        models.Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "INSERT INTO readers (id, username, allow_review, session_version) VALUES (1, 'legacy', 1, 0)"
+            )
+            conn.exec_driver_sql("ALTER TABLE readers DROP COLUMN allow_review")
+            conn.exec_driver_sql(
+                "INSERT INTO annotations "
+                "(reader_id, book_id, annotation_type, is_private, create_time, update_time) "
+                "VALUES (1, 1, 'highlight', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+            for column in ("rating", "review_status", "review_prev_status", "deleted_at"):
+                conn.exec_driver_sql("ALTER TABLE annotations DROP COLUMN %s" % column)
+
+        models.user_syncdb(engine)
+        models.user_syncdb(engine)
+
+        inspector = inspect(engine)
+        reader_columns = {column["name"] for column in inspector.get_columns("readers")}
+        annotation_columns = {column["name"] for column in inspector.get_columns("annotations")}
+        self.assertIn("allow_review", reader_columns)
+        self.assertTrue({"rating", "review_status", "review_prev_status", "deleted_at"} <= annotation_columns)
+        with engine.connect() as conn:
+            allow_review = conn.exec_driver_sql("SELECT allow_review FROM readers WHERE id = 1").scalar()
+            rating = conn.exec_driver_sql("SELECT rating FROM annotations WHERE reader_id = 1").scalar()
+        self.assertEqual(bool(allow_review), True)
+        self.assertIsNone(rating)
 
 
 class TestBookReviewGuest(TestApp):
