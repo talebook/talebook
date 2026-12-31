@@ -19,6 +19,8 @@ class BackgroundTask:
     SERVICE_TYPE_AI_FILL = "ai_fill"  # AI 更新
     SERVICE_TYPE_TITLE_SORT_UPDATE = "title_sort_update"  # 更新拼音书名
     SERVICE_TYPE_ONLINE_SAVE = "online_save"  # 网络小说保存到本地
+    SERVICE_TYPE_FORMAT_PRUNE = "format_prune"  # 格式精简
+    SERVICE_TYPE_EPUB_REPAIR = "epub_repair"  # EPUB 结构修复
 
     # 任务状态
     STATUS_RUNNING = "running"  # 运行中
@@ -230,6 +232,12 @@ class BackgroundService:
             if not task:
                 logging.warning(f"Task {task_id} not found")
                 return False
+
+            if task.status == BackgroundTask.STATUS_CANCELLED:
+                # 用户已取消的任务不因自然收尾或异常路径被覆盖为 completed / failed。
+                task.update_time = datetime.datetime.now()
+                logging.info(f"Skip completing cancelled task {task_id}: {task.service_type} - {task.service_item}")
+                return True
 
             task.status = BackgroundTask.STATUS_COMPLETED
             task.progress = 100
