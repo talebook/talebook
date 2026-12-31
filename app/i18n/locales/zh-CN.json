@@ -185,7 +185,7 @@
     "coverImage": "封面图片",
     "selectCover": "选择封面图",
     "uploadCover": "上传封面",
-    "coverSupported": "支持 JPG、PNG、GIF 格式，大小不超过 5MB",
+    "coverSupported": "支持 JPG、PNG、GIF、WebP 格式，大小不超过 5 MB",
     "uploadCoverFailed": "封面上传失败",
     "enterNewName": "输入新名称",
     "enterNewTagName": "输入新标签名称",
@@ -743,7 +743,7 @@
     "uploadNotice": "大文件将自动分片上传，请保持网络连接稳定。",
     "uploadProgress": "正在上传... {percent}%",
     "uploadMerging": "分片上传完成，正在合并文件...",
-    "selectEbook": "请选择要上传的电子书",
+    "selectEbook": "选择电子书",
     "uploadBatchLimit": "每次最多上传 {count} 本",
     "uploadTooManyFiles": "超过单次上传上限（{count} 本）。请选择更少的文件。",
     "removeUploadFile": "移除 {name}",
@@ -880,6 +880,14 @@
         "refresh": "刷新",
         "autoUpdateBookInfo": "自动更新图书信息...",
         "bulkDelete": "批量删除"
+      },
+      "writeMeta": {
+        "action": "批量写入元数据",
+        "confirm": "将书库中的最新元数据写入所选 {count} 本书已有的 EPUB、AZW3 或 PDF 文件。写入会覆盖文件中的原有元数据。",
+        "submit": "写入文件",
+        "progress": "正在写入，已处理 {done} / {total} 本",
+        "summary": "成功 {succeeded} 本，部分成功 {partial} 本，失败 {failed} 本，未确认 {unconfirmed} 本。",
+        "unconfirmed": "未收到服务器结果，无法确认是否写入。"
       },
       "label": {
         "search": "搜索",
