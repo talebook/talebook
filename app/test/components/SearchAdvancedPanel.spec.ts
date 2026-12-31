@@ -144,7 +144,7 @@ describe('SearchAdvancedPanel.vue', () => {
         await flushPromises();
         expect(document.querySelector('[data-testid="advanced-min-1"] input')).not.toBeNull();
         setInput('advanced-value-0', '童话');
-        setInput('advanced-min-1', '8');
+        setInput('advanced-min-1', '4');
         const negate = document.querySelector<HTMLInputElement>('[data-testid="advanced-negate-1"] input');
         negate?.click();
         await flushPromises();
@@ -157,10 +157,51 @@ describe('SearchAdvancedPanel.vue', () => {
                 match: 'any',
                 clauses: [
                     { field: 'title', op: 'contains', value: '童话', negate: false },
-                    { field: 'rating', op: 'range', min: 8, max: null, negate: true },
+                    { field: 'rating', op: 'range', min: 4, max: null, negate: true },
                 ],
             },
         });
+        wrapper.unmount();
+    });
+
+    it('uses capability sort fields and field ops from the fields endpoint', async () => {
+        backendMock.mockResolvedValue({
+            err: 'ok',
+            fields: [
+                { name: 'title', type: 'text', ops: ['exact'], negate: true },
+                { name: 'tag', type: 'text', ops: ['contains'], negate: true },
+                { name: 'rating', type: 'rating', ops: ['range'], min: 0, max: 5, negate: true },
+            ],
+            text_ops: ['contains', 'exact'],
+            sort: {
+                fields: [
+                    { name: 'title', label: 'TITLE' },
+                    { name: 'tag', label: 'TAG' },
+                    { name: 'rating', label: 'RATING' },
+                ],
+                orders: ['asc', 'desc'],
+                default: 'relevance',
+            },
+            limits: { max_clauses: 20, max_rating: 5 },
+        });
+        const wrapper = mountPanel({ open: true, sort: 'tag', order: 'asc' });
+        await flushPromises();
+
+        const sortSelect = wrapper.findAllComponents({ name: 'VSelect' })
+            .find(component => component.props('label') === 'searchAdvanced.sortLabel');
+        expect(sortSelect).toBeTruthy();
+        expect(sortSelect!.props('modelValue')).toBe('tag');
+        expect(sortSelect!.props('items')).toEqual(expect.arrayContaining([
+            { value: 'tag', title: 'TAG' },
+            { value: 'rating', title: 'RATING' },
+        ]));
+
+        const opSelect = wrapper.findAllComponents({ name: 'VSelect' })
+            .find(component => component.props('label') === 'searchAdvanced.operator');
+        expect(opSelect).toBeTruthy();
+        expect(opSelect!.props('items')).toEqual([
+            { value: 'exact', title: 'searchAdvanced.textExact' },
+        ]);
         wrapper.unmount();
     });
 

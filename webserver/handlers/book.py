@@ -1483,7 +1483,7 @@ class SearchBook(ListHandler):
         canonical = compiled["canonical_query"]
         keyword = compiled["keyword"]
         if compiled["mode"] == "structured":
-            ids = await self.search_structured_ids(compiled)
+            ids = set(await self.search_library(canonical))
             if keyword:
                 ids = self.sort_ids_by_title_relevance(ids, keyword)
             else:
@@ -1516,51 +1516,6 @@ class SearchBook(ListHandler):
         rendered["hit_count"] = rendered["total"]
         rendered["search"] = search_meta
         return rendered
-
-    def rating_clause_ids(self, universe, clause):
-        minimum = clause.get("min")
-        maximum = clause.get("max")
-        matched = set()
-        for book_id in universe:
-            value = self.cache.field_for("rating", book_id)
-            try:
-                rating = float(value)
-            except (TypeError, ValueError):
-                continue
-            # Calibre stores ratings on a 0-10 half-star scale, while its
-            # rating: search uses whole stars. Match the stored value directly.
-            if rating <= 0:
-                continue
-            if minimum is not None and rating < minimum:
-                continue
-            if maximum is not None and rating > maximum:
-                continue
-            matched.add(book_id)
-        if clause.get("negate"):
-            return universe - matched
-        return matched
-
-    async def search_structured_ids(self, compiled):
-        normalized = compiled["filters"]["clauses"]
-        if not any(clause["field"] == "rating" for clause in normalized):
-            return set(await self.search_library(compiled["canonical_query"]))
-
-        universe = set(self.books_by_id())
-        entries = [entry for entry in compiled["clauses"] if entry["kind"] == "filter"]
-        clause_ids = []
-        for clause, entry in zip(normalized, entries, strict=True):
-            if clause["field"] == "rating":
-                clause_ids.append(self.rating_clause_ids(universe, clause))
-            else:
-                clause_ids.append(set(await self.search_library(entry["canonical"])))
-        if compiled["match"] == "all":
-            ids = set.intersection(*clause_ids) if clause_ids else set()
-        else:
-            ids = set.union(*clause_ids) if clause_ids else set()
-        keyword = next((entry for entry in compiled["clauses"] if entry["kind"] == "keyword"), None)
-        if keyword is not None:
-            ids &= set(await self.search_library(keyword["canonical"]))
-        return ids
 
     async def find_ids(self, name, query=None):
         search_query = query if query is not None else name

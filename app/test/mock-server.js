@@ -1513,7 +1513,7 @@ const mockSearchFields = [
   { name: 'publisher', type: 'text', ops: ['contains', 'exact'], negate: true, label: '出版社' },
   { name: 'series', type: 'text', ops: ['contains', 'exact'], negate: true, label: '丛书' },
   { name: 'format', type: 'text', ops: ['contains', 'exact'], negate: true, label: '格式' },
-  { name: 'rating', type: 'rating', ops: ['range'], negate: true, min: 0, max: 10, label: '评分' },
+  { name: 'rating', type: 'rating', ops: ['range'], negate: true, min: 0, max: 5, label: '评分' },
   { name: 'pubdate', type: 'date', ops: ['range'], negate: true, label: '出版日期' },
 ];
 
@@ -1523,8 +1523,23 @@ router.get('/api/search/fields', eventHandler(() => ({
   fields: mockSearchFields,
   text_ops: ['contains', 'exact'],
   range_ops: ['range'],
-  sort: { fields: ['title', 'author', 'rating', 'pubdate', 'timestamp'], orders: ['asc', 'desc'], default: 'relevance' },
-  limits: { max_clauses: 20, max_text_length: 200, max_raw_length: 500, max_raw_depth: 8, max_rating: 10 },
+  sort: {
+    fields: [
+      { name: 'title', label: '书名' },
+      { name: 'author', label: '作者' },
+      { name: 'tag', label: '标签' },
+      { name: 'publisher', label: '出版社' },
+      { name: 'series', label: '丛书' },
+      { name: 'format', label: '格式' },
+      { name: 'rating', label: '评分' },
+      { name: 'pubdate', label: '出版日期' },
+      { name: 'timestamp', label: '入库时间' },
+      { name: 'id', label: '编号' },
+    ],
+    orders: ['asc', 'desc'],
+    default: 'relevance',
+  },
+  limits: { max_clauses: 20, max_text_length: 200, max_raw_length: 500, max_raw_depth: 8, max_rating: 5 },
   raw: { enabled: true, max_length: 500, max_depth: 8, fields: ['title', 'authors', 'author', 'tags', 'tag', 'publisher', 'series', 'formats', 'format', 'rating', 'pubdate'] },
 })));
 
@@ -1548,8 +1563,10 @@ const mockClauseExpression = (clause) => {
     if (parts.length > 1) expression = `(${expression})`;
     return clause.negate ? `not (${expression})` : expression;
   }
-  const escaped = String(clause.value || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  let expression = clause.op === 'exact' ? `${calibre}:"=${escaped}"` : `${calibre}:"${escaped}"`;
+  const escapeQuoted = value => String(value || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  let expression = clause.op === 'exact'
+    ? `${calibre}:"=${escapeQuoted(clause.value)}`
+    : `${calibre}:"${escapeQuoted('\\' + String(clause.value || ''))}"`;
   return clause.negate ? `not (${expression})` : expression;
 };
 
@@ -1576,7 +1593,7 @@ const mockClauseText = (clause) => {
 const mockClauseMatches = (book, clause) => {
   let matched = false;
   if (clause.field === 'rating') {
-    const rating = Number(book.rating || 0);
+    const rating = Math.floor(Number(book.rating || 0) / 2);
     const min = clause.min === null || clause.min === undefined || clause.min === '' ? null : Number(clause.min);
     const max = clause.max === null || clause.max === undefined || clause.max === '' ? null : Number(clause.max);
     matched = (min === null || rating >= min) && (max === null || rating <= max);

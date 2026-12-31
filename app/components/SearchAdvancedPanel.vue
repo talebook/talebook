@@ -148,7 +148,7 @@
                                     v-if="fieldDefinition(clause.field)?.type === 'text'"
                                     v-model="clause.op"
                                     :data-testid="`advanced-op-${index}`"
-                                    :items="opOptions"
+                                    :items="opOptionsFor(clause)"
                                     :label="t('searchAdvanced.operator')"
                                     density="compact"
                                     hide-details
@@ -176,8 +176,8 @@
                                     :label="t('searchAdvanced.min')"
                                     density="compact"
                                     hide-details
-                                    max="10"
-                                    min="0"
+                                    :max="fieldDefinition('rating')?.max ?? 5"
+                                    :min="fieldDefinition('rating')?.min ?? 0"
                                     type="number"
                                     variant="outlined"
                                 />
@@ -187,8 +187,8 @@
                                     :label="t('searchAdvanced.max')"
                                     density="compact"
                                     hide-details
-                                    max="10"
-                                    min="0"
+                                    :max="fieldDefinition('rating')?.max ?? 5"
+                                    :min="fieldDefinition('rating')?.min ?? 0"
                                     type="number"
                                     variant="outlined"
                                 />
@@ -316,10 +316,25 @@ const FALLBACK_FIELDS = [
     { name: 'publisher', type: 'text', ops: ['contains', 'exact'], negate: true },
     { name: 'series', type: 'text', ops: ['contains', 'exact'], negate: true },
     { name: 'format', type: 'text', ops: ['contains', 'exact'], negate: true },
-    { name: 'rating', type: 'rating', ops: ['range'], min: 0, max: 10, negate: true },
+    { name: 'rating', type: 'rating', ops: ['range'], min: 0, max: 5, negate: true },
     { name: 'pubdate', type: 'date', ops: ['range'], negate: true },
 ];
+const FALLBACK_SORT_FIELDS = [
+    { name: 'title', labelKey: 'searchAdvanced.sortTitle' },
+    { name: 'author', labelKey: 'searchAdvanced.sortAuthor' },
+    { name: 'tag', labelKey: 'searchAdvanced.sortTag' },
+    { name: 'publisher', labelKey: 'searchAdvanced.sortPublisher' },
+    { name: 'series', labelKey: 'searchAdvanced.sortSeries' },
+    { name: 'format', labelKey: 'searchAdvanced.sortFormat' },
+    { name: 'rating', labelKey: 'searchAdvanced.sortRating' },
+    { name: 'pubdate', labelKey: 'searchAdvanced.sortPubdate' },
+    { name: 'timestamp', labelKey: 'searchAdvanced.sortTimestamp' },
+    { name: 'id', labelKey: 'searchAdvanced.sortId' },
+];
+const FALLBACK_TEXT_OPS = ['contains', 'exact'];
 const fields = ref(FALLBACK_FIELDS);
+const textOps = ref(FALLBACK_TEXT_OPS);
+const loadedSortFields = ref(null);
 const maxClauses = ref(20);
 const localErrors = ref([]);
 const copied = ref(false);
@@ -331,21 +346,30 @@ const fieldOptions = computed(() => fields.value.map(field => ({
     value: field.name,
     title: t(`searchAdvanced.fields.${field.name}`),
 })));
-const opOptions = computed(() => [
-    { value: 'contains', title: t('searchAdvanced.textContains') },
-    { value: 'exact', title: t('searchAdvanced.textExact') },
-]);
+function opLabel(op) {
+    if (op === 'contains') return t('searchAdvanced.textContains');
+    if (op === 'exact') return t('searchAdvanced.textExact');
+    return op;
+}
+function opOptionsFor(clause) {
+    const definition = fieldDefinition(clause.field);
+    const ops = Array.isArray(definition?.ops) && definition.ops.length ? definition.ops : textOps.value;
+    return ops.map(op => ({ value: op, title: opLabel(op) }));
+}
 const matchItems = computed(() => [
     { value: 'all', title: t('searchAdvanced.matchAll') },
     { value: 'any', title: t('searchAdvanced.matchAny') },
 ]);
+const fallbackSortFields = computed(() => FALLBACK_SORT_FIELDS.map(field => ({
+    name: field.name,
+    label: t(field.labelKey),
+})));
 const sortItems = computed(() => [
     { value: 'relevance', title: t('searchAdvanced.sortRelevance') },
-    { value: 'title', title: t('searchAdvanced.sortTitle') },
-    { value: 'author', title: t('searchAdvanced.sortAuthor') },
-    { value: 'rating', title: t('searchAdvanced.sortRating') },
-    { value: 'pubdate', title: t('searchAdvanced.sortPubdate') },
-    { value: 'timestamp', title: t('searchAdvanced.sortTimestamp') },
+    ...(loadedSortFields.value || fallbackSortFields.value).map(field => ({
+        value: field.name,
+        title: field.label || field.name,
+    })),
 ]);
 const hasFilters = computed(() => Boolean(props.filters?.clauses?.length));
 const sortValue = computed(() => props.sort || 'relevance');
@@ -472,7 +496,9 @@ function validateAndBuild() {
         if (definition.type === 'rating') {
             const minimum = clampNumber(minRaw);
             const maximum = clampNumber(maxRaw);
-            const outOfRange = value => value !== null && (!Number.isInteger(value) || value < 0 || value > 10);
+            const minRating = Number.isInteger(definition.min) ? definition.min : 0;
+            const maxRating = Number.isInteger(definition.max) ? definition.max : 5;
+            const outOfRange = value => value !== null && (!Number.isInteger(value) || value < minRating || value > maxRating);
             if (outOfRange(minimum) || outOfRange(maximum)) {
                 localErrors.value.push({ index, message: t('searchAdvanced.errorRatingRange') });
                 return;
@@ -560,6 +586,16 @@ async function loadFields() {
             if (Number.isInteger(response.limits?.max_clauses)) {
                 maxClauses.value = response.limits.max_clauses;
             }
+        }
+        if (response?.err === 'ok' && Array.isArray(response.text_ops) && response.text_ops.length) {
+            textOps.value = response.text_ops.filter(op => typeof op === 'string');
+        }
+        if (response?.err === 'ok' && Array.isArray(response.sort?.fields) && response.sort.fields.length) {
+            loadedSortFields.value = response.sort.fields
+                .map(field => (typeof field === 'string'
+                    ? { name: field, label: '' }
+                    : { name: field?.name, label: typeof field?.label === 'string' ? field.label : '' }))
+                .filter(field => typeof field.name === 'string' && field.name);
         }
     } catch {
         // Keep the built-in field list when capabilities cannot be loaded.

@@ -82,11 +82,20 @@ class AdvancedSearchTest(TestAppWithoutLogin):
 
     def test_rating_and_pubdate_ranges(self):
         rating = self.search(
-            payload=filters({"field": "rating", "op": "range", "min": 9, "max": 10})
+            payload=filters({"field": "rating", "op": "range", "min": 4, "max": 5})
         )
         self.assertEqual(rating["err"], "ok", rating)
-        self.assertEqual({book["id"] for book in rating["books"]}, {1, 3, 6, 11})
-        self.assertEqual(rating["canonical_query"], "(rating:>=9 and rating:<=10)")
+        self.assertEqual(
+            {book["id"] for book in rating["books"]},
+            {1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 13},
+        )
+        self.assertEqual(rating["canonical_query"], "(rating:>=4 and rating:<=5)")
+
+        excluded = self.search(
+            payload=filters({"field": "rating", "op": "range", "min": 4, "max": 5, "negate": True})
+        )
+        self.assertEqual(excluded["err"], "ok", excluded)
+        self.assertEqual({book["id"] for book in excluded["books"]}, {4, 12})
 
         pubdate = self.search(
             payload=filters({"field": "pubdate", "op": "range", "min": "2009", "max": "2010-12-31"})
@@ -94,6 +103,52 @@ class AdvancedSearchTest(TestAppWithoutLogin):
         self.assertEqual(pubdate["err"], "ok", pubdate)
         self.assertEqual({book["id"] for book in pubdate["books"]}, {4, 8, 12})
         self.assertEqual(pubdate["canonical_query"], "(pubdate:>=2009-01-01 and pubdate:<=2010-12-31)")
+
+    def test_structured_literals_do_not_trigger_raw_modifiers(self):
+        for value in ("~.*", "=安徒生童话", "^abc", "<abc"):
+            with self.subTest(value=value):
+                payload = self.search(
+                    payload=filters({"field": "title", "op": "contains", "value": value})
+                )
+                self.assertEqual(payload["err"], "ok", payload)
+                self.assertEqual(payload["total"], 0, payload)
+                self.assertTrue(
+                    payload["canonical_query"].startswith('title:"\\\\'),
+                    payload["canonical_query"],
+                )
+                replay = self.search(name=payload["canonical_query"])
+                self.assertEqual(replay["err"], "ok", replay)
+                self.assertEqual(replay["hit_count"], 0)
+
+        keyword = self.search(
+            name="~.*",
+            payload=filters({"field": "title", "op": "contains", "value": "童话"}),
+        )
+        self.assertEqual(keyword["err"], "ok", keyword)
+        self.assertEqual(keyword["total"], 0, keyword)
+        self.assertTrue(keyword["canonical_query"].startswith('("\\\\~.*") and '))
+        self.assertEqual(keyword["clauses"][0]["kind"], "keyword")
+
+    def test_canonical_query_replays_identically_in_raw_mode(self):
+        cases = [
+            filters({"field": "rating", "op": "range", "min": 4, "max": 5}),
+            filters(
+                {"field": "title", "op": "contains", "value": "童话"},
+                {"field": "rating", "op": "range", "min": 4, "max": 5},
+            ),
+        ]
+        for payload in cases:
+            with self.subTest(payload=payload):
+                structured = self.search(payload=payload)
+                self.assertEqual(structured["err"], "ok", structured)
+                replay = self.search(name=structured["canonical_query"])
+                self.assertEqual(replay["err"], "ok", replay)
+                self.assertEqual(replay["clauses"][0]["kind"], "raw")
+                self.assertEqual(
+                    [book["id"] for book in replay["books"]],
+                    [book["id"] for book in structured["books"]],
+                )
+                self.assertEqual(replay["hit_count"], structured["hit_count"])
 
     def test_structured_keyword_is_escaped_instead_of_passed_raw(self):
         payload = self.search(

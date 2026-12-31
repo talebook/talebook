@@ -15,7 +15,7 @@ MAX_CLAUSES = 20
 MAX_TEXT_LENGTH = 200
 MAX_RAW_LENGTH = 500
 MAX_RAW_DEPTH = 8
-MAX_RATING = 10
+MAX_RATING = 5
 
 TEXT_FIELDS = ("title", "author", "tag", "publisher", "series", "format")
 RANGE_FIELDS = ("rating", "pubdate")
@@ -85,8 +85,19 @@ def _error(path, code, message, *, field=None, clause_index=None):
     return item
 
 
+def _escape_quoted(value):
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def _quote_value(value):
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return '"' + _escape_quoted(value) + '"'
+
+
+def _quote_literal(value):
+    # Calibre treats a leading =, ~ or ^ inside a quoted value as an operator.
+    # Prefixing the parsed value with a backslash makes it literal; _matchkind()
+    # strips exactly one leading backslash before matching.
+    return '"' + _escape_quoted("\\" + value) + '"'
 
 
 def _human_value(value):
@@ -261,11 +272,10 @@ def _compile_text_clause(clause, index, field, errors):
         return None
     if value is None:
         return None
-    quoted = _quote_value(value)
     if op == "exact":
-        expression = '%s:"=%s"' % (FIELD_DEFINITIONS[field]["calibre"], _quote_value(value)[1:-1])
+        expression = '%s:"=%s"' % (FIELD_DEFINITIONS[field]["calibre"], _escape_quoted(value))
     else:
-        expression = "%s:%s" % (FIELD_DEFINITIONS[field]["calibre"], quoted)
+        expression = "%s:%s" % (FIELD_DEFINITIONS[field]["calibre"], _quote_literal(value))
     if negate:
         expression = "not (%s)" % expression
     label = _field_label(field)
@@ -402,7 +412,7 @@ def _compile_structured(name, filters_value, errors):
         if value is None:
             keyword_expression = None
         else:
-            escaped = _quote_value(value)
+            escaped = _quote_literal(value)
             keyword_expression = escaped
             keyword_clause = {
                 "index": 0,
@@ -517,20 +527,16 @@ def _tokenize_raw(raw, errors):
         escaped = False
         while index < length:
             char = raw[index]
+            if escaped:
+                escaped = False
+                index += 1
+                continue
             if char == '"':
                 quoted = not quoted
-                escaped = False
                 index += 1
                 continue
             if quoted and char == "\\":
-                if escaped:
-                    escaped = False
-                else:
-                    escaped = True
-                index += 1
-                continue
-            if escaped:
-                escaped = False
+                escaped = True
                 index += 1
                 continue
             if not quoted and (char.isspace() or char in "()"):

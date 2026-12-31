@@ -85,7 +85,7 @@
               <li>服务端单一编译器编译结构化条件与经校验的原始查询，字段白名单、值转义、字段级结构化错误。</li>
               <li>`/search` 提供高级筛选抽屉、AND/OR、包含/排除、文本包含/精确、评分与日期区间。</li>
               <li>结果页展示可删除条件标签；条件、排序与分页偏移写入 URL，复制 URL 恢复同一视图。</li>
-              <li>响应包含 `canonical_query`、`human_readable`、结构化 `clauses`、`hit_count` 与结果。</li>
+              <li>响应包含实际执行且可直接回放的 `canonical_query`、`human_readable`、结构化 `clauses`、`hit_count` 与结果。</li>
             </ul>
           </article>
           <article class="choice">
@@ -139,14 +139,14 @@
   "match": "all | any",
   "clauses": [
     {"field": "title", "op": "contains | exact", "value": "童话", "negate": false},
-    {"field": "rating", "op": "range", "min": 8, "max": 10, "negate": false},
+    {"field": "rating", "op": "range", "min": 4, "max": 5, "negate": false},
     {"field": "pubdate", "op": "range", "min": "2018", "max": "2020-03", "negate": false}
   ]
 }</code></pre>
         <ul>
           <li>白名单字段映射 Calibre lookup：`title`→`title`、`author`→`authors`、`tag`→`tags`、`format`→`formats` 等；未知字段返回 `field.unsupported`。</li>
-          <li>文本值转义反斜杠与双引号；包含生成 `field:"value"`，精确生成 `field:"=value"`；排除使用 `not (...)`。</li>
-          <li>评分范围 0–10 整数生成 `rating:>=min` / `rating:<=max`；日期支持 `YYYY`、`YYYY-MM`、`YYYY-MM-DD` 并补齐起止边界。</li>
+          <li>文本值转义反斜杠与双引号；包含与关键词通过前导反斜杠中和 Calibre 值级修饰符（`=`、`~`、`^`、`\`），生成 `field:"\\value"`；精确生成 `field:"=value"`；排除使用 `not (...)`。</li>
+          <li>评分范围按 Calibre 整星语义使用 0–5 星整数，生成 `rating:>=min` / `rating:<=max`（即实际执行并可 raw 回放的查询）；日期支持 `YYYY`、`YYYY-MM`、`YYYY-MM-DD` 并补齐起止边界。</li>
           <li>结构化模式下的 `name` 只作为转义后的关键词短语，不再以原始语法透传；仅当未提供 `filters` 时按 raw 兼容模式校验并保留嵌套/正则。</li>
           <li>错误统一为 `err: params.search.invalid` 与 `errors: [{path, code, message, field?, clause_index?}]`；编译失败时不调用 Calibre。</li>
           <li>`hit_count` 与列表均应用私藏书可见性过滤；排序字段、方向经白名单校验后作用于全量命中再分页。</li>

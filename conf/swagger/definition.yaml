@@ -8389,7 +8389,7 @@ paths:
                           type: boolean
                   canonical_query:
                     type: string
-                    description: 经服务端校验、转义和规范化后的 Calibre 查询。
+                    description: 经服务端校验、转义和规范化后实际交给 Calibre 执行的查询文本，可直接作为原始查询回放。
                   human_readable:
                     type: string
                     description: 面向用户的当前条件说明。
