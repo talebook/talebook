@@ -159,4 +159,19 @@ describe('UserDetail.vue', () => {
         expect(wrapper.text()).toContain('user.detail.currentPasswordRequired');
         wrapper.unmount();
     });
+
+    it('rejects a whitespace-only current password when a new password is entered', async () => {
+        const { wrapper, vm } = await mountWithPasswordFields();
+        vm.user.password0 = '   ';
+        vm.user.password1 = 'newpass123';
+        vm.user.password2 = 'newpass123';
+
+        const result = await vm.save();
+        await flushPromises();
+
+        expect(result).toBe(false);
+        expect(backendMock).toHaveBeenCalledTimes(1);
+        expect(wrapper.text()).toContain('user.detail.currentPasswordRequired');
+        wrapper.unmount();
+    });
 });

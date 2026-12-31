@@ -353,11 +353,12 @@ useHead(() => ({
 
 const rules = {
     currentPass: v => {
-        if (v != undefined && v.length > 0) {
+        if (typeof v === 'string' && v.trim().length > 0) {
             return true;
         }
         // The current password is verified by the backend; legacy accounts may
-        // have passwords shorter than the new-password minimum length.
+        // have passwords shorter than the new-password minimum length. Trimmed
+        // empty values are rejected because the backend strips password0.
         return !user.value.password1 || t('user.detail.currentPasswordRequired');
     },
     pass: v => v == undefined || v.length == 0 || v.length >= 8 || t('user.detail.passwordMinLength'),
