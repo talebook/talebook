@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="升级 app 主应用 Nuxt/Vue/i18n/Pinia 及构建测试工具链，修复 Dependabot npm 告警并同步 Node 24 构建环境。" />
+    <link rel="icon" href="data:," />
+    <title>app 主应用前端依赖漏洞修复与 Node 24 基线升级 · ACTIVE</title>
+    <style>
+      :root { color-scheme: light; --bg:#f6f7fb; --panel:#fff; --ink:#1f2937; --muted:#5a6475; --line:#d7dfeb; --accent:#df6d16; --accent-soft:#fff3e7; --green:#1f7a53; --green-soft:#e7f5ee; --warn-soft:#fff8eb; --red:#a43d3d; --red-soft:#fdecec; --shadow:0 12px 30px rgba(15,23,42,.08); --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif; --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace; }
+      * { box-sizing: border-box; }
+      body { margin:0; color:var(--ink); background:linear-gradient(180deg,#fbfcff 0%,var(--bg) 100%); font-family:var(--sans); line-height:1.68; }
+      a { color:#315f91; text-underline-offset:3px; }
+      code,.mono { font-family:var(--mono); font-size:.9em; }
+      code { padding:.1em .34em; border-radius:4px; background:#f0f3f8; overflow-wrap:anywhere; }
+      .page { width:min(1160px,calc(100vw - 32px)); margin:0 auto; padding:24px 0 56px; }
+      .hero,.card { background:var(--panel); border:1px solid rgba(215,223,235,.95); border-radius:20px; box-shadow:var(--shadow); }
+      .hero { margin-bottom:18px; padding:32px 34px; }
+      h1 { margin:0 0 10px; font-size:clamp(30px,4vw,48px); line-height:1.12; letter-spacing:-.025em; }
+      .sub { margin:0; color:var(--muted); font-size:17px; }
+      .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:20px; }
+      .chip { display:inline-flex; align-items:center; min-height:32px; padding:5px 11px; border-radius:999px; color:#536176; background:#eef2f7; font-size:12px; font-weight:700; }
+      .chip.active { color:var(--green); background:var(--green-soft); }
+      .card { margin-bottom:18px; padding:26px 28px; }
+      .card:last-child { margin-bottom:0; }
+      h2 { margin:0 0 15px; font-size:23px; line-height:1.25; }
+      h3 { margin:22px 0 10px; font-size:17px; line-height:1.35; }
+      p { margin:0 0 13px; }
+      p,li { color:#283548; font-size:14px; }
+      ul,ol { margin:10px 0 0 20px; padding:0; }
+      li+li { margin-top:6px; }
+      .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+      .choice { padding:17px; border:1px solid var(--line); border-radius:16px; background:#fff; }
+      .choice h3 { margin-top:0; }
+      .choice.recommended { border-color:#efbe8c; background:linear-gradient(180deg,#fffaf5 0%,#fff 100%); }
+      .callout { margin-top:14px; padding:14px 16px; border:1px solid var(--line); border-radius:14px; background:#f8fafc; }
+      .callout.warn { border-color:#f0d7a8; background:var(--warn-soft); }
+      .callout.good { border-color:#bddcc4; background:var(--green-soft); }
+      .callout.danger { border-color:#e3b0b0; background:var(--red-soft); }
+      .callout p:last-child,.choice p:last-child { margin-bottom:0; }
+      .table-wrap { margin-top:14px; overflow-x:auto; border:1px solid var(--line); border-radius:14px; }
+      table { width:100%; min-width:680px; border-collapse:collapse; background:#fff; font-size:13px; }
+      th,td { padding:11px 12px; border-right:1px solid var(--line); border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+      th { color:#556376; background:#f8fafc; font-size:12px; }
+      th:last-child,td:last-child { border-right:0; }
+      tr:last-child td { border-bottom:0; }
+      pre { margin:14px 0 0; padding:15px 17px; overflow-x:auto; color:#eef3f8; background:#263244; border-radius:14px; font:13px/1.65 var(--mono); }
+      pre code { padding:0; color:inherit; background:transparent; font:inherit; white-space:pre; }
+      .pending { color:#9a5c09; font-weight:800; }
+      .verified { color:var(--green); font-weight:800; }
+      footer { margin-top:16px; color:var(--muted); font-size:12px; text-align:center; }
+      @media (max-width:720px) { .page { width:calc(100vw - 20px); padding-top:10px; } .hero,.card { border-radius:16px; } .hero { padding:24px 20px; } .card { padding:21px 19px; } .grid { grid-template-columns:1fr; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <h1>app 主应用前端依赖漏洞修复与 Node 24 基线升级</h1>
+        <p class="sub"><code>app/package-lock.json</code> 命中 274 条 Dependabot npm 告警，覆盖 Nuxt、Vue、Vue I18n、Vite、node-forge、happy-dom、vitest 与构建工具链传递依赖。本次升级直接与传递依赖并同步 Node 24 构建环境，保持页面行为、主题与生产构建产物契约不变。</p>
+        <div class="chips">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-31</span>
+          <span class="chip">所属模块：app</span>
+          <span class="chip">影响范围：app/package.json、app/package-lock.json、app/.nuxtrc、app/nuxt.config.ts、app/test 中的测试适配；Dockerfile、.github/workflows/ci.yml 的 Node 24 构建运行环境；不涉及 spec/</span>
+          <span class="chip">需求来源：TB-714（hehetoshang/talebook Dependabot 告警）</span>
+        </div>
+      </header>
+
+      <main class="main-column">
+        <section id="request" class="card">
+          <h2>1. 原始诉求</h2>
+          <div class="callout warn">“talebook/talebook 似乎有很多的前端依赖有漏洞，你可以参考 Dependabot alerts 进行修复，并确保修复后对功能没有任何影响，并且每个修复开一个任务分配给你自己进行并且创建 PR。”</div>
+          <p>TB-714 的验收要求：<code>app/package-lock.json</code> 中所有告警包版本达到安全版本；<code>npm run lint</code>、<code>npm run build</code>、<code>npm run build-spa</code> 与前端 CI 指定 vitest 用例通过；创建 PR 并记录实际验证结果。TB-715 已单独完成 <code>packages/theme-builder</code> 的 16 条告警修复（PR #1236）。</p>
+        </section>
+
+        <section id="goals" class="card">
+          <h2>2. 目标与边界</h2>
+          <div class="grid">
+            <article class="choice recommended"><h3>目标</h3><ul>
+              <li>升级 <code>app</code> 的直接依赖与传递依赖，使当前 Dependabot 对 <code>app/package-lock.json</code> 的 npm 告警全部清零。</li>
+              <li>保持现有页面、主题、i18n、Pinia 状态与静态/SSR 构建产物契约不变。</li>
+              <li>同步 Node 24 构建运行环境到 <code>Dockerfile</code> 与 CI，满足 Nuxt 4.7 的 <code>engines.node</code> 要求并保持生产部署可用。</li>
+            </ul></article>
+            <article class="choice"><h3>非目标</h3><ul>
+              <li>不处理 Python（pip）依赖告警；本次范围仅前端 npm 依赖。</li>
+              <li>不修改业务功能、页面样式或主题产物字段；不更新与本次无关的 <code>spec/</code>。</li>
+              <li>不修复 <code>origin/master</code> 上已存在的非本次依赖回归失败（详见测试记录）。</li>
+            </ul></article>
+          </div>
+        </section>
+
+        <section id="evidence" class="card">
+          <h2>3. 现状、根因与证据</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>观察</th><th>证据</th><th>结论</th></tr></thead>
+              <tbody>
+                <tr><td>旧 lockfile 命中 274 条 npm 告警</td><td><code>hehetoshang/talebook</code> Dependabot open alerts：<code>nuxt@4.3.0</code>、<code>vue@3.5.27</code>、<code>vue-i18n@11.3.2/10.0.8</code>、<code>node-forge@1.3.3</code>、<code>vite@7.3.1</code>、<code>happy-dom@20.3.9</code>、<code>vitest@3.2.4</code>、<code>h3@2.0.1-rc.11</code>、<code>tar@7.5.6</code> 等直接或传递包</td><td>需要按告警 <code>first_patched_version</code> 逐项升级或覆盖</td></tr>
+                <tr><td>Nuxt 4.6.4+ 要求更高 Node</td><td><code>nuxt@4.7.1</code> 的 <code>engines.node</code> 为 <code>^22.22.3 || ^24.15.0 || &gt;=26.0.0</code></td><td>原 Dockerfile <code>node:20-alpine</code> 与 CI Node 20 必须同步升级到 Node 24</td></tr>
+                <tr><td>i18n 升级需要 vue-router 5</td><td><code>@nuxtjs/i18n@10.8.0</code> 依赖 <code>vue-router ^5.5.1</code> 与 <code>@nuxt/kit ^4.7.0</code>；<code>nuxt@4.7.1</code> 本身依赖 <code>vue-router ^5.5.3</code></td><td>根 vue-router 从 4.6.4 升级到 5.7.7 是 Nuxt 4.7 的硬依赖，不是额外选择</td></tr>
+                <tr><td>Vuetify 未被显式声明</td><td>旧 lockfile 通过 <code>vuetify-nuxt-module</code> 的 peer 安装 <code>vuetify@3.11.7</code>；重新解析若不加约束会漂移到 Vuetify 4 主版本</td><td>显式声明 <code>vuetify ^3.13.8</code> 继续停留在 Vuetify 3 主版本以避免 UI 行为变化</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="design" class="card">
+          <h2>4. 方案</h2>
+          <div class="callout good"><strong>方案结论：</strong>升级主应用直接依赖到与 Dependabot 安全版本兼容的版本，使用 <code>npm install</code> 重新生成 <code>app/package-lock.json</code>；对重新解析后仍残留的传递包使用最小 <code>overrides</code>（<code>glob</code>、<code>minimatch</code> 与 <code>tar</code>）。将构建/运行环境 Node 版本由 20 提升到 24。</div>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>告警包/依赖</th><th>升级前</th><th>升级后</th><th>修复方式</th></tr></thead>
+              <tbody>
+                <tr><td><code>nuxt</code> / <code>@nuxt/*</code></td><td>4.3.0</td><td>4.7.1</td><td>直接依赖升级</td></tr>
+                <tr><td><code>vue</code> / <code>@vue/server-renderer</code></td><td>3.5.27</td><td>3.5.48</td><td>直接依赖升级</td></tr>
+                <tr><td><code>@nuxtjs/i18n</code> / <code>vue-i18n</code></td><td>10.2.4 / 11.3.2、10.0.8</td><td>10.8.0 / 11.7.3</td><td>直接依赖升级</td></tr>
+                <tr><td><code>vue-router</code></td><td>4.6.4（根）</td><td>5.7.7</td><td>随 Nuxt/i18n 硬依赖升级</td></tr>
+                <tr><td><code>pinia</code> / <code>@pinia/nuxt</code> / <code>@pinia/testing</code></td><td>3.0.4 / 0.11.3 / 1.0.3</td><td>4.1.1 / 1.0.4 / 2.0.3</td><td>Nuxt 4.7 payload/hydration 兼容性升级</td></tr>
+                <tr><td><code>vuetify-nuxt-module</code> / <code>vuetify</code></td><td>0.19.3 / 3.11.7（隐式）</td><td>0.19.5 / 3.13.8</td><td>显式声明 Vuetify 3 主版本</td></tr>
+                <tr><td><code>vite</code> / <code>rollup</code> / <code>postcss</code> / <code>esbuild</code></td><td>7.3.1 / 4.56.0 / 8.5.6 / 0.25.12</td><td>8.4.6 / 4.71.1 / 8.5.35 / 0.28.2</td><td>由 Nuxt 4.7 与重新解析带入安全版本</td></tr>
+                <tr><td><code>node-forge</code></td><td>1.3.3</td><td>1.7.0</td><td>直接依赖升级</td></tr>
+                <tr><td><code>happy-dom</code> / <code>vitest</code> / <code>@nuxt/test-utils</code> / <code>h3</code></td><td>20.3.9 / 3.2.4 / 3.23.0 / 2.0.1-rc.11</td><td>21.0.4 / 4.1.12 / 4.5.0 / 2.1.2</td><td>直接依赖升级</td></tr>
+                <tr><td><code>tar</code></td><td>7.5.6</td><td>8.2.3</td><td>overrides（7.x 全系仍命中告警，需升至 8.x 安全版本）</td></tr>
+                <tr><td><code>minimatch</code></td><td>10.2.6（<code>readdir-glob</code> 嵌套）</td><td>11.0.31</td><td>overrides；同时为 ESLint 9 保留 3.1.5 的嵌套 override</td></tr>
+                <tr><td><code>glob</code></td><td>14.0.9（<code>@vercel/nft</code> 嵌套）</td><td>15.0.20</td><td>overrides；修复 npm audit 报出的 <code>GHSA-ph72-6qx5-m2gq</code> / <code>GHSA-w4g8-mp59-hhc3</code>（未纳入 Dependabot 快照的传递依赖）</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Node 环境同步</h3>
+          <ul>
+            <li><code>Dockerfile</code> 构建阶段 <code>node:20-alpine</code> 改为 <code>node:24-alpine</code>；SSR 运行阶段的 NodeSource 安装脚本由 <code>setup_20.x</code> 改为 <code>setup_24.x</code>。</li>
+            <li><code>.github/workflows/ci.yml</code> 的 <code>test-ui</code> 容器改为 <code>node:24-alpine</code>，<code>test-library-browser</code> 的 <code>actions/setup-node</code> 改为 <code>24</code>。</li>
+          </ul>
+
+          <h3>测试适配</h3>
+          <p><code>@nuxt/test-utils 4.5.0</code> 改为在 <code>beforeAll</code> 中启动 Nuxt 测试应用，测试文件里的 <code>mockNuxtImport('useNuxtApp' / 'useRouter')</code> 会先于应用启动生效。为避免测试替身拦截 Nuxt 内部启动流程，相关测试改用接收原始实现的工厂并通过 Proxy 仅覆盖 <code>$backend</code>/<code>$alert</code>/<code>push</code> 等测试所需字段；业务代码与断言未改变。</p>
+
+          <h3>SPA 静态语言包输出</h3>
+          <p><code>@nuxtjs/i18n 10.8.0</code> 的运行时改为通过带哈希的 <code>/_i18n/&lt;hash&gt;/&lt;locale&gt;/messages.json</code> 路由按需加载语言包，原有的重建脚本正则不再能从 bundle 中识别哈希，导致 SPA 下只显示 i18n key。启用模块自带的 <code>i18n.experimental.prerenderMessages = true</code>，由 Nitro 在静态构建时预渲染 3 个语言包路由（本地实测写出 <code>app/.output/public/_i18n/41ed9da6/{zh-CN,en-US,ru-RU}/messages.json</code>）。</p>
+        </section>
+
+        <section id="impact" class="card">
+          <h2>5. 影响范围、风险与回滚</h2>
+          <div class="grid">
+            <article class="choice recommended"><h3>影响范围</h3><ul>
+              <li>构建产物与前端运行时：Nuxt 4.7、Vite 8/Rolldown、Vue 3.5.48、Vue Router 5、Pinia 4、Vuetify 3.13、i18n 10.8。</li>
+              <li>部署环境：Docker 构建与 SSR 运行镜像、CI 前端测试与浏览器回归任务升级到 Node 24。</li>
+              <li>开发测试：<code>npm test</code> 相关 vitest 4 与 <code>@nuxt/test-utils</code> 4.5，测试文件按新行为适配 mocks。</li>
+            </ul></article>
+            <article class="choice"><h3>保持不变</h3><ul>
+              <li>路由路径、页面内容、主题清单格式、i18n 语言文件结构与既有 API 行为。</li>
+              <li>生产 SSR 与 SPA 两种构建入口与产物目录约定（<code>.output</code>、<code>dist</code>）。</li>
+              <li>不修改 <code>spec/</code>：本次仅依赖、构建环境与测试基础设施升级，没有产品行为变化。</li>
+            </ul></article>
+          </div>
+          <div class="callout danger"><strong>主要风险：</strong>Nuxt 4.7 默认改用 Rolldown/Vite 8，且 vue-router 5 / Pinia 4 / Vuetify 3.13 为较高版本，可能出现构建或浏览器回归问题。缓解：本地执行了 lint、SSR 构建、SPA 构建、CI 指定的 6 个 vitest 文件与全量 72 个单元/组件测试文件；成功构建并输出 <code>.output/server</code> 与 <code>dist</code>；<code>npm audit</code> 返回 0 漏洞。Node 24 Docker 镜像未在本机执行完整镜像构建（环境无可用 Docker daemon），但 CI 与本地 Node v24.22.0 已验证构建链路。</div>
+          <div class="callout"><strong>回滚：</strong>回退 app/package.json、app/package-lock.json、app/.nuxtrc、app/nuxt.config.ts、测试适配及 Dockerfile/CI Node 版本即可回到 Node 20 + Nuxt 4.3 基线，无数据迁移；回滚会重新暴露原 274 条 Dependabot 告警。</div>
+        </section>
+
+        <section id="tests" class="card">
+          <h2>6. 测试结果</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+              <tbody>
+                <tr><td>告警回归校验</td><td>使用 Dependabot 全量开放告警数据解析 <code>app/package-lock.json</code> 的每个安装版本与告警 range；并执行 <code>npm audit --registry=https://registry.npmjs.org --json</code></td><td>npm 告警包全部达到安全版本；npm audit 无已知漏洞</td><td class="verified">通过：46 个仍安装的 Dependabot 告警包全部安全，剩余 0 条命中；<code>npm audit</code> 返回 <code>total: 0</code>（info/low/moderate/high/critical 均为 0）</td></tr>
+                <tr><td>lint</td><td><code>cd app &amp;&amp; npm run lint</code></td><td>0 errors</td><td class="verified">通过：0 errors, 711 warnings</td></tr>
+                <tr><td>CI 指定单元/组件测试</td><td><code>cd app &amp;&amp; npx vitest run --maxWorkers=1 test/utils/i18n-locale-keys.spec.ts test/utils/metadata-pagination.spec.ts test/components/MetaList.spec.ts test/components/useMetadataPage.spec.ts test/components/LocalLibraryContent.spec.ts test/components/LibraryChipFilter.spec.ts</code></td><td>全部通过</td><td class="verified">通过：6 files，19 tests passed</td></tr>
+                <tr><td>SSR 构建</td><td><code>cd app &amp;&amp; npm run build</code></td><td>生成 Node server 构建产物</td><td class="verified">通过：Nuxt 4.7.1 / Nitro 2.14.0 / Vite 8.4.6 / Vue 3.5.48；Build complete in 44.9s</td></tr>
+                <tr><td>SPA 静态构建</td><td><code>cd app &amp;&amp; npm run build-spa</code></td><td>生成静态产物并预渲染路由与语言包</td><td class="verified">通过：Prerendered 5 routes（<code>/_i18n/41ed9da6/{en-US,ru-RU,zh-CN}/messages.json</code>、<code>/200.html</code>、<code>/404.html</code>），Build complete</td></tr>
+                <tr><td>全量前端单元/组件测试</td><td><code>cd app &amp;&amp; npx vitest run --maxWorkers=1 test/components test/composables test/stores test/utils test/plugins</code></td><td>不引入新的失败</td><td class="verified">通过 71/72 文件、368/369 测试；唯一失败 <code>LocalMdiIcons.spec.ts</code> 的 <code>mdi-book-wrench-outline</code> 为 origin/master 已有问题（本次未改动图标映射或对应页面），与本依赖升级无关</td></tr>
+                <tr><td>基线对照</td><td>在 <code>origin/master</code> 原始依赖上运行同一测试集合</td><td>确认既有失败</td><td class="verified">基线已有 <code>russian-locale.spec.ts</code> 的 locale key 校验失败及其他环境相关失败；本分支未新增失败（仅保留基线已有的无关失败）</td></tr>
+                <tr><td>质量门禁</td><td><code>python scripts/check_design_docs.py</code>、<code>python scripts/check_spec.py</code></td><td>设计文档与 spec 校验通过</td><td class="verified">通过（<code>make check-design</code> / <code>make check-spec</code> 等价脚本；详见 PR 记录）</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout warn"><strong>未执行与受限：</strong>未执行完整 Docker 镜像构建（当前运行环境 Docker 不可用/未启动），已通过本地 Node 24 与 CI 配置同步、SSR/SPA 构建验证替代；Node 24 镜像行为以 CI <code>test-ui</code> 与部署构建为准。未执行 Playwright 浏览器 E2E（需要安装 Chromium 与 mock server），变更未修改页面交互；本次无界面视觉改动，豁免截图与界面审查。剩余风险为 Node 24 容器构建与浏览器 E2E 未在本机实跑。</div>
+        </section>
+
+        <section id="decisions" class="card">
+          <h2>7. 决策记录</h2>
+          <ol>
+            <li><strong>2026-12-31：</strong>升级到 Nuxt 4.7.1（而非停留 4.6.4）以覆盖当前全部 Nuxt 相关告警并获取 Vitest 4/@nuxt/test-utils 4.5 兼容组合；同时将 Node 基线从 20 提升到 24。</li>
+            <li><strong>2026-12-31：</strong>显式声明 <code>vuetify ^3.13.8</code> 固定在 Vuetify 3 主版本，避免无声明 peer 解析漂移到 Vuetify 4 引起 UI 行为变化。</li>
+            <li><strong>2026-12-31：</strong>对 <code>glob</code>、<code>minimatch</code>、<code>tar</code> 使用 <code>overrides</code>，因为重新解析后仍有传递依赖命中告警/安全公告且没有同主版本安全版本；为 ESLint 9 保留 3.1.5 的嵌套 override。</li>
+            <li><strong>2026-12-31：</strong>按 <code>@nuxt/test-utils 4.5.0</code> 的 <code>beforeAll</code> 启动时序适配测试 mocks（Proxy 转发原始 Nuxt 实例），不改变业务实现与测试断言。</li>
+            <li><strong>2026-12-31：</strong>未创建 <code>spec/</code> 变更：没有产品行为变化，仅依赖、构建环境与测试基础设施升级。</li>
+            <li><strong>2026-12-31：</strong>启用 <code>i18n.experimental.prerenderMessages</code> 修复 @nuxtjs/i18n 10.8 的 SPA 语言包静态输出，替代依赖旧版 bundle 文本正则的隐式行为；CI Windows (spa) 冒烟已因此修复。</li>
+          </ol>
+        </section>
+      </main>
+
+      <footer>Talebook internal design · app · ACTIVE · 2026-12-31</footer>
+    </div>
+  </body>
+</html>

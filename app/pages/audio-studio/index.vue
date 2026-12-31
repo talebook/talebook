@@ -124,6 +124,7 @@
 <script setup lang="ts">
 import { withBasePath } from '@/utils/base-path';
 import { studioProjectPath } from '@/utils/audiobook-studio';
+import { studioFontFaceCss } from '@/utils/studio-font';
 
 definePageMeta({ middleware: 'studio-access', hideUpload: true });
 
@@ -146,7 +147,10 @@ const { $backend } = useNuxtApp();
 const route = useRoute();
 const router = useRouter();
 useMainStore().setNavbar(true);
-useHead({ title: () => t('studio.name') });
+useHead({
+    title: () => t('studio.name'),
+    style: [{ key: 'studio-inter-font', textContent: studioFontFaceCss() }],
+});
 const creating = ref(route.query.create === '1');
 watch(() => route.query.create, value => { creating.value = value === '1'; });
 function closeCreate() {
@@ -185,12 +189,6 @@ function cover(project: Project) {
 </script>
 
 <style scoped>
-@font-face {
-    font-family: StudioInter;
-    src: url('/studio/design-693b77d4f3.woff2') format('woff2');
-    font-weight: 100 900;
-    font-display: swap;
-}
 .studio-shelf {
     max-width: 1528px;
     min-height: calc(100vh - 240px);

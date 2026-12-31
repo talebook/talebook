@@ -183,8 +183,13 @@ def ensure_builtin_definitions(session, registry=REGISTRY):
     return definitions
 
 
-def ensure_builtin_installations(session, installed_by, settings, registry=REGISTRY):
-    """幂等物化全部内置插件；平台只暴露启停，不暴露安装动作。"""
+def ensure_builtin_installations(session, installed_by, settings, registry=REGISTRY, approve_disabled=False):
+    """幂等物化全部内置插件；平台只暴露启停，不暴露安装动作。
+
+    默认不为 ``initial_enabled`` 为假的插件预批准声明权限：任何普通用户
+    触发的读取路径仍然可以按设置物化安装记录，但权限审批必须等管理员
+    启用插件时由 ``grant_declared_permissions_if_missing`` 完成。
+    """
     ensure_builtin_definitions(session, registry)
     installations = []
     for provider in registry.providers():
@@ -192,11 +197,15 @@ def ensure_builtin_installations(session, installed_by, settings, registry=REGIS
         installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == plugin_key).first()
         if installation is None:
             initial_enabled = getattr(provider, "initial_enabled", None)
+            enabled = bool(initial_enabled(settings)) if callable(initial_enabled) else False
+            approve = enabled or approve_disabled
             installation = install_builtin(
                 session,
                 plugin_key,
                 installed_by,
-                enabled=bool(initial_enabled(settings)) if callable(initial_enabled) else False,
+                enabled=enabled,
+                approved_permissions=None if approve else [],
+                create_permissions=approve,
                 registry=registry,
             )
         if "instance" not in provider.manifest["connection_owners"]:
@@ -251,6 +260,7 @@ def install_builtin(
     config=None,
     approved_permissions=None,
     enabled=True,
+    create_permissions=True,
     registry=REGISTRY,
 ):
     ensure_builtin_definitions(session, registry)
@@ -267,7 +277,6 @@ def install_builtin(
         .one()
     )
     installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == plugin_key).first()
-    is_new_installation = installation is None
     if installation is None:
         installation = PluginInstallation(plugin_key=plugin_key, definition_id=definition.id, installed_by=installed_by)
         session.add(installation)
@@ -284,33 +293,55 @@ def install_builtin(
     installation.update_time = datetime.datetime.now()
     session.flush()
 
-    declared = set(raw["permissions"])
-    existing = {
-        item.permission: item
-        for item in session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id).all()
-    }
-    if approved_permissions is None:
-        requested = declared if is_new_installation else {name for name, item in existing.items() if item.revoked_at is None}
-    else:
-        requested = set(approved_permissions)
-    if requested - declared:
-        session.rollback()
-        raise PluginRuntimeError("plugin.permission_invalid", "Cannot approve undeclared plugin permission")
+    if create_permissions:
+        declared = set(raw["permissions"])
+        existing = {
+            item.permission: item
+            for item in session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id).all()
+        }
+        if approved_permissions is None:
+            # 目录读取可先创建停用记录。首次显式安装时才审批，已有撤销记录不能被覆盖。
+            requested = declared if not existing else {name for name, item in existing.items() if item.revoked_at is None}
+        else:
+            requested = set(approved_permissions)
+        if requested - declared:
+            session.rollback()
+            raise PluginRuntimeError("plugin.permission_invalid", "Cannot approve undeclared plugin permission")
+        now = datetime.datetime.now()
+        for permission in declared:
+            item = existing.get(permission)
+            if item is None:
+                item = PluginPermission(
+                    installation_id=installation.id,
+                    permission=permission,
+                    scope="instance",
+                    approved_by=installed_by,
+                    approved_at=now,
+                )
+                session.add(item)
+            item.revoked_at = None if permission in requested else now
+    session.commit()
+    return installation
+
+
+def grant_declared_permissions_if_missing(session, installation, approved_by, registry=REGISTRY):
+    """管理员启用插件时补齐权限审批；已有审批/撤销记录时保持原样。"""
+    existing = session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id).first()
+    if existing is not None:
+        return
+    provider = registry.get(installation.plugin_key)
+    manifest = PluginManifest.validate(provider.manifest)
     now = datetime.datetime.now()
-    for permission in declared:
-        item = existing.get(permission)
-        if item is None:
-            item = PluginPermission(
+    for permission in manifest.raw["permissions"]:
+        session.add(
+            PluginPermission(
                 installation_id=installation.id,
                 permission=permission,
                 scope="instance",
-                approved_by=installed_by,
+                approved_by=approved_by,
                 approved_at=now,
             )
-            session.add(item)
-        item.revoked_at = None if permission in requested else now
-    session.commit()
-    return installation
+        )
 
 
 def save_connection(
@@ -496,8 +527,8 @@ class PluginRuntime:
         self.sleeper = sleeper
         self.calibre_db = calibre_db
 
-    def enabled_providers(self, capability):
-        """返回已安装、启用且处于 active 状态的指定能力 provider。"""
+    def enabled_providers(self, capability=None):
+        """返回已安装、启用且处于 active 状态的 provider，可按能力筛选。"""
         enabled_keys = {
             plugin_key
             for (plugin_key,) in self.session.query(PluginInstallation.plugin_key)
@@ -510,8 +541,34 @@ class PluginRuntime:
         return [
             provider
             for provider in self.registry.providers()
-            if provider.manifest["id"] in enabled_keys and capability in (provider.manifest.get("capabilities") or [])
+            if provider.manifest["id"] in enabled_keys
+            and (capability is None or capability in provider.manifest["capabilities"])
         ]
+
+    def discover_plugins(self, capability=None, *, book_formats=None):
+        """返回可用于发现入口的插件摘要，按需匹配书籍工具格式。"""
+        if book_formats is not None:
+            capability = capability or "integrations.tool"
+            book_formats = {fmt.upper() for fmt in book_formats}
+
+        plugins = []
+        for provider in self.enabled_providers(capability):
+            manifest = provider.manifest
+            if book_formats is not None and (
+                "integrations.tool" not in manifest["capabilities"] or book_formats.isdisjoint(provider.supported_formats)
+            ):
+                continue
+            ui = manifest.get("ui") or {}
+            plugins.append(
+                {
+                    "plugin_key": manifest["id"],
+                    "name": manifest["name"],
+                    "capabilities": list(manifest["capabilities"]),
+                    "icon": ui.get("icon") or "mdi-puzzle-outline",
+                    "route": ui.get("manage_route") or None,
+                }
+            )
+        return plugins
 
     def prepare_run(
         self,
@@ -698,8 +755,15 @@ class PluginRuntime:
         if installation is None:
             if not create:
                 return None
-            installation = install_builtin(self.session, plugin_key, user_id, registry=self.registry)
-        elif not installation.enabled or installation.status != "active":
+            ensure_builtin_installations(
+                self.session,
+                user_id,
+                self.settings,
+                registry=self.registry,
+                approve_disabled=False,
+            )
+            installation = self.session.query(PluginInstallation).filter(PluginInstallation.plugin_key == plugin_key).first()
+        if installation is None or not installation.enabled or installation.status != "active":
             raise PluginRuntimeError("plugin.installation_disabled", "Plugin installation is disabled")
 
         connection = (

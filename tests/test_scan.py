@@ -8,12 +8,17 @@ import tempfile
 import time
 import urllib.parse
 import zipfile
+from pathlib import Path
 from unittest import mock
+
+from PIL import Image
+from sqlalchemy import event
 
 from tests.test_main import TestWithUserLogin, testdir
 from tests.test_main import setUpModule as init
 from tests.test_pdf_import_cover import assert_pdf_cover, minimal_pdf
 from webserver import handlers, loader, main
+from webserver.migrate_db import ensure_scanfile_indexes
 from webserver.models import Item, ScanFile
 from webserver.services.external_index import delete_external_index_book_record
 from webserver.services.scan import SCAN_EXT, ScanService
@@ -215,12 +220,13 @@ class TestImportSettings(TestWithUserLogin):
         self.assertIn("allowed", [item["name"] for item in d["items"]])
         self.assertNotIn("secret", [item["name"] for item in d["items"]])
 
-    def test_save_import_settings_persists_mode_and_directory(self):
+    def test_save_import_settings_persists_mode_directory_and_series_option(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             previous = {
                 "scan_upload_path": main.CONF.get("scan_upload_path"),
                 "import_mode": main.CONF.get("import_mode"),
                 "import_auto_watch_enabled": main.CONF.get("import_auto_watch_enabled"),
+                "import_series_from_folder": main.CONF.get("import_series_from_folder"),
                 "import_allowed_roots": main.CONF.get("import_allowed_roots"),
                 "nuxt_env_path": main.CONF.get("nuxt_env_path"),
             }
@@ -236,6 +242,7 @@ class TestImportSettings(TestWithUserLogin):
                                 "scan_upload_path": tmpdir,
                                 "import_mode": "index",
                                 "auto_watch_enabled": False,
+                                "series_from_folder": True,
                             }
                         ),
                     )
@@ -244,6 +251,8 @@ class TestImportSettings(TestWithUserLogin):
                 self.assertEqual(d["settings"]["import_mode"], "index")
                 self.assertEqual(main.CONF["scan_upload_path"], tmpdir)
                 self.assertEqual(main.CONF["import_mode"], "index")
+                self.assertIs(d["settings"]["series_from_folder"], True)
+                self.assertIs(main.CONF["import_series_from_folder"], True)
             finally:
                 for key, value in previous.items():
                     main.CONF[key] = value
@@ -276,6 +285,106 @@ class TestScanContinue(TestWithUserLogin):
 
 class TestImport(TestWithUserLogin):
     READY_ROW_ID = 69
+
+    def test_numbered_folder_series_can_be_browsed_after_copy(self):
+        self._assert_numbered_folder_series("copy")
+
+    def test_numbered_folder_series_can_be_browsed_after_index(self):
+        self._assert_numbered_folder_series("index")
+
+    @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
+    def _assert_numbered_folder_series(self, mode, auto_fill):
+        from calibre.ebooks.metadata.book.base import Metadata
+        from calibre.ebooks.metadata.meta import set_metadata
+
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        shelf = f"Numbered series {mode}"
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(main.CONF, {"import_series_from_folder": True}):
+            expected = {}
+            for suffix in ("[1]", "[2]", "[[1]]"):
+                folder = Path(root, shelf, f"Collection {suffix}")
+                folder.mkdir(parents=True)
+                path = folder / f"{shelf} {suffix}.txt"
+                path.write_text(path.stem, encoding="utf-8")
+                expected[str(path)] = (f"{shelf} / Collection [{suffix}]", 1.0)
+
+            folder = Path(root, shelf, "Embedded [3]")
+            folder.mkdir()
+            path = folder / f"{shelf} embedded.epub"
+            write_supported_media(path, "epub")
+            metadata = Metadata(path.stem, ["Series test author"])
+            metadata.series, metadata.series_index = f"{shelf} original series", 4.5
+            with path.open("r+b") as stream:
+                set_metadata(stream, metadata, "epub")
+            expected[str(path)] = (metadata.series, metadata.series_index)
+
+            query = session.query(ScanFile).filter(ScanFile.path.in_(expected))
+            try:
+                ScanService().do_scan(root)
+                session.rollback()
+                rows = query.all()
+                self.assertEqual({row.path for row in rows}, set(expected))
+                self.assertTrue(all(row.status == ScanFile.READY for row in rows))
+                ScanService().do_import([row.hash for row in rows], 1, import_mode=mode)
+                session.rollback()
+
+                status = ScanFile.INDEXED if mode == "index" else ScanFile.IMPORTED
+                for row in query.all():
+                    with self.subTest(path=row.path):
+                        self.assertEqual(row.status, status)
+                        series, index = expected[row.path]
+                        self.assertEqual(legacy.new_api.field_for("series", row.book_id), series)
+                        self.assertEqual(legacy.new_api.field_for("series_index", row.book_id), index)
+                        result = self.json("/api/series/" + urllib.parse.quote(series, safe=""))
+                        self.assertEqual([book["id"] for book in result["books"]], [row.book_id])
+                        fmt = Path(row.path).suffix[1:].upper()
+                        stored_path = legacy.format_abspath(row.book_id, fmt, index_is_id=True)
+                        self.assertTrue(os.path.isfile(stored_path))
+                        self.assertEqual(Path(stored_path).samefile(row.path), mode == "index")
+            finally:
+                session.rollback()
+                book_ids = [row.book_id for row in query.all() if row.book_id]
+                if mode == "index":
+                    self._cleanup_external_books(book_ids)
+                else:
+                    for book_id in book_ids:
+                        legacy.delete_book(book_id)
+                    session.query(Item).filter(Item.book_id.in_(book_ids)).delete(synchronize_session=False)
+                query.delete(synchronize_session=False)
+                session.commit()
+
+    @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
+    def test_imported_folder_series_can_be_browsed(self, auto_fill):
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(main.CONF, {"import_series_from_folder": True}):
+            folder = os.path.join(root, "Folder series test", "Collected works")
+            os.makedirs(folder)
+            source = os.path.join(folder, "Folder series test book.txt")
+            with open(source, "w", encoding="utf-8") as stream:
+                stream.write("A book in a nested folder.")
+            ScanService().do_scan(root)
+            session.rollback()
+            row = session.query(ScanFile).filter(ScanFile.path == source).one()
+            try:
+                self.assertEqual(row.status, ScanFile.READY)
+                ScanService().do_import([row.hash], 1, import_mode="copy")
+                session.rollback()
+                session.refresh(row)
+                self.assertEqual(row.status, ScanFile.IMPORTED)
+                series = "Folder series test / Collected works"
+                self.assertEqual(legacy.new_api.field_for("series", row.book_id), series)
+                book = self.json("/api/book/%s" % row.book_id)["book"]
+                self.assertEqual(book["series"], series)
+                results = self.json("/api/series/" + urllib.parse.quote(series, safe=""))
+                self.assertIn(row.book_id, [book["id"] for book in results["books"]])
+            finally:
+                if row.book_id:
+                    legacy.delete_book(row.book_id)
+                    session.query(Item).filter(Item.book_id == row.book_id).delete()
+                session.delete(row)
+                session.commit()
 
     @mock.patch("webserver.services.scan.AutoFillService.auto_fill_all")
     def test_long_titles_survive_scan_import_and_api(self, auto_fill):
@@ -503,6 +612,77 @@ class TestImport(TestWithUserLogin):
             self.assertEqual(item.src_path, source_path)
         finally:
             self._cleanup_external_books([book_id])
+
+    @mock.patch("calibre.ebooks.metadata.meta.get_metadata")
+    def test_indexed_book_serves_saved_cover_after_metadata_edit(self, get_metadata):
+        from calibre.ebooks.metadata.book.base import Metadata
+
+        metadata = Metadata("Indexed book with a saved cover", ["Index Cover Author"])
+        with io.BytesIO() as image:
+            Image.new("RGB", (120, 180), "red").save(image, "PNG")
+            metadata.cover_data = ("png", image.getvalue())
+        get_metadata.return_value = metadata
+        legacy = self.get_app().settings["legacy"]
+        session = self.get_app().settings["ScopedSession"]
+        # The HTTP fixture opens an existing database without running startup sync.
+        engine = session.get_bind()
+        ensure_scanfile_indexes(engine)
+        book_id = None
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, "indexed-cover.epub").resolve()
+            write_supported_media(source, "epub")
+            sidecar = source.with_name("cover.jpg")
+            sidecar.write_bytes(b"unrelated cover in the source directory")
+            row = ScanFile(str(source), "sha256:index-mode-cover", 10100)
+            row.status = ScanFile.READY
+            session.add(row)
+            session.commit()
+            try:
+                req = {"hashlist": [row.hash], "import_mode": "index"}
+                self.assertEqual(self.json("/api/admin/import/run", method="POST", body=json.dumps(req))["err"], "ok")
+                session.rollback()
+                session.refresh(row)
+                self.assertEqual(row.status, ScanFile.INDEXED)
+                book_id = row.book_id
+                cache = legacy.new_api
+                self.assertEqual(cache.field_for("path", book_id), str(source.parent))
+                library_path = cache.backend.construct_path_name(book_id, metadata.title, metadata.authors[0])
+                stored_cover = Path(cache.backend.library_path, library_path, "cover.jpg").read_bytes()
+
+                cover_url = f"/get/cover/{book_id}.jpg"
+                queries = []
+
+                def record_scan_query(_conn, _cursor, statement, parameters, _context, _executemany):
+                    if "FROM scanfiles" in statement and statement.lstrip().startswith("SELECT"):
+                        queries.append((statement, parameters))
+
+                event.listen(engine, "before_cursor_execute", record_scan_query)
+                try:
+                    self.assertEqual(self.fetch(cover_url).body, stored_cover)
+                    thumbnail = self.fetch(f"/get/thumb_60_80/{book_id}.jpg")
+                finally:
+                    event.remove(engine, "before_cursor_execute", record_scan_query)
+                self.assertEqual(len(queries), 2)
+                with engine.connect() as connection:
+                    for statement, parameters in queries:
+                        plan = connection.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters).all()
+                        details = "\n".join(row[-1] for row in plan)
+                        self.assertIn("SEARCH scanfiles USING INDEX ix_scanfiles_book_id", details)
+                self.assertEqual(thumbnail.code, 200)
+                with Image.open(io.BytesIO(thumbnail.body)) as image:
+                    red, green, blue = image.convert("RGB").getpixel((0, 0))
+                    self.assertGreater(red, max(green, blue))
+
+                changes = {"title": "Renamed indexed book", "authors": ["Renamed index author"]}
+                edit = self.json(f"/api/book/{book_id}/edit", method="POST", body=json.dumps(changes))
+                self.assertEqual(edit["err"], "ok")
+                self.assertEqual(self.fetch(cover_url).body, stored_cover)
+                self.assertEqual(legacy.format_abspath(book_id, "EPUB", index_is_id=True), str(source))
+                self.assertEqual(sidecar.read_bytes(), b"unrelated cover in the source directory")
+            finally:
+                self._cleanup_external_books([book_id])
+                session.delete(row)
+                session.commit()
 
     @mock.patch("calibre.ebooks.metadata.meta.get_metadata")
     def test_import_index_mode_supports_all_supported_formats(self, get_metadata):

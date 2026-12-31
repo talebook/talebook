@@ -47,7 +47,7 @@ def test_neodb_replays_original_query_to_retrieve_selected_record():
         assert provider.get_metadata(record["provider_value"], None)["title"] == "Remote title"
 
     assert search.call_args_list == [
-        mock.call("Original title", max_count=1),
+        mock.call("Original title", max_count=neodb.SEARCH_MAX_COUNT),
         mock.call("Original title", max_count=10),
     ]
     assert build.call_args.kwargs["copy_image"] is True
@@ -103,7 +103,7 @@ def test_refer_writes_the_selected_candidate_and_skips_a_missing_record():
 
     local.smart_update = smart_update
     handler = mock.Mock(spec=book.BookRefer)
-    handler.current_user = object()
+    handler.current_user = mock.Mock(can_edit=mock.Mock(return_value=True))
     handler.request = SimpleNamespace(headers={})
     handler._headers = {}
     handler.set_header.side_effect = handler._headers.__setitem__
@@ -155,3 +155,8 @@ def test_refer_writes_the_selected_candidate_and_skips_a_missing_record():
         assert handler.db.set_metadata.call_count == 2
         assert handler.db.set_metadata.call_args.args[1].authors == ["Author B"]
         assert lookup.call_args.args == (legacy_title,)
+
+        handler.current_user.can_edit.return_value = False
+        asyncio.run(book.BookRefer.post(handler, "42"))
+        assert handler.write.call_args.args[0]["err"] == "user.no_permission"
+        assert handler.db.set_metadata.call_count == 2
