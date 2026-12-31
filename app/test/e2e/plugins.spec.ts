@@ -623,17 +623,20 @@ test.describe('Plugin management', () => {
         page.on('request', event => requests.push(new URL(event.url()).pathname));
         await page.goto('/plugins/txt-fixer');
 
-        const prompt = page.locator('.login-prompt .v-overlay__content');
-        await expect(prompt).toBeVisible();
+        await expect(page).toHaveURL(url =>
+            url.pathname === '/login' && url.searchParams.get('redirect') === '/plugins/txt-fixer',
+        );
+        const form = page.locator('.login-container');
+        await expect(form).toBeVisible();
         await expect(page.getByRole('combobox', { name: '选择书籍' })).toHaveCount(0);
         expect(requests).not.toContain('/api/library');
 
-        await prompt.getByLabel('用户名').fill('admin');
-        await prompt.getByLabel('密码').fill('admin');
+        await form.getByLabel('用户名').fill('admin');
+        await form.getByLabel('密码').fill('admin');
         const library = page.waitForResponse(response => new URL(response.url()).pathname === '/api/library');
-        await prompt.getByRole('button', { name: '登录', exact: true }).click();
+        await form.getByRole('button', { name: '登录', exact: true }).click();
         expect(new URL((await library).url()).searchParams.get('format')).toBe('TXT');
-        await expect(prompt).toBeHidden();
+        await expect(form).toBeHidden();
         await expect(page).toHaveURL('/plugins/txt-fixer');
         await expect(page.getByRole('combobox', { name: '选择书籍' })).toBeVisible();
     });
