@@ -77,9 +77,7 @@ class UpgradeHealth(web.RequestHandler):
                 .first()
                 is not None
                 or session.query(PluginRun.id).filter(PluginRun.status.in_(("queued", "running"))).first() is not None
-                or session.query(AnnotationMergeRun.id)
-                .filter(AnnotationMergeRun.status.in_(("queued", "running")))
-                .first()
+                or session.query(AnnotationMergeRun.id).filter(AnnotationMergeRun.status.in_(("queued", "running"))).first()
                 is not None
             )
         self.write(

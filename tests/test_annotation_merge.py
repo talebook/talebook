@@ -338,7 +338,7 @@ def test_unlocated_threshold_requires_confirmation(tmp_path):
     source = _make_epub(str(tmp_path / "source.epub"))
     out = str(tmp_path / "out.epub")
     records = [_records()[4]]
-    records.append(dict(records[0], client_id="c-missing-2", quote_text="另一句找不到的话"))
+    records.append(dict(_records()[0], client_id="c-missing-2", quote_text="另一句找不到的话"))
     with mock.patch.object(merge_service, "unlocated_threshold", return_value=1):
         with pytest.raises(UnlocatedThresholdError) as ctx:
             merge_epub(source, out, annotations=records, annotations_mode="overwrite", book_id=1)
@@ -472,7 +472,13 @@ class TestAnnotationMergeHttp(TestWithUserLogin):
 
     def tearDown(self):
         session = get_db()
-        for book_id in self._created_books:
+        output_ids = {
+            int(row[0])
+            for row in session.query(models.AnnotationMergeRun.output_book_id)
+            .filter(models.AnnotationMergeRun.output_book_id.isnot(None))
+            .all()
+        }
+        for book_id in set(self._created_books) | output_ids:
             try:
                 if self.db.new_api.has_id(book_id):
                     self.db.delete_book(book_id, permanent=True)

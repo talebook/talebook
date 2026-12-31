@@ -1376,6 +1376,7 @@ def _annotation_model_record(annotation: Any, reader_map: dict) -> dict:
             "client_id": annotation.client_id or "",
             "reader_id": annotation.reader_id,
             "annotation_type": annotation.annotation_type,
+            "is_private": bool(annotation.is_private),
             "chapter": annotation.chapter or "",
             "cfi": annotation.cfi or "",
             "quote_text": annotation.quote_text or "",
@@ -1905,8 +1906,7 @@ def execute_merge_job(run_id: int, db=None, session=None) -> Optional[dict]:
             _as_bool(item.get("isPrivate") if "isPrivate" in item else item.get("is_private"), False)
             for item in (result.get("annotations") or [])
         ) or any(
-            _as_bool(item.get("isPrivate") if "isPrivate" in item else item.get("is_private"), False)
-            for item in annotations
+            _as_bool(item.get("isPrivate") if "isPrivate" in item else item.get("is_private"), False) for item in annotations
         )
         new_book_id = import_as_new_book(
             db,
