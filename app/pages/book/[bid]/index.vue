@@ -11,6 +11,11 @@
                     :loading="converting_book"
                     @confirm="confirm_conversion"
                 />
+                <AnnotationMergeDialog
+                    v-model="dialog_annotation_merge"
+                    :book="book"
+                    @created="handle_annotation_merge_created"
+                />
 
                 <BookShareDialog
                     v-if="book.id > 0"
@@ -836,6 +841,7 @@
                     :book-tool-actions="bookToolActions"
                     :setting-media-type="setting_media_type"
                     :can-share="!!store.user.is_admin"
+                    :is-admin="Boolean(store.user.is_admin)"
                     @download="dialog_download = true"
                     @send-to-device="dialog_send_to_device = true"
                     @save-meta="save_meta_to_file"
@@ -848,6 +854,7 @@
                     @set-scope="set_scope"
                     @share="dialog_share = true"
                     @delete-book="delete_book"
+                    @annotation-merge="dialog_annotation_merge = true"
                 />
 
                 <BookVersions
@@ -914,6 +921,7 @@ import BookConvertDialog from '~/components/BookConvertDialog.vue';
 import BookDetailActions from '~/components/BookDetailActions.vue';
 import BookReviewPanel from '~/components/BookReviewPanel.vue';
 import BookShareDialog from '~/components/BookShareDialog.vue';
+import AnnotationMergeDialog from '~/components/AnnotationMergeDialog.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
 import BookVersions from '~/components/BookVersions.vue';
 import { READING_STATE, useBookReadingState } from '~/composables/useBookReadingState';
@@ -1005,6 +1013,7 @@ const dialog_send_to_device = ref(false);
 const dialog_refer = ref(false);
 const dialog_convert = ref(false);
 const dialog_share = ref(false);
+const dialog_annotation_merge = ref(false);
 const converting_book = ref(false);
 const conversion_options = ref([]);
 
@@ -1402,6 +1411,14 @@ const delete_book = async () => {
 
 const show_conversion_dialog = () => {
     dialog_convert.value = true;
+};
+
+const handle_annotation_merge_created = async () => {
+    try {
+        await refresh();
+    } catch {
+        // 刷新失败不影响弹窗中已经展示的结果
+    }
 };
 
 watch(() => route.query.convert, (target) => {
