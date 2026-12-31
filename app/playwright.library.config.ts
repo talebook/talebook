@@ -12,6 +12,7 @@ export default defineConfig(base, {
         'legado-selection.spec.ts',
         'search-suggestions.spec.ts',
         'book-merge.spec.ts',
+        'friend-links.spec.ts',
         'header-title.spec.ts',
         'plugins.spec.ts',
         'book-captcha.spec.ts',

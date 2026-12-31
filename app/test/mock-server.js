@@ -22,6 +22,7 @@ let inviteMode = false;
 let isInvited = true;
 let demoMode = false;
 let showNetworkLibrary = true;
+let friendLinks = [];
 let mainPageRequireLogin = false;
 let networkSourceState = 'ready';
 let indexOverride = null;
@@ -190,6 +191,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
   siteDefaultLocale = '';
   demoMode = !!(body && body.demoMode);
   showNetworkLibrary = body?.showNetworkLibrary !== false;
+  friendLinks = body?.friendLinks ?? [];
   mainPageRequireLogin = body?.mainPageRequireLogin === true;
   networkSourceState = body?.networkSourceState || 'ready';
   indexOverride = body?.indexData || null;
@@ -926,7 +928,7 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
     formats: 3,
     version: '1.0.0',
     users: 5,
-    friends: [],
+    friends: friendLinks,
     show_network_library: showNetworkLibrary,
     main_page_require_login: mainPageRequireLogin,
     opds_enabled: true,
@@ -1049,7 +1051,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
     SHOW_NETWORK_LIBRARY: showNetworkLibrary,
     MAIN_PAGE_REQUIRE_LOGIN: mainPageRequireLogin,
     SOCIALS: [],
-    FRIENDS: [],
+    FRIENDS: friendLinks,
     smtp_server: 'smtp.example.com',
     smtp_username: 'user',
     smtp_password: 'password',
@@ -1069,6 +1071,9 @@ router.post('/api/admin/settings', eventHandler(async (event) => {
   if (body?.ALLOW_AUDIOBOOK_STUDIO !== undefined) allowAudioStudio = body.ALLOW_AUDIOBOOK_STUDIO;
   if (body?.SHOW_NETWORK_LIBRARY !== undefined) {
     showNetworkLibrary = body.SHOW_NETWORK_LIBRARY !== false;
+  }
+  if (Array.isArray(body?.FRIENDS)) {
+    friendLinks = body.FRIENDS;
   }
   if (body?.MAIN_PAGE_REQUIRE_LOGIN !== undefined) {
     mainPageRequireLogin = body.MAIN_PAGE_REQUIRE_LOGIN === true;
@@ -1591,6 +1596,31 @@ router.post('/api/book/:id/readstate', eventHandler(async (event) => {
     err: 'ok',
     msg: 'Reading state updated',
   };
+}));
+
+// Book detail pages load the public review summary/list for every visitor and
+// the current reader's review for signed-in users. Keep these endpoints
+// successful in the shared browser mock so unrelated detail-page tests do not
+// open the global HTTP error dialog on an unhandled 404.
+router.get('/api/book/:id/social-stats', eventHandler(() => ({
+  err: 'ok',
+  rating_average: null,
+  rating_count: 0,
+  reading_count: 0,
+  finished_count: 0,
+  favorite_count: 0,
+  recommend_count: 0,
+})));
+
+router.get('/api/book/:id/reviews', eventHandler(() => ({
+  err: 'ok',
+  reviews: [],
+  total: 0,
+})));
+
+router.get('/api/book/:id/review', eventHandler(() => {
+  if (!isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
+  return { err: 'ok', review: null };
 }));
 
 router.get('/api/user/devices', eventHandler(() => {

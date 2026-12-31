@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="自动补全候选校验方案：书名归一化比对、作者/ISBN 冲突拒绝、同名歧义不写入，放开豆瓣 V2 / NeoDB 候选条数并补齐测试。" />
+    <link rel="icon" href="data:," />
+    <title>自动补全只写入可靠匹配的候选 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+<a class="skip-link" href="#main-content">跳到正文</a>
+
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#evidence"><span class="rail-index">04</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">08</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <header class="hero">
+        <h1>自动补全只写入可靠匹配的候选</h1>
+        <p class="sub">自动补全会整体覆盖书籍的作者、出版社、ISBN、简介与标签，但候选选择此前是「标题完全相等优先，否则无条件取第一个结果」。本次把候选校验收到平台层：书名必须匹配，作者/ISBN 冲突即丢弃，没有可靠候选就一个字段都不写。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：自动补全、豆瓣 V2 / NeoDB 候选数量、<code>spec/元数据.md</code>、<code>spec/插件/元数据源.md</code></span>
+          <span class="chip">需求来源：talebook/talebook#404 · TB-662 排查 · TB-664</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“批量导入epub书籍后，我没点自动更新元数据，也会自动更新书籍信息……更新出来的数据是错误的，对不上的。”——talebook/talebook#404</div>
+            <p>父工单 TB-662 的排查结论把 #404 拆成两件事：<strong>触发侧</strong>的「没开开关也更新」已由 <code>auto_fill_all()</code> 的开关检查修掉；<strong>匹配质量侧</strong>的「更新成了完全对不上的书」仍然存在。本工单只修后者。</p>
+            <p>TB-664 的验收标准：书名归一化后必须匹配才允许写入；有作者/ISBN 时校验冲突；无可靠候选返回 <code>None</code> 且不写任何字段；放开豆瓣 V2 / NeoDB 的候选条数；补齐测试；不动 <code>auto_fill_meta</code> 开关语义。</p>
+          </section>
+
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul>
+                <li>自动补全写入前必须有可验证的同一性证据：书名（去掉括号后缀后）一致，且作者/ISBN 不冲突。</li>
+                <li>同一来源取回多条候选时按一致度排序取最优，而不是取第一条。</li>
+                <li>没有任何可靠候选时整本书保持原样，日志可查拒绝原因。</li>
+                <li>保持 <code>auto_fill_meta</code> / <code>auto_fill_keep_cover</code> 语义与所有自动入口的开关检查不变。</li>
+              </ul></article>
+              <article class="choice"><h3>非目标</h3><ul>
+                <li>不改用户在书籍页显式选择的「从互联网同步书籍信息」（<code>webserver/handlers/book.py</code> 的 <code>BookRefer.post</code>）：那是人工确认过的候选，不受本次校验约束。</li>
+                <li>不改封面缓存与封面写库路径（TB-665 负责），也不动 TB-658 / TB-645 分支涉及的封面上传、清空 tags/authors 代码。</li>
+                <li>不引入相似度打分库或新依赖，归一化规则固定在元数据插件共用模块里。</li>
+                <li>不修后台手动「批量更新图书信息」在 <code>auto_fill_meta=False</code> 时静默无操作的问题，另开工单。</li>
+              </ul></article>
+            </div>
+          </section>
+
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <p>本次改变的是「自动补全写入什么」这一条规则，三条入口的覆盖关系如下。</p>
+            <div class="matrix-legend" aria-label="功能矩阵图例">
+              <span class="matrix-yes">支持</span>
+              <span class="matrix-conditional">条件支持</span>
+              <span class="matrix-no">不支持 / 不在范围</span>
+            </div>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>用户任务 / 功能</th><th>登录用户</th><th>管理员</th><th>Web</th><th>API / 协议</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">自动补全</th>
+                    <td><strong>新书入库后自动补齐元数据</strong><br /><span class="matrix-note">覆盖上传、扫描导入、自动监控导入、批处理索引</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">受开关</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">受开关</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td>只有标题匹配且作者/ISBN 不冲突的候选才写入；否则整本书不变</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">批量更新</th>
+                    <td><strong>管理后台「批量更新图书信息」</strong><br /><span class="matrix-note">走同一条 <code>auto_fill_all</code> 路径</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>与自动补全同一套候选校验</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">手动同步</th>
+                    <td><strong>书籍页「从互联网同步书籍信息」</strong><br /><span class="matrix-note">用户自己选候选并确认套用</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>行为不变：不受本次校验约束</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="evidence" class="card">
+            <h2>4. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>候选选择无校验</td><td><code>webserver/services/autofill.py</code>（修改前 <code>:180-189</code>）<br /><code>best = next((c for c in candidates if c.title == mi.title), candidates[0])</code></td><td>没有相似度阈值、没有作者/ISBN/出版社校验、没有「都不匹配就不填」的分支</td></tr>
+                  <tr><td>带括号的书名永远命中不了「完全相等」</td><td>查询用去括号标题（修改前 <code>:152</code>），比较用原始 <code>mi.title</code>（修改前 <code>:189</code>）</td><td>归一化口径不一致，把「完全相等」这条路自己也废掉了</td></tr>
+                  <tr><td>源头只有一条候选可选</td><td><code>webserver/plugins/meta/douban_v2/plugin.py</code>、<code>webserver/plugins/meta/neodb/plugin.py</code> 的 <code>max_count=1</code></td><td>即使想挑也没有第二条可比；且任一来源返回非空即停止，不会去下一个来源找更匹配的</td></tr>
+                  <tr><td>写入是整体覆盖</td><td><code>autofill.py</code> <code>do_fill_metadata()</code> 的 <code>mi.smart_update(refer_mi, replace_metadata=True)</code></td><td>错误候选会覆盖作者、出版社、ISBN、简介、标签，只保留原书名</td></tr>
+                  <tr><td>旧测试把错配当期望</td><td>修改前的 <code>tests/test_autofill.py</code>：候选书名写成「错误的书名」仍断言写入成功</td><td>错配行为被测试固化，必须一并纠正</td></tr>
+                  <tr><td>封面补齐分支不可达</td><td>calibre 的 <code>Metadata.cover_data</code> 在无封面时返回 <code>(None, None)</code> 而非 <code>None</code>；<code>_best_candidate</code> 用 <code>if not best.cover_data</code> 判断</td><td>只带 <code>cover_url</code> 的来源（豆瓣 V2、NeoDB）永远不会补抓封面</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>「同一来源可能返回多条候选」已通过 <code>api.search(query, max_count)</code> 的切片实现确认（豆瓣 <code>items[:max_count]</code>、NeoDB <code>articles[:max_count]</code>）；但真实检索环境下单条命中的比例、以及「同名不同作者」的分布无法本地复现，因此判定规则保守到「无法区分就不写」。</div>
+          </section>
+
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>把「候选能不能写入」这件事的判定权统一放在 <code>AutoFillService</code>：来源插件只负责多给几条候选，平台按标题归一化、作者/ISBN 冲突、同名歧义三层规则筛选，选不出唯一可靠候选就返回 <code>None</code>。归一化工具下沉到 <code>webserver/plugins/meta/common.py</code>，让「检索用的标题」与「比较用的标题」不可能再漂移。</div>
+
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>书籍元数据 + 来源候选</b><p>按固定优先级逐个来源检索，来源返回多条候选</p></article>
+              <article class="step"><span class="label">Guard</span><b>match_candidate()</b><p>书名归一化后必须相等；作者/ISBN 冲突直接拒绝</p></article>
+              <article class="step"><span class="label">Core</span><b>一致度排序 + 歧义判断</b><p>最高分候选胜出；同分且作者互相矛盾视为无法判定</p></article>
+              <article class="step"><span class="label">Output</span><b>写入，或整本保持原样</b><p><code>None</code> 时下游不调用任何写库接口，日志记录拒绝原因</p></article>
+            </div>
+
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>标题匹配口径</td><td>去掉括号后缀 + NFKC + 去空白标点 + 折叠大小写后<strong>完全相等</strong></td><td>与检索用的标题规则同源（同一个 <code>title_without_suffix</code>），可解释、可测；带括号书名与「哈利·波特/哈利波特」这类写法都能对上</td><td>相似度阈值：阈值以下漏补、阈值以上错补，且没有可标定的语料，收益不抵风险</td></tr>
+                  <tr><td>作者校验</td><td>双方都有可用作者且无交集即拒绝；「佚名/未知/unknown」视为无信息</td><td>#404 里《中国通史》串版本就是同名不同作者；容忍「马尔克斯」与「加西亚·马尔克斯」这类写法差异</td><td>把作者当加分项但不拒绝：同名不同作者仍会被写入</td></tr>
+                  <tr><td>ISBN 校验</td><td>双方都有 ISBN 且归一化后不同即拒绝，相同则加分</td><td>ISBN 冲突说明是不同版本；归一化掉连字符避免假冲突</td><td>把 ISBN 命中当作跳过标题校验的白名单：豆瓣在 ISBN 检索时会把查询 ISBN 写进每条候选，等于对所有候选都成立</td></tr>
+                  <tr><td>同名歧义</td><td>最高分有多条且作者互相矛盾时返回 <code>None</code></td><td>本地书没有可用作者时不能靠「随机第一条」蒙；同一本书的多版本作者一致，不会被误杀</td><td>取第一条：这正是 #404 的错配路径</td></tr>
+                  <tr><td>来源候选数</td><td>NeoDB 5 条、豆瓣 V2 3 条</td><td>NeoDB 候选解析自同一次搜索结果页，多取无额外请求；豆瓣每条候选都要再抓详情页，5 条会把自动补全请求量放大到容易触发反爬</td><td>两者都取 5：豆瓣单本从 2 次请求涨到 6 次，批量导入明显变慢且更易被限流</td></tr>
+                  <tr><td>拒绝后是否继续下一个来源</td><td>继续</td><td><code>_best_candidate</code> 返回 <code>None</code> 时循环继续，把「这个来源对不上」变成「换一个来源再试」</td><td>沿用「来源返回非空就停止」：第一个来源全是错候选时直接放弃整本书</td></tr>
+                  <tr><td>封面补齐条件</td><td>改成判断 <code>cover_data[1]</code> 是否有内容</td><td>calibre 的 <code>cover_data</code> 无封面时是 <code>(None, None)</code>，旧判断恒为真，补抓分支不可达</td><td>保持现状：只带 <code>cover_url</code> 的豆瓣/NeoDB 永远补不上封面</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <pre aria-label="候选校验伪代码"><code>def match_candidate(candidate, mi) -&gt; (score | None, reason):
+    if normalize_title(candidate.title) != normalize_title(mi.title):
+        return None, "title_mismatch"
+    if 双方都有 ISBN 且不同:      return None, "isbn_conflict"
+    if 双方都有可用作者且无交集:   return None, "author_conflict"
+    return 4 * ISBN相同 + 2 * 作者相交 + 1 * 出版社相同, None
+
+# _best_candidate：丢弃被拒绝的候选 → 取最高分 → 同分且作者互斥则返回 None</code></pre>
+          </section>
+
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p><code>webserver/services/autofill.py</code>（判定与候选选择）、<code>webserver/plugins/meta/common.py</code>（归一化工具）、<code>webserver/plugins/meta/douban_v2/plugin.py</code> 与 <code>webserver/plugins/meta/neodb/plugin.py</code>（候选条数）、<code>tests/test_autofill.py</code>、<code>tests/test_meta_provider.py</code>、<code>tests/test_metadata_candidate_selection.py</code>。产品行为改变，因此同步更新 <code>spec/元数据.md</code>（自动补全的候选要求）与 <code>spec/插件/元数据源.md</code>（按可靠匹配停止）。</p></article>
+              <article class="choice"><h3>保持不变</h3><p><code>auto_fill_meta</code> / <code>auto_fill_keep_cover</code> 开关语义与所有自动入口的开关检查；书籍页手动「从互联网同步书籍信息」的候选展示与套用；<code>should_update()</code> 的跳判条件；元数据源插件协议（<code>search_books</code> / <code>get_metadata</code> 签名与返回结构）。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>判定偏严会让「本来能补上、但书名写法差异较大」的书不再自动补全 → 触发条件：书名含副标题、译名差异、标点完全不同；观测：<code>忽略更新书籍 id=… 候选与本书不匹配（title_mismatch）</code> 日志；缓解：自动补全本就只是「省一次手动操作」，漏补可由用户手动同步兜底，而错补会污染作者页与书目聚合且难以察觉。</div>
+            <div class="callout"><strong>回滚：</strong>单个 commit 回滚即可，无数据迁移、无配置项变化；已写入的元数据不会自动回滚，需要用户手动改回或从备份恢复。</div>
+          </section>
+
+          <section id="tests" class="card">
+            <h2>7. 测试计划与结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>单元：自动补全</td><td><code>pytest tests/test_autofill.py -q</code></td><td>候选校验、候选排序、来源切换、封面保留</td><td class="pass">通过（18 项）</td></tr>
+                  <tr><td>单元：元数据源</td><td><code>pytest tests/test_meta_provider.py tests/test_metadata_candidate_selection.py -q</code></td><td>豆瓣 3 条 / NeoDB 5 条候选，详情重查仍用原查询词</td><td class="pass">通过（21 项）</td></tr>
+                  <tr><td>回归：元数据与插件</td><td><code>pytest tests/test_meta_providers.py tests/test_plugin_runtime.py tests/test_plugin_capability_lookup.py tests/test_refer_candidates.py tests/test_ai_meta.py tests/test_calibre_metadata.py tests/test_scan.py tests/test_upload.py -q</code></td><td>相邻链路、导入与自动补全入口不受影响</td><td class="pass">通过（228 项）</td></tr>
+                  <tr><td>已知环境失败</td><td><code>pytest tests/test_simplified_metadata_search.py -q</code>（master 与本次分支各跑一次）</td><td>区分「本次引入」与「既有」</td><td class="warn">master 同样失败：上传用例 <code>UNIQUE constraint failed: items.book_id</code>（测试库 <code>cases/metadata.db</code> 最大 book id 13，而 <code>cases/users.db</code> 的 items 表已占用 book_id=15），与本次改动无关</td></tr>
+                  <tr><td>质量门禁</td><td><code>ruff check ./webserver --no-cache</code>、<code>ruff format --diff</code>（改动文件）、<code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code></td><td>代码风格、规格与方案文档通过</td><td class="pass">通过</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout warn"><strong>执行环境说明：</strong>本机没有 Linux 容器与 Python 运行时，测试用 calibre 自带的 Python 3.11（<code>calibre-debug -e</code>）在 Windows 上运行，并把仓库复制到短路径以绕过 calibre 的 89 字符书库路径限制。未执行 <code>make test</code>（Docker 仅 Windows 容器可用），风险是 Linux 专属路径（如 <code>/tmp</code> 相关用例）未覆盖；本次改动的代码路径与平台无关。</div>
+          </section>
+
+          <section id="decisions" class="card">
+            <h2>8. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-20：</strong>判定权放在 <code>AutoFillService</code>，来源插件只提供多条候选；不引入相似度阈值。</li>
+              <li><strong>2026-12-20：</strong>豆瓣候选上限取 3、NeoDB 取 5，用「每条候选是否额外发请求」这一条标准决定，避免自动补全请求量放大。</li>
+              <li><strong>2026-12-20：</strong>实现中发现 <code>_best_candidate</code> 的封面补齐分支因 <code>cover_data</code> 是 <code>(None, None)</code> 而不可达，按「同一函数内的可达性缺陷」一并修正。</li>
+              <li><strong>2026-12-20：</strong>后台手动「批量更新图书信息」在 <code>auto_fill_meta=False</code> 时静默无操作，属入口与开关语义问题，不在本工单修，另开工单。</li>
+            </ol>
+          </section>
+        </main>
+
+      </div>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-20</footer>
+    </div>
+
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          // 保留第一节作为页首默认项，遇到还未进入阅读区的章节就停止查找。
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          // 一帧内只测量一次章节位置，合并滚动和窗口尺寸变化。
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>

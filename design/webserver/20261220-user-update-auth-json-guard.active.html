@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="修复 /api/user/update 缺少 @auth 与非法 JSON 返回 500 的问题，补充登录与参数校验。" />
+    <link rel="icon" href="data:," />
+    <title>用户资料更新接口的登录与参数校验 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: var(--bg); font-family: var(--sans); line-height: 1.68; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { padding: 32px 34px; margin-bottom: 18px; }
+      h1 { margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; }
+      .sub { margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .card { margin-bottom: 18px; padding: 26px 28px; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; }
+      p { margin: 0 0 13px; color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li { color: #283548; font-size: 14px; }
+      li + li { margin-top: 6px; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; border-collapse: collapse; background: #fff; font-size: 13px; }
+      th, td { padding: 11px 12px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; }
+      .verified { color: var(--green); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        .card { padding: 21px 19px; }
+        .grid { grid-template-columns: 1fr; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .skip-link { display: none; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+    <div class="page">
+      <header class="hero">
+        <h1>用户资料更新接口的登录与参数校验</h1>
+        <p class="sub">修复 <code>/api/user/update</code> 缺少 <code>@auth</code> 且对非法 JSON 与字段类型返回 500 的问题，让匿名请求得到明确登录错误、异常请求体得到参数无效响应。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-20</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：webserver/handlers/user.py、tests/test_user_update.py、conf/swagger/definition.yaml、spec/用户.md</span>
+          <span class="chip">需求来源：TB-657（TB-636 第二轮 QA）</span>
+        </div>
+      </header>
+
+      <main id="main-content">
+        <section id="request" class="card">
+          <h2>1. 原始诉求</h2>
+          <div class="callout warn">
+            “<code>/api/user/update</code> 缺少 <code>@auth</code> 认证装饰器，匿名或异常请求会触发 500 并返回 traceback。位置：<code>webserver/handlers/user.py:64-66</code>，<code>UserUpdate</code> 只有 <code>@js</code> 没有 <code>@auth</code>。另外 <code>data = tornado.escape.json_decode(self.request.body)</code> 没有异常处理，非法 JSON 也会触发 500。”
+          </div>
+          <p>TB-657 要求修复这一个安全问题：匿名调用返回未登录错误而非 500/traceback，非法 JSON body 返回 <code>params.invalid</code>，同时保持已登录用户修改昵称、密码、Kindle 邮箱的既有行为与测试通过，并提交 PR。</p>
+        </section>
+
+        <section id="goals" class="card">
+          <h2>2. 目标与边界</h2>
+          <div class="grid">
+            <article class="choice">
+              <h3>目标</h3>
+              <ul>
+                <li>匿名调用 <code>POST /api/user/update</code> 返回 <code>user.need_login</code>，不执行请求体解析或修改用户数据。</li>
+                <li>已登录用户的非法 JSON、非对象 JSON、非字符串字段返回 <code>params.invalid</code>，不落入 <code>js</code> 的异常分支。</li>
+                <li>保持昵称、密码、Kindle 邮箱的既有校验与保存逻辑，不引入新错误码或响应结构。</li>
+                <li>补充匿名、非法请求体与资料修改回归测试，并同步 API 文档与领域规格。</li>
+              </ul>
+            </article>
+            <article class="choice">
+              <h3>非目标</h3>
+              <ul>
+                <li>不修改 <code>js</code> 装饰器的 traceback 返回与 CORS 行为（由 TB-655 单独处理）。</li>
+                <li>不修改 <code>UserUpdate</code> 的密码算法、字段校验规则或成功响应。</li>
+                <li>不修复 <code>webserver/handlers/user.py</code> 中其他接口的问题（如 TB-647 的消息归属）。</li>
+                <li>不调整前端个人资料页交互。</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <section id="evidence" class="card">
+          <h2>3. 现状与证据</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>观察</th><th>证据</th><th>结论</th></tr></thead>
+              <tbody>
+                <tr><td>匿名请求会访问空用户属性</td><td><code>webserver/handlers/user.py</code> 的 <code>UserUpdate.post</code> 仅使用 <code>@js</code></td><td><code>current_user</code> 为 <code>None</code> 时读取 <code>user.name</code>/<code>user.extra</code> 抛出 <code>AttributeError</code></td></tr>
+                <tr><td>非法 JSON 无异常处理</td><td><code>tornado.escape.json_decode(self.request.body)</code> 直接解码</td><td>解码异常被 <code>js</code> 捕获并返回 <code>err: exception</code> 与 traceback</td></tr>
+                <tr><td>同文件已有统一约定</td><td><code>UserDevices.post</code> 使用 <code>@js @auth</code> 并对 JSON 解码返回 <code>params.invalid</code></td><td>复用相同装饰器顺序与错误语义即可</td></tr>
+                <tr><td>Swagger 已声明需要登录</td><td><code>conf/swagger/definition.yaml</code> 的 <code>/api/user/update</code> 文档</td><td>实现补齐文档既有约定，并补充字段类型说明</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="design" class="card">
+          <h2>4. 方案</h2>
+          <div class="callout good">
+            <strong>方案结论：</strong>在 <code>UserUpdate.post</code> 上按同文件约定叠加 <code>@js @auth</code>，让未登录请求在进入业务逻辑前由 <code>@auth</code> 返回 <code>user.need_login</code>；对 <code>json_decode</code> 异常、非对象顶层 JSON 及非字符串字段统一返回 <code>params.invalid</code>；后续密码、昵称与 Kindle 邮箱处理保持原有逻辑不变。
+          </div>
+          <pre><code>class UserUpdate(BaseHandler):
+    @js
+    @auth
+    def post(self):
+        try:
+            data = tornado.escape.json_decode(self.request.body)
+        except Exception:
+            return {"err": "params.invalid", "msg": _("参数无效")}
+        if not isinstance(data, dict):
+            return {"err": "params.invalid", "msg": _("参数无效")}
+
+        fields = {}
+        for key in ("nickname", "password0", "password1", "password2", "kindle_email"):
+            value = data.get(key, "")
+            if not isinstance(value, str):
+                return {"err": "params.invalid", "msg": _("参数无效")}
+            fields[key] = value
+        # 后续昵称、密码、Kindle 邮箱校验与保存逻辑保持不变</code></pre>
+          <h3>关键决策</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+              <tbody>
+                <tr><td>装饰器顺序</td><td><code>@js</code> 在外、<code>@auth</code> 在内</td><td>与同文件 <code>@js @auth</code> 约定一致；<code>js</code> 统一输出 JSON，匿名请求由 <code>auth</code> 直接返回登录错误</td><td>在方法内部手动检查 <code>current_user</code>，重复认证逻辑</td></tr>
+                <tr><td>字段类型校验</td><td>仅允许字符串，显式 <code>null</code>/数字/数组等返回 <code>params.invalid</code></td><td>消除对非字符串调用 <code>.strip()</code> 的异常路径；前端实际只提交字符串</td><td>静默把非法类型当作空字符串，掩盖调用方错误</td></tr>
+                <tr><td>错误响应</td><td>沿用 <code>params.invalid</code> 与既有提示</td><td>与 <code>UserDevices</code> 等接口一致，不新增错误码</td><td>为 JSON 解析与字段类型引入专用错误码</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="impact" class="card">
+          <h2>5. 影响范围、风险与回滚</h2>
+          <div class="grid">
+            <article class="choice">
+              <h3>影响范围</h3>
+              <p><code>webserver/handlers/user.py</code> 的 <code>UserUpdate</code> 新增登录与请求体校验；<code>tests/test_user_update.py</code> 新增回归测试；<code>conf/swagger/definition.yaml</code> 与 <code>spec/用户.md</code> 同步登录、参数校验说明。仅影响后端接口，无界面影响，已按纯后端改动记录界面审查豁免依据。</p>
+            </article>
+            <article class="choice">
+              <h3>保持不变</h3>
+              <p>已登录用户修改昵称、密码、Kindle 邮箱的请求/响应结构、字段校验规则、错误码文案及保存行为保持不变；其他用户接口与前端个人资料页无需改动。</p>
+            </article>
+          </div>
+          <div class="callout danger"><strong>主要风险：</strong>认证前置后，原本依赖匿名调用返回 <code>exception</code> 或 <code>db.error</code> 的异常路径不再可达，这是预期收紧；若字段校验把合法调用误判为非字符串，会影响前端保存资料，已用覆盖昵称、密码、Kindle 邮箱的回归测试验证实际字符串请求与未提供字段的默认行为。</div>
+          <div class="callout"><strong>回滚：</strong>回滚单个提交即可恢复原接口实现与文档，无数据结构、配置或部署迁移。</div>
+        </section>
+
+        <section id="tests" class="card">
+          <h2>6. 测试计划与结果</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+              <tbody>
+                <tr><td>新增回归测试</td><td><code>tests/test_user_update.py -q</code>（Windows Calibre 嵌入式 Python 内执行）</td><td>匿名返回 <code>user.need_login</code>；非法 JSON、非对象、非字符串字段返回 <code>params.invalid</code>；昵称/密码/Kindle 邮箱修改成功且旧密码错误被拒绝</td><td class="verified">通过（4 项）</td></tr>
+                <tr><td>既有接口测试</td><td><code>tests/test_main.py -q</code></td><td>现有用户、书库、接口测试不回归</td><td class="verified">通过（117 passed, 1 skipped）</td></tr>
+                <tr><td>关联测试</td><td><code>tests/test_codeql_security.py tests/test_social_registration.py tests/test_reader_identity.py -q</code></td><td>安全与账号相关接口不回归</td><td class="verified">通过（34 passed, 5 skipped）</td></tr>
+                <tr><td>文档门禁</td><td><code>python scripts/check_design_docs.py</code>、<code>python scripts/check_spec.py</code>、<code>tests/test_swagger.py -q</code></td><td>方案、领域规格与 Swagger 校验通过</td><td class="verified">通过（225 篇方案、25 篇规格、Swagger 2 项测试）</td></tr>
+                <tr><td>质量门禁</td><td><code>git diff --check</code> 与 CI <code>make lint-py</code></td><td>无空白错误；ruff check/format 通过</td><td class="verified">git diff --check 通过；ruff 本地不可用，交由 PR CI 的 lint-py 验证</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout warn"><strong>环境说明：</strong>本机没有常规 Python 依赖环境，测试使用 Windows Calibre 嵌入式 Python（<code>calibre-debug.exe -e</code>）在短路径副本 <code>C:\tb657</code> 中运行（Calibre 书库路径长度限制 89 字符）；源码与提交内容一致。未运行 ruff 本地命令，已人工对照现有 <code>@js @auth</code> 风格与 127 列格式，CI lint-py 将再次校验。</div>
+        </section>
+
+        <section id="decisions" class="card">
+          <h2>7. 决策记录</h2>
+          <ol>
+            <li><strong>2026-12-20：</strong>确认采用 <code>@js @auth</code> 最小修复，匿名请求统一返回 <code>user.need_login</code>；JSON 解析与字段类型错误返回 <code>params.invalid</code>，不改动密码与资料保存规则。</li>
+            <li><strong>2026-12-20：</strong>将“修改个人资料”的产品行为写入 <code>spec/用户.md</code> 5.14 与 7.2，并同步 <code>conf/swagger/definition.yaml</code> 的登录与参数错误说明。</li>
+          </ol>
+        </section>
+      </main>
+
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-20</footer>
+    </div>
+  </body>
+</html>

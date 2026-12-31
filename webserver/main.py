@@ -267,6 +267,17 @@ def make_app():
     logging.info("Now, Running...")
     AsyncService().setup(book_db, SessionMaker)
 
+    try:
+        from sqlalchemy import inspect as sa_inspect
+
+        if "annotation_merge_runs" in sa_inspect(engine).get_table_names():
+            from webserver.services.epub_annotation_merge import reconcile_interrupted_merge_runs
+
+            with SessionMaker() as _reconcile_session:
+                reconcile_interrupted_merge_runs(_reconcile_session)
+    except Exception:
+        logging.exception("Failed to reconcile interrupted annotation merge runs")
+
     from webserver.services.audiobook import AudiobookScheduler
 
     AudiobookScheduler().setup(book_db, SessionMaker)
