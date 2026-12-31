@@ -3325,6 +3325,7 @@ class BookReadingStats(BaseHandler):
     @js
     @auth
     def get(self):
+        user_id = self.user_id()
         now = datetime.datetime.now()
         current_year = now.year
         current_month = now.month
