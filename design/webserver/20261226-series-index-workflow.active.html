@@ -289,12 +289,12 @@ GET /api/series/%E9%AD%94%E6%88%92
                 <tbody>
                   <tr><td>纯逻辑 / 接口单元</td><td><code>pytest -q tests/test_series_index.py</code></td><td>解析边界、排序/缺失置底/警告、编辑校验与持久化</td><td class="verified">7 项纯逻辑测试通过；Calibre 依赖的接口用例待 CI 执行</td></tr>
                   <tr><td>相关回归</td><td><code>pytest -q tests/test_swagger.py</code>；<code>pytest tests/test_meta_pagination.py tests/test_book_edit_clear_lists.py</code></td><td>Swagger 与既有分类分页、清空语义不回归</td><td class="verified">Swagger 2 项通过；其余需 Calibre/Docker，本地未执行</td></tr>
-                  <tr><td>前端单元 / 组件</td><td><code>npx vitest run test/utils/series-index.spec.ts test/components/BookList.nuxt.spec.ts test/components/BookCards.nuxt.spec.ts</code></td><td>卷序格式、警告渲染、排序控件与卡片标签</td><td class="verified">3 个文件 10 项测试通过</td></tr>
+                  <tr><td>前端单元 / 组件</td><td><code>npx vitest run test/utils/series-index.spec.ts test/components/BookList.nuxt.spec.ts test/components/BookCards.nuxt.spec.ts</code></td><td>卷序格式、警告渲染、排序控件与卡片标签</td><td class="verified">3 个文件 11 项测试通过</td></tr>
                   <tr><td>静态门禁</td><td><code>ruff check webserver tests/test_series_index.py</code>、<code>ruff format --check webserver/...</code>、<code>python scripts/check_spec.py</code>、定向 <code>npx eslint</code></td><td>代码风格、规格与接口文档校验通过</td><td class="verified">ruff、check_spec、eslint 均无错误</td></tr>
                 </tbody>
               </table>
             </div>
-            <div class="callout warn"><strong>执行记录与环境限制：</strong>本机没有 Calibre Python 包，Docker daemon 也未运行，因此依赖 Calibre 的接口/持久化/元数据回归用例无法在本机执行，将由 CI 的 <code>make pytest</code> 覆盖；前端只完成 Vitest 组件测试和 ESLint，未启动真实后端与浏览器做渲染验收。定向界面审查按 <code>interface-review</code> 的可审查范围核对编辑页、书籍详情、丛书列表与卡片：新增控件均有可读标签、非阻断警告有 <code>role="status"</code>、三语言文案同步；未发现 HIGH/MEDIUM 问题，真实渲染状态标记为 Not verified。</div>
+            <div class="callout warn"><strong>执行记录与环境限制：</strong>本机没有 Calibre Python 包，Docker daemon 也未运行，因此依赖 Calibre 的接口/持久化/元数据回归用例无法在本机执行，将由 CI 的 <code>make pytest</code> 覆盖。前端已完成 Vitest 组件测试（<code>BookList.nuxt.spec.ts</code> 3 项）与 ESLint，并因环境未提供 Chrome DevTools MCP，改用 Playwright Chromium 配合模拟 API 做实际浏览器渲染验证：1）<code>/series/测试丛书?start=60</code>，桌面 1280×900 下丛书排序控件、重复/缺失卷序警告与卷序标签正常渲染，分页当前页为 2，点击「按书名」后 URL 移除 start 且活动页重置为 1；2）<code>/book/1/edit</code>，丛书卷序输入框渲染并显示既有卷序 2.5。定向界面审查核对编辑页、书籍详情、丛书列表与卡片：新增控件均有可读标签、非阻断警告有 <code>role="status"</code>、三语言文案同步；未发现 HIGH/MEDIUM 问题。</div>
           </section>
           <section id="decisions" class="card">
             <h2>8. 决策记录</h2>
