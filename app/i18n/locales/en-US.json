@@ -181,7 +181,7 @@
     "coverImage": "Cover Image",
     "selectCover": "Select cover image",
     "uploadCover": "Upload Cover",
-    "coverSupported": "Supports JPG, PNG, GIF; max size 5MB",
+    "coverSupported": "Supports JPG, PNG, GIF and WebP up to 5 MB",
     "uploadCoverFailed": "Cover upload failed",
     "enterNewName": "Enter new name",
     "enterNewTagName": "Enter new tag name",
@@ -326,8 +326,8 @@
     "addedAt": "Added at",
     "adminActions": "Administrator controls",
     "annotationMerge": "Merge annotations and messages",
-    "setSole": "Set as Private",
     "readingStateLoginHint": "Sign in to add this book to your shelf and set its reading status.",
+    "setSole": "Set as Private",
     "seriesIndex": "Series index",
     "seriesIndexHint": "Whole or decimal numbers (for example 1, 2.5); leave empty to use 1",
     "seriesIndexValue": "Series index {index}",
@@ -739,7 +739,7 @@
     "uploadNotice": "Large files are uploaded automatically in chunks, please keep your network connection stable.",
     "uploadProgress": "Uploading... {percent}%",
     "uploadMerging": "Chunks uploaded, merging file...",
-    "selectEbook": "Please select an ebook to upload",
+    "selectEbook": "Choose ebook files",
     "uploadBatchLimit": "Up to {count} files per batch",
     "uploadTooManyFiles": "The batch limit is {count} files. Choose fewer files.",
     "removeUploadFile": "Remove {name}",
@@ -861,6 +861,14 @@
         "refresh": "Refresh",
         "autoUpdateBookInfo": "Auto Update Book Info...",
         "bulkDelete": "Delete Selected"
+      },
+      "writeMeta": {
+        "action": "Write metadata in bulk",
+        "confirm": "Write the current library metadata to the EPUB, AZW3, and PDF files of the {count} selected books. This overwrites the metadata already in those files.",
+        "submit": "Write to files",
+        "progress": "Writing metadata. Processed {done} of {total} books.",
+        "summary": "Succeeded {succeeded}, partially succeeded {partial}, failed {failed}, unconfirmed {unconfirmed}.",
+        "unconfirmed": "No result was received from the server. The write could not be confirmed."
       },
       "label": {
         "search": "Search",
