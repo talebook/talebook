@@ -736,14 +736,6 @@ const cards = computed(() => [
     {
         key: 'userSettings',
         title: t('admin.settings.section.userSettings'),
-        fields: [
-            {
-                key: 'REVIEW_REQUIRES_APPROVAL',
-                icon: 'mdi-star-circle-outline',
-                label: t('admin.settings.label.reviewRequiresApproval'),
-                type: 'checkbox',
-            },
-        ],
         groups: [
             { key: 'ALLOW_AUDIOBOOK_STUDIO', label: t('admin.settings.label.allowAudioStudio') },
             {
@@ -889,16 +881,6 @@ const cards = computed(() => [
         ],
     },
     {
-        key: 'aiAssistantSettings',
-        title: t('admin.settings.section.aiAssistantSettings'),
-        fields: [
-            { key: 'ai_assistant_enabled', label: t('admin.settings.label.aiAssistantEnabled'), type: 'checkbox' },
-            { icon: 'mdi-robot', key: 'ai_assistant_max_tool_calls', label: t('admin.settings.label.aiAssistantMaxToolCalls'), type: 'number' },
-            { icon: 'mdi-comment-processing', key: 'ai_assistant_max_steps', label: t('admin.settings.label.aiAssistantMaxSteps'), type: 'number' },
-            { icon: 'mdi-history', key: 'ai_assistant_context_turns', label: t('admin.settings.label.aiAssistantContextTurns'), type: 'number' },
-        ],
-    },
-    {
         key: 'advancedSettings',
         title: t('admin.settings.section.advancedSettings'),
         fields: [
@@ -977,7 +959,7 @@ const cards = computed(() => [
 const navGroupDefs = [
     { key: 'site', titleKey: 'admin.settings.group.site', keys: ['basicInfo', 'bookCategories', 'friendshipLinks'] },
     { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'socialLogin', 'captchaSettings'] },
-    { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'aiAssistantSettings', 'webdavSettings', 'koreaderSettings'] },
+    { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings', 'koreaderSettings'] },
     { key: 'system', titleKey: 'admin.settings.group.system', keys: ['advancedSettings', 'calibreLibrary', 'databaseManagement', 'sslManagement', 'trashManagement', 'updateCheck'] },
 ];
 
@@ -1132,8 +1114,8 @@ const save_settings = () => {
 };
 
 const show_sns_config = (s) => {
-    var msg = `${t('admin.settings.message.goTo')}${s.text}${t('admin.settings.message.configurationPage')} <a href="${s.link}" target="_blank">${t('common.link')}</a> ${t('admin.settings.message.getKeysAndSetCallback')}<br/>
-    <code>${site_url.value}/auth/complete/${s.value}.do</code>`;
+    // 告警弹窗按纯文本渲染，链接与回调地址也以纯文本展示，避免出现原始 HTML 标签。
+    var msg = `${t('admin.settings.message.goTo')}${s.text}${t('admin.settings.message.configurationPage')} ${s.link} ${t('admin.settings.message.getKeysAndSetCallback')}\n${site_url.value}/auth/complete/${s.value}.do`;
     if ($alert) $alert('success', msg);
 };
 
