@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设备推送目标网段限制与游客推送默认关闭 · ACTIVE</title>
+<style>
+body { margin: 2rem auto; max-width: 54rem; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+code { overflow-wrap: anywhere; }
+table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .95rem; }
+th, td { border: 1px solid #d0d7de; padding: 6px 10px; text-align: left; vertical-align: top; }
+th { background: #f6f8fa; }
+</style>
+</head>
+<body>
+<header><h1>设备推送目标网段限制与游客推送默认关闭</h1><p>2026-12-31 · webserver · ACTIVE · TB-653 / PR #1192</p></header>
+<main>
+<h2>1. 原始诉求</h2>
+<p>设备推送允许读者填写任意设备 URL，服务端随后向该地址发起上传请求，可被用来探测或攻击内网回环、链路本地及云元数据地址；同时游客推送默认开启，部署者未主动配置时陌生访客就能驱动服务器发起投递。需要限制目标网段、把上传连接固定到已校验地址，并将游客推送默认关闭。</p>
+<h2>2. 目标与边界</h2>
+<ul>
+<li>设备地址只接受 <code>http</code> / <code>https</code> 绝对地址，拒绝 URL 中的用户名密码。</li>
+<li>只允许公网地址或局域网私有网段（<code>10.0.0.0/8</code>、<code>172.16.0.0/12</code>、<code>192.168.0.0/16</code>、<code>fc00::/7</code>）；回环、链路本地、组播、未指定、保留地址以及解析失败的主机名一律拒绝。</li>
+<li>主机名只解析一次，连接固定到校验通过的 IP 列表，Host 头与 TLS SNI 仍使用原主机名，避免 DNS 重绑定绕过；不读取环境代理、不跟随重定向。</li>
+<li><code>ALLOW_GUEST_PUSH</code> 默认改为 <code>False</code>，管理员仍可通过系统设置显式开启。</li>
+<li>不改变设备存储结构、推送插件协议和既有登录用户推送权限语义。</li>
+</ul>
+<h2>3. 方案</h2>
+<ol>
+<li><code>normalize_device_url()</code> 做语法与字面量 IP 校验；<code>resolve_device_url()</code> 解析主机名并对每个解析结果应用 <code>_address_is_allowed()</code>，返回归一化 URL 与去重后的已校验 IP 列表。</li>
+<li>新增 <code>_PinnedPoolManager</code>、<code>_PinnedHTTPAdapter</code> 与 <code>_open_pinned_socket()</code>，通过自定义 urllib3 连接类直接连接校验过的 IP；保留原主机名用于 Host 与 TLS SNI。</li>
+<li>上传出口禁用代理与重定向，上游错误只写服务端日志，对外返回通用错误。</li>
+<li>设置默认值 <code>ALLOW_GUEST_PUSH False</code>，同步更新 <code>spec/插件/发送到设备.md</code> 的权限与设备地址校验规则。</li>
+</ol>
+<h2>4. 测试结果</h2>
+<ul>
+<li><code>PYTHONPATH=. python -m pytest -q tests/test_push_device_address.py</code>：47 passed，覆盖拒绝回环/链路本地/云元数据/组播/保留地址、允许局域网与公网、逐个校验解析地址、DNS 重绑定连接固定、地址语法拒绝及插件投递路径。</li>
+<li>新增 <code>app/test/components/AdminUsersGuestPermission.spec.ts</code>，页面级验证管理后台访客权限复选框按后端 <code>ALLOW_GUEST_PUSH</code> 展示，默认关闭时为未勾选、开启时勾选；运行 <code>npx vitest run test/components/AdminUsersGuestPermission.spec.ts</code>：2 passed。</li>
+<li>依赖 Calibre 的 <code>tests/test_main.py</code> 推送权限矩阵由 CI 的 <code>make pytest</code> 执行；本机无 Calibre 模块。</li>
+</ul>
+<h2>5. 决策记录</h2>
+<ul>
+<li><strong>2026-12-31：</strong>采用「解析一次并在连接层固定 IP」而非仅在校验时检查，彻底消除 DNS 重绑定 TOCTOU；<code>requests</code>/<code>urllib3</code> 默认自动跟随重定向和读取代理，会绕过地址校验，因此显式关闭。</li>
+<li><strong>2026-12-31：</strong>保留 <code>ALLOW_GUEST_PUSH</code> 作为管理员兼容开关，仅调整默认值；设置界面新增页面级测试防止前后端默认值漂移。</li>
+</ul>
+</main>
+</body>
+</html>

@@ -469,6 +469,7 @@
 
 <script setup>
 import { ref, onMounted, computed } from 'vue';
+import { useHead, useNuxtApp } from 'nuxt/app';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
 
