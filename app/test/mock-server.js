@@ -1506,16 +1506,248 @@ router.get('/api/reading', eventHandler(() => ({
 })));
 
 // Search
+const mockSearchFields = [
+  { name: 'title', type: 'text', ops: ['contains', 'exact'], negate: true, label: '书名' },
+  { name: 'author', type: 'text', ops: ['contains', 'exact'], negate: true, label: '作者' },
+  { name: 'tag', type: 'text', ops: ['contains', 'exact'], negate: true, label: '标签' },
+  { name: 'publisher', type: 'text', ops: ['contains', 'exact'], negate: true, label: '出版社' },
+  { name: 'series', type: 'text', ops: ['contains', 'exact'], negate: true, label: '丛书' },
+  { name: 'format', type: 'text', ops: ['contains', 'exact'], negate: true, label: '格式' },
+  { name: 'rating', type: 'rating', ops: ['range'], negate: true, min: 0, max: 10, label: '评分' },
+  { name: 'pubdate', type: 'date', ops: ['range'], negate: true, label: '出版日期' },
+];
+
+router.get('/api/search/fields', eventHandler(() => ({
+  err: 'ok',
+  schema_version: 1,
+  fields: mockSearchFields,
+  text_ops: ['contains', 'exact'],
+  range_ops: ['range'],
+  sort: { fields: ['title', 'author', 'rating', 'pubdate', 'timestamp'], orders: ['asc', 'desc'], default: 'relevance' },
+  limits: { max_clauses: 20, max_text_length: 200, max_raw_length: 500, max_raw_depth: 8, max_rating: 10 },
+  raw: { enabled: true, max_length: 500, max_depth: 8, fields: ['title', 'authors', 'author', 'tags', 'tag', 'publisher', 'series', 'formats', 'format', 'rating', 'pubdate'] },
+})));
+
+const mockFieldValues = (book, field) => {
+  if (field === 'title') return [book.title || ''];
+  if (field === 'author') return book.authors || [book.author || ''];
+  if (field === 'tag') return book.tags || [];
+  if (field === 'publisher') return [book.publisher || ''];
+  if (field === 'series') return [book.series || ''];
+  if (field === 'format') return book.available_formats || [];
+  return [];
+};
+
+const mockClauseExpression = (clause) => {
+  const calibre = { author: 'authors', tag: 'tags', format: 'formats' }[clause.field] || clause.field;
+  if (clause.field === 'rating' || clause.field === 'pubdate') {
+    const parts = [];
+    if (clause.min !== null && clause.min !== undefined && clause.min !== '') parts.push(`${calibre}:>=${clause.min}`);
+    if (clause.max !== null && clause.max !== undefined && clause.max !== '') parts.push(`${calibre}:<=${clause.max}`);
+    let expression = parts.join(' and ');
+    if (parts.length > 1) expression = `(${expression})`;
+    return clause.negate ? `not (${expression})` : expression;
+  }
+  const escaped = String(clause.value || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  let expression = clause.op === 'exact' ? `${calibre}:"=${escaped}"` : `${calibre}:"${escaped}"`;
+  return clause.negate ? `not (${expression})` : expression;
+};
+
+const mockClauseText = (clause) => {
+  const labels = { title: '书名', author: '作者', tag: '标签', publisher: '出版社', series: '丛书', format: '格式', rating: '评分', pubdate: '出版日期' };
+  const label = labels[clause.field] || clause.field;
+  let text;
+  if (clause.field === 'rating' || clause.field === 'pubdate') {
+    if (clause.min !== null && clause.min !== undefined && clause.min !== '' && clause.max !== null && clause.max !== undefined && clause.max !== '') {
+      text = `${label}在 ${clause.min} 至 ${clause.max} 之间`;
+    } else if (clause.min !== null && clause.min !== undefined && clause.min !== '') {
+      text = `${label}不低于 ${clause.min}`;
+    } else {
+      text = `${label}不高于 ${clause.max}`;
+    }
+  } else if (clause.op === 'exact') {
+    text = `${label}等于“${clause.value}”`;
+  } else {
+    text = `${label}包含“${clause.value}”`;
+  }
+  return clause.negate ? `排除：${text}` : text;
+};
+
+const mockClauseMatches = (book, clause) => {
+  let matched = false;
+  if (clause.field === 'rating') {
+    const rating = Number(book.rating || 0);
+    const min = clause.min === null || clause.min === undefined || clause.min === '' ? null : Number(clause.min);
+    const max = clause.max === null || clause.max === undefined || clause.max === '' ? null : Number(clause.max);
+    matched = (min === null || rating >= min) && (max === null || rating <= max);
+  } else if (clause.field === 'pubdate') {
+    const value = String(book.pubdate || '').slice(0, 10);
+    const min = clause.min ? (String(clause.min).length === 4 ? `${clause.min}-01-01` : String(clause.min)) : null;
+    const max = clause.max ? (String(clause.max).length === 4 ? `${clause.max}-12-31` : String(clause.max)) : null;
+    matched = (!min || value >= min) && (!max || value <= max);
+  } else {
+    const values = mockFieldValues(book, clause.field).map(item => String(item).toLowerCase());
+    const needle = String(clause.value || '').toLowerCase();
+    matched = clause.op === 'exact' ? values.includes(needle) : values.some(item => item.includes(needle));
+  }
+  return clause.negate ? !matched : matched;
+};
+
+const parseMockFilters = (raw) => {
+  if (!raw) return { filters: null, error: null };
+  try {
+    const payload = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!payload || typeof payload !== 'object' || !Array.isArray(payload.clauses) || !payload.clauses.length) {
+      return { filters: null, error: { path: 'filters.clauses', code: 'clauses.empty', message: '请至少添加一个筛选条件' } };
+    }
+    if (payload.match && !['all', 'any'].includes(payload.match)) {
+      return { filters: null, error: { path: 'filters.match', code: 'match.invalid', message: '顶层组合只能是全部满足或任一满足' } };
+    }
+    for (const [index, clause] of payload.clauses.entries()) {
+      if (!clause || !mockSearchFields.some(field => field.name === clause.field)) {
+        return { filters: null, error: { path: `filters.clauses[${index}].field`, code: 'field.unsupported', message: '不支持的筛选字段' } };
+      }
+      if (clause.field === 'rating' || clause.field === 'pubdate') {
+        if ((clause.min === undefined || clause.min === null || clause.min === '') && (clause.max === undefined || clause.max === null || clause.max === '')) {
+          return { filters: null, error: { path: `filters.clauses[${index}].min`, code: 'range.required', message: '请至少填写范围的一个端点' } };
+        }
+      } else if (!String(clause.value ?? '').trim()) {
+        return { filters: null, error: { path: `filters.clauses[${index}].value`, code: 'value.required', message: '请输入筛选值' } };
+      }
+    }
+    return { filters: payload, error: null };
+  } catch {
+    return { filters: null, error: { path: 'filters', code: 'filters.invalid_json', message: '筛选条件不是有效的 JSON' } };
+  }
+};
+
 router.get('/api/search', eventHandler((event) => {
   const query = getQuery(event);
-  const name = query.name || '';
-  const books = readJson('books.json') || [];
-  const filtered = books.filter(b => b.title.includes(name));
+  const name = String(query.name || '').trim();
+  const { filters, error } = parseMockFilters(query.filters);
+  if (error) {
+    return { err: 'params.search.invalid', msg: '搜索条件有误', errors: [error] };
+  }
+  if (!name && !filters) {
+    return { err: 'params.invalid', msg: '请输入搜索关键字' };
+  }
+  let books = readJson('books.json') || [];
+  const clauses = [];
+  if (filters) {
+    const match = filters.match === 'any' ? 'any' : 'all';
+    const normalizedClauses = [];
+    let canonical;
+    if (name) {
+      const escaped = name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      clauses.push({ index: 0, kind: 'keyword', op: 'contains', value: name, text: `关键词“${name}”`, canonical: `"${escaped}"` });
+      books = books.filter(book => (`${book.title || ''} ${(book.authors || []).join(' ')}`).includes(name));
+    }
+    for (const [index, clause] of filters.clauses.entries()) {
+      clauses.push({
+        index,
+        kind: 'filter',
+        field: clause.field,
+        op: clause.field === 'rating' || clause.field === 'pubdate' ? 'range' : (clause.op || 'contains'),
+        negate: Boolean(clause.negate),
+        text: mockClauseText(clause),
+        canonical: mockClauseExpression(clause),
+        ...(clause.field === 'rating' || clause.field === 'pubdate' ? { min: clause.min ?? null, max: clause.max ?? null } : { value: clause.value }),
+      });
+      normalizedClauses.push(clause.field === 'rating' || clause.field === 'pubdate'
+        ? { field: clause.field, op: 'range', min: clause.min ?? null, max: clause.max ?? null, negate: Boolean(clause.negate) }
+        : { field: clause.field, op: clause.op || 'contains', value: String(clause.value || '').trim(), negate: Boolean(clause.negate) });
+    }
+    const connector = match === 'any' ? ' or ' : ' and ';
+    const filterExpression = filters.clauses.map(mockClauseExpression).join(connector);
+    const keywordClause = name ? clauses[0] : null;
+    const filterText = (match === 'any' ? '任一满足：' : '全部满足：') + filters.clauses.map(mockClauseText).join(match === 'any' ? ' 或 ' : ' 且 ');
+    canonical = keywordClause ? `(${keywordClause.canonical}) and (${filterExpression})` : filterExpression;
+    const humanReadable = keywordClause ? `${keywordClause.text}；${filterText}` : filterText;
+    books = books.filter(book => {
+      const matched = filters.clauses.map(clause => mockClauseMatches(book, clause));
+      return match === 'any' ? matched.some(Boolean) : matched.every(Boolean);
+    });
+    const sortField = query.sort ? String(query.sort) : '';
+    const sortOrder = query.order === 'desc' ? 'desc' : 'asc';
+    if (sortField) {
+      const sortValue = book => {
+        if (sortField === 'author') return (book.authors || []).join(' ').toLowerCase();
+        if (sortField === 'rating') return Number(book.rating || 0);
+        if (sortField === 'pubdate' || sortField === 'timestamp') return String(book[sortField] || '');
+        return String(book[sortField] || '').toLowerCase();
+      };
+      books = books.slice().sort((a, b) => {
+        const av = sortValue(a);
+        const bv = sortValue(b);
+        const result = av < bv ? -1 : av > bv ? 1 : 0;
+        return sortOrder === 'desc' ? -result : result;
+      });
+    }
+    const total = books.length;
+    const start = Number(query.start) || 0;
+    const size = Number(query.size) || 60;
+    return {
+      err: 'ok',
+      title: `搜索：${name || humanReadable}`,
+      total,
+      hit_count: total,
+      canonical_query: canonical,
+      human_readable: humanReadable,
+      clauses,
+      books: books.slice(start, start + size),
+      search: {
+        mode: 'structured',
+        schema_version: 1,
+        canonical_query: canonical,
+        human_readable: humanReadable,
+        match,
+        keyword: name,
+        clauses,
+        filters: { schema_version: 1, match, clauses: normalizedClauses },
+        sort: sortField || null,
+        order: sortField ? sortOrder : null,
+        hit_count: total,
+      },
+    };
+  }
+  books = books.filter(b => b.title.includes(name));
+  if (query.sort) {
+    const sortField = String(query.sort);
+    const sortOrder = query.order === 'desc' ? 'desc' : 'asc';
+    books = books.slice().sort((a, b) => {
+      let av = sortField === 'rating' ? Number(a.rating || 0) : String(a[sortField] || '').toLowerCase();
+      let bv = sortField === 'rating' ? Number(b.rating || 0) : String(b[sortField] || '').toLowerCase();
+      const result = av < bv ? -1 : av > bv ? 1 : 0;
+      return sortOrder === 'desc' ? -result : result;
+    });
+  }
+  const total = books.length;
+  const start = Number(query.start) || 0;
+  const size = Number(query.size) || 60;
+  const rawClauses = [{ index: 0, kind: 'raw', text: `原始查询：${name}`, canonical: name }];
   return {
     err: 'ok',
     title: `搜索：${name}`,
-    total: filtered.length,
-    books: filtered
+    total,
+    hit_count: total,
+    canonical_query: name,
+    human_readable: `原始查询：${name}`,
+    clauses: rawClauses,
+    books: books.slice(start, start + size),
+    search: {
+      mode: 'raw',
+      schema_version: 1,
+      canonical_query: name,
+      human_readable: `原始查询：${name}`,
+      match: null,
+      keyword: '',
+      raw_query: name,
+      clauses: rawClauses,
+      filters: null,
+      sort: query.sort ? String(query.sort) : null,
+      order: query.sort ? (query.order === 'desc' ? 'desc' : 'asc') : null,
+      hit_count: total,
+    },
   };
 }));
 
