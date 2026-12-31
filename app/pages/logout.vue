@@ -39,6 +39,7 @@
 
 <script setup>
 import { withBasePath } from '@/utils/base-path';
+import { useNuxtApp, useHead } from 'nuxt/app';
 import { useMainStore } from '@/stores/main';
 import { ref, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -53,6 +54,9 @@ const logout = async () => {
     try {
         const rsp = await $backend('/user/sign_out');
         msg.value = rsp.msg || t('auth.loggedOut');
+        // 服务端已吊销会话并清除 Cookie；同步重置本地用户状态，
+        // 使页头隐藏登录态、AI 助手连接随之关闭。
+        store.logout();
     } catch (error) {
         console.error('Logout error:', error);
     }
