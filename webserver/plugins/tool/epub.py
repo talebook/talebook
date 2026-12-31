@@ -140,14 +140,27 @@ def normalize_zip_path(href):
     return "/".join(parts)
 
 
+# 固定 ZIP 条目时间戳与属性，确保相同输入重复打包逐字节一致。
+_FIXED_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def _write_zip_entry(zout, name, data, compress_type):
+    info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
+    info.compress_type = compress_type
+    info.create_system = 0
+    info.external_attr = 0o644 << 16
+    zout.writestr(info, data)
+
+
 def write_epub_zip(entries, out_path):
-    """规范重写 zip：mimetype 置首且 ZIP_STORED，其余 DEFLATED。"""
+    """规范重写 zip：mimetype 置首且 ZIP_STORED，其余 DEFLATED，并使用固定时间戳。"""
     order = [k for k in entries if k != "mimetype"]
     with zipfile.ZipFile(out_path, "w") as zout:
-        zout.writestr(
-            zipfile.ZipInfo("mimetype"),
+        _write_zip_entry(
+            zout,
+            "mimetype",
             entries.get("mimetype", b"application/epub+zip"),
-            compress_type=zipfile.ZIP_STORED,
+            zipfile.ZIP_STORED,
         )
         for name in order:
-            zout.writestr(name, entries[name], compress_type=zipfile.ZIP_DEFLATED)
+            _write_zip_entry(zout, name, entries[name], zipfile.ZIP_DEFLATED)

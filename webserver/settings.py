@@ -88,6 +88,13 @@ settings = {
     "EPUB_VIEWER": "creader.html",
     "PDF_VIEWER": "/static/pdfjs/web/viewer.html?file=%(pdf_url)s",
 
+    # 批注合并进 EPUB 派生版与管理员短留言配置（可在配置文件覆盖）
+    "ANNOTATION_MERGE_ENABLED": True,
+    "ANNOTATION_MERGE_UNLOCATED_THRESHOLD": 10,
+    "ANNOTATION_MERGE_MAX_ANNOTATIONS": 2000,
+    "BOTTLE_MESSAGE_MAX_LENGTH": 500,
+    "BOTTLE_MAX_PER_WRITE": 100,
+
     "AUDIOBOOK_ENABLED": True,
     "AUDIOBOOK_PATH": "/data/books/audiobooks",
     "ALLOW_AUDIOBOOK_STUDIO": True,
