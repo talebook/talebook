@@ -147,11 +147,18 @@ def test_autofill_only_supplies_series_when_missing(monkeypatch, existing_series
     monkeypatch.setattr(service, "db", db)
     monkeypatch.setattr(service, "session_maker", None)
     monkeypatch.setattr("webserver.services.autofill.utils.get_title_sort", lambda title: title)
-    remote = SimpleNamespace(series="Online series", series_index=8, cover_data=(None, None))
+    remote = SimpleNamespace(
+        title="Book",
+        authors=["Author"],
+        series="Online series",
+        series_index=8,
+        cover_data=(None, None),
+    )
     # Patch the class so teardown leaves no bound method on the shared service instance.
     monkeypatch.setattr(AutoFillService, "plugin_search_best_book_info", lambda self, mi: remote)
     metadata = SimpleNamespace(
         title="Book",
+        authors=["Author"],
         series=existing_series,
         series_index=2 if existing_series else None,
         cover_data=(None, None),

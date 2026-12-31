@@ -12,6 +12,12 @@
                     @confirm="confirm_conversion"
                 />
 
+                <BookShareDialog
+                    v-if="book.id > 0"
+                    v-model="dialog_share"
+                    :book="book"
+                />
+
                 <!-- Send to Device Dialog -->
                 <v-dialog
                     v-model="dialog_send_to_device"
@@ -836,6 +842,7 @@
                     :has-mixed-media-formats="hasMixedMediaFormats"
                     :book-tool-actions="bookToolActions"
                     :setting-media-type="setting_media_type"
+                    :can-share="!!store.user.is_admin"
                     @download="dialog_download = true"
                     @send-to-device="dialog_send_to_device = true"
                     @save-meta="save_meta_to_file"
@@ -846,6 +853,7 @@
                     @set-media-type="set_media_type"
                     @get-refer="get_refer"
                     @set-scope="set_scope"
+                    @share="dialog_share = true"
                     @delete-book="delete_book"
                 />
 
@@ -904,6 +912,7 @@ import { useMainStore } from '@/stores/main';
 import BookCards_Small from '~/components/BookCards_Small.vue';
 import BookConvertDialog from '~/components/BookConvertDialog.vue';
 import BookDetailActions from '~/components/BookDetailActions.vue';
+import BookShareDialog from '~/components/BookShareDialog.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
 import BookVersions from '~/components/BookVersions.vue';
 import { READING_STATE, useBookReadingState } from '~/composables/useBookReadingState';
@@ -996,6 +1005,7 @@ const dialog_download = ref(false);
 const dialog_send_to_device = ref(false);
 const dialog_refer = ref(false);
 const dialog_convert = ref(false);
+const dialog_share = ref(false);
 const converting_book = ref(false);
 const conversion_options = ref([]);
 

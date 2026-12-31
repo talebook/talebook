@@ -238,13 +238,13 @@
                         />
                         {{ t('book.loading') }}
                     </div>
-                    <div
+                    <ReaderChapterContent
                         v-show="!loading"
-                        class="novel-content"
-                        v-html="novelContent"
+                        :title="chapterTitle"
+                        :content="chapterText"
                     />
                     <div
-                        v-show="novelContent && !loading"
+                        v-show="hasChapterContent && !loading"
                         class="d-flex justify-space-between mt-4"
                     >
                         <v-btn
@@ -287,6 +287,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useMainStore } from '@/stores/main';
 import AppFooter from '~/components/AppFooter.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
+import ReaderChapterContent from '~/components/ReaderChapterContent.vue';
 
 const { locale, locales } = useI18n();
 
@@ -317,7 +318,9 @@ const inited = ref(false);
 const wait = ref(0);
 const announcement = ref('');
 const name = ref(null);
-const novelContent = ref('');
+const chapterTitle = ref('');
+const chapterText = ref('');
+const hasChapterContent = computed(() => Boolean(chapterTitle.value || chapterText.value));
 const selected = ref(-1);
 const loading = ref(true);
 const { t } = useI18n();
@@ -616,13 +619,18 @@ const getNovelContent = (i, remember = true) => {
         .then(res => {
             if (disposed || request !== chapterRequest) return;
             if (res.err !== 'ok') {
-                novelContent.value = t('book.contentError') + res.msg;
+                chapterTitle.value = '';
+                chapterText.value = t('book.contentError') + res.msg;
                 return;
             }
-            novelContent.value = `<h3>${title}</h3><br>${res.content}`;
+            chapterTitle.value = title || '';
+            chapterText.value = res.content || '';
             if (remember) saveChapter(start);
         }).catch(() => {
-            if (!disposed && request === chapterRequest) novelContent.value = t('book.prepareError');
+            if (!disposed && request === chapterRequest) {
+                chapterTitle.value = '';
+                chapterText.value = t('book.prepareError');
+            }
         }).finally(() => {
             if (disposed || request !== chapterRequest) return;
             loading.value = false;

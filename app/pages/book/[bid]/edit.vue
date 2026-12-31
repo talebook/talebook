@@ -172,21 +172,6 @@
                                     sm="6"
                                 >
                                     <v-text-field
-                                        v-model="book.series_index"
-                                        :label="t('book.seriesIndex')"
-                                        :hint="t('book.seriesIndexHint')"
-                                        persistent-hint
-                                        :disabled="!book.series"
-                                        inputmode="decimal"
-                                        data-testid="series-index-input"
-                                    />
-                                </v-col>
-                                <v-col
-                                    class="py-0"
-                                    cols="12"
-                                    sm="6"
-                                >
-                                    <v-text-field
                                         v-model="book.publisher"
                                         :label="t('book.field.publisher')"
                                     />
@@ -317,7 +302,7 @@ const { $backend, $alert } = useNuxtApp();
 const { t } = useI18n();
 
 const bookid = route.params.bid;
-const book = ref({'id': 0, 'files': [], 'tags': [], 'aliases': [], 'pubdate': '', 'series_index': null});
+const book = ref({'id': 0, 'files': [], 'tags': [], 'aliases': [], 'pubdate': ''});
 const author_input = ref(null);
 const tag_input = ref(null);
 const coverFile = ref(null);
@@ -435,15 +420,6 @@ const save_book = async () => {
             bookData.authors = ['__DELETE__'];
         }
         
-        // 卷序只在设置了丛书时提交；留空表示恢复 Calibre 默认卷序 1。
-        if (String(bookData.series || '').trim()) {
-            if (bookData.series_index === '' || bookData.series_index === null || bookData.series_index === undefined) {
-                bookData.series_index = '__DELETE__';
-            }
-        } else {
-            delete bookData.series_index;
-        }
-
         // 处理空字段
         const fieldsToCheck = ['title', 'series', 'publisher', 'isbn', 'language', 'comments', 'pubdate'];
         for (const field of fieldsToCheck) {

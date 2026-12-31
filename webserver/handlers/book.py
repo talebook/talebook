@@ -35,6 +35,7 @@ from webserver.handlers.captcha import book_captcha_enabled, require_book_captch
 from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import (
     AudiobookEdition,
+    BookShare,
     Item,
     ReadingState,
 )
@@ -52,6 +53,8 @@ from webserver.services.aliases import AliasService, clean_aliases, find_simplif
 from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
+from webserver.services.book_access_service import BookAccessService
+from webserver.services.book_share_service import BookShareService
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
@@ -148,7 +151,7 @@ def readest_export_html():
     raise web.HTTPError(503, reason=_("暂时无法使用 Readest"))
 
 
-def require_online_read_permission(handler, structured=False):
+def require_online_read_permission(handler, structured=False, book_id=None, unauthenticated_status=None):
     """Apply the permission policy shared by /read and reader resources."""
     user = handler.current_user
     if getattr(handler, "inactive_user", None) is not None:
@@ -160,7 +163,9 @@ def require_online_read_permission(handler, structured=False):
         raise web.HTTPError(403, reason=_("无权在线阅读，请先登录注册邮箱激活账号。"))
     guest_like = not user or demo_mode.is_demo_restricted(CONF, user)
     if guest_like:
-        if not CONF["ALLOW_GUEST_READ"]:
+        if not CONF["ALLOW_GUEST_READ"] and not BookAccessService.share_read_granted(handler, book_id):
+            if unauthenticated_status is not None:
+                raise web.HTTPError(unauthenticated_status, reason=_("请先登录"))
             handler.redirect("/login")
             return False
     elif user.can_read():
@@ -812,9 +817,7 @@ class BookRefer(BaseHandler):
         if stream == "1":
             import json
 
-            origin = self.request.headers.get("origin", "*")
-            self.set_header("Access-Control-Allow-Origin", origin)
-            self.set_header("Access-Control-Allow-Credentials", "true")
+            self.set_cors_headers()
             self.set_header("Cache-Control", "max-age=0")
             self.set_header("Content-Type", "application/x-ndjson")
             self.set_header("X-Accel-Buffering", "no")
@@ -1269,20 +1272,25 @@ class BookDelete(BaseHandler):
 
         self.session.query(ScanFile).filter(ScanFile.book_id == bid).delete()
         AliasService(self.session).delete_book_aliases(bid)
+        self.session.query(BookShare).filter(BookShare.book_id == bid).delete(synchronize_session=False)
         if external_indexed:
             self.session.query(Item).filter(Item.book_id == bid).delete()
         self.session.commit()
+        BookShareService.invalidate_cache()
         self.add_msg("success", _("删除书籍《%s》") % book["title"])
         return {"err": "ok", "msg": _("删除成功")}
 
 
-def book_download_denial(handler):
+def book_download_denial(handler, book_id=None, allow_share_read=False):
     user = handler.current_user
     if getattr(handler, "inactive_user", None) is not None:
         return "inactive", _("无权操作，请先登录注册邮箱激活账号。")
     # 演示账号遵循访客下载权限。
     if not user or demo_mode.is_demo_restricted(CONF, user):
-        if not CONF["ALLOW_GUEST_DOWNLOAD"]:
+        share_allowed = BookAccessService.share_download_granted(handler, book_id)
+        if allow_share_read:
+            share_allowed = share_allowed or BookAccessService.share_read_granted(handler, book_id)
+        if not CONF["ALLOW_GUEST_DOWNLOAD"] and not share_allowed:
             return "not_login", _("请先登录")
     elif not user.can_save():
         return "permission", _("无权操作")
@@ -1308,11 +1316,30 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         self.is_inline = self.get_argument("inline", "") == "1"
         BaseHandler.initialize(self)
 
+    def _request_book_id(self):
+        filename = self.request.path.rstrip("/").split("/")[-1]
+        bid, dot, _fmt = filename.rpartition(".")
+        return int(bid) if dot and bid.isascii() and bid.isdigit() else None
+
+    def _request_format(self):
+        filename = self.request.path.rstrip("/").split("/")[-1]
+        bid, dot, fmt = filename.rpartition(".")
+        if not dot or not (bid.isascii() and bid.isdigit()) or not fmt:
+            return ""
+        return fmt.lower()
+
     def prepare(self):
         BaseHandler.prepare(self)
-        if self.is_inline and not self.is_opds and not require_online_read_permission(self):
+        book_id = self._request_book_id()
+        if self.is_inline and not self.is_opds and not require_online_read_permission(self, book_id=book_id):
             return
-        denial = book_download_denial(self)
+        # 只读分享的在线阅读例外仅适用于 PDF 内联流；其他格式即使带 inline=1 也按下载权限校验。
+        allow_share_read = self.is_inline and not self.is_opds and self._request_format() == "pdf"
+        denial = book_download_denial(
+            self,
+            book_id=book_id,
+            allow_share_read=allow_share_read,
+        )
         if denial:
             code, reason = denial
             if code == "not_login":
@@ -2150,7 +2177,7 @@ class BookRead(BaseHandler):
 
     def get(self, id):
         guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
-        if not require_online_read_permission(self):
+        if not require_online_read_permission(self, book_id=id):
             return
 
         book = self.get_book_or_404(id)
@@ -2192,7 +2219,7 @@ class BookRead(BaseHandler):
         if "fmt_pdf" in book:
             # PDF类书籍需要检查下载权限。
             if guest_like:
-                if not CONF["ALLOW_GUEST_DOWNLOAD"]:
+                if not CONF["ALLOW_GUEST_DOWNLOAD"] and not BookAccessService.share_read_granted(self, book_id):
                     return self.redirect("/login")
             elif not self.current_user.can_save():
                 raise web.HTTPError(403, reason=_("无权在线阅读PDF类书籍"))
@@ -2239,7 +2266,7 @@ class BookReaderBootstrap(BaseHandler):
         if self.get_argument("engine", "") != "readest":
             self.set_status(400)
             return {"err": "reader.engine_unsupported"}
-        if not require_online_read_permission(self, structured=True):
+        if not require_online_read_permission(self, structured=True, book_id=id):
             return
         book = self.get_book(id, raise_exception=False)
         if not book:
@@ -2327,7 +2354,9 @@ class BookReaderResource(BaseHandler, web.StaticFileHandler):
 
     def prepare(self):
         BaseHandler.prepare(self)
-        if not require_online_read_permission(self):
+        match = re.search(r"/read/resource/([0-9]+)\.epub", self.request.path, re.IGNORECASE)
+        book_id = match.group(1) if match else None
+        if not require_online_read_permission(self, book_id=book_id):
             return
 
     def parse_url_path(self, url_path):
@@ -2354,32 +2383,40 @@ class BookReaderResource(BaseHandler, web.StaticFileHandler):
 
 class TxtRead(BaseHandler):
     @js
-    @auth
     def get(self):
         bid = self.get_argument("id", "")
         book = self.get_book(bid)
-        if not require_online_read_permission(self, structured=True):
+        if not require_online_read_permission(self, structured=True, book_id=bid):
             return
         if not require_book_captcha(self, bid, "read"):
             return
-        start = int(self.get_argument("start", "0"))
-        end = int(self.get_argument("end", "-1"))
+        try:
+            start = int(self.get_argument("start", "0"))
+            end = int(self.get_argument("end", "-1"))
+        except (TypeError, ValueError):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        if start < 0 or end < -1 or (end != -1 and end < start):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
         logging.info(book)
         fpath = book.get("fmt_txt", None)
         if not fpath:
             return {"err": "format error", "msg": "非txt书籍"}
         with open(fpath, mode="rb") as file:
+            file_size = os.fstat(file.fileno()).st_size
+            if start >= file_size:
+                return {"err": "format error", "msg": "空文件"}
             # 移动文件指针到起始位置
             file.seek(start)
             if end == -1:
                 content = file.read()
             else:
                 # 读取从起始位置到结束位置的内容
-                content = file.read(end - start)
+                content = file.read(min(end, file_size) - start)
         if not content:
             return {"err": "format error", "msg": "空文件"}
         encode = get_content_encoding(content)
-        content = content.decode(encoding=encode, errors="ignore").replace("\r", "").replace("\n", "<br>")
+        # 返回纯文本（保留换行），由前端以文本节点渲染，避免原始内容进入 HTML 解析。
+        content = content.decode(encoding=encode, errors="ignore").replace("\r", "")
         return {"err": "ok", "content": content}
 
 
@@ -2389,7 +2426,7 @@ class BookTxtInit(BaseHandler):
         bid = self.get_argument("id", "")
         test_ready = self.get_argument("test", "")
         book = self.get_book(bid)
-        if not require_online_read_permission(self, structured=True):
+        if not require_online_read_permission(self, structured=True, book_id=bid):
             return
         if not require_book_captcha(self, bid, "read"):
             return
@@ -3016,9 +3053,7 @@ class BookScoped(BaseHandler):
             books_result = self.attach_reading_states([utils.BookFormatter(self, book).format() for book in books])
 
             if stream == "1":
-                origin = self.request.headers.get("origin", "*")
-                self.set_header("Access-Control-Allow-Origin", origin)
-                self.set_header("Access-Control-Allow-Credentials", "true")
+                self.set_cors_headers()
                 self.set_header("Cache-Control", "max-age=0")
                 self.set_header("Content-Type", "application/x-ndjson")
                 self.set_header("X-Accel-Buffering", "no")

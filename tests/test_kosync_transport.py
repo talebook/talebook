@@ -8,7 +8,49 @@ import pytest
 from tornado import web
 from tornado.testing import AsyncHTTPTestCase, gen_test
 
-from webserver.kosync import KOSyncError, PinnedResolver, proxy_request, server_url, validate_payload
+from webserver.kosync import (
+    KOSyncError,
+    PinnedResolver,
+    proxy_request,
+    server_url,
+    validate_payload,
+    validate_resolved_addresses,
+)
+
+
+NON_PUBLIC_ADDRESSES = [
+    ("127.0.0.1", socket.AF_INET),
+    ("127.1.2.3", socket.AF_INET),
+    ("10.0.0.1", socket.AF_INET),
+    ("172.16.0.1", socket.AF_INET),
+    ("192.168.1.1", socket.AF_INET),
+    ("169.254.169.254", socket.AF_INET),
+    ("0.0.0.0", socket.AF_INET),
+    ("224.0.0.1", socket.AF_INET),
+    ("::1", socket.AF_INET6),
+    ("::", socket.AF_INET6),
+    ("fc00::1", socket.AF_INET6),
+    ("fd00::1", socket.AF_INET6),
+    ("fe80::1", socket.AF_INET6),
+    ("fe80::1%12", socket.AF_INET6),
+    ("ff02::1", socket.AF_INET6),
+    ("::ffff:127.0.0.1", socket.AF_INET6),
+    ("::ffff:10.0.0.1", socket.AF_INET6),
+    ("::ffff:169.254.169.254", socket.AF_INET6),
+]
+
+PUBLIC_ADDRESSES = [
+    ("1.1.1.1", socket.AF_INET),
+    ("93.184.216.34", socket.AF_INET),
+    ("2606:2800:220:1:248:1893:25c8:1946", socket.AF_INET6),
+    ("::ffff:93.184.216.34", socket.AF_INET6),
+]
+
+
+def sockaddr_for(address, family):
+    if family == socket.AF_INET6:
+        return (address, 443, 0, 0)
+    return (address, 443)
 
 
 def payload(server="https://sync.example", method="GET", endpoint="/users/auth", **kwargs):
@@ -108,6 +150,14 @@ class Upstream(web.RequestHandler):
 
 
 class TestKOSyncTransport(AsyncHTTPTestCase):
+    def setUp(self):
+        super().setUp()
+        # This suite runs against a local loopback upstream; public-address
+        # enforcement is exercised separately by TestKOSyncAddressPolicy.
+        patcher = mock.patch("webserver.kosync.is_public_address", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def get_app(self):
         app = web.Application([(r"/(.*)", Upstream)])
         app.mode, app.status, app.seen = "normal", 200, []
@@ -156,13 +206,6 @@ class TestKOSyncTransport(AsyncHTTPTestCase):
             await self.call()
 
     @gen_test
-    async def test_private_server_works_without_admin_configuration(self):
-        base = self.get_url("/prefix").rstrip("/")
-        result = await proxy_request(payload(base))
-        assert result["status"] == 200
-        assert result["data"]["authorized"] == "OK"
-
-    @gen_test
     async def test_redirect_is_not_followed(self):
         self._app.mode = "redirect"
         with pytest.raises(KOSyncError, match="redirect"):
@@ -177,16 +220,6 @@ class TestKOSyncTransport(AsyncHTTPTestCase):
         self._app.mode = "large"
         with pytest.raises(KOSyncError):
             await self.call()
-
-    @gen_test
-    async def test_mixed_public_private_dns_can_connect_to_private_service(self):
-        port = self.get_http_port()
-        addresses = [(socket.AF_INET, ("127.0.0.1", port)), (socket.AF_INET, ("1.1.1.1", port))]
-        with mock.patch("webserver.kosync.DefaultLoopResolver.resolve", new=mock.AsyncMock(return_value=addresses)):
-            result = await proxy_request(payload(f"http://sync.example:{port}/prefix"))
-        assert result["status"] == 200
-        assert result["data"]["authorized"] == "OK"
-        assert len(self._app.seen) == 1
 
     @gen_test
     async def test_empty_dns_response_is_a_resolution_error(self):
@@ -210,6 +243,65 @@ class TestKOSyncTransport(AsyncHTTPTestCase):
             with pytest.raises(KOSyncError, match="could not be resolved") as exc:
                 await proxy_request(payload(headers={"X-Auth-Key": "secret"}))
         assert "secret" not in str(exc.value)
+
+
+@pytest.mark.parametrize("address,family", NON_PUBLIC_ADDRESSES)
+def test_non_public_resolved_address_is_rejected(address, family):
+    with pytest.raises(KOSyncError, match="public address"):
+        validate_resolved_addresses([(family, sockaddr_for(address, family))])
+
+
+@pytest.mark.parametrize("address,family", PUBLIC_ADDRESSES)
+def test_public_resolved_address_is_allowed(address, family):
+    validate_resolved_addresses([(family, sockaddr_for(address, family))])
+
+
+class TestKOSyncAddressPolicy(AsyncHTTPTestCase):
+    def get_app(self):
+        return web.Application([])
+
+    def test_mixed_public_and_private_dns_is_rejected(self):
+        addresses = [
+            (socket.AF_INET, sockaddr_for("1.1.1.1", socket.AF_INET)),
+            (socket.AF_INET, sockaddr_for("127.0.0.1", socket.AF_INET)),
+        ]
+        with pytest.raises(KOSyncError, match="public address"):
+            validate_resolved_addresses(addresses)
+
+    def test_malformed_resolved_address_is_rejected(self):
+        with pytest.raises(KOSyncError, match="invalid address"):
+            validate_resolved_addresses([(socket.AF_INET, ("not-an-ip", 443))])
+
+    @gen_test
+    async def test_proxy_rejects_non_public_target_without_connecting(self):
+        for address, family in NON_PUBLIC_ADDRESSES:
+            addresses = [(family, sockaddr_for(address, family))]
+            with (
+                mock.patch("webserver.kosync.DefaultLoopResolver.resolve", new=mock.AsyncMock(return_value=addresses)),
+                mock.patch("webserver.kosync.SimpleAsyncHTTPClient") as client_cls,
+            ):
+                with pytest.raises(KOSyncError, match="public address"):
+                    await proxy_request(payload("https://sync.example"))
+            client_cls.assert_not_called()
+
+    @gen_test
+    async def test_public_server_proxies_and_pins_resolved_address(self):
+        addresses = [(socket.AF_INET, sockaddr_for("93.184.216.34", socket.AF_INET))]
+        response = mock.Mock(code=200, body=b'{"authorized": "OK"}')
+        with (
+            mock.patch("webserver.kosync.DefaultLoopResolver.resolve", new=mock.AsyncMock(return_value=addresses)),
+            mock.patch("webserver.kosync.SimpleAsyncHTTPClient") as client_cls,
+        ):
+            client = client_cls.return_value
+            client.fetch = mock.AsyncMock(return_value=response)
+            result = await proxy_request(payload("https://sync.example"))
+        assert result == {"err": "ok", "status": 200, "data": {"authorized": "OK"}}
+        pinned = client_cls.call_args.kwargs["resolver"]
+        assert isinstance(pinned, PinnedResolver)
+        assert pinned.addresses == addresses
+        request = client.fetch.await_args.args[0]
+        assert request.url == "https://sync.example/users/auth"
+        assert client.fetch.await_args.kwargs == {"raise_error": False}
 
 
 @pytest.mark.parametrize(
