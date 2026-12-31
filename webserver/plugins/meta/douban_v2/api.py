@@ -258,10 +258,10 @@ def build_metadata(item, search_url, isbn=None, copy_image=False):
     mi.provider_value = str(item.get("id", ""))
     mi.website = book_url
 
-    if isbn:
-        mi.isbn = isbn
-    elif detail and detail["isbn"]:
-        mi.isbn = detail["isbn"]
+    # 查询条件不能作为候选书号。
+    candidate_isbn = (detail or {}).get("isbn") or item.get("isbn")
+    if candidate_isbn:
+        mi.isbn = candidate_isbn
 
     if detail and detail["intro"]:
         mi.comments = detail["intro"]

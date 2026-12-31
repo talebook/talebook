@@ -19,10 +19,11 @@ from webserver.constants import DOWNLOAD_FILENAME_FORMATS
 from webserver.handlers.admin_opds_sources import AdminOpdsSources
 from webserver.handlers.base import BaseHandler, auth, is_admin, js, reader_identity_error
 from webserver.i18n import UI_LANGUAGES, _
-from webserver.models import Item, Reader, ScanFile, is_duplicate_key_error
+from webserver.models import BookShare, Item, Reader, ScanFile, is_duplicate_key_error
 from webserver.services.aliases import AliasService
 from webserver.services.autofill import AutoFillService
 from webserver.services.batch_convert import BatchConvertService
+from webserver.services.book_share_service import BookShareService
 from webserver.services.external_index import delete_external_index_book_record, is_external_index_book
 from webserver.services.mail import MailService
 from webserver.services.opds_import import OPDSImportService
@@ -39,6 +40,23 @@ from webserver.settings import settings as DEFAULT_SETTINGS
 
 
 CONF = loader.get_settings()
+
+ADMIN_LIST_MAX_PAGE_SIZE = 1000
+ADMIN_LIST_MAX_PAGE = 1000000
+
+
+def parse_admin_pagination(handler):
+    """解析管理后台列表的分页参数，非法时返回 None。"""
+    try:
+        num = int(handler.get_argument("num", 20))
+        page = int(handler.get_argument("page", 1))
+    except (TypeError, ValueError):
+        return None
+    if page < 1 or page > ADMIN_LIST_MAX_PAGE or num > ADMIN_LIST_MAX_PAGE_SIZE:
+        return None
+    # 当 num <= 0 时，表示显示全部
+    return (None if num <= 0 else num), page - 1
+
 
 # 元数据源配置
 META_ALL_SOURCES = [
@@ -77,11 +95,10 @@ class AdminUsers(BaseHandler):
         if not self.admin_user:
             return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
 
-        num = int(self.get_argument("num", 20))
-        # 当 num <= 0 时，表示显示全部
-        if num <= 0:
-            num = None
-        page = max(0, int(self.get_argument("page", 1)) - 1)
+        pagination = parse_admin_pagination(self)
+        if pagination is None:
+            return {"err": "params.invalid", "msg": _("分页参数错误")}
+        num, page = pagination
         sort = self.get_argument("sort", "access_time")
         desc = self.get_argument("desc", "desc")
         logging.debug("num=%s, page=%d, sort=%s, desc=%s" % (num, page, sort, desc))
@@ -319,8 +336,13 @@ class AdminOwnerMode(BaseHandler):
     def get(self):
         user_id = self.get_argument("user_id", None)
         if user_id and self.is_admin():
-            self.set_secure_cookie("admin_id", self.user_id())
-            self.set_secure_cookie("user_id", user_id)
+            target = self.session.get(Reader, int(user_id)) if str(user_id).isdigit() else None
+            if target:
+                admin = self.admin_user or self.current_user
+                self.set_secure_cookie("admin_id", str(admin.id))
+                self.set_secure_cookie("admin_session_version", self.session_version_claim(admin.id, admin.session_version))
+                self.set_secure_cookie("user_id", str(target.id))
+                self.set_secure_cookie("session_version", self.session_version_claim(target.id, target.session_version))
         self.redirect("/", 302)
 
 
@@ -594,6 +616,7 @@ class AdminSettings(BaseHandler):
             "SHOW_NETWORK_LIBRARY",
             "OPDS_ENABLED",
             "ENABLE_WEBDAV_SERVICE",
+            "ENABLE_SHARE_LINK",
             "ENABLE_KOREADER_SERVICE",
             "WEBDAV_SYNC_FOLDER",
             "WEBDAV_SYNC_FOLDER_NAME",
@@ -1018,11 +1041,10 @@ class AdminBookList(BaseHandler):
         if not self.admin_user:
             return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
 
-        num = int(self.get_argument("num", 20))
-        # 当 num <= 0 时，表示显示全部
-        if num <= 0:
-            num = None
-        page = max(0, int(self.get_argument("page", 1)) - 1)
+        pagination = parse_admin_pagination(self)
+        if pagination is None:
+            return {"err": "params.invalid", "msg": _("分页参数错误")}
+        num, page = pagination
         sort = self.get_argument("sort", "id")
         desc = self.get_argument("desc", "desc") == "true"
         search = self.get_argument("search", "")
@@ -1119,7 +1141,9 @@ class AdminBookDelete(BaseHandler):
                     permanent = bool(item and item.scope == "private")
                     self.db.delete_book(bid, permanent=permanent)
                 alias_service.delete_book_aliases(bid)
+                self.session.query(BookShare).filter(BookShare.book_id == bid).delete(synchronize_session=False)
                 self.session.commit()
+                BookShareService.invalidate_cache()
                 deleted_count += 1
             except Exception as e:
                 self.session.rollback()

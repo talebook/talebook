@@ -26,10 +26,12 @@ async function mockReader(page: Page, wait = 30, que = 2) {
     return calls;
 }
 
-// 登录入口打开登录浮窗，经浮窗里的「注册」路由链接离开阅读页。
 async function leaveReader(page: Page) {
-    await page.getByRole('button', { name: '请登录' }).click();
-    await page.locator('.login-prompt').getByRole('link', { name: '注册' }).click();
+    await page.getByRole('link', { name: '请登录' }).click();
+    await expect(page).toHaveURL(url =>
+        url.pathname === '/login' && url.searchParams.get('redirect') === '/book/2/readtxt',
+    );
+    await page.locator('.login-container').getByRole('link', { name: '注册' }).click();
     await expect(page).toHaveURL(/\/signup$/);
 }
 

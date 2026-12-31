@@ -27,6 +27,7 @@ tags:
 - name: admin - system | 系统管理
 - name: admin - account | 账户
 - name: admin - library | 书库管理
+- name: admin - annotation_merge | 批注合并与留言
 - name: admin - upgrade | 版本与升级
 - name: admin - opds | OPDS 订阅源与导入
 - name: admin - scan | 扫描与导入
@@ -5576,6 +5577,225 @@ paths:
                   last_check_time: 示例
       tags:
       - admin - upgrade | 版本与升级
+  /api/admin/book/epub-repair:
+    get:
+      summary: 查看 EPUB 结构检测/修复任务状态
+      description: 需要站点管理员权限。返回后台任务进度、统计与可选项。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  status:
+                    type: object
+                    properties:
+                      is_running:
+                        type: boolean
+                      task_id:
+                        type: integer
+                        nullable: true
+                      mode:
+                        type: string
+                        enum:
+                        - detect
+                        - repair
+                      save_mode:
+                        type: string
+                        enum:
+                        - overwrite
+                        - new
+                      force_reconvert:
+                        type: boolean
+                      total:
+                        type: integer
+                      checked:
+                        type: integer
+                      repaired:
+                        type: integer
+                      skipped:
+                        type: integer
+                      clean:
+                        type: integer
+                      detected:
+                        type: integer
+                      failed:
+                        type: integer
+                      rejected:
+                        type: integer
+                      issues:
+                        type: integer
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            book_id:
+                              type: integer
+                            error:
+                              type: string
+                            code:
+                              type: string
+                      backups:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            book_id:
+                              type: integer
+                            backup_path:
+                              type: string
+                      new_book_ids:
+                        type: array
+                        items:
+                          type: integer
+                      last_message:
+                        type: string
+                      task:
+                        type: object
+                        nullable: true
+                  options:
+                    type: object
+                    properties:
+                      modes:
+                        type: array
+                        items:
+                          type: string
+                      save_modes:
+                        type: array
+                        items:
+                          type: string
+                      force_reconvert_available:
+                        type: boolean
+              example:
+                err: ok
+                msg: ''
+                status:
+                  is_running: false
+                  task_id: null
+                  total: 0
+                  checked: 0
+                options:
+                  modes:
+                  - detect
+                  - repair
+                  save_modes:
+                  - overwrite
+                  - new
+                  force_reconvert_available: false
+      tags:
+      - admin - library | 书库管理
+    post:
+      summary: 启动批量 EPUB 结构检测或修复任务
+      description: 需要站点管理员权限。 mode 为 detect 或 repair；idlist 为空时处理全部书籍；repair 时 save_mode 选择 overwrite 或 new，可开启 force_reconvert 作为兜底。加密与固定版式 EPUB 会被拒绝。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.mode.invalid、params.save_mode.invalid、params.error.idlist、task.running、task.unavailable、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+                    nullable: true
+                  status:
+                    type: object
+              example:
+                err: ok
+                msg: EPUB 结构修复任务已启动，右上角可以查看进度
+                task_id: 1
+                status: {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum:
+                  - detect
+                  - repair
+                  default: detect
+                save_mode:
+                  type: string
+                  enum:
+                  - overwrite
+                  - new
+                  default: overwrite
+                force_reconvert:
+                  type: boolean
+                  default: false
+                idlist:
+                  type: array
+                  items:
+                    type: integer
+      tags:
+      - admin - library | 书库管理
+  /api/admin/book/epub-repair/cancel:
+    post:
+      summary: 取消 EPUB 结构修复任务
+      description: 需要站点管理员权限。取消后任务会在下一本书处理前停止，已处理完成的书籍不会回滚。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、task.not_found、task.not_running、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+              example:
+                err: ok
+                msg: 已请求取消 EPUB 结构修复任务
+                task_id: 1
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                task_id:
+                  type: integer
+                  description: 省略时取消当前 EPUB 结构修复任务
+      tags:
+      - admin - library | 书库管理
   /api/admin/book/list:
     get:
       summary: 分页列出书库中的书籍
@@ -5896,6 +6116,568 @@ paths:
                     type: integer
       tags:
       - admin - library | 书库管理
+  /api/admin/book/{book_id}/annotation-merge/sources:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 预览可合并的批注与短留言来源
+      description: 需要站点管理员权限。返回范围计数、读者摘要、批注与留言预览及限制；不返回其他读者的私有批注正文或私有计数。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  enabled:
+                    type: boolean
+                  origin_book_id:
+                    type: integer
+                    description: 批注与留言实际归属的原始书籍 ID；源书是派生版时为其原始书。
+                  current_user_id:
+                    type: integer
+                  counts:
+                    type: object
+                    properties:
+                      all:
+                        type: integer
+                      self:
+                        type: integer
+                      users:
+                        type: integer
+                      by_type:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                  readers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        reader_id:
+                          type: integer
+                        name:
+                          type: string
+                        username:
+                          type: string
+                        public_count:
+                          type: integer
+                        self_private_count:
+                          type: integer
+                        self_total_count:
+                          type: integer
+                  annotations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        reader_id:
+                          type: integer
+                        author:
+                          type: string
+                        type:
+                          type: string
+                        chapter:
+                          type: string
+                        quote_preview:
+                          type: string
+                        content_preview:
+                          type: string
+                        is_private:
+                          type: boolean
+                        created_at:
+                          type: string
+                  bottles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookBottle'
+                  limits:
+                    type: object
+                    properties:
+                      max_annotations:
+                        type: integer
+                      unlocated_threshold:
+                        type: integer
+                      bottle_message_max_length:
+                        type: integer
+                      bottle_batch_limit:
+                        type: integer
+                  defaults:
+                    type: object
+                    properties:
+                      scope:
+                        type: string
+                      mode:
+                        type: string
+                      write_profiles:
+                        type: boolean
+                      bottle_mode:
+                        type: string
+                  book:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      title:
+                        type: string
+                      authors:
+                        type: array
+                        items:
+                          type: string
+                      formats:
+                        type: array
+                        items:
+                          type: string
+                      has_epub:
+                        type: boolean
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/book/{book_id}/annotation-merge/runs:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 查看本书的批注版生成任务
+      description: 需要站点管理员权限。按创建时间倒序返回任务、进度与未定位报告。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        description: 返回的任务数量上限，默认 20，最大 100。
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  runs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AnnotationMergeRun'
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+    post:
+      summary: 创建并执行批注版生成任务
+      description: 需要站点管理员权限。原书只读，成功后返回新入库的派生书 ID；若写入集合包含任何私密批注，派生书必须按私密书入库，纯公开批注才按公开书入库。未定位批注超过阈值时返回 err=annotation.merge.unlocated_threshold、requiresConfirmation=true 与未定位报告，管理员显式确认后才能生成。常见错误包括 annotation.merge.scope_invalid、annotation.merge.mode_invalid、annotation.merge.reader_invalid、annotation.merge.epub_missing、annotation.merge.no_annotations、annotation.merge.unlocated_threshold、annotation.merge.source_changed、annotation.merge.disabled、params.invalid、params.book.invalid、user.need_login、permission.not_admin。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                scope:
+                  type: string
+                  enum:
+                  - self
+                  - all
+                  - users
+                  default: self
+                  description: self 取管理员本人批注（可含私有）；all 取全部公开批注；users 取指定读者的公开批注。
+                mode:
+                  type: string
+                  enum:
+                  - overwrite
+                  - append
+                  default: overwrite
+                  description: overwrite 清理旧标记后重建；append 跳过侧车已记录的批注后追加。
+                writeProfiles:
+                  type: boolean
+                  default: true
+                  description: 是否把作者名与时间写入脚注与侧车；关闭后正文与侧车均不包含作者名、readerId、时间等身份字段，侧车只保留去重与重渲染所需的最小字段。
+                readerIds:
+                  type: array
+                  items:
+                    type: integer
+                  description: scope=users 时必填的读者 ID 列表。
+                annotationIds:
+                  type: array
+                  items:
+                    type: integer
+                  description: 可选，只写入指定 ID 的批注。
+                bottleIds:
+                  type: array
+                  items:
+                    type: integer
+                  description: 可选，要写入的短留言 ID；省略或空数组均表示未选择任何留言，不会绕过“无可写入批注或留言”校验。
+                bottleMode:
+                  type: string
+                  enum:
+                  - overwrite
+                  - append
+                  - keep
+                  description: 留言写入方式；keep 不写入新留言、仅保留派生版已有留言，overwrite 替换，append 保留并跳过已有同编号留言。省略时选择 bottleIds 默认 overwrite，否则 keep。
+                confirmUnlocated:
+                  type: boolean
+                  default: false
+                  description: 未定位批注超过阈值时显式确认继续生成。
+      responses:
+        '200':
+          description: JSON 响应。 成功时返回 run；阈值确认时返回 requiresConfirmation、unlocatedThreshold、report 与 run。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  requiresConfirmation:
+                    type: boolean
+                  unlocatedThreshold:
+                    type: integer
+                  report:
+                    type: object
+                  run:
+                    $ref: '#/components/schemas/AnnotationMergeRun'
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/annotation-merge/runs/{run_id}:
+    parameters:
+    - name: run_id
+      in: path
+      required: true
+      description: 批注合并任务 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 查看批注合并任务详情、报告与审计日志
+      description: 需要站点管理员权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 annotation.merge.run_missing、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  run:
+                    $ref: '#/components/schemas/AnnotationMergeRun'
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AnnotationMergeEvent'
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/annotation-merge/runs/{run_id}/cancel:
+    parameters:
+    - name: run_id
+      in: path
+      required: true
+      description: 批注合并任务 ID。
+      schema:
+        type: integer
+        minimum: 0
+    post:
+      summary: 取消排队中或执行中的批注合并任务
+      description: 需要站点管理员权限。任务在阶段边界检查取消标记；已结束的任务返回 annotation.merge.not_cancellable。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 annotation.merge.run_missing、annotation.merge.not_cancellable、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  run:
+                    $ref: '#/components/schemas/AnnotationMergeRun'
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/annotation-merge/runs/{run_id}/rollback:
+    parameters:
+    - name: run_id
+      in: path
+      required: true
+      description: 批注合并任务 ID。
+      schema:
+        type: integer
+        minimum: 0
+    post:
+      summary: 回滚已生成的批注版派生书
+      description: 需要站点管理员权限。仅删除该任务生成的派生版新书并记录审计，原书从不受影响。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 annotation.merge.run_missing、annotation.merge.not_rollbackable、annotation.merge.rollback_forbidden、annotation.merge.rollback_failed、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  run:
+                    $ref: '#/components/schemas/AnnotationMergeRun'
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/book/{book_id}/bottles:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 查看某本书的管理员短留言
+      description: 需要站点管理员权限。按创建时间倒序返回短留言、单条长度上限与单次写入条数上限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  bottles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookBottle'
+                  maxLength:
+                    type: integer
+                  maxPerWrite:
+                    type: integer
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+    post:
+      summary: 新增一条管理员短留言
+      description: 需要站点管理员权限。留言写入正文前会做 XML 转义，长度不能超过 maxLength。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                  description: 短留言正文，必填且不能为空白。
+                nickname:
+                  type: string
+                  description: 可选署名，最多 100 个字符。
+                address:
+                  type: string
+                  description: 可选地址或来源，最多 200 个字符。
+              required:
+              - message
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 bottle.invalid、bottle.too_long、params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  bottle:
+                    $ref: '#/components/schemas/BookBottle'
+                  maxLength:
+                    type: integer
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/book/{book_id}/bottles/{bottle_id}:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    - name: bottle_id
+      in: path
+      required: true
+      description: 短留言 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 读取一条管理员短留言
+      description: 需要站点管理员权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 bottle.not_found、params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  bottle:
+                    $ref: '#/components/schemas/BookBottle'
+                  maxLength:
+                    type: integer
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+    put:
+      summary: 修改一条管理员短留言
+      description: 需要站点管理员权限。至少提供一个可更新字段；留言写入书内后再修改，不影响已生成的派生版。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                nickname:
+                  type: string
+                address:
+                  type: string
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 bottle.not_found、bottle.invalid、bottle.too_long、params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  bottle:
+                    $ref: '#/components/schemas/BookBottle'
+                  maxLength:
+                    type: integer
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+    delete:
+      summary: 删除一条管理员短留言
+      description: 需要站点管理员权限。已写入派生版的历史内容通过任务回滚撤销。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 bottle.not_found、params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  deleted:
+                    type: integer
+      tags:
+      - admin - annotation_merge | 批注合并与留言
   /api/admin/opds/browse:
     post:
       summary: 浏览远程 OPDS 目录
@@ -11665,6 +12447,12 @@ paths:
       summary: 完成第三方登录并跳转
       description: 访客可访问；未建立有效登录身份、开启 auto_login 或账号无登录权限时返回 403，仍受站点访问码与资源可见性约束。
       security: []
+      parameters:
+      - name: redirect
+        in: query
+        description: 登录成功后返回的站内路径，支持查询参数与锚点。
+        schema:
+          type: string
       responses:
         '302':
           description: 跳转到结果页面。
@@ -23345,6 +24133,175 @@ components:
           format: date-time
         url:
           type: string
+    AnnotationMergeRun:
+      type: object
+      properties:
+        id:
+          type: integer
+        book_id:
+          type: integer
+        output_book_id:
+          type: integer
+          nullable: true
+          description: 生成的派生书 ID；尚未成功或已回滚时为 null。
+        requested_by:
+          type: integer
+          nullable: true
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - succeeded
+          - failed
+          - cancelled
+          - needs_confirmation
+          - rolled_back
+        scope:
+          type: string
+          enum:
+          - self
+          - all
+          - users
+        mode:
+          type: string
+          enum:
+          - overwrite
+          - append
+        write_profiles:
+          type: boolean
+        bottle_mode:
+          type: string
+          enum:
+          - overwrite
+          - append
+          - keep
+        stats:
+          type: object
+          description: 写入统计，例如 annotations、highlights、unlocated、skipped、bottles。
+        progress:
+          type: object
+          properties:
+            stage:
+              type: string
+            percent:
+              type: integer
+        report:
+          type: object
+          properties:
+            unlocated:
+              type: array
+              items:
+                $ref: '#/components/schemas/UnlocatedAnnotation'
+            unlocatedCount:
+              type: integer
+            threshold:
+              type: integer
+            requiresConfirmation:
+              type: boolean
+        params:
+          type: object
+          description: 创建任务时的参数；仅任务详情响应包含。
+        error_code:
+          type: string
+        error_message:
+          type: string
+        source_sha256:
+          type: string
+        output_sha256:
+          type: string
+        created_at:
+          type: string
+          nullable: true
+        started_at:
+          type: string
+          nullable: true
+        finished_at:
+          type: string
+          nullable: true
+        cancelled_at:
+          type: string
+          nullable: true
+        rolled_back_at:
+          type: string
+          nullable: true
+        can_cancel:
+          type: boolean
+        can_rollback:
+          type: boolean
+    UnlocatedAnnotation:
+      type: object
+      properties:
+        id:
+          type: integer
+        key:
+          type: string
+        type:
+          type: string
+        chapter:
+          type: string
+        quoteText:
+          type: string
+        reason:
+          type: string
+          enum:
+          - quote_not_found
+          - chapter_and_quote_not_found
+          - quote_missing
+          - chapter_not_found
+          - unsupported_type
+    AnnotationMergeEvent:
+      type: object
+      properties:
+        id:
+          type: integer
+        run_id:
+          type: integer
+        book_id:
+          type: integer
+        event:
+          type: string
+          enum:
+          - created
+          - started
+          - succeeded
+          - failed
+          - needs_confirmation
+          - cancel_requested
+          - cancelled
+          - rolled_back
+        actor_id:
+          type: integer
+          nullable: true
+        message:
+          type: string
+        data:
+          type: object
+        created_at:
+          type: string
+          nullable: true
+    BookBottle:
+      type: object
+      properties:
+        id:
+          type: integer
+        book_id:
+          type: integer
+        message:
+          type: string
+        nickname:
+          type: string
+        address:
+          type: string
+        created_by:
+          type: integer
+          nullable: true
+        created_at:
+          type: string
+          nullable: true
+        updated_at:
+          type: string
+          nullable: true
     McpTokenInfo:
       type: object
       properties:
