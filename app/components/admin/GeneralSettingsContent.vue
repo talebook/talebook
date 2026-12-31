@@ -816,18 +816,6 @@ const cards = computed(() => [
         ],
     },
     {
-        key: 'koboSettings',
-        title: t('admin.settings.section.koboSettings'),
-        fields: [
-            { icon: 'mdi-cloud-sync', key: 'KOBO_SYNC_ENABLED', label: t('admin.settings.label.koboEnabled'), type: 'checkbox' },
-        ],
-        tips: [
-            {
-                text: t('admin.settings.message.koboInfo'),
-            }
-        ],
-    },
-    {
         key: 'koreaderSettings',
         title: t('admin.settings.section.koreaderSettings'),
         fields: [
@@ -971,7 +959,7 @@ const cards = computed(() => [
 const navGroupDefs = [
     { key: 'site', titleKey: 'admin.settings.group.site', keys: ['basicInfo', 'bookCategories', 'friendshipLinks'] },
     { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'socialLogin', 'captchaSettings'] },
-    { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings', 'koboSettings', 'koreaderSettings'] },
+    { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings', 'koreaderSettings'] },
     { key: 'system', titleKey: 'admin.settings.group.system', keys: ['advancedSettings', 'calibreLibrary', 'databaseManagement', 'sslManagement', 'trashManagement', 'updateCheck'] },
 ];
 
@@ -1126,8 +1114,8 @@ const save_settings = () => {
 };
 
 const show_sns_config = (s) => {
-    var msg = `${t('admin.settings.message.goTo')}${s.text}${t('admin.settings.message.configurationPage')} <a href="${s.link}" target="_blank">${t('common.link')}</a> ${t('admin.settings.message.getKeysAndSetCallback')}<br/>
-    <code>${site_url.value}/auth/complete/${s.value}.do</code>`;
+    // 告警弹窗按纯文本渲染，链接与回调地址也以纯文本展示，避免出现原始 HTML 标签。
+    var msg = `${t('admin.settings.message.goTo')}${s.text}${t('admin.settings.message.configurationPage')} ${s.link} ${t('admin.settings.message.getKeysAndSetCallback')}\n${site_url.value}/auth/complete/${s.value}.do`;
     if ($alert) $alert('success', msg);
 };
 
