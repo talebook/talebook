@@ -744,6 +744,7 @@ class TestAdminDeleteUserBookLists(TestWithAdminUser):
         session.add(PersonalBookListEntry(list_id=book_list.id, book_id=BID_EPUB))
         session.commit()
         user_id = user.id
+        list_id = book_list.id
 
         deleted = self.json(
             "/api/admin/users",
@@ -754,7 +755,7 @@ class TestAdminDeleteUserBookLists(TestWithAdminUser):
         session.expire_all()
         self.assertIsNone(session.get(Reader, user_id))
         self.assertEqual(session.query(PersonalBookList).filter_by(reader_id=user_id).count(), 0)
-        self.assertEqual(session.query(PersonalBookListEntry).filter_by(list_id=book_list.id).count(), 0)
+        self.assertEqual(session.query(PersonalBookListEntry).filter_by(list_id=list_id).count(), 0)
 
 
 class TestAdminUsersBatch(TestWithAdminUser):
