@@ -8,7 +8,7 @@ from tornado import web
 
 from webserver.handlers.base import BaseHandler, auth, is_admin, js
 from webserver.loader import get_settings
-from webserver.models import AudiobookJob, PluginRun
+from webserver.models import AnnotationMergeRun, AudiobookJob, PluginRun
 from webserver.services.application_upgrade import request_executor
 from webserver.services.async_service import AsyncService
 from webserver.version import VERSION
@@ -77,6 +77,10 @@ class UpgradeHealth(web.RequestHandler):
                 .first()
                 is not None
                 or session.query(PluginRun.id).filter(PluginRun.status.in_(("queued", "running"))).first() is not None
+                or session.query(AnnotationMergeRun.id)
+                .filter(AnnotationMergeRun.status.in_(("queued", "running")))
+                .first()
+                is not None
             )
         self.write(
             {
