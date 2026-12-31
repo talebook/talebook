@@ -19,6 +19,7 @@ tags:
 - name: user - network_library | 网络书库
 - name: user - network_comic | 在线漫画
 - name: user - plugins | 插件
+- name: user - assistant | 站内 AI 助手
 - name: user - captcha | 验证码
 - name: user - theme | 主题
 - name: user - mcp | MCP 工具接口
@@ -35,6 +36,86 @@ tags:
 - name: admin - plugins | 插件
 - name: admin - theme | 主题
 paths:
+  /api/assistant/status:
+    get:
+      summary: 获取站内 AI 助手配置状态
+      description: 需要登录。AI 助手模块关闭时返回 err=assistant.disabled；开启时返回是否已配置模型及单轮限制，不包含接口地址或密钥。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login、assistant.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  assistant:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                        description: 站内 AI 助手模块开关是否开启。
+                      configured:
+                        type: boolean
+                        description: 当前 OpenAI 兼容模型配置是否可用于发起请求。未配置时不会向外部地址发送对话。
+                      available:
+                        type: boolean
+                      limits:
+                        type: object
+                        properties:
+                          max_tool_calls:
+                            type: integer
+                            minimum: 1
+                            maximum: 20
+                          max_steps:
+                            type: integer
+                            minimum: 1
+                            maximum: 10
+                          context_turns:
+                            type: integer
+                            minimum: 1
+                            maximum: 20
+      tags:
+      - user - assistant | 站内 AI 助手
+  /api/assistant/ws:
+    get:
+      summary: 建立站内 AI 助手 WebSocket 会话
+      description: >-
+        需要登录且 AI 助手模块开启，并校验同源 Origin 后升级为 WebSocket。握手未登录返回 HTTP 401，模块关闭返回 HTTP 403。
+        客户端消息为 JSON：chat（message）、retry、confirm（request_id、approved）、reset、ping；
+        服务端事件为 JSON：start、delta（channel=content/thinking）、tool_status、confirmation_required、done（content、truncated、hint、partial、tool_calls、steps）、error（code、message、retryable）、pong。
+        退出登录或会话失效时服务端以 4401 关闭连接，模块关闭时以 4403 关闭连接。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '101':
+          description: 切换协议为 WebSocket，随后使用上述 JSON 事件流通信。
+          headers:
+            Upgrade:
+              schema:
+                type: string
+                example: websocket
+            Connection:
+              schema:
+                type: string
+                example: Upgrade
+        '401':
+          description: 未登录或登录会话已失效。
+        '403':
+          description: AI 助手模块未开启或跨站 Origin 被拒绝。
+      tags:
+      - user - assistant | 站内 AI 助手
   /api/book/{book_id}:
     parameters:
     - name: book_id
@@ -11733,6 +11814,12 @@ paths:
                         type: integer
                       demo_mode:
                         type: boolean
+                      ai_assistant_enabled:
+                        type: boolean
+                        description: 站内 AI 助手模块开关是否开启；关闭时界面隐藏入口，接口与 WebSocket 拒绝请求。
+                      ai_assistant_configured:
+                        type: boolean
+                        description: 当前模型配置是否可用于发起对话；未配置时不会把对话发送到外部服务。
                       ai_enabled:
                         type: boolean
                         description: AI 模块总开关是否开启。

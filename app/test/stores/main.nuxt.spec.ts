@@ -76,3 +76,26 @@ describe('main store login prompt', () => {
         expect(store.alert.show).toBe(true);
     });
 });
+
+describe('main store logout', () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+    });
+
+    it('resets the local login state so the assistant entry is hidden', () => {
+        const store = useMainStore();
+        store.login({
+            err: 'ok',
+            sys: { ai_assistant_enabled: true },
+            user: { id: '1', is_admin: true, is_login: true, nickname: 'reader' },
+        });
+        expect(store.user.is_login).toBe(true);
+
+        store.logout();
+
+        expect(store.user.is_login).toBe(false);
+        expect(store.user.is_admin).toBe(false);
+        expect(store.user.id).toBe('');
+        expect(store.user.nickname).toBe('');
+    });
+});

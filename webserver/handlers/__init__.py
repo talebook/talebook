@@ -11,6 +11,7 @@ def routes():
         admin,
         annotation_merge,
         annotations,
+        assistant,
         audiobook,
         audiobook_studio,
         book,
@@ -64,6 +65,7 @@ def routes():
     routes += audiobook_studio.routes()
     routes += plugins.routes()
     routes += plugin_exec.routes()
+    routes += assistant.routes()
     captcha_routes = captcha.routes()
     routes += captcha_routes
     logging.info("CAPTCHA routes registered: %s", [r[0] for r in captcha_routes])
