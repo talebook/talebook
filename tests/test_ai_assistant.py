@@ -816,7 +816,7 @@ class AssistantToolPermissionTests(TestWithUserLogin):
     def test_queued_mail(self):
         ctx = mock.MagicMock()
         ctx.require_visible.return_value = 1
-        target = ({"title": "Book"}, "reader@example.invalid", "epub", "book.epub")
+        target = ({"id": 1, "title": "Book"}, "reader@example.invalid", "epub", "book.epub")
         with mock.patch("webserver.services.library_tools._send_target", return_value=target):
             with mock.patch("webserver.services.mail.MailService.send_book") as send:
                 result = REGISTRY.get("send_to_kindle").handler(ctx, {"book_id": 1})
