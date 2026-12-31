@@ -14,6 +14,7 @@ def routes():
         audiobook,
         audiobook_studio,
         book,
+        book_review,
         booksource_admin,
         captcha,
         comic,
@@ -46,6 +47,7 @@ def routes():
     routes += share.routes()
     routes += reading_progress.routes()
     routes += annotations.routes()
+    routes += book_review.routes()
     routes += annotation_merge.routes()
     routes += book_versions.routes()
     routes += kosync.routes()
