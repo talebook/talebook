@@ -105,8 +105,8 @@ class TestViewPermission(TestWithUserLogin):
 
         stream = self.fetch("/api/scopedbooks?stream=1", headers={"Origin": "https://reader.example"})
         self.assertEqual(stream.code, 200)
-        self.assertEqual(stream.headers.get("Access-Control-Allow-Origin"), "https://reader.example")
-        self.assertEqual(stream.headers.get("Access-Control-Allow-Credentials"), "true")
+        self.assertIsNone(stream.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(stream.headers.get("Access-Control-Allow-Credentials"))
         self.assertEqual(stream.headers.get("Content-Type"), "application/x-ndjson")
         self.assertEqual(json.loads(stream.body.splitlines()[0])["total"], 0)
 
