@@ -167,6 +167,7 @@ def import_as_new_book(
     authors_override: Optional[List[str]] = None,
     collector_id: Optional[int] = None,
     source_book_ids: Optional[List[int]] = None,
+    force_private: bool = False,
 ) -> int:
     """以新书身份入库：复用原书完整元数据 + 封面，标题追加后缀。
 
@@ -209,6 +210,9 @@ def import_as_new_book(
     mi.uuid = None  # 新书应使用独立 UUID，避免与原书冲突
 
     logging.info("[booktools] Importing as new book: book_id=%d", src_book_id)
+    if force_private:
+        # 例如批注合并包含私密批注时，派生书必须以私密书入库，归属发起的管理员。
+        return _import_private_book(db, session, mi, out_path, collector_id, publish=False)
     if source_book_ids:
         source_items = [session.get(Item, book_id) for book_id in source_book_ids]
         public = all(item is None or item.scope != "private" for item in source_items)

@@ -30,15 +30,41 @@ const { asyncDataState, backendMock, pushMock, setNavbarMock, routeState } = vi.
     },
 }));
 
-vi.mock('nuxt/app', () => ({
-    useAsyncData: vi.fn(() => ({ data: asyncDataState })),
-    useNuxtApp: () => ({ $backend: backendMock }),
-}));
+vi.mock('nuxt/app', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('nuxt/app')>();
+    const proxies = new WeakMap<object, unknown>();
+    return {
+        ...actual,
+        useAsyncData: vi.fn(() => ({ data: asyncDataState })),
+        useNuxtApp: () => {
+            const app = actual.useNuxtApp();
+            if (!app) return app;
+            let proxy = proxies.get(app);
+            if (!proxy) {
+                proxy = new Proxy(app, {
+                    get(target, prop) {
+                        if (prop === '$backend') return backendMock;
+                        return Reflect.get(target, prop, target);
+                    },
+                });
+                proxies.set(app, proxy);
+            }
+            return proxy;
+        },
+    };
+});
 
-vi.mock('vue-router', () => ({
-    useRoute: () => routeState,
-    useRouter: () => ({ push: pushMock }),
-}));
+vi.mock('vue-router', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('vue-router')>();
+    return {
+        ...actual,
+        useRoute: () => ({
+            ...(actual.useRoute() || {}),
+            ...routeState,
+        }),
+        useRouter: () => ({ ...(actual.useRouter() || {}), push: pushMock }),
+    };
+});
 
 vi.mock('@/stores/main', () => ({
     useMainStore: () => ({ setNavbar: setNavbarMock }),
