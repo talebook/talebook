@@ -185,6 +185,7 @@ settings = {
 
     'ALLOW_GUEST_READ' : True,
     'ALLOW_GUEST_PUSH' : False,
+    'ENABLE_SHARE_LINK' : True,
     'ALLOW_GUEST_DOWNLOAD' : True,
     'ALLOW_GUEST_UPLOAD' : False,
     'ALLOW_REGISTER' : False,
