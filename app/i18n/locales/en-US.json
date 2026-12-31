@@ -422,7 +422,8 @@
     "libraryBrowse": "Browse Library",
     "audiobooks": "Audiobooks",
     "readBooks": "Read Books",
-    "shares": "Shares"
+    "shares": "Shares",
+    "reviewModeration": "Review moderation"
   },
   "navigationSections": {
     "libraryLocalDescription": "Browse, filter, and manage books saved in your local Talebook library.",
@@ -655,7 +656,6 @@
       "kindle": "Kindle",
       "save": "Save",
       "passwordMinLength": "Password must be at least 8 characters",
-      "currentPasswordRequired": "Enter your current password",
       "nicknameMinLength": "Nickname must be at least 2 characters",
       "invalidEmailFormat": "Invalid email format",
       "passwordsNotSame": "Passwords do not match",
@@ -769,7 +769,8 @@
     "noUnreadRecommendations": "No unread recommendations available",
     "noUnreadRecommendationsHint": "Browse the library or update your reading status on a book's details page",
     "newReleases": "New Releases",
-    "browseByCategory": "Browse by Category"
+    "browseByCategory": "Browse by Category",
+    "recentReviews": "Recent reader reviews"
   },
   "counts": {
     "books": "{count} books",
@@ -1129,7 +1130,8 @@
         "trashManagement": "Trash Management",
         "updateCheck": "Check for Updates",
         "databaseManagement": "Database Management",
-        "calibreLibrary": "Calibre Library"
+        "calibreLibrary": "Calibre Library",
+        "aiAssistantSettings": "In-site AI Assistant"
       },
       "group": {
         "site": "Site",
@@ -1167,6 +1169,10 @@
         "inviteCode": "Access code",
         "inviteMessage": "Invitation message",
         "allowAudioStudio": "Allow readers to create and publish audiobooks for books they can read",
+        "aiAssistantEnabled": "Enable the in-site AI chat assistant (model credentials use the AI configuration in Plugin Center)",
+        "aiAssistantMaxToolCalls": "Maximum tool calls per turn (1-20)",
+        "aiAssistantMaxSteps": "Maximum reasoning steps per turn (1-10)",
+        "aiAssistantContextTurns": "Recent conversation turns kept (1-20)",
         "allowRegister": "Allow visitor registration (email or social account)",
         "activationEmailTitle": "Activation email title",
         "activationEmailContent": "Activation email content",
@@ -1234,7 +1240,8 @@
         "dbPort": "Port",
         "dbName": "Database Name",
         "dbUser": "Database Username",
-        "dbPass": "Database Password"
+        "dbPass": "Database Password",
+        "reviewRequiresApproval": "Require approval for new reviews"
       },
       "option": {
         "ssl": "SSL",
@@ -1343,7 +1350,8 @@
         "permissionDelete": "Delete",
         "permissionPush": "Push",
         "permissionRead": "Read",
-        "demoAccountLocked": "Actions are locked for this account in demo mode"
+        "demoAccountLocked": "Actions are locked for this account in demo mode",
+        "allowReview": "Allow writing reviews"
       },
       "placeholder": {
         "username": "Please enter username, starting with lowercase letters",
@@ -1362,7 +1370,9 @@
         "setAdmin": "Set as admin",
         "deleteUser": "Delete user immediately",
         "disabled": "Disabled",
-        "enable": "Enable"
+        "enable": "Enable",
+        "disableReview": "Disallow reviews",
+        "enableReview": "Allow reviews"
       },
       "message": {
         "guestPermissionSaved": "Guest permissions saved successfully!",
@@ -1409,6 +1419,50 @@
         "noLogs": "No log content available",
         "loadError": "Failed to load logs",
         "allFiltered": "No log lines match the current filter"
+      }
+    },
+    "reviews": {
+      "title": "Review moderation",
+      "subtitle": "Approve, hide, restore, or permanently delete reader reviews.",
+      "refresh": "Refresh",
+      "loading": "Loading reviews",
+      "loadError": "Failed to load reviews",
+      "empty": "No reviews match this filter",
+      "filterLabel": "Filter by moderation status",
+      "filter": {
+        "all": "All",
+        "pending": "Pending",
+        "approved": "Approved",
+        "hidden": "Hidden"
+      },
+      "status": {
+        "pending": "Pending review",
+        "approved": "Approved",
+        "hidden": "Hidden"
+      },
+      "total": "Total: {count}",
+      "bookId": "Book ID {id}",
+      "ratingValue": "{rating} / 10",
+      "noComment": "No written review",
+      "createdAt": "Submitted",
+      "updatedAt": "Updated",
+      "prevStatus": "Previous status: {status}",
+      "paginationLabel": "Review list pages",
+      "action": {
+        "approve": "Approve",
+        "hide": "Hide",
+        "restore": "Restore",
+        "delete": "Delete permanently",
+        "deleteTitle": "Permanently delete review",
+        "deleteConfirm": "This permanently deletes the reader's review and its vote records and cannot be undone.",
+        "confirmDelete": "Delete permanently"
+      },
+      "messages": {
+        "approved": "Review approved",
+        "hidden": "Review hidden",
+        "restored": "Review restored",
+        "deleted": "Review permanently deleted",
+        "actionFailed": "Action failed. Please try again."
       }
     }
   },
@@ -2616,6 +2670,37 @@
     "history": "Manage version history",
     "closeHistory": "Close"
   },
+  "aiAssistant": {
+    "open": "Open AI assistant",
+    "title": "AI Reading Assistant",
+    "subtitle": "Answers based on this library and your permissions",
+    "emptyTitle": "What can I help you with?",
+    "emptyHint": "Ask about books in the library, your favorites and reading progress, or help organizing book metadata.",
+    "you": "You",
+    "assistant": "Assistant",
+    "inputPlaceholder": "Type a question and press Enter to send",
+    "send": "Send",
+    "retry": "Retry last message",
+    "copy": "Copy answer",
+    "copied": "Copied",
+    "thinking": "Thinking…",
+    "unconfiguredHint": "No AI model is configured yet, so conversations are unavailable.",
+    "confirmationTitle": "This operation needs your confirmation",
+    "confirmApprove": "Confirm and run",
+    "confirmCancel": "Cancel",
+    "toolRunning": "Running",
+    "toolDone": "Done",
+    "toolError": "Failed",
+    "toolCancelled": "Cancelled",
+    "toolPending": "Awaiting confirmation",
+    "errors": {
+      "network": "Network connection lost. Check your connection and retry.",
+      "loginRequired": "Your login has expired. Please sign in again.",
+      "disabled": "The in-site AI assistant is turned off.",
+      "toolFailed": "The tool failed. Please retry later.",
+      "generic": "The assistant failed to process the request. Please retry later."
+    }
+  },
   "share": {
     "entry": "External Share",
     "dialogTitle": "Share Link",
@@ -2696,6 +2781,63 @@
       "downloadFormats": "Download formats",
       "expiresAt": "Expires {time}",
       "neverExpires": "Never expires"
+    }
+  },
+  "searchAdvanced": {
+    "activeConditions": "Active filters",
+    "open": "Advanced filters",
+    "sortLabel": "Sort",
+    "sortRelevance": "Relevance",
+    "sortTitle": "Title",
+    "sortAuthor": "Author",
+    "sortTag": "Tag",
+    "sortPublisher": "Publisher",
+    "sortSeries": "Series",
+    "sortFormat": "Format",
+    "sortRating": "Rating",
+    "sortPubdate": "Published date",
+    "sortTimestamp": "Added date",
+    "sortId": "ID",
+    "orderAsc": "Ascending",
+    "orderDesc": "Descending",
+    "copyLink": "Copy link",
+    "copied": "Link copied",
+    "title": "Advanced filters",
+    "subtitle": "Combine field conditions; put nested or regular expression queries in the search box.",
+    "close": "Close advanced filters",
+    "errorsTitle": "Invalid search conditions",
+    "matchLabel": "Match",
+    "matchAll": "Match all",
+    "matchAny": "Match any",
+    "field": "Field",
+    "operator": "Operator",
+    "value": "Value",
+    "min": "Minimum",
+    "max": "Maximum",
+    "dateFrom": "From date",
+    "dateTo": "To date",
+    "exclude": "Exclude",
+    "removeCondition": "Remove condition",
+    "addCondition": "Add condition",
+    "reset": "Clear conditions",
+    "apply": "Apply filters",
+    "textContains": "Contains",
+    "textExact": "Exact",
+    "errorInvalid": "Invalid condition. Check it and try again.",
+    "errorValueRequired": "Enter a filter value",
+    "errorRangeRequired": "Enter at least one range bound",
+    "errorRatingRange": "Rating must be an integer from 0 to 5",
+    "errorRangeOrder": "The range start cannot exceed the end",
+    "errorDateRange": "Use the YYYY-MM-DD date format",
+    "fields": {
+      "title": "Title",
+      "author": "Author",
+      "tag": "Tag",
+      "publisher": "Publisher",
+      "series": "Series",
+      "format": "Format",
+      "rating": "Rating",
+      "pubdate": "Published date"
     }
   },
   "annotationMerge": {
@@ -2860,5 +3002,54 @@
     "bottleUpdated": "Short message updated.",
     "bottleDeleted": "Short message deleted.",
     "bottleRollbackHint": "Before generation, edit or delete messages directly; after generation, roll back the derived book from Task history."
+  },
+  "reviews": {
+    "title": "Reader reviews",
+    "refresh": "Refresh reviews",
+    "loading": "Loading reviews",
+    "loadError": "Failed to load reviews. Please try again later.",
+    "empty": "No reader reviews yet",
+    "listLabel": "Reader review list",
+    "anonymous": "Anonymous reader",
+    "own": "My review",
+    "noRating": "No rating yet",
+    "starsLabel": "Rated {rating} out of 10, {stars} stars",
+    "ratingValue": "{rating} / 10",
+    "edit": "Edit",
+    "delete": "Delete",
+    "deleteTitle": "Delete my review",
+    "deleteConfirm": "Your rating and review will no longer be shown publicly. You can submit a new review later.",
+    "loginPrompt": "Sign in to rate this book and write a review.",
+    "status": {
+      "pending": "Pending review",
+      "approved": "Approved",
+      "hidden": "Hidden"
+    },
+    "stats": {
+      "ratingCount": "Ratings: {count}",
+      "readingCount": "Reading",
+      "finishedCount": "Finished",
+      "favoriteCount": "Favorites",
+      "recommendCount": "Recommendations"
+    },
+    "form": {
+      "title": "Write a review",
+      "editTitle": "Edit my review",
+      "editingHint": "Editing your existing review",
+      "ratingLabel": "Rating (0 is lowest, 10 is highest)",
+      "commentLabel": "Review (optional)",
+      "commentPlaceholder": "Share your thoughts about this book...",
+      "commentHint": "{count} / {max} characters",
+      "submit": "Submit review",
+      "update": "Update review",
+      "cancel": "Cancel editing",
+      "invalidRating": "Choose a whole-number rating from 0 to 10.",
+      "commentTooLong": "Review must be {max} characters or fewer.",
+      "failed": "Failed to submit review. Please try again later.",
+      "success": "Review submitted.",
+      "hiddenNotice": "This review was hidden by a moderator. Editing or resubmitting keeps it hidden until a moderator approves or restores it.",
+      "deleteFailed": "Failed to delete review. Please try again later.",
+      "deleted": "Review deleted."
+    }
   }
 }
