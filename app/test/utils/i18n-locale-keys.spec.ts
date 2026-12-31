@@ -26,6 +26,7 @@ const excludedDirectories = new Set([
 const dynamicKeyPrefixes = [
     'admin.imports.email.errors.',
     'admin.reviews.status.',
+    'reviews.status.',
     'audiobook.chapterStatus_',
     'audiobook.connection_',
     'audiobook.editionAction_',
