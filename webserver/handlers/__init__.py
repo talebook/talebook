@@ -11,15 +11,16 @@ def routes():
         admin,
         annotation_merge,
         annotations,
+        assistant,
         audiobook,
         audiobook_studio,
         book,
+        book_review,
         booksource_admin,
         captcha,
         comic,
         epub_repair,
         files,
-        format_pruning,
         koreader,
         kosync,
         mcp,
@@ -44,10 +45,10 @@ def routes():
     routes += scan.routes()
     routes += opds.routes()
     routes += book.routes()
-    routes += format_pruning.routes()
     routes += share.routes()
     routes += reading_progress.routes()
     routes += annotations.routes()
+    routes += book_review.routes()
     routes += annotation_merge.routes()
     routes += book_versions.routes()
     routes += kosync.routes()
@@ -64,6 +65,7 @@ def routes():
     routes += audiobook_studio.routes()
     routes += plugins.routes()
     routes += plugin_exec.routes()
+    routes += assistant.routes()
     captcha_routes = captcha.routes()
     routes += captcha_routes
     logging.info("CAPTCHA routes registered: %s", [r[0] for r in captcha_routes])
