@@ -19,7 +19,7 @@ def handler_mock(current_user=object()):
     handler = mock.Mock()
     handler.current_user = current_user
     handler.inactive_user = None
-    handler.redirect.return_value = "redirected"
+    handler.redirect_to_login.return_value = "redirected"
     handler.html_page.return_value = "rendered"
     return handler
 
@@ -30,7 +30,7 @@ def test_backend_host_redirects_anonymous_users_without_loading_a_book():
     result = ComicReaderHandler.get(handler, "14")
 
     assert result == "redirected"
-    handler.redirect.assert_called_once_with("/login")
+    handler.redirect_to_login.assert_called_once_with()
     handler.get_authorized_comic.assert_not_called()
 
 

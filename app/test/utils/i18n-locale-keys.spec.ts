@@ -25,6 +25,10 @@ const excludedDirectories = new Set([
 // at least one translated key in every locale.
 const dynamicKeyPrefixes = [
     'admin.imports.email.errors.',
+    'admin.reviews.status.',
+    'reviews.status.',
+    'annotationMerge.',
+    'annotationMerge.runStats.',
     'audiobook.chapterStatus_',
     'audiobook.connection_',
     'audiobook.editionAction_',
