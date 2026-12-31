@@ -325,7 +325,8 @@
     "addedBy": "Added by",
     "addedAt": "Added at",
     "adminActions": "Administrator controls",
-    "annotationMerge": "Merge annotations and messages"
+    "annotationMerge": "Merge annotations and messages",
+    "readingStateLoginHint": "Sign in to add this book to your shelf and set its reading status."
   },
   "authorAliases": {
     "manage": "Manage author aliases",

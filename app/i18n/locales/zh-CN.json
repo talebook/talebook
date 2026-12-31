@@ -329,7 +329,8 @@
     "addedBy": "上传者",
     "addedAt": "上传时间",
     "adminActions": "管理员操作",
-    "annotationMerge": "批注与留言合并"
+    "annotationMerge": "批注与留言合并",
+    "readingStateLoginHint": "登录后即可将书籍加入书架并设置阅读状态。"
   },
   "authorAliases": {
     "manage": "管理作者别名",
