@@ -1440,6 +1440,12 @@ class LibraryBook(ListHandler):
         return self.render_book_list([], ids=ids, title=title, sort_by_id=True)
 
 
+class SearchFields(BaseHandler):
+    @js
+    def get(self):
+        return describe_fields()
+
+
 class SearchSuggestions(BaseHandler):
     @js
     async def get(self):
@@ -3366,6 +3372,7 @@ def routes():
     return [
         (r"/api/index", Index),
         (r"/api/search", SearchBook),
+        (r"/api/search/fields", SearchFields),
         (r"/api/search/suggestions", SearchSuggestions),
         (r"/api/recent", RecentBook),
         (r"/api/library", LibraryBook),
