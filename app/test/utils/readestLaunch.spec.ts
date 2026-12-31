@@ -132,4 +132,27 @@ describe('Talebook Readest launcher', () => {
             fetchImpl: vi.fn().mockResolvedValue(response),
         })).rejects.toMatchObject({ login: true });
     });
+
+    it('offers a return link to the launcher after signing in', async () => {
+        const location = {
+            origin: 'http://127.0.0.1:9000',
+            pathname: '/readest/talebook-launch.html',
+            search: '?bookId=1',
+            hash: '#reader',
+        };
+        const fetchImpl = vi.fn().mockResolvedValue({
+            redirected: true,
+            url: location.origin + '/login',
+            headers: new Headers({ 'Content-Type': 'text/html' }),
+        });
+
+        await runReadestLauncher({ window: { location }, document, fetchImpl });
+
+        const link = document.querySelector<HTMLAnchorElement>('[data-action="login"]')!;
+        const source = location.pathname + location.search + location.hash;
+        const target = new URL(link.getAttribute('href')!, location.origin + source);
+        expect(link.hidden).toBe(false);
+        expect(target.pathname).toBe('/login');
+        expect(target.searchParams.get('redirect')).toBe(source);
+    });
 });

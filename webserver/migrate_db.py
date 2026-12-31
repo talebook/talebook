@@ -294,6 +294,45 @@ def ensure_studio_draft_capacity(engine):
             connection.exec_driver_sql("ALTER TABLE audiobook_studios MODIFY COLUMN draft LONGTEXT NULL")
 
 
+def ensure_reader_session_version(engine):
+    """Add readers.session_version for upgrades whose startup only runs syncdb."""
+    inspector = inspect(engine)
+    if "readers" not in inspector.get_table_names():
+        return
+    if any(column["name"] == "session_version" for column in inspector.get_columns("readers")):
+        return
+    logger.info("Adding readers.session_version column")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE readers ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
+
+
+def ensure_book_review_columns(engine):
+    """Add book review columns for upgrades whose startup only runs syncdb."""
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    additions = []
+    if "readers" in tables:
+        reader_columns = {column["name"] for column in inspector.get_columns("readers")}
+        if "allow_review" not in reader_columns:
+            additions.append(("readers", "allow_review", "BOOLEAN NOT NULL DEFAULT 1"))
+    if "annotations" in tables:
+        annotation_columns = {column["name"] for column in inspector.get_columns("annotations")}
+        for name, definition in (
+            ("rating", "INTEGER"),
+            ("review_status", "VARCHAR(16)"),
+            ("review_prev_status", "VARCHAR(16)"),
+            ("deleted_at", "DATETIME"),
+        ):
+            if name not in annotation_columns:
+                additions.append(("annotations", name, definition))
+    if not additions:
+        return
+    with engine.begin() as connection:
+        for table, name, definition in additions:
+            logger.info("Adding %s.%s column", table, name)
+            connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+
 def compare_and_migrate(engine):
     """Compare model definitions with database schema and perform migration"""
     logger.info("=" * 60)

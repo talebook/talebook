@@ -864,6 +864,8 @@ class TestCoverUpload(TestWithUserLogin):
         self.assertEqual(db.cover(1, index_is_id=True), previous_cover)
 
     def test_real_images_are_saved_and_served(self):
+        import os
+
         from calibre.ebooks.metadata.book.base import Metadata
 
         app = self.get_app()
@@ -891,6 +893,13 @@ class TestCoverUpload(TestWithUserLogin):
                         image = Image.new("RGB", (90, 120), "blue")
                     image.save(path, fmt)
 
+                    # Windows 上连续写入可能落在同一个文件时间刻度，显式固定旧封面的修改时间。
+                    old_cover = io.BytesIO()
+                    Image.new("RGB", (30, 40), "red").save(old_cover, "JPEG")
+                    db.set_cover(bid, old_cover.getvalue())
+                    cover_path = Path(db.library_path) / db.new_api.field_for("path", bid) / "cover.jpg"
+                    old_time = metadata.timestamp.timestamp()
+                    os.utime(cover_path, (old_time, old_time))
                     before = self.json(f"/api/book/{bid}")["book"]["img"]
                     d = self._upload_cover(path.name, mime, path.read_bytes(), bid)
                     self.assertEqual(d["err"], "ok")

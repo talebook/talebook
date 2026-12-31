@@ -43,6 +43,10 @@ class VeneraUnsupported(UpstreamError):
     code = "venera.unsupported"
 
 
+class VeneraInvalidChapter(VeneraUnsupported):
+    code = "venera.invalid_chapter"
+
+
 class VeneraTimeout(UpstreamError):
     code = "venera.timeout"
 
@@ -367,8 +371,13 @@ class VeneraProvider:
                 base64.urlsafe_b64decode(chapter.external_id + "=" * (-len(chapter.external_id) % 4))
             )
         except (ValueError, TypeError) as exc:
-            raise VeneraUnsupported("漫画章节标识无效") from exc
-        result = self._call("pages", {"id": manga_id(book_id), "chapter": manga_id(episode_id)}, context)
+            raise VeneraInvalidChapter("漫画章节标识无效") from exc
+        try:
+            book_id = manga_id(book_id)
+            episode_id = manga_id(episode_id)
+        except VeneraUnsupported as exc:
+            raise VeneraInvalidChapter("漫画章节标识无效") from exc
+        result = self._call("pages", {"id": book_id, "chapter": episode_id}, context)
         images = result.get("images")
         if not isinstance(images, list) or not 1 <= len(images) <= MAX_PAGES:
             raise VeneraUnsupported("该章节没有可读取的页面，或页面数量超出当前兼容范围")
