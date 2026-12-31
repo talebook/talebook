@@ -239,10 +239,19 @@ def _sync_book_meta(db, book_id, updates):
         logging.warning("[booktools] Failed to update metadata for book_id=%d: %s", book_id, err)
 
 
+def _check_tool_admin(handler, provider):
+    if getattr(provider, "admin_only", False) and not handler.admin_user:
+        return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
+    return None
+
+
 def tool_describe(handler, plugin_key, _req):
     """exec 动作 tool.describe：支持格式、写回方式与插件自述的选项（预设、方向等）。"""
     try:
         _runtime, _connection, provider = _tool_runtime(handler, plugin_key)
+        denied = _check_tool_admin(handler, provider)
+        if denied:
+            return denied
         return {
             "err": "ok",
             "plugin_key": plugin_key,
@@ -260,6 +269,9 @@ def tool_preview(handler, plugin_key, req):
     try:
         params = _tool_params(req)
         runtime, connection, provider = _tool_runtime(handler, plugin_key)
+        denied = _check_tool_admin(handler, provider)
+        if denied:
+            return denied
         book_ids = _tool_book_ids(provider, req)
         books = [_tool_resolve_book(handler, book_id) for book_id in book_ids]
         if getattr(provider, "preview_contains_content", True):
@@ -291,6 +303,9 @@ def tool_run(handler, plugin_key, req):
     try:
         params = _tool_params(req)
         runtime, connection, provider = _tool_runtime(handler, plugin_key)
+        denied = _check_tool_admin(handler, provider)
+        if denied:
+            return denied
         book_ids = _tool_book_ids(provider, req)
         book_id = book_ids[0]
         is_merge = len(book_ids) > 1

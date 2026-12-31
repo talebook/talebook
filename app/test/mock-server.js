@@ -22,6 +22,7 @@ let inviteMode = false;
 let isInvited = true;
 let demoMode = false;
 let showNetworkLibrary = true;
+let friendLinks = [];
 let mainPageRequireLogin = false;
 let networkSourceState = 'ready';
 let indexOverride = null;
@@ -191,6 +192,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
   siteDefaultLocale = '';
   demoMode = !!(body && body.demoMode);
   showNetworkLibrary = body?.showNetworkLibrary !== false;
+  friendLinks = body?.friendLinks ?? [];
   mainPageRequireLogin = body?.mainPageRequireLogin === true;
   networkSourceState = body?.networkSourceState || 'ready';
   indexOverride = body?.indexData || null;
@@ -928,7 +930,7 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
     formats: 3,
     version: '1.0.0',
     users: 5,
-    friends: [],
+    friends: friendLinks,
     show_network_library: showNetworkLibrary,
     main_page_require_login: mainPageRequireLogin,
     opds_enabled: true,
@@ -1050,7 +1052,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
     SHOW_NETWORK_LIBRARY: showNetworkLibrary,
     MAIN_PAGE_REQUIRE_LOGIN: mainPageRequireLogin,
     SOCIALS: [],
-    FRIENDS: [],
+    FRIENDS: friendLinks,
     smtp_server: 'smtp.example.com',
     smtp_username: 'user',
     smtp_password: 'password',
@@ -1070,6 +1072,9 @@ router.post('/api/admin/settings', eventHandler(async (event) => {
   if (body?.ALLOW_AUDIOBOOK_STUDIO !== undefined) allowAudioStudio = body.ALLOW_AUDIOBOOK_STUDIO;
   if (body?.SHOW_NETWORK_LIBRARY !== undefined) {
     showNetworkLibrary = body.SHOW_NETWORK_LIBRARY !== false;
+  }
+  if (Array.isArray(body?.FRIENDS)) {
+    friendLinks = body.FRIENDS;
   }
   if (body?.MAIN_PAGE_REQUIRE_LOGIN !== undefined) {
     mainPageRequireLogin = body.MAIN_PAGE_REQUIRE_LOGIN === true;
