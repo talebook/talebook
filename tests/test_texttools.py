@@ -227,6 +227,7 @@ def test_tool_providers_declare_initial_enabled_state():
     assert "talebook.tool.zh-converter" in keys
     assert "talebook.tool.txt-fixer" in keys
     assert "talebook.tool.epub-beautify" in keys
+    assert "talebook.tool.epub-repair" in keys
     # all tools must be in integrations category
     for p in TOOL_PROVIDERS:
         assert callable(p.initial_enabled)
@@ -318,7 +319,7 @@ class TestBookToolActions(TestApp):
 
     def test_actions_are_filtered_by_current_book_format(self):
         shared = {"talebook.tool.text-replace", "talebook.tool.zh-converter"}
-        epub_tools = shared | {"talebook.tool.epub-beautify", "talebook.tool.epub-merge"}
+        epub_tools = shared | {"talebook.tool.epub-repair", "talebook.tool.epub-beautify", "talebook.tool.epub-merge"}
         txt_tools = shared | {"talebook.tool.txt-fixer"}
         for plugin_key in epub_tools | txt_tools:
             self._set_tool_enabled(plugin_key, True)
