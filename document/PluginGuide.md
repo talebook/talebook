@@ -584,7 +584,7 @@ enabled installation
 
 平台拒绝未知的带点号动作，并返回 `plugin.action_not_supported`。新增标准能力调用时，在 `webserver/handlers/plugin_exec.py` 的 `EXEC_ACTIONS` 登记动作即可。
 
-已发布的工具专属接口、管理端能力测试和 `features/<action>` 路径保留一个发布周期，沿用原请求和成功响应结构。统一入口和旧路径使用同一套权限。新客户端使用 `exec`，元数据和评价测试将旧 `query` 对象改为 `params`，书源搜索将旧 `query` 字符串移入 `params.query`。繁简转换用 `overwrite` 覆盖原书，EPUB 美化用 `POST tool.describe` 查询预设并从 `options` 取值。
+工具专属路径、管理端能力测试路径和 `features/<action>` 已随统一入口的兼容窗口结束而移除，不提供请求或响应适配。新客户端只使用 `exec`：元数据与评价检索把查询对象放在 `params`，书源搜索把关键词放在 `params.query`。繁简转换用 `overwrite` 覆盖原书，EPUB 美化用 `POST tool.describe` 查询预设并从 `options` 取值。
 
 不要为了一个插件新建只属于它的顶层 Handler 文件，再让公共 Handler 硬编码转发。优先将协议实现收进具体插件目录，由稳定的服务层或路由装配调用。
 
