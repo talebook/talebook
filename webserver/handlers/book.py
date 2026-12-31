@@ -146,7 +146,14 @@ def readest_export_html():
     raise web.HTTPError(503, reason=_("暂时无法使用 Readest"))
 
 
-def require_online_read_permission(handler, structured=False, book_id=None, unauthenticated_status=None):
+def require_online_read_permission(
+    handler,
+    structured=False,
+    book_id=None,
+    unauthenticated_status=None,
+    *,
+    reader_page=False,
+):
     """Apply the permission policy shared by /read and reader resources."""
     user = handler.current_user
     if getattr(handler, "inactive_user", None) is not None:
@@ -161,7 +168,10 @@ def require_online_read_permission(handler, structured=False, book_id=None, unau
         if not CONF["ALLOW_GUEST_READ"] and not BookAccessService.share_read_granted(handler, book_id):
             if unauthenticated_status is not None:
                 raise web.HTTPError(unauthenticated_status, reason=_("请先登录"))
-            handler.redirect("/login")
+            if reader_page:
+                handler.redirect_to_login()
+            else:
+                handler.redirect("/login")
             return False
     elif user.can_read():
         if not user.is_active():
@@ -1311,7 +1321,8 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
             if code == "not_login":
                 if self.is_opds:
                     return self.send_error_of_not_invited()
-                return self.redirect("/login")
+                book_id = self.path_args[0].partition(".")[0]
+                return self.redirect_to_login(f"/book/{book_id}")
             raise web.HTTPError(403, reason=reason)
 
     def parse_url_path(self, url_path: str) -> str:
@@ -2145,7 +2156,7 @@ class BookRead(BaseHandler):
 
     def get(self, id):
         guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
-        if not require_online_read_permission(self, book_id=id):
+        if not require_online_read_permission(self, book_id=id, reader_page=True):
             return
 
         book = self.get_book_or_404(id)
@@ -2188,7 +2199,7 @@ class BookRead(BaseHandler):
             # PDF类书籍需要检查下载权限。
             if guest_like:
                 if not CONF["ALLOW_GUEST_DOWNLOAD"] and not BookAccessService.share_read_granted(self, book_id):
-                    return self.redirect("/login")
+                    return self.redirect_to_login()
             elif not self.current_user.can_save():
                 raise web.HTTPError(403, reason=_("无权在线阅读PDF类书籍"))
 

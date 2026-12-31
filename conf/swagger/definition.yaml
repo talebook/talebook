@@ -12360,6 +12360,12 @@ paths:
       summary: 完成第三方登录并跳转
       description: 访客可访问；未建立有效登录身份、开启 auto_login 或账号无登录权限时返回 403，仍受站点访问码与资源可见性约束。
       security: []
+      parameters:
+      - name: redirect
+        in: query
+        description: 登录成功后返回的站内路径，支持查询参数与锚点。
+        schema:
+          type: string
       responses:
         '302':
           description: 跳转到结果页面。

@@ -4,6 +4,7 @@
 
 import datetime
 import json
+import urllib.parse
 from unittest import mock
 
 from tests.test_main import (
@@ -298,6 +299,9 @@ class TestBookShareAPI(TestWithUserLogin):
         with self.as_guest():
             cookie = self.share_cookie(self.verify(pdf_share["token"]))
             self.assertTrue(cookie)
+            reader = self.fetch(f"/read/{BID_PDF}", follow_redirects=False, headers={"Cookie": cookie})
+            self.assertEqual(reader.code, 302)
+            self.assertIn(urllib.parse.quote_plus(f"/api/book/{BID_PDF}.PDF?inline=1"), reader.headers["Location"])
             inline_pdf = self.fetch(
                 f"/api/book/{BID_PDF}.pdf?inline=1",
                 follow_redirects=False,
