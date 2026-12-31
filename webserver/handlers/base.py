@@ -74,7 +74,7 @@ def js(func):
             import traceback
 
             logging.error(traceback.format_exc())
-            msg = 'Exception:<br><pre style="white-space:pre-wrap;word-break:keep-all">%s</pre>' % traceback.format_exc()
+            msg = 'Exception:\n%s' % traceback.format_exc()
             rsp = {"err": "exception", "msg": msg}
         if self._finished:
             return

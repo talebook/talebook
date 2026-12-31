@@ -1696,10 +1696,13 @@ class TestJsonResponse(TestApp):
 
     def test_err(self):
         f = FakeHandler()
-        with mock.patch("traceback.format_exc", return_value=""):
+        with mock.patch("traceback.format_exc", return_value="Traceback (most recent call last):\nRuntimeError"):
             self.run_js(f, lambda x: self.raise_(RuntimeError()))
         self.assertTrue(isinstance(f.rsp["msg"], str))
         self.assertEqual(f.rsp["err"], "exception")
+        self.assertIn("\n", f.rsp["msg"])
+        self.assertNotIn("<br", f.rsp["msg"].lower())
+        self.assertNotIn("<pre", f.rsp["msg"].lower())
         self.assertHeaders(f.rsp_headers)
 
     def test_finish(self):

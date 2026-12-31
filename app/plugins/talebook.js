@@ -36,8 +36,8 @@ export default defineNuxtPlugin((nuxtApp) => {
     }
   });
 
-  function showAlert(alert_type, alert_msg, alert_to) {
-    store.setAlert({ type: alert_type, msg: alert_msg, to: alert_to });
+  function showAlert(alert_type, alert_msg, alert_to, alert_link) {
+    store.setAlert({ type: alert_type, msg: alert_msg, to: alert_to, link: alert_link });
     if (alert_type === 'success') {
       setTimeout(() => {
         store.closeAlert();
@@ -167,7 +167,7 @@ export default defineNuxtPlugin((nuxtApp) => {
           status = null;
         }
         const alert = resolveStatusAlert(status);
-        showAlert(alert.type, alert.msg);
+        showAlert(alert.type, alert.msg, undefined, alert.link);
         throw alert.msg;
       }
 
@@ -259,18 +259,21 @@ const STATUS_CODE_HINTS = {
 
 const STATUS_STARTING_MSG = '服务器正在启动中，请稍候...';
 const STATUS_FAILED_FALLBACK_MSG = '服务器启动失败。';
-const STATUS_PAGE_LINK = `\n查看详细启动状态: ${withBasePath('/status_page.html')}`;
+const STATUS_PAGE_LINK = {
+  href: withBasePath('/status_page.html'),
+  label: '查看详细启动状态',
+};
 
 // 根据 /status.json 的内容为 502 场景生成提示：拿不到该文件（老镜像/尚未生成）或
 // phase 还在 starting，保留原有的通用"启动中"提示；phase 为 failed 时换成具体建议，
-// 并附上跳转到 /status_page.html 的入口，用户不用进容器看日志。单独导出以便单元测试。
+// 并返回单独渲染的诊断页链接，告警正文保持纯文本。单独导出以便单元测试。
 export function resolveStatusAlert(status) {
   if (!status || status.phase !== 'failed') {
-    return { type: 'info', msg: STATUS_STARTING_MSG };
+    return { type: 'info', msg: STATUS_STARTING_MSG, link: null };
   }
   const failedStep = (status.steps || []).find((step) => step.status === 'failed');
   const hint = (failedStep && STATUS_CODE_HINTS[failedStep.code]) || STATUS_FAILED_FALLBACK_MSG;
-  return { type: 'error', msg: hint + STATUS_PAGE_LINK };
+  return { type: 'error', msg: hint, link: { ...STATUS_PAGE_LINK } };
 }
 
 // 解析 NDJSON（换行分隔的 JSON）流：逐行 yield 已解析的对象，跳过空行与非法行，

@@ -30,6 +30,7 @@ export const useMainStore = defineStore('main', () => {
     msg: "",
     type: "",
     show: false,
+    link: null as null | { href: string; label: string },
   })
 
   const sys = ref({
@@ -116,6 +117,7 @@ export const useMainStore = defineStore('main', () => {
     alert.value.to = v.to
     alert.value.type = v.type
     alert.value.msg = v.msg
+    alert.value.link = v.link || null
     alert.value.show = true
   }
 

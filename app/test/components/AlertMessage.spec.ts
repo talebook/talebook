@@ -15,6 +15,7 @@ const { storeState, routerPush } = vi.hoisted(() => ({
             type: 'error',
             msg: '',
             to: '' as string | null,
+            link: null as null | { href: string; label: string },
         },
         site_title: 'Talebook',
         site_title_template: '%s | talebook',
@@ -80,7 +81,7 @@ describe.each([
     ['blank layout', BlankLayout],
 ])('%s alert dialog', (_name, layout) => {
     beforeEach(() => {
-        storeState.alert = { show: true, type: 'error', msg: '', to: '' };
+        storeState.alert = { show: true, type: 'error', msg: '', to: '', link: null };
         routerPush.mockReset();
     });
 
@@ -108,6 +109,23 @@ describe.each([
 
         expect(message.element.textContent).toBe('第一行错误\n第二行细节\n  indented');
         expect(message.attributes('style')).toContain('white-space: pre-wrap');
+        wrapper.unmount();
+    });
+
+    it('renders the diagnostic link separately while keeping the message plain text', () => {
+        storeState.alert.msg = '服务器启动失败。';
+        storeState.alert.link = { href: '/status_page.html', label: '查看详细启动状态' };
+
+        const wrapper = mountLayout(layout);
+        const link = wrapper.find('.alert-link');
+
+        expect(wrapper.find('.alert-message').element.textContent).toBe('服务器启动失败。');
+        expect(link.exists()).toBe(true);
+        expect(link.attributes('href')).toBe('/status_page.html');
+        expect(link.attributes('target')).toBe('_blank');
+        expect(link.attributes('rel')).toContain('noopener');
+        expect(link.text()).toBe('查看详细启动状态');
+        expect(wrapper.find('.alert-message a').exists()).toBe(false);
         wrapper.unmount();
     });
 });

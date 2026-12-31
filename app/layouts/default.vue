@@ -48,6 +48,14 @@
                                 class="alert-message"
                                 style="white-space: pre-wrap"
                             >{{ store.alert.msg }}</span>
+                            <a
+                                v-if="store.alert.link"
+                                class="alert-link"
+                                :href="store.alert.link.href"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style="display: inline-block; margin-top: 8px"
+                            >{{ store.alert.link.label }}</a>
                         </v-alert>
                     </v-card-text>
                     <v-card-actions v-if="store.alert.type!=='success' || store.alert.to">
