@@ -119,7 +119,7 @@ class ComicReaderHandler(ComicHandlerMixin, BaseHandler):
         if getattr(self, "inactive_user", None) is not None:
             raise tornado.web.HTTPError(403, reason=_("账号尚未激活，无法在线阅读"))
         if not user:
-            return self.redirect("/login")
+            return self.redirect_to_login()
         try:
             book, _archive_path, _archive_format = self.get_authorized_comic(book_id)
         except ComicArchiveError as error:

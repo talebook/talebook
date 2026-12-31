@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Talebook 内部方案：把读者批注与管理员短留言合并进 EPUB 派生版。" />
+    <link rel="icon" href="data:," />
+    <title>批注合并进 EPUB 派生版 · ACTIVE</title>
+    <style>
+      :root { color-scheme: light; --bg:#f6f7fb; --panel:#fff; --ink:#1f2937; --muted:#5a6475; --line:#d7dfeb; --accent:#df6d16; --green:#1f7a53; --green-soft:#e7f5ee; --code:#f0f3f8; }
+      * { box-sizing: border-box; }
+      body { margin:0; color:var(--ink); background:linear-gradient(180deg,#fbfcff 0%,var(--bg) 100%); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif; line-height:1.68; }
+      .page { width:min(1040px, calc(100vw - 32px)); margin:0 auto; padding:24px 0 56px; }
+      .hero, .card { background:var(--panel); border:1px solid var(--line); border-radius:18px; box-shadow:0 12px 30px rgba(15,23,42,.07); }
+      .hero { padding:30px 32px; margin-bottom:18px; }
+      .card { padding:24px 26px; margin-bottom:18px; }
+      h1 { margin:0 0 10px; font-size:clamp(28px,4vw,42px); line-height:1.15; }
+      h2 { margin:0 0 14px; font-size:22px; }
+      h3 { margin:18px 0 8px; font-size:16px; }
+      p, li { color:#283548; font-size:14px; }
+      .sub { color:var(--muted); font-size:16px; margin:0; }
+      .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
+      .chip { display:inline-flex; padding:5px 11px; border-radius:999px; background:#eef2f7; color:#536176; font-size:12px; font-weight:700; }
+      .chip.active { color:var(--green); background:var(--green-soft); }
+      code { padding:.1em .34em; border-radius:4px; background:var(--code); font-family:Consolas,Menlo,monospace; font-size:.9em; overflow-wrap:anywhere; }
+      pre { padding:14px 16px; overflow-x:auto; color:#eef3f8; background:#263244; border-radius:12px; font:13px/1.65 Consolas,Menlo,monospace; }
+      pre code { padding:0; color:inherit; background:transparent; }
+      table { width:100%; border-collapse:collapse; font-size:13px; margin-top:12px; }
+      .table-wrap { overflow-x:auto; border:1px solid var(--line); border-radius:12px; }
+      th, td { padding:10px 12px; border-bottom:1px solid var(--line); border-right:1px solid var(--line); text-align:left; vertical-align:top; }
+      th { background:#f8fafc; color:#556376; }
+      th:last-child, td:last-child { border-right:0; }
+      tr:last-child td { border-bottom:0; }
+      .callout { margin-top:14px; padding:14px 16px; border:1px solid var(--line); border-radius:12px; background:#f8fafc; }
+      .callout.warn { border-color:#f0d7a8; background:#fff8eb; }
+      .callout.good { border-color:#bddcc4; background:var(--green-soft); }
+      .verified { color:var(--green); font-weight:800; }
+      a { color:#315f91; text-underline-offset:3px; }
+      @media (max-width:720px) { .page { width:calc(100vw - 20px); } .hero,.card { padding:20px 18px; border-radius:14px; } }
+      @media print { body { background:#fff; } .page { width:100%; } .hero,.card { box-shadow:none; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <h1>把批注合并进 EPUB 派生版</h1>
+        <p class="sub">管理员把书库中的读者批注与短留言写入新的派生 EPUB，保留原书不动；提供范围过滤、覆盖/追加幂等、未定位确认、任务取消与回滚以及审计日志。</p>
+        <div class="chips">
+          <span class="chip">模块：webserver / app</span>
+          <span class="chip">创建：2026-12-26</span>
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">需求来源：TB-711</span>
+          <span class="chip">关联规范：spec/划线笔记.md</span>
+        </div>
+      </header>
+
+      <section class="card" id="request">
+        <h2>1. 原始诉求</h2>
+        <p>在 <code>talebook/talebook</code> 中支持把书库内的读者批注合并进 EPUB 正文，生成带批注的派生文件供离线阅读；同时支持管理员把短留言（漂流记录）写入书内。构建过程提供范围选择、覆盖/追加模式、备份校验、回滚和未定位批注报告。首版默认只生成派生版本，不默认覆盖原书。</p>
+      </section>
+
+      <section class="card" id="goals">
+        <h2>2. 目标与边界</h2>
+        <ul>
+          <li>支持管理员预览某本书可合并的批注来源与数量，选择 <code>self</code>（自己的）、<code>all</code>（全部公开）、<code>users</code>（指定读者的公开批注），以及覆盖/追加模式与是否写入读者标识。</li>
+          <li>批注范围只允许 <code>highlight</code>、<code>note</code>、<code>chapter_comment</code>、<code>book_comment</code>，过滤回复、书签和其他读者的私密批注，不泄露私密内容或私密计数。</li>
+          <li>派生 EPUB 保留原书正文、目录、样式和资源；高亮带可识别样式，想法/书评以脚注与附注关联并可选附作者名与时间；同一范围重复构建幂等，追加模式通过侧车跳过已写入项。</li>
+          <li>未定位批注进入报告，数量超过阈值时返回需确认错误；管理员显式确认后才生成。</li>
+          <li>生成失败、源文件被替换、文件不可写或布局（固定版式/加密/损坏）不受支持时返回明确错误，不损坏原书、不留下半成品新书。</li>
+          <li>管理员可添加、查看、编辑、删除并选择短留言写入书内，与批注分别可辨识；输入有长度限制并做 XHTML 转义。</li>
+          <li>任务提供进度、取消、回滚（删除派生书）与审计日志；新增前端文案接入 <code>app/i18n/locales</code> 三语。</li>
+          <li><strong>不是</strong>：不覆盖或修改原书文件；不写入其他读者私密批注；不新建独立评论系统；不替代现有批注导入/导出接口。</li>
+        </ul>
+      </section>
+
+      <section class="card" id="design">
+        <h2>3. 方案</h2>
+        <h3>3.1 数据模型</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>表</th><th>用途与关键字段</th></tr></thead>
+          <tbody>
+            <tr><td><code>book_bottles</code></td><td>管理员短留言：<code>book_id</code>、<code>message</code>、<code>nickname</code>、<code>address</code>、<code>created_by</code>、创建/更新时间。</td></tr>
+            <tr><td><code>annotation_merge_runs</code></td><td>合并任务与审计主表：范围 <code>scope</code>、模式 <code>mode</code>、<code>write_profiles</code>、<code>bottle_mode</code>、<code>params</code>/<code>stats</code>/<code>report</code>、进度、源/输出 SHA-256、派生书 <code>output_book_id</code> 与各阶段时间戳。</td></tr>
+            <tr><td><code>annotation_merge_events</code></td><td>任务审计事件：<code>created</code>、<code>started</code>、<code>succeeded</code>、<code>failed</code>、<code>needs_confirmation</code>、<code>cancel_requested</code>、<code>cancelled</code>、<code>rolled_back</code>；<code>run_id</code> 级联删除。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>3.2 合并与幂等</h3>
+        <ul>
+          <li>纯文件处理在 <code>webserver/services/epub_annotation_merge.py</code>：只读打开源 EPUB，清理旧标记后写入新派生文件；原书文件不被打开写入。</li>
+          <li>高亮使用 <code>tb-annotation-highlight</code> 样式和 <code>data-tb-annotation-key</code> 标记；笔记、章评、书评与带想法的高亮以脚注关联，<code>writeProfiles</code> 控制是否写作者名与时间。改写章节注入 <code>epub:type</code> 时补齐根元素 <code>xmlns:epub</code>，保证 EPUB2/EPUB3 章节均良构。</li>
+          <li>书评与管理员留言写入独立的生成附页，留言有独立样式与批注区分，写入前转义文本。若写入集合包含私密批注，派生书按私密书入库并在界面提示。</li>
+          <li>派生文件写入侧车 <code>META-INF/talebook-annotations.json</code>（schema <code>talebook.epub-annotations.v1</code>），记录已写入批注键、留言、未定位报告、读者标识开关与 <code>originBookId</code>；<code>writeProfiles=false</code> 时侧车仅保留去重与重渲染最小字段，不保存作者名、readerId 或时间。去重键使用不含身份的批注 ID/稳定指纹并兼容旧 <code>client:&lt;id&gt;</code> 键。ZIP 条目固定时间戳，重复构建逐字节一致。</li>
+          <li>未定位批注计入报告；超过阈值抛出 <code>UnlocatedThresholdError</code>，任务落为 <code>needs_confirmation</code>，确认后重新创建并带 <code>confirmUnlocated=true</code>。</li>
+        </ul>
+
+        <h3>3.3 API 与界面</h3>
+        <ul>
+          <li>接口注册于 <code>webserver/handlers/annotation_merge.py</code>，全部使用 <code>@js</code> + <code>@is_admin</code>：来源预览、任务列表/创建、任务详情/事件、取消、回滚、短留言 CRUD。</li>
+          <li>书籍详情页管理员区块新增“生成批注版”入口，打开 <code>app/components/AnnotationMergeDialog.vue</code>，分“生成 / 短留言 / 任务”三个页签，支持来源预览、范围与模式选择、未定位确认、进度轮询、取消、报告与审计日志、回滚和留言管理。</li>
+          <li>Swagger 定义同步更新至 <code>conf/swagger/definition.yaml</code>，三语 locale 与领域规范 <code>spec/划线笔记.md</code> 同步更新。</li>
+        </ul>
+
+        <h3>3.4 失败与并发保护</h3>
+        <ul>
+          <li>创建任务时记录源 EPUB SHA-256；执行前与生成后再次校验，若源文件被替换返回 <code>annotation.merge.source_changed</code>，不写入书库。</li>
+          <li>固定版式、加密/DRM、缺少容器/OPF/spine、损坏 ZIP 返回明确错误码；写入异常包装为 <code>annotation.merge.write_failed</code> 且不残留输出文件。</li>
+          <li>后台合并任务并入 <code>AsyncService</code> 队列登记与升级排空保护，服务重启时收敛遗留的 <code>queued</code>/<code>running</code> 任务为失败并写审计；通过取消事件响应取消；回滚删除派生书并记录审计，原书不变。入库后提交失败会清理新导入的派生书，清理失败则保留 <code>output_book_id</code> 可回滚。</li>
+        </ul>
+      </section>
+
+      <section class="card" id="impact">
+        <h2>4. 影响与风险</h2>
+        <ul>
+          <li>新增三张表，随现有 <code>compare_and_migrate</code> 迁移创建，无既有表结构变更。</li>
+          <li>新增管理员接口与书籍详情页入口，普通读者不可见且接口返回 <code>permission.not_admin</code> / <code>user.need_login</code>。</li>
+          <li>派生书作为独立书籍条目入库，可能增加书库存储占用；管理员可通过任务回滚删除派生书。</li>
+          <li>不同 EPUB 的内部结构差异较大，当前对常见 EPUB2/EPUB3 reflowable 布局支持定位与写入，不支持的布局会明确拒绝而非强行修改。</li>
+          <li>界面审查：已按 interface-review 范围人工核对改动页面、组件状态（加载/空/错误/确认/进度/回滚）、三语 i18n 与既有删除信号；本环境无独立 <code>better-interface</code> 审查模型，未执行其自动严重度判定。未执行真实浏览器渲染验证（本环境无 Chrome DevTools MCP），组件测试覆盖了交互逻辑。</li>
+        </ul>
+      </section>
+
+      <section class="card" id="tests">
+        <h2>5. 测试结果</h2>
+        <p class="verified">已在本机 Calibre 嵌入式 Python + Node 环境实际执行以下验证：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>范围</th><th>命令</th><th>结果</th></tr></thead>
+          <tbody>
+            <tr><td>后端单元与 HTTP 集成测试（覆盖范围过滤、覆盖/追加幂等、资源保留、未定位报告、失败保护、迁移建表、留言写入/CRUD 与回滚、管理员鉴权）</td><td><code>calibre-debug -e run_tests_tb711.py -- tests/test_annotation_merge.py tests/test_swagger.py -q</code></td><td class="verified">14 passed</td></tr>
+            <tr><td>前端组件测试（弹窗交互、详情页管理员入口）</td><td><code>npx vitest run --maxWorkers=1 test/components/AnnotationMergeDialog.spec.ts test/components/BookDetailActions.spec.ts</code></td><td class="verified">2 files / 11 tests passed</td></tr>
+            <tr><td>领域规范路由与结构校验</td><td><code>python scripts/check_spec.py</code></td><td class="verified">25 spec document(s) passed</td></tr>
+            <tr><td>方案文档校验</td><td><code>python scripts/check_design_docs.py</code></td><td class="verified">见提交前本地执行结果</td></tr>
+            <tr><td>i18n 键完整性检查</td><td>脚本核对 <code>AnnotationMergeDialog.vue</code> 使用键与 <code>zh-CN</code>/<code>en-US</code>/<code>ru-RU</code> 三语命名空间</td><td class="verified">三语各 147 键，无缺失、无禁用字符</td></tr>
+            <tr><td>真实浏览器渲染验证</td><td>Chrome DevTools MCP</td><td>未执行：本环境无该 MCP；风险为弹窗在真实主题/窄屏下的像素级表现未人工走查</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout good"><p>所有后端与前端自动化测试通过，未修改原书文件；未执行项与剩余风险已记录。</p></div>
+      </section>
+    </div>
+  </body>
+</html>
