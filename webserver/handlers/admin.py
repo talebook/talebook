@@ -538,6 +538,26 @@ class AdminSettings(BaseHandler):
         if "AI_ENABLED" in data and type(data["AI_ENABLED"]) is not bool:
             return {"err": "params.ai_enabled", "msg": _("AI 模块开关需要布尔值")}
 
+        if "ai_assistant_enabled" in data and type(data["ai_assistant_enabled"]) is not bool:
+            return {"err": "params.ai_assistant_enabled", "msg": _("站内 AI 助手开关需要布尔值")}
+        ai_assistant_limits = {
+            "ai_assistant_max_tool_calls": (1, 20),
+            "ai_assistant_max_steps": (1, 10),
+            "ai_assistant_context_turns": (1, 20),
+        }
+        for key, (minimum, maximum) in ai_assistant_limits.items():
+            if key not in data:
+                continue
+            try:
+                value = int(data[key])
+                if value < minimum or value > maximum:
+                    raise ValueError("out of range")
+                data[key] = value
+            except (TypeError, ValueError):
+                return {
+                    "err": "params.%s" % key,
+                    "msg": _("参数 %s 必须是 %d 到 %d 之间的整数") % (key, minimum, maximum),
+                }
         if "REVIEW_REQUIRES_APPROVAL" in data and type(data["REVIEW_REQUIRES_APPROVAL"]) is not bool:
             return {"err": "params.review_requires_approval", "msg": _("书评审核开关需要布尔值")}
 
@@ -651,6 +671,11 @@ class AdminSettings(BaseHandler):
             "DEFAULT_PAGE_SIZE",
             "ALLOW_AUDIOBOOK_STUDIO",
             "AUDIOBOOK_BACKUP_RETENTION",
+            # 站内 AI 对话助手
+            "ai_assistant_enabled",
+            "ai_assistant_max_tool_calls",
+            "ai_assistant_max_steps",
+            "ai_assistant_context_turns",
             "REVIEW_REQUIRES_APPROVAL",
             "AI_ENABLED",
         ]
