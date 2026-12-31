@@ -145,6 +145,7 @@ async def _doubao(session, key, text, voice, direction):
     if direction:
         params["additions"] = json.dumps({"context_texts": [direction]}, ensure_ascii=False)
     audio = bytearray()
+    completed = False
     async with session.post(
         "https://openspeech.bytedance.com/api/v3/tts/unidirectional",
         headers=headers,
@@ -158,12 +159,14 @@ async def _doubao(session, key, text, voice, direction):
                 continue
             event = json.loads(line)
             if event.get("code") == 20000000:
+                completed = True
                 break
             if event.get("code") != 0:
                 raise NarrationError("Doubao")
             if event.get("data"):
                 _append(audio, event["data"])
-    if not audio:
+    # A stream ending after audio frames but before the terminal success event is truncated.
+    if not completed or not audio:
         raise NarrationError("Doubao")
     return audio
 

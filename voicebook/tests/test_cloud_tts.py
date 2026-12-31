@@ -294,3 +294,19 @@ def test_imported_dialogue_reaches_doubao_once_without_markup_in_subtitles(monke
     assert all(r["voice_settings"] == {"fidelity_boost": False} for r in transport.sent)
     subtitle = json.loads((tmp_path / "timelines/0001.json").read_text())["segments"]
     assert subtitle[-1]["text"] == line
+
+def test_doubao_requires_terminal_success_event(monkeypatch, tmp_path):
+    monkeypatch.setenv(cloud.KEYS["doubao"], "test-key")
+    transport = Transport(b"partial")
+    monkeypatch.setattr(cloud.aiohttp, "ClientSession", lambda **kwargs: transport)
+    output = tmp_path / "clip"
+    voice = cloud.VOICES["doubao"][0][0]
+
+    transport.lines = [{"code": 0, "data": base64.b64encode(b"partial").decode()}]
+    with pytest.raises(cloud.NarrationError):
+        asyncio.run(cloud.synthesize("doubao", "text", voice, output))
+    assert not output.exists()
+
+    transport.lines = [{"code": 0, "data": base64.b64encode(b"partial").decode()}, {"code": 20000000}]
+    asyncio.run(cloud.synthesize("doubao", "text", voice, output))
+    assert output.read_bytes().startswith(b"partial") or output.stat().st_size > 0
