@@ -223,6 +223,14 @@ class TestItemMediaType(unittest.TestCase):
         model_columns = {column.name for column in models.Item.__table__.columns}
         self.assertEqual(model_columns - fixture_columns, set())
 
+    def test_committed_user_database_fixture_matches_reader_schema(self):
+        fixture = Path(__file__).parent / "cases" / "users.db"
+        with sqlite3.connect(fixture) as connection:
+            fixture_columns = {row[1] for row in connection.execute("PRAGMA table_info(readers)")}
+
+        model_columns = {column.name for column in models.Reader.__table__.columns}
+        self.assertEqual(model_columns - fixture_columns, set())
+
 
 class TestReadingState(unittest.TestCase):
     def _make_state(self, book_id=1, reader_id=1):
