@@ -10,6 +10,7 @@ tags:
 - name: user - book_detail | 书籍详情与操作
 - name: user - audiobook | 有声书
 - name: user - book_reading | 书籍阅读
+- name: user - koreader | KOReader 同步
 - name: user - reading_state | 书架（包含阅读状态）
 - name: user - book | 书库与上传
 - name: user - annotations | 笔记与评论
@@ -25,6 +26,7 @@ tags:
 - name: admin - system | 系统管理
 - name: admin - account | 账户
 - name: admin - library | 书库管理
+- name: admin - annotation_merge | 批注合并与留言
 - name: admin - upgrade | 版本与升级
 - name: admin - opds | OPDS 订阅源与导入
 - name: admin - scan | 扫描与导入
@@ -2647,12 +2649,28 @@ paths:
         minimum: 0
     get:
       summary: 读取漫画阅读进度
-      description: 需要登录。 响应可能为空进度对象，且会检查漫画版本与页号。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录。 响应可能为空进度对象，且会检查漫画版本与页号。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
           content:
@@ -2705,12 +2723,28 @@ paths:
       - user - book_reading | 书籍阅读
     post:
       summary: 更新漫画当前页和完成状态
-      description: 需要登录。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 comic.progress_invalid、comic.progress_stale、user.need_login。
           content:
@@ -3002,7 +3036,7 @@ paths:
         minimum: 0
     post:
       summary: 编辑书籍元数据或上传封面
-      description: 需要登录，并拥有此书或具有管理员权限。 封面请求使用 cover 文件。单值字段支持 __DELETE__ 清空值；tags 与 authors 同时接受 __DELETE__ 或空数组，tags 清空为空集合，authors 清空后落为 Calibre 的 Unknown 占位作者。
+      description: 评分范围为 0 至 10，作者和标签应为字符串数组。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录，并拥有此书或具有管理员权限。 封面请求使用 cover 文件。单值字段支持 __DELETE__ 清空值；tags 与 authors 同时接受 __DELETE__ 或空数组，tags 清空为空集合，authors 清空后落为 Calibre 的 Unknown 占位作者。
       security:
       - userCookie: []
         sessionTime: []
@@ -3051,6 +3085,8 @@ paths:
                   type: string
                 rating:
                   type: number
+                  minimum: 0
+                  maximum: 10
                 language:
                   type: string
                 pubdate:
@@ -3178,7 +3214,7 @@ paths:
       deprecated: true
     post:
       summary: 设置一本书的收藏状态
-      description: 需要登录。
+      description: favorite 仅接受布尔值或整数 0、1。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
@@ -3208,7 +3244,10 @@ paths:
               type: object
               properties:
                 favorite:
-                  type: boolean
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
                   default: false
       tags:
       - user - book_detail | 书籍详情与操作
@@ -3325,12 +3364,28 @@ paths:
         minimum: 0
     get:
       summary: 读取个人的跨端阅读进度
-      description: 需要登录且账号已激活，需要阅读能力并对当前用户可见。 旧客户端使用的自由格式进度对象。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录且账号已激活，需要阅读能力并对当前用户可见。 旧客户端使用的自由格式进度对象。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.activation_required、user.no_permission、user.need_login。
           content:
@@ -3358,12 +3413,28 @@ paths:
       - user - book_reading | 书籍阅读
     post:
       summary: 保存旧客户端的跨端阅读进度
-      description: 需要登录且账号已激活，需要阅读能力并对当前用户可见。
+      description: 开启阅读人机验证时需要本书的有效凭证。 需要登录且账号已激活，需要阅读能力并对当前用户可见。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
+        '403':
+          description: 需要完成当前书籍的人机验证。 业务结果由 err 表示。常见错误包括 captcha.required。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: captcha.required
+                  msg:
+                    type: string
+                    example: ''
+              example:
+                err: captcha.required
+                msg: ''
         '200':
           description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、params.invalid、user.activation_required、user.no_permission、user.need_login。
           content:
@@ -3950,7 +4021,7 @@ paths:
       - user - reading_state | 书架（包含阅读状态）
     post:
       summary: 更新个人书籍阅读状态及次数
-      description: 需要登录。
+      description: online_read 和 download 仅接受布尔值或整数 0、1。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
@@ -3987,9 +4058,15 @@ paths:
                   - 2
                   default: 0
                 download:
-                  type: integer
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
                 online_read:
-                  type: integer
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
       tags:
       - user - reading_state | 书架（包含阅读状态）
   /api/book/{book_id}/refer:
@@ -4197,14 +4274,14 @@ paths:
         minimum: 0
     post:
       summary: 将书籍推送到选定设备
-      description: 需要登录。
+      description: 需要登录。Kindle 邮箱留空返回 params.missing，非字符串返回 params.invalid，格式错误或超过 254 字符返回 email.invalid。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 book.not_found、device.unsupported、params.invalid、params.missing、permission、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 email.invalid、book.not_found、device.unsupported、params.invalid、params.missing、permission、user.need_login。
           content:
             application/json:
               schema:
@@ -4432,7 +4509,7 @@ paths:
       deprecated: true
     post:
       summary: 更新一本书的书架收录状态
-      description: 需要登录。
+      description: shelf 仅接受布尔值或整数 0、1。JSON 请求体必须是对象，格式或类型不正确时返回 params.invalid。 需要登录。
       security:
       - userCookie: []
         sessionTime: []
@@ -4462,7 +4539,10 @@ paths:
               type: object
               properties:
                 shelf:
-                  type: boolean
+                  oneOf:
+                  - type: boolean
+                  - type: integer
+                    enum: [0, 1]
                   default: false
       tags:
       - user - book_detail | 书籍详情与操作
@@ -4656,14 +4736,14 @@ paths:
       - admin - account | 账户
     post:
       summary: 创建、更新或删除站点账号
-      description: 需要站点管理员权限。
+      description: 新建账号要求用户名为 2 至 20 个字符、密码为 8 至 20 个字符、邮箱有效、昵称为字符串。无效输入返回 params.username.invalid、params.password.invalid、params.email.invalid 或 params.invalid。 需要站点管理员权限。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.fields.invalid、params.fields.required、params.permission.invalid、params.user.invalid、params.user.not_exist、db.error、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.username.invalid、params.email.invalid、params.password.invalid、params.fields.invalid、params.fields.required、params.permission.invalid、params.user.invalid、params.user.not_exist、db.error、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -4691,6 +4771,7 @@ paths:
                   type: boolean
                 username:
                   type: string
+                  description: 新建时以小写字母开头，后续只接受小写字母、数字或下划线。
                 name:
                   type: string
                 email:
@@ -5415,6 +5496,225 @@ paths:
                   last_check_time: 示例
       tags:
       - admin - upgrade | 版本与升级
+  /api/admin/book/epub-repair:
+    get:
+      summary: 查看 EPUB 结构检测/修复任务状态
+      description: 需要站点管理员权限。返回后台任务进度、统计与可选项。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  status:
+                    type: object
+                    properties:
+                      is_running:
+                        type: boolean
+                      task_id:
+                        type: integer
+                        nullable: true
+                      mode:
+                        type: string
+                        enum:
+                        - detect
+                        - repair
+                      save_mode:
+                        type: string
+                        enum:
+                        - overwrite
+                        - new
+                      force_reconvert:
+                        type: boolean
+                      total:
+                        type: integer
+                      checked:
+                        type: integer
+                      repaired:
+                        type: integer
+                      skipped:
+                        type: integer
+                      clean:
+                        type: integer
+                      detected:
+                        type: integer
+                      failed:
+                        type: integer
+                      rejected:
+                        type: integer
+                      issues:
+                        type: integer
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            book_id:
+                              type: integer
+                            error:
+                              type: string
+                            code:
+                              type: string
+                      backups:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            book_id:
+                              type: integer
+                            backup_path:
+                              type: string
+                      new_book_ids:
+                        type: array
+                        items:
+                          type: integer
+                      last_message:
+                        type: string
+                      task:
+                        type: object
+                        nullable: true
+                  options:
+                    type: object
+                    properties:
+                      modes:
+                        type: array
+                        items:
+                          type: string
+                      save_modes:
+                        type: array
+                        items:
+                          type: string
+                      force_reconvert_available:
+                        type: boolean
+              example:
+                err: ok
+                msg: ''
+                status:
+                  is_running: false
+                  task_id: null
+                  total: 0
+                  checked: 0
+                options:
+                  modes:
+                  - detect
+                  - repair
+                  save_modes:
+                  - overwrite
+                  - new
+                  force_reconvert_available: false
+      tags:
+      - admin - library | 书库管理
+    post:
+      summary: 启动批量 EPUB 结构检测或修复任务
+      description: 需要站点管理员权限。 mode 为 detect 或 repair；idlist 为空时处理全部书籍；repair 时 save_mode 选择 overwrite 或 new，可开启 force_reconvert 作为兜底。加密与固定版式 EPUB 会被拒绝。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.mode.invalid、params.save_mode.invalid、params.error.idlist、task.running、task.unavailable、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+                    nullable: true
+                  status:
+                    type: object
+              example:
+                err: ok
+                msg: EPUB 结构修复任务已启动，右上角可以查看进度
+                task_id: 1
+                status: {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum:
+                  - detect
+                  - repair
+                  default: detect
+                save_mode:
+                  type: string
+                  enum:
+                  - overwrite
+                  - new
+                  default: overwrite
+                force_reconvert:
+                  type: boolean
+                  default: false
+                idlist:
+                  type: array
+                  items:
+                    type: integer
+      tags:
+      - admin - library | 书库管理
+  /api/admin/book/epub-repair/cancel:
+    post:
+      summary: 取消 EPUB 结构修复任务
+      description: 需要站点管理员权限。取消后任务会在下一本书处理前停止，已处理完成的书籍不会回滚。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、task.not_found、task.not_running、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+              example:
+                err: ok
+                msg: 已请求取消 EPUB 结构修复任务
+                task_id: 1
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                task_id:
+                  type: integer
+                  description: 省略时取消当前 EPUB 结构修复任务
+      tags:
+      - admin - library | 书库管理
   /api/admin/book/list:
     get:
       summary: 分页列出书库中的书籍
@@ -5735,6 +6035,568 @@ paths:
                     type: integer
       tags:
       - admin - library | 书库管理
+  /api/admin/book/{book_id}/annotation-merge/sources:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 预览可合并的批注与短留言来源
+      description: 需要站点管理员权限。返回范围计数、读者摘要、批注与留言预览及限制；不返回其他读者的私有批注正文或私有计数。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  enabled:
+                    type: boolean
+                  origin_book_id:
+                    type: integer
+                    description: 批注与留言实际归属的原始书籍 ID；源书是派生版时为其原始书。
+                  current_user_id:
+                    type: integer
+                  counts:
+                    type: object
+                    properties:
+                      all:
+                        type: integer
+                      self:
+                        type: integer
+                      users:
+                        type: integer
+                      by_type:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                  readers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        reader_id:
+                          type: integer
+                        name:
+                          type: string
+                        username:
+                          type: string
+                        public_count:
+                          type: integer
+                        self_private_count:
+                          type: integer
+                        self_total_count:
+                          type: integer
+                  annotations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        reader_id:
+                          type: integer
+                        author:
+                          type: string
+                        type:
+                          type: string
+                        chapter:
+                          type: string
+                        quote_preview:
+                          type: string
+                        content_preview:
+                          type: string
+                        is_private:
+                          type: boolean
+                        created_at:
+                          type: string
+                  bottles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookBottle'
+                  limits:
+                    type: object
+                    properties:
+                      max_annotations:
+                        type: integer
+                      unlocated_threshold:
+                        type: integer
+                      bottle_message_max_length:
+                        type: integer
+                      bottle_batch_limit:
+                        type: integer
+                  defaults:
+                    type: object
+                    properties:
+                      scope:
+                        type: string
+                      mode:
+                        type: string
+                      write_profiles:
+                        type: boolean
+                      bottle_mode:
+                        type: string
+                  book:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      title:
+                        type: string
+                      authors:
+                        type: array
+                        items:
+                          type: string
+                      formats:
+                        type: array
+                        items:
+                          type: string
+                      has_epub:
+                        type: boolean
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/book/{book_id}/annotation-merge/runs:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 查看本书的批注版生成任务
+      description: 需要站点管理员权限。按创建时间倒序返回任务、进度与未定位报告。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        description: 返回的任务数量上限，默认 20，最大 100。
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  runs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AnnotationMergeRun'
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+    post:
+      summary: 创建并执行批注版生成任务
+      description: 需要站点管理员权限。原书只读，成功后返回新入库的派生书 ID；若写入集合包含任何私密批注，派生书必须按私密书入库，纯公开批注才按公开书入库。未定位批注超过阈值时返回 err=annotation.merge.unlocated_threshold、requiresConfirmation=true 与未定位报告，管理员显式确认后才能生成。常见错误包括 annotation.merge.scope_invalid、annotation.merge.mode_invalid、annotation.merge.reader_invalid、annotation.merge.epub_missing、annotation.merge.no_annotations、annotation.merge.unlocated_threshold、annotation.merge.source_changed、annotation.merge.disabled、params.invalid、params.book.invalid、user.need_login、permission.not_admin。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                scope:
+                  type: string
+                  enum:
+                  - self
+                  - all
+                  - users
+                  default: self
+                  description: self 取管理员本人批注（可含私有）；all 取全部公开批注；users 取指定读者的公开批注。
+                mode:
+                  type: string
+                  enum:
+                  - overwrite
+                  - append
+                  default: overwrite
+                  description: overwrite 清理旧标记后重建；append 跳过侧车已记录的批注后追加。
+                writeProfiles:
+                  type: boolean
+                  default: true
+                  description: 是否把作者名与时间写入脚注与侧车；关闭后正文与侧车均不包含作者名、readerId、时间等身份字段，侧车只保留去重与重渲染所需的最小字段。
+                readerIds:
+                  type: array
+                  items:
+                    type: integer
+                  description: scope=users 时必填的读者 ID 列表。
+                annotationIds:
+                  type: array
+                  items:
+                    type: integer
+                  description: 可选，只写入指定 ID 的批注。
+                bottleIds:
+                  type: array
+                  items:
+                    type: integer
+                  description: 可选，要写入的短留言 ID；省略或空数组均表示未选择任何留言，不会绕过“无可写入批注或留言”校验。
+                bottleMode:
+                  type: string
+                  enum:
+                  - overwrite
+                  - append
+                  - keep
+                  description: 留言写入方式；keep 不写入新留言、仅保留派生版已有留言，overwrite 替换，append 保留并跳过已有同编号留言。省略时选择 bottleIds 默认 overwrite，否则 keep。
+                confirmUnlocated:
+                  type: boolean
+                  default: false
+                  description: 未定位批注超过阈值时显式确认继续生成。
+      responses:
+        '200':
+          description: JSON 响应。 成功时返回 run；阈值确认时返回 requiresConfirmation、unlocatedThreshold、report 与 run。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  requiresConfirmation:
+                    type: boolean
+                  unlocatedThreshold:
+                    type: integer
+                  report:
+                    type: object
+                  run:
+                    $ref: '#/components/schemas/AnnotationMergeRun'
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/annotation-merge/runs/{run_id}:
+    parameters:
+    - name: run_id
+      in: path
+      required: true
+      description: 批注合并任务 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 查看批注合并任务详情、报告与审计日志
+      description: 需要站点管理员权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 annotation.merge.run_missing、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  run:
+                    $ref: '#/components/schemas/AnnotationMergeRun'
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AnnotationMergeEvent'
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/annotation-merge/runs/{run_id}/cancel:
+    parameters:
+    - name: run_id
+      in: path
+      required: true
+      description: 批注合并任务 ID。
+      schema:
+        type: integer
+        minimum: 0
+    post:
+      summary: 取消排队中或执行中的批注合并任务
+      description: 需要站点管理员权限。任务在阶段边界检查取消标记；已结束的任务返回 annotation.merge.not_cancellable。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 annotation.merge.run_missing、annotation.merge.not_cancellable、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  run:
+                    $ref: '#/components/schemas/AnnotationMergeRun'
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/annotation-merge/runs/{run_id}/rollback:
+    parameters:
+    - name: run_id
+      in: path
+      required: true
+      description: 批注合并任务 ID。
+      schema:
+        type: integer
+        minimum: 0
+    post:
+      summary: 回滚已生成的批注版派生书
+      description: 需要站点管理员权限。仅删除该任务生成的派生版新书并记录审计，原书从不受影响。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 annotation.merge.run_missing、annotation.merge.not_rollbackable、annotation.merge.rollback_forbidden、annotation.merge.rollback_failed、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  run:
+                    $ref: '#/components/schemas/AnnotationMergeRun'
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/book/{book_id}/bottles:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 查看某本书的管理员短留言
+      description: 需要站点管理员权限。按创建时间倒序返回短留言、单条长度上限与单次写入条数上限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  bottles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookBottle'
+                  maxLength:
+                    type: integer
+                  maxPerWrite:
+                    type: integer
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+    post:
+      summary: 新增一条管理员短留言
+      description: 需要站点管理员权限。留言写入正文前会做 XML 转义，长度不能超过 maxLength。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                  description: 短留言正文，必填且不能为空白。
+                nickname:
+                  type: string
+                  description: 可选署名，最多 100 个字符。
+                address:
+                  type: string
+                  description: 可选地址或来源，最多 200 个字符。
+              required:
+              - message
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 bottle.invalid、bottle.too_long、params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  bottle:
+                    $ref: '#/components/schemas/BookBottle'
+                  maxLength:
+                    type: integer
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+  /api/admin/book/{book_id}/bottles/{bottle_id}:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    - name: bottle_id
+      in: path
+      required: true
+      description: 短留言 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 读取一条管理员短留言
+      description: 需要站点管理员权限。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 bottle.not_found、params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  bottle:
+                    $ref: '#/components/schemas/BookBottle'
+                  maxLength:
+                    type: integer
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+    put:
+      summary: 修改一条管理员短留言
+      description: 需要站点管理员权限。至少提供一个可更新字段；留言写入书内后再修改，不影响已生成的派生版。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                nickname:
+                  type: string
+                address:
+                  type: string
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 bottle.not_found、bottle.invalid、bottle.too_long、params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  bottle:
+                    $ref: '#/components/schemas/BookBottle'
+                  maxLength:
+                    type: integer
+      tags:
+      - admin - annotation_merge | 批注合并与留言
+    delete:
+      summary: 删除一条管理员短留言
+      description: 需要站点管理员权限。已写入派生版的历史内容通过任务回滚撤销。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 bottle.not_found、params.book.invalid、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  deleted:
+                    type: integer
+      tags:
+      - admin - annotation_merge | 批注合并与留言
   /api/admin/opds/browse:
     post:
       summary: 浏览远程 OPDS 目录
@@ -9399,6 +10261,20 @@ paths:
                         type: integer
                       current_month:
                         type: integer
+                      total_seconds:
+                        type: integer
+                        description: 累计阅读时长（秒）
+                      today_seconds:
+                        type: integer
+                        description: 站点自然日今日阅读时长（秒）
+                      streak:
+                        type: object
+                        description: 连续阅读天数
+                        properties:
+                          current:
+                            type: integer
+                          best:
+                            type: integer
                   month_read_done_books:
                     type: array
                     items:
@@ -9533,6 +10409,11 @@ paths:
                   month_read_done: 1
                   current_year: 1
                   current_month: 1
+                  total_seconds: 90
+                  today_seconds: 90
+                  streak:
+                    current: 1
+                    best: 1
                 month_read_done_books: []
                 current_reading_books: []
       tags:
@@ -9984,6 +10865,747 @@ paths:
               - endpoint
       tags:
       - user - book_reading | 书籍阅读
+  /api/koreader/session:
+    get:
+      summary: KOReader 原生同步会话与能力探测
+      description: 需要登录；账号密码可通过 Basic Auth 或站内会话 Cookie 提交。ENABLE_KOREADER_SERVICE 关闭时返回 koreader.disabled。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 koreader.disabled、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  api:
+                    type: integer
+                    example: 1
+                  server:
+                    type: object
+                    properties:
+                      version:
+                        type: string
+                      site_title:
+                        type: string
+                      site_url:
+                        type: string
+                  timezone:
+                    type: string
+                  today:
+                    type: string
+                  user:
+                    type: object
+                    properties:
+                      userId:
+                        type: integer
+                      username:
+                        type: string
+                      nickname:
+                        type: string
+                      avatar:
+                        type: string
+                  capabilities:
+                    type: object
+                    additionalProperties:
+                      type: boolean
+                  allowed:
+                    type: object
+                    properties:
+                      read:
+                        type: boolean
+                      download:
+                        type: boolean
+                      can_save:
+                        type: boolean
+              example:
+                err: ok
+                api: 1
+                allowed:
+                  read: true
+                  download: true
+                  can_save: true
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/home:
+    get:
+      summary: KOReader 主页数据
+      description: 需要登录；返回个人资料、阅读时长统计与入口分组。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 koreader.disabled、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  profile:
+                    type: object
+                  stats:
+                    type: object
+                  reading_now:
+                    type: array
+                    items:
+                      type: object
+                  sections:
+                    type: array
+                    items:
+                      type: object
+              example:
+                err: ok
+                profile:
+                  nickname: 示例读者
+                  avatar: ''
+                stats:
+                  total_seconds: 0
+                  today_seconds: 0
+                  streak:
+                    current: 0
+                    best: 0
+                reading_now: []
+                sections: []
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/states:
+    get:
+      summary: 批量读取书籍阅读状态
+      description: 需要登录；仅返回当前读者可见的书籍，单次最多 200 个 ID。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: ids
+        in: query
+        required: false
+        description: 逗号分隔的书籍 ID。
+        schema:
+          type: string
+      responses:
+        '200':
+          description: JSON 响应。states 以书籍 ID 字符串为键。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  states:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      properties:
+                        read_state:
+                          type: integer
+                        favorite:
+                          type: boolean
+                        wants:
+                          type: boolean
+                        download:
+                          type: boolean
+                        progress_percent:
+                          type: number
+                        total_seconds:
+                          type: integer
+                        last_read:
+                          type: string
+                          nullable: true
+                        formats:
+                          type: array
+                          items:
+                            type: string
+              example:
+                err: ok
+                states:
+                  '1':
+                    read_state: 1
+                    favorite: false
+                    wants: true
+                    download: false
+                    progress_percent: 12.0
+                    total_seconds: 90
+                    last_read: '2026-12-26T12:00:00Z'
+                    formats:
+                    - epub
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/search:
+    get:
+      summary: KOReader 书库搜索
+      description: 需要登录；支持 q 或 name（关键词）、start/size 分页以及 sort/order 参数转换，返回精简书目字段。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: name
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: start
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 0
+      - name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: order
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 params.invalid。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  total:
+                    type: integer
+                  next:
+                    type: integer
+                    nullable: true
+                  books:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        title:
+                          type: string
+                        author:
+                          type: string
+                        thumb:
+                          type: string
+                        formats:
+                          type: array
+                          items:
+                            type: string
+                        progress_percent:
+                          type: number
+                        read_state:
+                          type: integer
+                        favorite:
+                          type: boolean
+                        total_seconds:
+                          type: integer
+              example:
+                err: ok
+                total: 1
+                next: null
+                books: []
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/progress/{book_id}:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 读取指定书籍格式的 KOReader 进度
+      description: 需要登录并具有书籍可见性；format 默认 epub。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          default: epub
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 book.not_found、book.forbidden、params.invalid。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  book_id:
+                    type: integer
+                  format:
+                    type: string
+                  progress_percent:
+                    type: number
+                  read_state:
+                    type: integer
+                  total_seconds:
+                    type: integer
+                  last_read:
+                    type: string
+                    nullable: true
+                  location:
+                    type: object
+                    properties:
+                      xpointer:
+                        type: string
+                        nullable: true
+                      cfi:
+                        type: string
+                        nullable: true
+                      percent:
+                        type: number
+                        nullable: true
+                      client_updated_at:
+                        type: integer
+                        nullable: true
+                      device_id:
+                        type: string
+                      device_name:
+                        type: string
+              example:
+                err: ok
+                book_id: 1
+                format: epub
+                progress_percent: 12.0
+                read_state: 1
+                total_seconds: 90
+                last_read: '2026-12-26T12:00:00Z'
+                location:
+                  xpointer: /body/DocFragment[2]/body/p[3]/text().5
+                  percent: 12.0
+                  client_updated_at: 1760900000000
+                  device_id: dev-1
+                  device_name: Kindle
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/progress:
+    post:
+      summary: 写入 KOReader 阅读进度
+      description: 需要登录并具有书籍可见性。请求体为 JSON，最大 1 MB；按 client_updated_at 防止旧位置覆盖，进度会桥接到站内阅读状态，并隐式推进未读→在读/读完（不降级读完）。可携带 reading_seconds 批量上报。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                book_id:
+                  type: integer
+                format:
+                  type: string
+                  default: epub
+                progress:
+                  type: array
+                  items:
+                    type: integer
+                  minItems: 2
+                  maxItems: 2
+                percent:
+                  type: number
+                location:
+                  type: object
+                  properties:
+                    xpointer:
+                      type: string
+                    cfi:
+                      type: string
+                device:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    name:
+                      type: string
+                client_updated_at:
+                  type: integer
+                  description: 客户端事件时间，秒或毫秒均可。
+                skip_heartbeat:
+                  type: boolean
+                reading_seconds:
+                  type: array
+                  items:
+                    type: object
+              required:
+              - book_id
+            example:
+              book_id: 1
+              format: epub
+              progress:
+              - 120
+              - 1000
+              percent: 12.0
+              location:
+                xpointer: /body/DocFragment[2]/body/p[3]/text().5
+              device:
+                id: dev-1
+                name: Kindle
+              client_updated_at: 1760900000
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 params.invalid、book.not_found、book.forbidden、failed。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  book_id:
+                    type: integer
+                  applied:
+                    type: boolean
+                  progress_percent:
+                    type: number
+                  progress:
+                    type: array
+                    nullable: true
+                    items:
+                      type: integer
+                  location:
+                    type: object
+                  read_state:
+                    type: integer
+                  total_seconds:
+                    type: integer
+                  server_time:
+                    type: integer
+              example:
+                err: ok
+                book_id: 1
+                applied: true
+                progress_percent: 12.0
+                progress:
+                - 120
+                - 1000
+                location:
+                  xpointer: /body/DocFragment[2]/body/p[3]/text().5
+                  client_updated_at: 1760900000000
+                  device_id: dev-1
+                read_state: 1
+                total_seconds: 0
+                server_time: 1798300000
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/reading-seconds:
+    post:
+      summary: 上报 KOReader 阅读时长
+      description: 需要登录；按书籍可见性校验，以指纹幂等去重并累计到站点自然日统计。单次最多 500 条。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                client_updated_at:
+                  type: integer
+                entries:
+                  type: array
+                  maxItems: 500
+                  items:
+                    type: object
+                    properties:
+                      book_id:
+                        type: integer
+                      format:
+                        type: string
+                      date:
+                        type: string
+                        format: date
+                      seconds:
+                        type: integer
+                        maximum: 86400
+                      seq:
+                        type: string
+                      progress:
+                        type: array
+                        items:
+                          type: integer
+                      percent:
+                        type: number
+              required:
+              - entries
+      responses:
+        '200':
+          description: JSON 响应。重复条目在 skipped 中标记 duplicate，越权书籍标记对应错误。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  applied:
+                    type: integer
+                  skipped:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        book_id:
+                          type: integer
+                        reason:
+                          type: string
+              example:
+                err: ok
+                applied: 1
+                skipped: []
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/state:
+    post:
+      summary: 写入 KOReader 书籍阅读状态
+      description: 需要登录；按各字段时间戳做陈旧保护，已读状态不允许从读完降级为在读，download 直接写入。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                book_id:
+                  type: integer
+                favorite:
+                  type: boolean
+                wants:
+                  type: boolean
+                read_state:
+                  type: integer
+                  enum:
+                  - 0
+                  - 1
+                  - 2
+                download:
+                  type: boolean
+                client_updated_at:
+                  type: integer
+              required:
+              - book_id
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 params.invalid、book.not_found、book.forbidden。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  state:
+                    type: object
+              example:
+                err: ok
+                state:
+                  book_id: 1
+                  read_state: 1
+                  favorite: true
+                  wants: false
+                  download: false
+                  progress_percent: 12.0
+                  total_seconds: 90
+                  last_read: '2026-12-26T12:00:00Z'
+                  formats:
+                  - epub
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/match:
+    post:
+      summary: 按书名与作者匹配书库书籍
+      description: 需要登录；按精确到模糊的顺序返回可见候选书目与匹配分数。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                author:
+                  type: string
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 30
+                  default: 10
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 params.invalid。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        book_id:
+                          type: integer
+                        id:
+                          type: integer
+                        title:
+                          type: string
+                        author:
+                          type: string
+                        img:
+                          type: string
+                        thumb:
+                          type: string
+                        progress_percent:
+                          type: number
+                        formats:
+                          type: array
+                          items:
+                            type: string
+                        read_state:
+                          type: integer
+                        score:
+                          type: number
+                        reason:
+                          type: string
+              example:
+                err: ok
+                candidates: []
+      tags:
+      - user - koreader | KOReader 同步
+  /api/koreader/annotations:
+    post:
+      summary: 双向交换 KOReader 批注
+      description: 需要登录并具有书籍可见性；按本书与格式写入现有批注存储并返回自 ack 以来的变更与删除墓碑。缺少 CFI 时尝试按引文定位，无法定位时标记 unresolvable。单次最多 500 条，请求体最大 1 MB。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                book_id:
+                  type: integer
+                format:
+                  type: string
+                  default: epub
+                ack:
+                  type: string
+                  format: date-time
+                notes:
+                  type: array
+                  maxItems: 500
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      uid:
+                        type: integer
+                      type:
+                        type: string
+                      xpointer0:
+                        type: string
+                      xpointer1:
+                        type: string
+                      text:
+                        type: string
+                      note:
+                        type: string
+                      chapter:
+                        type: string
+                      color:
+                        type: string
+                      cfi:
+                        type: string
+                      createdAt:
+                        type: integer
+                      updatedAt:
+                        type: integer
+                      deletedAt:
+                        type: integer
+              required:
+              - book_id
+      responses:
+        '200':
+          description: JSON 响应。常见错误包括 params.invalid、book.not_found、book.forbidden、failed。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  ack:
+                    type: string
+                    format: date-time
+                  pending:
+                    type: integer
+                  notes:
+                    type: array
+                    items:
+                      type: object
+              example:
+                err: ok
+                ack: '2026-12-26T12:00:00Z'
+                pending: 0
+                notes: []
+      tags:
+      - user - koreader | KOReader 同步
   /api/site/locale:
     get:
       summary: 读取站点默认语言
@@ -10253,11 +11875,11 @@ paths:
   /api/user/sign_in:
     post:
       summary: 登录并设置会话 Cookie
-      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。
+      description: 访客可访问，仍受站点访问码与资源可见性约束。 启用人机验证时，提交当前配置的提供商所需字段。 密码正确但账号未激活时返回 user.activation_required，不建立会话。
       security: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 captcha.invalid、params.invalid、params.no_user、permission、demo.account_only。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 captcha.invalid、params.invalid、params.no_user、permission、demo.account_only、user.activation_required。
           content:
             application/json:
               schema:
@@ -10377,7 +11999,7 @@ paths:
   /api/user/sign_out:
     get:
       summary: 退出登录并清除登录 Cookie
-      description: 需要登录。
+      description: 已登录会话或未激活会话均可调用，用于清除登录 Cookie；完全没有会话时返回 user.need_login。
       security:
       - userCookie: []
         sessionTime: []
@@ -10404,14 +12026,14 @@ paths:
   /api/user/update:
     post:
       summary: 更新个人资料或密码
-      description: 需要登录。 修改密码时提供旧密码及两次一致的新密码。
+      description: 需要登录且账号已激活。 修改密码时提供旧密码及两次一致的新密码。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.nickname.invald、params.password.error、params.password.invalid、params.email.invalid、db.error、user.need_login、user.activation_required。
           content:
             application/json:
               schema:
@@ -10634,7 +12256,7 @@ paths:
   /api/user/active/send:
     get:
       summary: 重新发送账号激活邮件
-      description: 需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。
+      description: 未激活会话可重发自己的激活邮件，其他情况需要登录。重发使原链接失效，已激活账号直接返回成功且不发信。
       security:
       - userCookie: []
         sessionTime: []
@@ -10738,6 +12360,12 @@ paths:
       summary: 完成第三方登录并跳转
       description: 访客可访问；未建立有效登录身份、开启 auto_login 或账号无登录权限时返回 403，仍受站点访问码与资源可见性约束。
       security: []
+      parameters:
+      - name: redirect
+        in: query
+        description: 登录成功后返回的站内路径，支持查询参数与锚点。
+        schema:
+          type: string
       responses:
         '302':
           description: 跳转到结果页面。
@@ -22418,6 +24046,175 @@ components:
           format: date-time
         url:
           type: string
+    AnnotationMergeRun:
+      type: object
+      properties:
+        id:
+          type: integer
+        book_id:
+          type: integer
+        output_book_id:
+          type: integer
+          nullable: true
+          description: 生成的派生书 ID；尚未成功或已回滚时为 null。
+        requested_by:
+          type: integer
+          nullable: true
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - succeeded
+          - failed
+          - cancelled
+          - needs_confirmation
+          - rolled_back
+        scope:
+          type: string
+          enum:
+          - self
+          - all
+          - users
+        mode:
+          type: string
+          enum:
+          - overwrite
+          - append
+        write_profiles:
+          type: boolean
+        bottle_mode:
+          type: string
+          enum:
+          - overwrite
+          - append
+          - keep
+        stats:
+          type: object
+          description: 写入统计，例如 annotations、highlights、unlocated、skipped、bottles。
+        progress:
+          type: object
+          properties:
+            stage:
+              type: string
+            percent:
+              type: integer
+        report:
+          type: object
+          properties:
+            unlocated:
+              type: array
+              items:
+                $ref: '#/components/schemas/UnlocatedAnnotation'
+            unlocatedCount:
+              type: integer
+            threshold:
+              type: integer
+            requiresConfirmation:
+              type: boolean
+        params:
+          type: object
+          description: 创建任务时的参数；仅任务详情响应包含。
+        error_code:
+          type: string
+        error_message:
+          type: string
+        source_sha256:
+          type: string
+        output_sha256:
+          type: string
+        created_at:
+          type: string
+          nullable: true
+        started_at:
+          type: string
+          nullable: true
+        finished_at:
+          type: string
+          nullable: true
+        cancelled_at:
+          type: string
+          nullable: true
+        rolled_back_at:
+          type: string
+          nullable: true
+        can_cancel:
+          type: boolean
+        can_rollback:
+          type: boolean
+    UnlocatedAnnotation:
+      type: object
+      properties:
+        id:
+          type: integer
+        key:
+          type: string
+        type:
+          type: string
+        chapter:
+          type: string
+        quoteText:
+          type: string
+        reason:
+          type: string
+          enum:
+          - quote_not_found
+          - chapter_and_quote_not_found
+          - quote_missing
+          - chapter_not_found
+          - unsupported_type
+    AnnotationMergeEvent:
+      type: object
+      properties:
+        id:
+          type: integer
+        run_id:
+          type: integer
+        book_id:
+          type: integer
+        event:
+          type: string
+          enum:
+          - created
+          - started
+          - succeeded
+          - failed
+          - needs_confirmation
+          - cancel_requested
+          - cancelled
+          - rolled_back
+        actor_id:
+          type: integer
+          nullable: true
+        message:
+          type: string
+        data:
+          type: object
+        created_at:
+          type: string
+          nullable: true
+    BookBottle:
+      type: object
+      properties:
+        id:
+          type: integer
+        book_id:
+          type: integer
+        message:
+          type: string
+        nickname:
+          type: string
+        address:
+          type: string
+        created_by:
+          type: integer
+          nullable: true
+        created_at:
+          type: string
+          nullable: true
+        updated_at:
+          type: string
+          nullable: true
     McpTokenInfo:
       type: object
       properties:

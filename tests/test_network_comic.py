@@ -4,11 +4,11 @@ import re
 import unittest
 from types import SimpleNamespace
 from unittest import mock
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import tornado.web
 
-from tests.test_main import TestWithUserLogin, get_db
+from tests.test_main import TestApp, TestWithUserLogin, get_db
 from tests.test_main import setUpModule as init
 from tests.test_venera_source import BOOK_ID, SCRIPT, Http
 from webserver.handlers.network_comic import TOKEN_NAME
@@ -18,6 +18,21 @@ from webserver.services.plugin_runtime import BUILTIN_CONNECTION_ROLE, install_b
 
 def setUpModule():
     init()
+
+
+class TestNetworkComicNeedsLogin(TestApp):
+    def test_preserves_nested_chapter_url(self):
+        params = {
+            "source_id": "plugin:1",
+            "chapter_url": "https://example.invalid/chapter?volume=1&page=2",
+        }
+        source = "/read-online-comic?" + urlencode(params)
+        response = self.fetch(source, follow_redirects=False)
+
+        assert response.code == 302
+        location = urlsplit(response.headers["Location"])
+        assert location.path == "/login"
+        assert parse_qs(location.query) == {"redirect": [source]}
 
 
 @unittest.skipIf(os.name == "nt", "The Venera-backed reader uses the POSIX worker, which is disabled on Windows")

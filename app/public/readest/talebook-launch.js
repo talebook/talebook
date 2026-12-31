@@ -129,7 +129,11 @@ export async function runReadestLauncher({ window, document, fetchImpl = fetch }
       ? error
       : new ReadestLaunchError('连接阅读器失败，请重试或改用 Candle');
     showError(launchError.message);
-    if (login) login.hidden = !launchError.login;
+    if (login) {
+      const { pathname, search, hash } = window.location;
+      login.href = '../login?' + new URLSearchParams({ redirect: pathname + search + hash });
+      login.hidden = !launchError.login;
+    }
     return false;
   }
 }

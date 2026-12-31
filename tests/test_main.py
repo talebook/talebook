@@ -10,6 +10,7 @@ import logging
 import os
 import shutil
 import sys
+import tempfile
 import time
 import unittest
 import urllib
@@ -109,7 +110,7 @@ def get_db():
 def enabled_builtin_plugin(plugin_key):
     """Temporarily enable one built-in plugin for tests that exercise its runtime path."""
     from webserver.models import PluginInstallation
-    from webserver.services.plugin_runtime import ensure_runtime_installations
+    from webserver.services.plugin_runtime import ensure_runtime_installations, grant_declared_permissions_if_missing
 
     session = get_db()
     ensure_runtime_installations(session, main.CONF)
@@ -118,6 +119,7 @@ def enabled_builtin_plugin(plugin_key):
     original_status = installation.status
     installation.enabled = True
     installation.status = "active"
+    grant_declared_permissions_if_missing(session, installation, 1)
     session.commit()
     try:
         yield
@@ -178,6 +180,7 @@ class FakeHandler(BaseHandler):
         h.request = h
         h.request.headers = {}
         h.request.remote_ip = "1.2.3.4"
+        h.request.protocol = "http"
         h.rsp_headers = {}
         h._headers = h.rsp_headers
         h.rsp = None
@@ -364,9 +367,80 @@ class TestAppWithoutLogin(TestApp):
         for book in d["books"]:
             self.assertEqual(book["state"]["read_state"], 0)
 
+    def test_library_matches_any_requested_format_before_paginating(self):
+        for filters in ("format=pdf,TXT", "format=pdf&format=TXT"):
+            for start, expected in enumerate(([(BID_PDF, ["PDF"])], [(BID_TXT, ["TXT"])], [])):
+                with self.subTest(filters=filters, start=start):
+                    result = self.json("/api/library?%s&size=1&start=%d" % (filters, start))
+                    self.assertEqual(result["err"], "ok")
+                    self.assertEqual(result["total"], 2)
+                    self.assertEqual([(book["id"], book["available_formats"]) for book in result["books"]], expected)
+
+    def test_library_format_filter_excludes_catalog_entries_with_missing_files(self):
+        db = self.get_app().settings["legacy"]
+        path = db.format_abspath(BID_TXT, "TXT", index_is_id=True)
+        self.assertTrue(os.path.isfile(path))
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as directory:
+            saved_path = os.path.join(directory, "original")
+            os.replace(path, saved_path)
+            try:
+                self.assertIn("TXT", db.new_api.field_for("formats", BID_TXT))
+                result = self.json("/api/library?format=TXT&size=1")
+                self.assertEqual((result["err"], result["total"], result["books"]), ("ok", 0, []))
+            finally:
+                os.replace(saved_path, path)
+
+    def test_library_treats_keywords_as_literal_and_combines_them_with_filters(self):
+        for filters in (
+            {"query": "自由路", "format": "TXT"},
+            {"query": "曼德拉", "format": "TXT"},
+            {
+                "title": "自由路",
+                "author": "纳尔逊·曼德拉",
+                "publisher": "广西师范大学出版社",
+                "tag": "自传",
+                "format": "TXT",
+            },
+        ):
+            with self.subTest(filters=filters):
+                result = self.json("/api/library?" + urllib.parse.urlencode(filters))
+                self.assertEqual(result["err"], "ok")
+                self.assertEqual(result["total"], 1)
+                self.assertEqual([book["id"] for book in result["books"]], [BID_TXT])
+
+        for filters in (
+            {"title": "曼德拉"},
+            {"query": "title:漫漫自由路"},
+            {"query": "自由路", "format": "EPUB"},
+            {"title": "自由路", "author": "五味太郎"},
+            {"query": "自由路", "publisher": "unmatched publisher"},
+        ):
+            with self.subTest(filters=filters):
+                result = self.json("/api/library?" + urllib.parse.urlencode(filters))
+                self.assertEqual(result["err"], "ok")
+                self.assertEqual((result["total"], result["books"]), (0, []))
+
+    def test_library_stream_uses_the_same_format_and_keyword_filters(self):
+        for formats, start, total, expected in (
+            ("PDF,TXT", 0, 1, [(BID_TXT, ["TXT"])]),
+            ("PDF,TXT", 1, 1, []),
+            ("PDF", 0, 0, []),
+        ):
+            with self.subTest(formats=formats, start=start):
+                filters = {"query": "曼德拉", "format": formats, "start": start, "stream": "1"}
+                response = self.fetch("/api/library?" + urllib.parse.urlencode(filters))
+                self.assertEqual(response.code, 200)
+                self.assertEqual(response.headers["Content-Type"], "application/x-ndjson")
+                metadata, *books = [json.loads(line) for line in response.body.splitlines()]
+                self.assertEqual((metadata["err"], metadata["total"]), ("ok", total))
+                self.assertEqual([(book["id"], book["available_formats"]) for book in books], expected)
+
     def test_download(self):
         rsp = self.fetch("/api/book/1.epub", follow_redirects=False)
         self.assertEqual(rsp.code, 302)
+        location = urllib.parse.urlsplit(rsp.headers["Location"])
+        self.assertEqual(location.path, "/login")
+        self.assertEqual(urllib.parse.parse_qs(location.query), {"redirect": ["/book/1"]})
 
     def test_push(self):
         d = self.json("/api/book/1/mailto", method="POST", body=json.dumps({"email": "unittest@gmail.com"}))
@@ -423,6 +497,17 @@ class TestAppWithoutLogin(TestApp):
             installation.enabled = original_enabled
             installation.status = original_status
             session.commit()
+
+    def test_guest_send_to_device_kindle_rejects_invalid_mailbox(self):
+        with mock.patch.dict(webserver.handlers.book.CONF, {"ALLOW_GUEST_PUSH": True}):
+            with mock.patch("webserver.handlers.book.PluginRuntime") as runtime_cls:
+                with mock.patch("webserver.services.mail.MailService.send_book") as send_book:
+                    data = {"device_type": "kindle", "mailbox": "not-an-email"}
+                    result = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
+
+        self.assertEqual(result["err"], "email.invalid")
+        runtime_cls.assert_not_called()
+        send_book.assert_not_called()
 
     def test_user_devices_get(self):
         d = self.json("/api/user/devices")
@@ -595,6 +680,25 @@ class TestWithUserLogin(TestApp):
 
 
 class TestUser(TestWithUserLogin):
+    def test_social_login_completion_sets_session_and_returns_to_the_source(self):
+        user = get_db().get(models.Reader, 1)
+        source = "/me/shelf?tag=a%26b&tab=all#books"
+        with mock.patch("webserver.handlers.user.Done.update_userinfo", return_value=user):
+            response = self.fetch("/api/done/?" + urllib.parse.urlencode({"redirect": source}), follow_redirects=False)
+
+        self.assertEqual(response.code, 302)
+        self.assertEqual(response.headers["Location"], source)
+        self.assertTrue(any(cookie.startswith("lt=") for cookie in response.headers.get_list("Set-Cookie")))
+
+    def test_social_login_completion_falls_back_for_an_external_address(self):
+        user = get_db().get(models.Reader, 1)
+        query = urllib.parse.urlencode({"redirect": "https://example.invalid/"})
+        with mock.patch("webserver.handlers.user.Done.update_userinfo", return_value=user):
+            response = self.fetch("/api/done/?" + query, follow_redirects=False)
+
+        self.assertEqual(response.code, 302)
+        self.assertEqual(response.headers["Location"], "/")
+
     def test_userinfo(self):
         d = self.json("/api/user/info")
         self.assertEqual(d["err"], "ok")
@@ -620,6 +724,14 @@ class TestUser(TestWithUserLogin):
         session = get_db()
         user = session.query(models.Reader).filter(models.Reader.username == "active").first()
         user.permission = ""
+        user.active = False
+        session.commit()
+        d = self.json("/api/user/sign_in", method="POST", body="username=active&password=active66")
+        self.assertEqual(d["err"], "user.activation_required")
+
+        session = get_db()
+        user = session.query(models.Reader).filter(models.Reader.username == "active").first()
+        user.active = True
         session.commit()
         d = self.json("/api/user/sign_in", method="POST", body="username=active&password=active66")
         self.assertEqual(d["err"], "ok")
@@ -996,8 +1108,9 @@ class TestBook(TestWithUserLogin):
                                             self.assertEqual(mock_send.call_count, 1)
                                             mock_boox.assert_called_once()
                                         else:
-                                            self.assertEqual(mail_result["err"], "permission")
-                                            self.assertEqual(device_result["err"], "permission")
+                                            expected = "permission" if active else "user.activation_required"
+                                            self.assertEqual(mail_result["err"], expected)
+                                            self.assertEqual(device_result["err"], expected)
                                             mock_send.assert_not_called()
                                             mock_boox.assert_not_called()
 
@@ -1206,6 +1319,36 @@ class TestBook(TestWithUserLogin):
         data = {"device_type": "kindle", "mailbox": ""}
         d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
         self.assertEqual(d["err"], "params.missing")
+
+    def test_send_to_device_kindle_rejects_invalid_mailbox(self):
+        invalid_mailboxes = [
+            ("not-an-email", "email.invalid"),
+            ("user@example", "email.invalid"),
+            ("user@example..com", "email.invalid"),
+            ("user@-example.org", "email.invalid"),
+            ("user@example-.org", "email.invalid"),
+            ("user@" + "a" * 64 + ".org", "email.invalid"),
+            ("a" * 250 + "@example.com", "email.invalid"),
+            (123, "params.invalid"),
+            (["unittest@kindle.com"], "params.invalid"),
+            ({"address": "unittest@kindle.com"}, "params.invalid"),
+        ]
+        for mailbox, expected_err in invalid_mailboxes:
+            with self.subTest(mailbox=mailbox):
+                with mock.patch("webserver.handlers.book.PluginRuntime") as runtime_cls:
+                    with mock.patch("webserver.services.mail.MailService.send_book") as send_book:
+                        data = {"device_type": "kindle", "mailbox": mailbox}
+                        d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
+                self.assertEqual(d["err"], expected_err)
+                runtime_cls.assert_not_called()
+                send_book.assert_not_called()
+
+    def test_send_to_device_kindle_accepts_padded_valid_mailbox(self):
+        with mock.patch("webserver.services.mail.MailService.send_book", return_value="Yo") as send_book:
+            data = {"device_type": "kindle", "mailbox": "  unittest@kindle.com  "}
+            d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
+        self.assertEqual(d["err"], "ok")
+        send_book.assert_called_once()
 
     def test_send_to_device_missing_type_url(self):
         data = {"device_type": "", "device_url": ""}
@@ -1692,6 +1835,156 @@ class TestUserSignUp(TestWithUserLogin):
             session.commit()
 
 
+class TestBasicAuthLoginPermission(TestApp):
+    usernames = ("tb682_allowed", "tb682_revoked", "tb682_session", "tb682_admin")
+    password = "basic-auth-pass"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.delete_users()
+        session = get_db()
+        now = datetime.datetime(2020, 1, 2, 3, 4, 5)
+        permissions = {
+            "tb682_allowed": "",
+            "tb682_revoked": "L",
+            "tb682_session": "",
+            "tb682_admin": "",
+        }
+        for username, permission in permissions.items():
+            user = models.Reader(
+                username=username,
+                name=username,
+                email="%s@example.com" % username,
+                active=True,
+                admin=(username == "tb682_admin"),
+                permission=permission,
+                create_time=now,
+                update_time=now,
+                access_time=now,
+                extra={"kindle_email": ""},
+            )
+            user.set_secure_password(cls.password)
+            session.add(user)
+        session.commit()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.delete_users()
+        super().tearDownClass()
+
+    @classmethod
+    def delete_users(cls):
+        session = get_db()
+        session.query(models.Reader).filter(models.Reader.username.in_(cls.usernames)).delete(synchronize_session=False)
+        session.commit()
+
+    def auth(self, username, password=None):
+        token = "%s:%s" % (username, self.password if password is None else password)
+        return "Basic " + base64.b64encode(token.encode("utf-8")).decode("ascii")
+
+    def test_basic_auth_rejects_account_without_login_permission(self):
+        user = get_db().query(models.Reader).filter(models.Reader.username == "tb682_revoked").first()
+        self.assertFalse(user.can_login())
+
+        fake = FakeHandler()
+        fake.request.headers["Authorization"] = self.auth("tb682_revoked")
+        self.assertFalse(BaseHandler.process_auth_header(fake))
+        self.assertNotIn("user_id", fake.cookie)
+        self.assertNotIn("lt", fake.cookie)
+        self.assertNotIn("invited", fake.cookie)
+
+        rsp = self.fetch("/api/user/info", headers={"Authorization": self.auth("tb682_revoked")})
+        self.assertEqual(rsp.code, 200)
+        self.assertFalse(json.loads(rsp.body)["user"]["is_login"])
+        for header in rsp.headers.get_list("Set-Cookie"):
+            self.assertNotIn("user_id=", header)
+            self.assertNotIn("lt=", header)
+
+    def test_basic_auth_accepts_account_with_login_permission(self):
+        fake = FakeHandler()
+        fake.request.headers["Authorization"] = self.auth("tb682_allowed")
+        self.assertTrue(BaseHandler.process_auth_header(fake))
+        self.assertIn("user_id", fake.cookie)
+        self.assertIn("lt", fake.cookie)
+
+        rsp = self.fetch("/api/user/info", headers={"Authorization": self.auth("tb682_allowed")})
+        self.assertEqual(rsp.code, 200)
+        data = json.loads(rsp.body)
+        self.assertTrue(data["user"]["is_login"])
+        self.assertEqual(data["user"]["username"], "tb682_allowed")
+        cookies = rsp.headers.get_list("Set-Cookie")
+        self.assertTrue(any(header.startswith("user_id=") for header in cookies))
+        self.assertTrue(any(header.startswith("lt=") for header in cookies))
+
+    def test_sign_in_rejects_account_without_login_permission(self):
+        body = urllib.parse.urlencode({"username": "tb682_revoked", "password": self.password})
+        rsp = self.json("/api/user/sign_in", method="POST", body=body)
+        self.assertEqual(rsp["err"], "permission")
+
+    def test_revoking_login_permission_invalidates_existing_session(self):
+        user = get_db().query(models.Reader).filter(models.Reader.username == "tb682_session").first()
+        try:
+            with mock.patch.object(BaseHandler, "user_id", return_value=user.id):
+                before = self.json("/api/user/devices")
+                self.assertEqual(before["err"], "ok")
+
+                session = get_db()
+                session.get(models.Reader, user.id).set_permission("L")
+                session.commit()
+
+                after = self.json("/api/user/devices")
+                self.assertEqual(after["err"], "user.need_login")
+                info = self.json("/api/user/info")
+                self.assertFalse(info["user"]["is_login"])
+        finally:
+            session = get_db()
+            session.get(models.Reader, user.id).permission = ""
+            session.commit()
+
+    def test_revoked_cookie_does_not_authorize_private_books(self):
+        user = get_db().query(models.Reader).filter(models.Reader.username == "tb682_revoked").one()
+        fake = FakeHandler()
+        fake.admin_user = None
+        cookies = {"user_id": str(user.id).encode(), "lt": str(int(time.time())).encode()}
+        with (
+            mock.patch.object(fake, "get_secure_cookie", side_effect=cookies.get),
+            temporary_book_scope(BID_EPUB, "private", collector_id=user.id),
+        ):
+            self.assertIsNone(fake.user_id())
+            self.assertFalse(fake.can_view_book(BID_EPUB))
+            self.assertIn(BID_EPUB, fake._get_private_book_ids())
+
+    def test_revoked_admin_identity_is_not_restored_from_existing_cookie(self):
+        session = get_db()
+        admin = session.query(models.Reader).filter(models.Reader.username == "tb682_admin").first()
+        user = session.query(models.Reader).filter(models.Reader.username == "tb682_session").first()
+        fake = FakeHandler()
+        fake.admin_user = None
+        auth_cookies = {"admin_id": str(admin.id)}
+
+        with (
+            mock.patch.object(BaseHandler, "user_id", return_value=user.id),
+            mock.patch.object(
+                BaseHandler,
+                "get_secure_cookie",
+                side_effect=lambda key: auth_cookies.get(key),
+            ),
+        ):
+            self.assertEqual(BaseHandler.get_current_user(fake), user)
+            self.assertEqual(fake.admin_user.id, admin.id)
+
+            try:
+                admin.set_permission("L")
+                session.commit()
+                fake.admin_user = None
+                self.assertEqual(BaseHandler.get_current_user(fake), user)
+                self.assertIsNone(fake.admin_user)
+            finally:
+                admin.permission = ""
+                session.commit()
+
+
 class TestProcessAuthHeader(TestApp):
     username = "tb648basic"
     password = "pa:ss:word"
@@ -2082,23 +2375,55 @@ class TestJsonResponse(TestApp):
     def run_js(self, handler, func):
         asyncio.run(webserver.handlers.base.js(func)(handler))
 
-    def assertHeaders(self, headers):
+    def test_err_returns_generic_message_and_logs_exception(self):
+        f = FakeHandler()
+        f.request.headers = {"Origin": "https://evil.example"}
+        f.request.host = "talebook.example"
+        f.site_url = "http://talebook.example"
+        with mock.patch("webserver.handlers.base.logging.exception") as log_exception:
+            self.run_js(f, lambda x: self.raise_(RuntimeError("secret /srv/app/db.sqlite")))
+        self.assertEqual(f.rsp["err"], "exception")
+        self.assertEqual(f.rsp["msg"], webserver.i18n.gettext("系统异常"))
+        self.assertNotIn("RuntimeError", json.dumps(f.rsp))
+        self.assertNotIn("/srv/app", json.dumps(f.rsp))
+        log_exception.assert_called_once()
         self.assertEqual(
-            headers,
-            {
-                "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Credentials": "true",
-                "Cache-Control": "max-age=0",
-            },
+            f.rsp_headers,
+            {"Cache-Control": "max-age=0"},
         )
 
-    def test_err(self):
+    def test_cors_rejects_arbitrary_origin(self):
         f = FakeHandler()
-        with mock.patch("traceback.format_exc", return_value=""):
-            self.run_js(f, lambda x: self.raise_(RuntimeError()))
-        self.assertTrue(isinstance(f.rsp["msg"], str))
-        self.assertEqual(f.rsp["err"], "exception")
-        self.assertHeaders(f.rsp_headers)
+        f.request.headers = {"Origin": "https://evil.example"}
+        f.request.host = "talebook.example"
+        f.site_url = "http://talebook.example"
+        f.set_cors_headers()
+        self.assertEqual(f.rsp_headers, {})
+
+    def test_cors_rejects_same_host_with_different_scheme(self):
+        for scheme, other in (("https", "http"), ("http", "https")):
+            with self.subTest(scheme=scheme):
+                handler = FakeHandler()
+                handler.request.protocol = scheme
+                handler.request.host = "talebook.example"
+                handler.site_url = f"{scheme}://talebook.example/base"
+                handler.request.headers = {"Origin": f"{other}://talebook.example"}
+                handler.set_cors_headers()
+                self.assertEqual(handler.rsp_headers, {})
+
+    def test_cors_allows_only_site_origin(self):
+        f = FakeHandler()
+        f.request.headers = {"Origin": "http://talebook.example"}
+        f.request.host = "talebook.example"
+        f.site_url = "http://talebook.example/base"
+        f.set_cors_headers()
+        self.assertEqual(
+            f.rsp_headers,
+            {
+                "Access-Control-Allow-Origin": "http://talebook.example",
+                "Access-Control-Allow-Credentials": "true",
+            },
+        )
 
     def test_finish(self):
         f = FakeHandler()
@@ -2106,6 +2431,68 @@ class TestJsonResponse(TestApp):
             self.run_js(f, lambda x: self.raise_(web.Finish()))
         self.assertEqual(f.rsp, None)
         self.assertEqual(f.rsp_headers, {})
+
+
+class TestCorsHeaders(TestWithUserLogin):
+    evil_origin = "https://evil.example"
+
+    def test_api_does_not_reflect_arbitrary_origin(self):
+        response = self.fetch("/api/index", headers={"Origin": self.evil_origin})
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+        self.assertNotIn(self.evil_origin, response.body.decode("utf-8"))
+
+    def test_api_allows_only_same_origin(self):
+        origin = self.get_url("").rstrip("/")
+        response = self.fetch("/api/index", headers={"Origin": origin})
+        self.assertEqual(response.code, 200)
+        self.assertEqual(response.headers.get("Access-Control-Allow-Origin"), origin)
+        self.assertEqual(response.headers.get("Access-Control-Allow-Credentials"), "true")
+
+    def test_streaming_list_does_not_reflect_arbitrary_origin(self):
+        response = self.fetch(
+            "/api/library?stream=1", headers={"Origin": self.evil_origin}, request_timeout=60
+        )
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+
+    def test_streaming_scoped_books_does_not_reflect_arbitrary_origin(self):
+        response = self.fetch(
+            "/api/scopedbooks?stream=1", headers={"Origin": self.evil_origin}, request_timeout=60
+        )
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+
+    def test_streaming_refer_does_not_reflect_arbitrary_origin(self):
+        with mock.patch.object(webserver.handlers.book.BookRefer, "_build_search_tasks", return_value={}):
+            response = self.fetch(
+                "/api/book/1/refer?stream=1", headers={"Origin": self.evil_origin}, request_timeout=60
+            )
+        self.assertEqual(response.code, 200)
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+        self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
+
+    def test_unhandled_exception_returns_generic_error_and_logs_traceback(self):
+        with (
+            mock.patch.object(
+                webserver.handlers.book.utils.BookFormatter,
+                "format",
+                side_effect=RuntimeError("secret /srv/app/database.db"),
+            ),
+            mock.patch("webserver.handlers.base.logging.exception") as log_exception,
+        ):
+            response = self.fetch("/api/book/1")
+        self.assertEqual(response.code, 200)
+        data = json.loads(response.body)
+        self.assertEqual(data["err"], "exception")
+        self.assertEqual(data["msg"], webserver.i18n.gettext("系统异常"))
+        self.assertNotIn("RuntimeError", response.body.decode("utf-8"))
+        self.assertNotIn("/srv/app", response.body.decode("utf-8"))
+        self.assertNotIn("Traceback", response.body.decode("utf-8"))
+        log_exception.assert_called_once()
 
 
 class TestInviteMode(TestApp):
@@ -2218,6 +2605,24 @@ class TestBookDetailScope(TestApp):
                 self.assertEqual(d["err"], "ok")
                 ids = [b["id"] for b in d["books"]]
                 self.assertNotIn(BID_EPUB, ids)
+
+    def test_filtered_library_count_and_book_detail_share_book_visibility(self):
+        library_url = "/api/library?format=TXT&size=1&query=" + Q("自由路")
+        detail_url = "/api/book/%d" % BID_TXT
+        with temporary_book_scope(BID_TXT, "private", collector_id=2):
+            for user_id in (None, 3):
+                with self.subTest(user_id=user_id), mock.patch.object(BaseHandler, "user_id", return_value=user_id):
+                    result = self.json(library_url)
+                    self.assertEqual((result["err"], result["total"], result["books"]), ("ok", 0, []))
+                    self.assertEqual(self.json(detail_url)["err"], "book.not_found")
+
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                result = self.json(library_url)
+                detail = self.json(detail_url)
+                self.assertEqual((result["err"], result["total"]), ("ok", 1))
+                self.assertEqual([book["id"] for book in result["books"]], [BID_TXT])
+                self.assertEqual(detail["err"], "ok")
+                self.assertEqual([file["format"].upper() for file in detail["book"]["files"]], ["TXT"])
 
     def test_admin_search_shows_private_book_owned_by_other_user(self):
         with temporary_book_scope(BID_EPUB, "private", collector_id=2):

@@ -864,6 +864,8 @@ class TestCoverUpload(TestWithUserLogin):
         self.assertEqual(db.cover(1, index_is_id=True), previous_cover)
 
     def test_real_images_are_saved_and_served(self):
+        import os
+
         from calibre.ebooks.metadata.book.base import Metadata
 
         app = self.get_app()
@@ -891,6 +893,13 @@ class TestCoverUpload(TestWithUserLogin):
                         image = Image.new("RGB", (90, 120), "blue")
                     image.save(path, fmt)
 
+                    # Windows 上连续写入可能落在同一个文件时间刻度，显式固定旧封面的修改时间。
+                    old_cover = io.BytesIO()
+                    Image.new("RGB", (30, 40), "red").save(old_cover, "JPEG")
+                    db.set_cover(bid, old_cover.getvalue())
+                    cover_path = Path(db.library_path) / db.new_api.field_for("path", bid) / "cover.jpg"
+                    old_time = metadata.timestamp.timestamp()
+                    os.utime(cover_path, (old_time, old_time))
                     before = self.json(f"/api/book/{bid}")["book"]["img"]
                     d = self._upload_cover(path.name, mime, path.read_bytes(), bid)
                     self.assertEqual(d["err"], "ok")
@@ -919,6 +928,51 @@ class TestCoverUpload(TestWithUserLogin):
         with mock.patch("webserver.handlers.book.set_metadata_preserving_external_paths", side_effect=OSError):
             d = self._upload_cover("cover.webp", "image/webp", cover)
         self.assertEqual(d["err"], "params.cover.save")
+
+    def test_cover_valid_uploads_save_cover_metadata(self):
+        """JPEG/PNG/GIF 正常上传成功并把封面数据交给元数据保存"""
+        uploads = [
+            ("cover.jpg", "image/jpeg", b"\xff\xd8\xff\xe0" + b"\x00" * 200, "jpeg"),
+            ("cover.png", "image/png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 200, "png"),
+            ("cover.gif", "image/gif", b"GIF89a" + b"\x00" * 200, "gif"),
+        ]
+        for filename, content_type, data, expected_ext in uploads:
+            with (
+                self.subTest(filename=filename),
+                mock.patch("webserver.handlers.book.set_metadata_preserving_external_paths") as save,
+            ):
+                d = self._upload_cover(filename, content_type, data)
+                self.assertEqual(d["err"], "ok")
+                save.assert_called_once()
+                saved_mi = save.call_args.args[3]
+                self.assertEqual(saved_mi.cover_data, (expected_ext, data))
+
+    def test_cover_metadata_save_failure_returns_error(self):
+        """保存元数据异常时返回失败错误码，不再假装上传成功"""
+        jpeg_data = b"\xff\xd8\xff\xe0" + b"\x00" * 200
+        with mock.patch(
+            "webserver.handlers.book.set_metadata_preserving_external_paths",
+            side_effect=OSError("disk full"),
+        ):
+            d = self._upload_cover("cover.jpg", "image/jpeg", jpeg_data)
+        self.assertEqual(d["err"], "params.cover.save")
+        self.assertNotEqual(d["err"], "ok")
+        self.assertTrue(d.get("msg"))
+
+    def test_cover_cache_invalidation_failure_returns_error(self):
+        """缓存失效异常时同样返回失败响应"""
+        png_data = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
+        cache = self.get_app().settings["legacy"].new_api
+        with (
+            mock.patch("webserver.handlers.book.set_metadata_preserving_external_paths") as save,
+            mock.patch.object(cache, "clear_caches", side_effect=RuntimeError("cache refresh failed")) as clear_caches,
+        ):
+            d = self._upload_cover("cover.png", "image/png", png_data)
+        save.assert_called_once()
+        clear_caches.assert_called_once_with(book_ids=[1])
+        self.assertEqual(d["err"], "params.cover.save")
+        self.assertNotEqual(d["err"], "ok")
+        self.assertTrue(d.get("msg"))
 
 
 class TestProxyImageHandlerSSRF(TestApp):

@@ -24,6 +24,7 @@ settings = {
     "scan_upload_path"   : "/data/books/imports/",
     "import_mode"   : "copy",
     "import_auto_watch_enabled": False,
+    "import_series_from_folder": False,
     "import_allowed_roots": ["/data/books/imports/"],
     "import_watch_interval_seconds": 30,
     "import_scan_batch_size": 500,
@@ -86,6 +87,13 @@ settings = {
     "CANDLE_READER_SERVER": "https://brs.talebook.org",
     "EPUB_VIEWER": "creader.html",
     "PDF_VIEWER": "/static/pdfjs/web/viewer.html?file=%(pdf_url)s",
+
+    # 批注合并进 EPUB 派生版与管理员短留言配置（可在配置文件覆盖）
+    "ANNOTATION_MERGE_ENABLED": True,
+    "ANNOTATION_MERGE_UNLOCATED_THRESHOLD": 10,
+    "ANNOTATION_MERGE_MAX_ANNOTATIONS": 2000,
+    "BOTTLE_MESSAGE_MAX_LENGTH": 500,
+    "BOTTLE_MAX_PER_WRITE": 100,
 
     "AUDIOBOOK_ENABLED": True,
     "AUDIOBOOK_PATH": "/data/books/audiobooks",
@@ -183,6 +191,7 @@ settings = {
     'INVITE_MESSAGE': u'''本站为私人图书馆，需输入密码才可进行访问''',
 
     'ALLOW_GUEST_READ' : True,
+    'ENABLE_SHARE_LINK' : True,
     'ALLOW_GUEST_PUSH' : True,
     'ALLOW_GUEST_DOWNLOAD' : True,
     'ALLOW_GUEST_UPLOAD' : False,
@@ -194,6 +203,7 @@ settings = {
     'ALLOW_FEEDBACK' : True,
     'OPDS_ENABLED' : True,
     'ENABLE_WEBDAV_SERVICE' : True,
+    'ENABLE_KOREADER_SERVICE' : True,
     'WEBDAV_SYNC_FOLDER' : False,
     'WEBDAV_SYNC_FOLDER_NAME' : 'reader',
     'WEBDAV_SYNC_ROOT' : '/data',
