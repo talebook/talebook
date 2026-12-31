@@ -1806,8 +1806,10 @@ class BookUploadBase(BaseHandler):
         else:
             book_id = self.db.import_book(mi, [fpath])
             self.user_history("upload_history", {"id": book_id, "title": mi.title})
-            item = Item()
-            item.book_id = book_id
+            item = self.session.query(Item).filter(Item.book_id == book_id).first()
+            if item is None:
+                item = Item()
+                item.book_id = book_id
             item.collector_id = self.user_id()
             item.media_type = analysis.media_type
             try:
