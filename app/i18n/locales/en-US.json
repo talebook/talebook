@@ -325,7 +325,9 @@
     "addedBy": "Added by",
     "addedAt": "Added at",
     "adminActions": "Administrator controls",
-    "annotationMerge": "Merge annotations and messages"
+    "annotationMerge": "Merge annotations and messages",
+    "setSole": "Set as Private",
+    "readingStateLoginHint": "Sign in to add this book to your shelf and set its reading status."
   },
   "authorAliases": {
     "manage": "Manage author aliases",
@@ -660,7 +662,8 @@
       "invalidEmailFormat": "Invalid email format",
       "passwordsNotSame": "Passwords do not match",
       "activationEmailSent": "Activation email has been sent!",
-      "scopedBooks": "My Private Books"
+      "scopedBooks": "My Private Books",
+      "currentPasswordRequired": "Enter your current password"
     },
     "basicInfo": "Basic Info",
     "deviceMgt": "Reading Devices",
