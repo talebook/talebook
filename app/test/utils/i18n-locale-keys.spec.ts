@@ -36,6 +36,7 @@ const dynamicKeyPrefixes = [
     'audiobook.planStatus_',
     'audiobook.status_',
     'audiobook.waitReason_',
+    'bookTools.epubRepair.',
     'bookTools.zhConverter.directions.',
     'bookVersions.types.',
     'booksource.config_',
