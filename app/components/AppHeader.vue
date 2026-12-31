@@ -163,6 +163,17 @@
                         </v-list>
                     </v-menu>
 
+                    <!-- 站内 AI 助手入口（仅登录且管理员开启模块时显示） -->
+                    <v-btn
+                        v-if="store.sys.ai_assistant_enabled"
+                        :aria-label="t('aiAssistant.open')"
+                        icon
+                        data-testid="ai-assistant-entry"
+                        @click="assistantOpen = true"
+                    >
+                        <v-icon>mdi-robot-outline</v-icon>
+                    </v-btn>
+
                     <!-- 主题切换按钮 -->
                     <v-btn
                         :aria-label="t('navigation.switchTheme')"
@@ -476,6 +487,7 @@
             <HeaderDrawerControls v-if="!display.mdAndUp.value" />
             <SidebarHelpMenu />
         </v-navigation-drawer>
+        <AiAssistantDialog v-model="assistantOpen" />
     </div>
 </template>
 
@@ -488,6 +500,7 @@ import NavigationRail from '@/components/NavigationRail.vue';
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
 import HeaderSearch from '@/components/HeaderSearch.vue';
 import HeaderDrawerControls from '@/components/HeaderDrawerControls.vue';
+import AiAssistantDialog from '@/components/AiAssistantDialog.vue';
 import { useI18n } from '#i18n';
 
 const store = useMainStore();
@@ -497,6 +510,7 @@ const route = useRoute();
 const { locale, locales, t } = useI18n();
 
 const err = ref('');
+const assistantOpen = ref(false);
 const openedGroups = ref([]);
 const { sidebar, rail, toggleDrawer } = useNavigationDrawer(display.mdAndUp);
 const btn_search = ref(false);
