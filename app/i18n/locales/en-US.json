@@ -1155,7 +1155,8 @@
         "trashManagement": "Trash Management",
         "updateCheck": "Check for Updates",
         "databaseManagement": "Database Management",
-        "calibreLibrary": "Calibre Library"
+        "calibreLibrary": "Calibre Library",
+        "koboSettings": "Kobo Sync Settings"
       },
       "group": {
         "site": "Site",
@@ -1260,7 +1261,8 @@
         "dbPort": "Port",
         "dbName": "Database Name",
         "dbUser": "Database Username",
-        "dbPass": "Database Password"
+        "dbPass": "Database Password",
+        "koboEnabled": "Enable Kobo Sync"
       },
       "option": {
         "ssl": "SSL",
@@ -1312,7 +1314,8 @@
         "currentDb": "Current Database",
         "newDbConfig": "Migrate to New Database",
         "dbForceTitle": "Target database has existing data — confirm forced migration?",
-        "dbForceWarning": "The target database already contains {count} records. A forced migration will permanently erase all existing data before writing. This cannot be undone — please back up first!"
+        "dbForceWarning": "The target database already contains {count} records. A forced migration will permanently erase all existing data before writing. This cannot be undone — please back up first!",
+        "koboInfo": "When enabled, readers can generate a personal Kobo sync address on their account page, push their EPUB library to a device, and sync reading progress, highlights, notes and annotations back. When disabled, /kobo/* and Kobo Reading Services endpoints reject requests immediately while saved data is kept."
       },
       "meta_source": {
         "baidu": "Baidu Baike",

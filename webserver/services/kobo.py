@@ -574,6 +574,17 @@ class KoboService:
             "CurrentBookmark": bookmark,
         }
 
+    @staticmethod
+    def _stats_same(old, new):
+        old_stats = old.get("Statistics") or {}
+        new_stats = new.get("Statistics") or {}
+        if not isinstance(old_stats, dict) or not isinstance(new_stats, dict):
+            return False
+        # LastModified is generated metadata, not a reader-visible statistics change.
+        return {k: v for k, v in old_stats.items() if k != "LastModified"} == {
+            k: v for k, v in new_stats.items() if k != "LastModified"
+        }
+
     def _state_same_place(self, old, new):
         if not isinstance(old, dict):
             return False
@@ -586,6 +597,7 @@ class KoboService:
             and kobo.clean_percent(old_bookmark.get("ProgressPercent"))
             == kobo.clean_percent(new_bookmark.get("ProgressPercent"))
             and old_status.get("Status") == new_status.get("Status")
+            and self._stats_same(old, new)
         )
 
     def apply_device_reading_state(self, reader, book, body, device_key):

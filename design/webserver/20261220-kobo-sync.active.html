@@ -54,14 +54,14 @@ code{background:#eff2f6;padding:1px 4px;border-radius:4px;overflow-wrap:anywhere
 <li><code>webserver/services/kobo.py</code>：<code>KoboService</code>，处理令牌与设备、可见书籍筛选、书库增量批次、阅读状态读写、EPUB 引文定位、标注下发与写入；<code>remember_device</code> 对已有设备校验归属，冲突抛 <code>KoboDeviceConflict</code> 且不修改 <code>reader_id</code>；<code>reader_for_reading_services</code> 仅接受有效 Bearer，并校验已登记设备归属；<code>apply_annotation_patch</code> 对缺失/非法 <code>clientLastModifiedUtc</code> 直接跳过。</li>
 <li><code>webserver/handlers/kobo.py</code>：Kobo 协议端点（<code>/kobo/&lt;token&gt;/...</code>、<code>/api/v3/content/...</code>、<code>/api/UserStorage/...</code>、<code>/api/internal/notebooks</code>）与 <code>GET/POST/DELETE /api/user/kobo</code>；<code>run_with_conflict_retry</code> 统一捕获写入 flush 与外层 commit 的 <code>IntegrityError</code>，回滚后重试一次；认证失败按原因返回 401 或 403；<code>GET/POST/DELETE /api/user/kobo</code> 均显式设置 <code>Cache-Control: private, no-store</code>。</li>
 <li><code>webserver/models.py</code>：新增 <code>KoboToken</code>、<code>KoboDevice</code>、<code>KoboSyncedBook</code>、<code>KoboReadingState</code>；<code>KoboDevice.device_id</code> 全局唯一但只作为分区键，不单独用于认证。</li>
-<li><code>conf/swagger/definition.yaml</code>：为 <code>/api/*</code> 的 Kobo 相关端点补齐契约，新增 <code>koboBearer</code> 安全方案与 <code>/api/UserStorage/{subpath}</code>（GET/POST/PUT/PATCH/DELETE）、<code>/api/internal/notebooks</code>（GET/POST），并在文档说明中明确 <code>/kobo/&lt;token&gt;/*</code> 协议端点不纳入 Swagger 的边界。</li>
+<li><code>conf/swagger/definition.yaml</code>：为 <code>/api/*</code> 的 Kobo 相关端点补齐契约，新增 <code>koboBearer</code> 安全方案与 <code>/api/UserStorage/{subpath}</code>（GET/POST/PUT/PATCH/DELETE）、<code>/api/internal/notebooks</code>（GET/POST）；后续 review 又补齐全部 <code>/kobo/&lt;token&gt;/*</code> 协议路径、方法、请求/响应与路径凭证认证说明。</li>
 </ul>
 <h3>4.2 关键行为</h3>
 <table>
 <tr><th>认证与设备</th><td>设备 URL token 识别读者并登记设备；<code>X-Kobo-Deviceid</code> 只作为数据分区键，已登记到其他读者时请求返回 403 且归属不变；Reading Services 只接受有效 Bearer 凭证（同步地址凭证），设备头仅作归属校验，缺失、无效或不匹配返回 401，不回退到仅凭设备头认证。令牌与日志脱敏：<code>KoboBaseHandler._request_summary()</code> 将访问日志中的 <code>/kobo/&lt;token&gt;</code> 替换为 <code>[redacted]</code>，Nginx 的 <code>location ^~ /kobo/</code> 关闭原始 URI access log，应用与代理日志均不记录 URL 凭证。</td></tr>
 <tr><th>同步状态令牌</th><td><code>x-kobo-synctoken</code> 为 HMAC-SHA256 签名令牌（<code>SYNC_TOKEN_VERSION = 2</code>，有效期 30 天），绑定读者、设备分区与当前 URL 凭证摘要；缺失、伪造签名、过期、签发时间晚于当前、旧版 base64 令牌、凭证/设备/读者不匹配的令牌均判定无效，走全量快照重建并下发新签名令牌；有效令牌才进入增量分支。</td></tr>
 <tr><th>书库</th><td>只筛选读者可见且含 EPUB/KEPUB 的书籍；按读者+设备记录 <code>last_modified</code>、<code>state_sent_time</code>、<code>removed_at</code>、<code>dismissed</code>；单批 100 条并返回 <code>x-kobo-sync: continue</code>；书籍消失时下发 <code>IsRemoved</code>，设备 DELETE 后不再推送。</td></tr>
-<tr><th>阅读状态</th><td>映射 ReadyToRead/Reading/Finished 与本站 0/1/2 已读状态；设备书签百分比与 Kobo 位置写回本站进度；本站更晚的进度/状态在下次同步下发。原地重复上报不刷新时间戳。</td></tr>
+<tr><th>阅读状态</th><td>映射 ReadyToRead/Reading/Finished 与本站 0/1/2 已读状态；设备书签百分比与 Kobo 位置写回本站进度；本站更晚的进度/状态在下次同步下发。原地重复上报不刷新时间戳；<code>Statistics</code> 的有效数值变化（排除仅 <code>LastModified</code>）也视为状态变化并推进时间，使其他设备收到更新。</td></tr>
 <tr><th>标注</th><td>仅同步作者私有 highlight/note/bookmark；设备上传按 <code>source_annotation_id</code> 映射到权威记录；设备更新必须携带合法 <code>clientLastModifiedUtc</code>，缺失或非法按无效跳过，不覆盖本站内容；按设备时间与内容指纹做陈旧保护，本站修改时间更晚时保留本站内容；设备删除同步删除本站记录；本站新增/修改在 ETag 中体现并重新下发；仅下发已有设备位置或可从 EPUB 定位到引文的标注。</td></tr>
 <tr><th>并发写入</th><td><code>kobo_devices.device_id</code> 与 <code>koboSyncedBook(reader_id, device_key, book_id)</code> 的唯一约束冲突在 flush 及外层 commit 均捕获 <code>IntegrityError</code>，回滚后重新读取当前行并重试一次（设备冲突重读时仍校验归属，绝不改写 <code>reader_id</code>）；阅读状态、设备移除与标注补丁同样走外层提交重试。</td></tr>
 <tr><th>兼容与契约边界</th><td>初始化资源指向本站，提供 OAuth 简化端点与未实现 Kobo 端点的 200 空结构；下载仍检查可见性、激活、下载权限与下载人机验证；封面与文件按同步凭证认证。Nginx（<code>talebook.conf</code>、<code>dev.conf</code>、<code>server-side-render.conf</code>）独立代理 <code>/kobo/</code>，Windows 容器代理同步放行 <code>/kobo/</code>。Swagger 只记录 <code>/api/*</code> 接口，<code>/kobo/&lt;token&gt;/*</code> 由每读者同步地址凭证保护、不纳入 Swagger。</td></tr>
@@ -78,6 +78,18 @@ code{background:#eff2f6;padding:1px 4px;border-radius:4px;overflow-wrap:anywhere
 <tr><td>5 Low：GET/DELETE <code>/api/user/kobo</code> 未显式禁缓存</td><td><code>UserKobo.get/post/delete</code> 均显式设置 <code>Cache-Control: private, no-store</code></td><td><code>test_user_kobo_responses_disable_caching</code></td></tr>
 <tr><td>6 Low：Swagger 遗漏 Kobo 相关 <code>/api/*</code> 路由</td><td>补齐 <code>/api/UserStorage/{subpath}</code> 全部方法与 <code>/api/internal/notebooks</code> GET/POST，新增 <code>koboBearer</code> 与协议边界说明</td><td><code>test_swagger_documents_every_registered_api_route</code>、<code>test_swagger_kobo_reading_services_contract_and_protocol_boundary</code></td></tr>
 </table>
+<h3>4.5 Codex / CodeQL Review 整改对照</h3>
+<table>
+<tr><th>Finding</th><th>修复</th><th>回归 / 验证</th></tr>
+<tr><td>CodeQL：反射型 XSS</td><td>Kobo 响应统一使用 JSON <code>Content-Type</code> 与 <code>X-Content-Type-Options: nosniff</code>，通过 <code>finish(body)</code> 输出并转义/脱敏请求摘要；JSON 中的用户值不做 HTML 拼接</td><td><code>test_protocol_error_responses_hide_exception_details_and_disable_sniffing</code>、<code>test_request_summary_redacts_sync_token</code></td></tr>
+<tr><td>CodeQL：异常信息泄露</td><td>阅读状态与标注写入异常只记录服务端日志，对外返回固定错误消息；下载与用户接口不返回堆栈</td><td><code>test_protocol_error_responses_hide_exception_details_and_disable_sniffing</code></td></tr>
+<tr><td>管理员设置无法关闭 Kobo</td><td><code>KOBO_SYNC_ENABLED</code> 加入 <code>/api/admin/settings</code> 白名单与通用设置页 <code>koboSettings</code> 卡片，三语言补充文案</td><td><code>test_settings_save_kobo_service</code>；Playwright 浏览器验证 <code>/admin/settings</code> 显示「Kobo 同步设置」且「启用 Kobo 同步」已勾选</td></tr>
+<tr><td><code>reading_services_host</code> 丢失 <code>BASE_PATH</code></td><td>初始化资源复用 <code>public_origin()</code>，保留配置的子路径</td><td><code>test_initialization_preserves_configured_base_path</code></td></tr>
+<tr><td>仅 Statistics 变化不推进状态时间</td><td><code>_state_same_place</code> 比较 <code>Statistics</code>（排除 <code>LastModified</code> 元数据），有效统计变化按状态变化推进 <code>update_time</code></td><td><code>test_statistics_change_advances_reading_state_timestamp</code></td></tr>
+<tr><td>Swagger 未记录 Kobo 协议端点</td><td>补齐 <code>/kobo/{token}/*</code> 初始化、认证、OAuth、书库同步、元数据、阅读状态、下载、封面与通用占位路径的定义，并更新文档说明与协议边界</td><td><code>test_swagger_kobo_reading_services_contract_and_protocol_boundary</code>（扩展路径断言）</td></tr>
+<tr><td>未激活账号可生成 Kobo token</td><td><code>UserKobo.post</code> 显式检查账号激活状态，未激活返回 <code>user.activation_required</code></td><td><code>test_generate_token_requires_active_account</code></td></tr>
+<tr><td>EPUB 下载缓冲整文件</td><td><code>KoboDownload.get</code> 改为异步分块 <code>write</code> + <code>await flush()</code> 流式返回</td><td>既有 <code>test_library_sync_is_incremental_and_serves_book_files</code> 下载断言</td></tr>
+</table>
 </section>
 
 <section>
@@ -89,7 +101,7 @@ code{background:#eff2f6;padding:1px 4px;border-radius:4px;overflow-wrap:anywhere
 <li>同步状态令牌签名密钥优先取 <code>PLUGIN_SECRET_KEY</code> / 非默认 <code>cookie_secret</code>；两者都未配置时使用进程内随机密钥，重启或多 worker 间旧令牌会失效并按全量快照重建（不可伪造但牺牲跨重启/跨进程增量）。生产部署建议保留自动生成的随机 <code>cookie_secret</code> 或配置 <code>PLUGIN_SECRET_KEY</code>。</li>
 <li>并发唯一冲突虽已回滚重试一次，但持续高冲突仍会在重试耗尽后失败，需依赖数据库/客户端重试；当前只覆盖设备登记、书库同步、阅读状态、设备移除与标注补丁写入路径。</li>
 <li>不转换 KEPUB：网页创建的标注依赖 EPUB 文本定位生成近似位置，在设备非 KEPUB 渲染器上的落点精确度有限；设备创建并回传的原始位置可原样往返。此项建议作为后续迭代（接入 kepubify）验收时确认。</li>
-<li><code>/kobo/&lt;token&gt;/*</code> 协议端点不在 Swagger 中，只在 <code>spec/外部访问.md</code> 记录；<code>/api/*</code> 路由已有自动覆盖断言，后续新增 API 路由若未写 Swagger 会导致 <code>tests/test_swagger.py</code> 失败。</li>
+<li>Swagger 现已记录 <code>/api/*</code> 与 <code>/kobo/&lt;token&gt;/*</code> 协议端点，并同步更新 <code>spec/外部访问.md</code>；但分支同步主线后仍缺少分享接口（<code>/api/admin/share*</code>、<code>/api/share/*</code>）的既有 Swagger 定义，导致 <code>tests/test_swagger.py</code> 全量路由覆盖用例在该分支基线失败，与本 PR 的 Kobo 定义无关，已在 PR 评论中记录。</li>
 <li>单书全部标注与引文扫描在当前请求内完成，大书库/大量标注会放大延迟；后续可加缓存。</li>
 <li>回滚可移除新增处理器、模型与前端卡片；新增表数据可保留或清理，不影响既有书库与阅读数据。</li>
 </ul>
@@ -105,12 +117,13 @@ code{background:#eff2f6;padding:1px 4px;border-radius:4px;overflow-wrap:anywhere
 <tr><td>更大范围回归</td><td><code>pytest tests/test_main.py tests/test_nginx_capability.py tests/test_nginx_cache_permissions.py tests/test_demo_mode_policy.py tests/test_kosync_transport.py tests/test_reader_identity.py</code></td><td class="verified">179 passed，16 skipped</td></tr>
 <tr><td>后端 lint 与格式</td><td><code>ruff check ./webserver --no-cache</code>；<code>ruff format --diff ./webserver --output-format concise --no-cache</code>；变更测试文件另跑 ruff check/format</td><td class="verified">All checks passed；210 files already formatted；变更测试文件 2 files already formatted</td></tr>
 <tr><td>领域规格校验</td><td><code>python scripts/check_spec.py</code></td><td class="verified">25 spec document(s) passed</td></tr>
-<tr><td>内部方案校验</td><td><code>python scripts/check_design_docs.py</code></td><td class="verified">225 design document(s) passed</td></tr>
+<tr><td>内部方案校验</td><td><code>python scripts/check_design_docs.py</code></td><td class="verified">方案文档校验通过</td></tr>
+<tr><td>本轮 review 修复回归</td><td><code>pytest -q tests/test_swagger.py -k kobo</code>；<code>python scripts/check_spec.py</code>；<code>python scripts/check_design_docs.py</code>；新增用例覆盖激活校验、BASE_PATH、统计数据变化、管理员设置持久化</td><td class="verified">Kobo Swagger 契约用例 1 passed；spec 30 passed；design 通过；依赖 Calibre 的新增接口用例由 CI 执行</td></tr>
 </table>
 <p>测试运行时使用 <code>C:/t660</code> 镜像检出配合 Calibre 自带 Python 与 <code>run_kobo_tests.py</code> 启动脚本，变更文件已在运行前同步且与仓库工作区哈希一致。测试镜像缺少 <code>AGENTS.md</code> 与 <code>.agents</code> 时 <code>tests/test_project_instructions.py</code> 的 7 个用例报文件不存在；<code>test_check_spec.py</code>、<code>test_check_design_docs.py</code> 的子进程用例在 <code>calibre-debug.exe</code> 下会把 <code>--root</code> 当作 Calibre 参数，因此改用上述脚本直接校验（真实仓库下另用项目 Python 复跑）。</p>
 
 <h3>6.2 前端与浏览器验证</h3>
-<p><strong>说明：</strong>Finding 1–6 整改仅修改后端、Swagger、spec 与测试文件，前端文件（<code>KoboSetupCard.vue</code>、<code>devices.vue</code>、三份语言包）与上一轮验证时完全一致，因此沿用以下结果，未重复运行前端测试与 Playwright 渲染。</p>
+<p><strong>说明：</strong>Finding 1–6 整改时前端的 <code>KoboSetupCard.vue</code>、<code>devices.vue</code> 与三份语言包沿用上一轮结果。后续 review 修复新增管理员设置页 <code>koboSettings</code> 卡片与三语文案；已用短生命周期 mock API + Nuxt dev + Playwright Chromium 实际验证 <code>/admin/settings</code> 的「Kobo 同步设置」分组与「启用 Kobo 同步」复选框可见且按设置勾选，<code>consoleErrors=[]</code>。原有组件测试结果如下。</p>
 <table>
 <tr><th>检查项</th><th>实际命令 / 步骤</th><th>结果</th></tr>
 <tr><td>组件测试</td><td><code>npx vitest run test/components/KoboSetupCard.spec.ts --config vitest.config.ts</code></td><td class="verified">3 passed（已配置、生成、重置确认、加载失败重试、禁用状态）</td></tr>

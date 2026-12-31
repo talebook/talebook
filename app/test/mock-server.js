@@ -17,6 +17,7 @@ let unreadMessages = [];
 let nextMessageId = 1;
 let isAdmin = true;
 let allowAudioStudio = true;
+let KOBO_SYNC_ENABLED = true;
 const canUseAudioStudio = () => isLoggedIn && (isAdmin || allowAudioStudio);
 let inviteMode = false;
 let isInvited = true;
@@ -1061,6 +1062,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
     AUDIOBOOK_BACKUP_RETENTION: 3,
     DOWNLOAD_FILENAME_FORMAT: 'id-title',
     ENABLE_KOREADER_SERVICE: true,
+    KOBO_SYNC_ENABLED,
   }
 })));
 
@@ -1078,6 +1080,9 @@ router.post('/api/admin/settings', eventHandler(async (event) => {
   }
   if (body?.MAIN_PAGE_REQUIRE_LOGIN !== undefined) {
     mainPageRequireLogin = body.MAIN_PAGE_REQUIRE_LOGIN === true;
+  }
+  if (body?.KOBO_SYNC_ENABLED !== undefined) {
+    KOBO_SYNC_ENABLED = body.KOBO_SYNC_ENABLED === true;
   }
   return { err: 'ok', msg: 'Settings saved' };
 }));

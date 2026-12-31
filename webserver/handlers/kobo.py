@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from webserver import demo_mode, kobo, loader
 from webserver.base_path import BASE_PATH, public_url
-from webserver.handlers.base import BaseHandler, auth, js
+from webserver.handlers.base import BaseHandler, activation_required_error, auth, js
 from webserver.handlers.captcha import book_captcha_enabled
 from webserver.i18n import _
 from webserver.services.kobo import CONFLICT_RETRIES, KoboDeviceConflict, KoboService
@@ -189,6 +189,8 @@ class UserKobo(BaseHandler):
         self.set_header("Cache-Control", "private, no-store")
         if not self._enabled():
             return {"err": "kobo.disabled", "msg": _("Kobo 同步已关闭")}
+        if not self.current_user.is_active():
+            return activation_required_error()
         service = KoboService(self.session, self.db, self.cache)
         try:
             token = service.ensure_token(self.user_id())
@@ -227,7 +229,7 @@ class KoboInitialization(KoboBaseHandler):
         self.session.commit()
         scheme, host = self.public_scheme_host()
         origin = self.public_origin().rstrip("/")
-        host_origin = "%s://%s" % (scheme, host)
+        host_origin = origin
         base = self.base_url(token).rstrip("/")
         resources = {
             "device_auth": base + "/v1/auth/device",
@@ -433,7 +435,7 @@ class KoboBookDelete(KoboBaseHandler):
 
 
 class KoboDownload(KoboBaseHandler):
-    def get(self, token, filename):
+    async def get(self, token, filename):
         reader = self.authenticated_reader(token)
         if reader is None:
             return self.auth_error()
@@ -468,6 +470,7 @@ class KoboDownload(KoboBaseHandler):
                 if not chunk:
                     break
                 self.write(chunk)
+                await self.flush()
         self.finish()
 
 

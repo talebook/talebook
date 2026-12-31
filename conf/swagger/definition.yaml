@@ -3,8 +3,9 @@ info:
   title: Talebook API
   version: '1.0'
   description: 展开接口查看参数、请求体、权限和响应。业务错误通常使用 HTTP 200 与 err 字段。调用方可传 X-Talebook-App-Version 检测版本变更。版本不一致时返回
-    HTTP 409，维护期间返回 HTTP 503（内部就绪接口除外）。本文件记录 `/api/*` HTTP API；Kobo 设备的 `/kobo/<token>/*` 协议端点使用每读者同步地址凭证，
-    不属于本 Swagger 契约，详见 `spec/外部访问.md`。
+    HTTP 409，维护期间返回 HTTP 503（内部就绪接口除外）。本文件记录 `/api/*` HTTP API 以及 Kobo 设备的 `/kobo/<token>/*` 协议端点。Kobo 路径中的 token
+    即每读者同步地址凭证，协议请求还需携带 X-Kobo-Deviceid 进行设备分区与归属校验；Reading Services 的 `/api/v3/*`、`/api/UserStorage/*`、`/api/internal/notebooks`
+    使用 `/v1/auth/device` 或 OAuth 端点返回的 Bearer AccessToken，详见 `spec/外部访问.md`。
 servers:
 - url: ../../
 tags:
@@ -11571,6 +11572,624 @@ paths:
               - email
       tags:
       - user - account | 账户
+  /kobo/{token}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    get:
+      summary: Kobo 协议根握手
+      description: 校验路径 token 与设备归属并返回空对象，作为设备连通性检查。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: token 无效或已重置。
+        '403':
+          description: 设备归属与已登记读者不一致。
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/v1/initialization:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    get:
+      summary: 返回 Kobo 初始化资源配置
+      description: 设备登记成功后返回 device_auth、library_sync、image_url_template、reading_state、reading_services_host 等资源地址；image_host 与 reading_services_host 保留站点配置的 BASE_PATH。
+      responses:
+        '200':
+          description: Resources 资源地址映射。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Resources:
+                    type: object
+                    additionalProperties:
+                      type: string
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/v1/auth/{action}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: action
+      in: path
+      required: true
+      description: device 或 refresh。
+      schema:
+        type: string
+        enum: [device, refresh]
+    post:
+      summary: Kobo 设备认证与令牌刷新
+      description: 接收 UserKey 等 JSON 字段，返回 AccessToken、RefreshToken 与 TokenType；路径 token 同时作为 Bearer 凭证内容。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                UserKey:
+                  type: string
+      responses:
+        '200':
+          description: 访问令牌信息。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  AccessToken:
+                    type: string
+                  RefreshToken:
+                    type: string
+                  TokenType:
+                    type: string
+                    example: Bearer
+                  TrackingId:
+                    type: string
+                  UserKey:
+                    type: string
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/v1/user/add-device:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    post:
+      summary: 登记 Kobo 设备
+      description: 校验 token 并返回空对象确认设备添加。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/oauth/.well-known/openid-configuration:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    get:
+      summary: Kobo OAuth 发现文档
+      description: 返回 issuer、authorization/token/userinfo 端点与支持的 grant 类型。
+      responses:
+        '200':
+          description: OpenID 配置。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/oauth/{subpath}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: subpath
+      in: path
+      required: true
+      description: OAuth 子路径，例如 token、auth、refresh。
+      schema:
+        type: string
+    get:
+      summary: Kobo OAuth 令牌端点（GET）
+      description: 校验 token 并返回 access_token、refresh_token、token_type 与过期时间。
+      responses:
+        '200':
+          description: OAuth 令牌响应。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    post:
+      summary: Kobo OAuth 令牌端点（POST）
+      description: 校验 token 并返回 OAuth 令牌响应。
+      responses:
+        '200':
+          description: OAuth 令牌响应。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/v1/library/sync:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    get:
+      summary: 拉取 Kobo 书库增量
+      description: 需要 token 对应读者具备保存权限且未被演示模式限制；可选请求头 x-kobo-synctoken 表示上次同步游标。响应数组包含 NewEntitlement、ChangedReadingState 等待同步项，并为已确认同步的书籍返回 DownloadUrls。响应头 x-kobo-synctoken 返回新游标，x-kobo-sync=continue 表示还有下一页。
+      parameters:
+      - name: x-kobo-synctoken
+        in: header
+        required: false
+        description: 设备上次收到的同步游标；缺失或失效时返回完整快照。
+        schema:
+          type: string
+      - name: x-kobo-sync
+        in: header
+        required: false
+        description: 请求分页继续标记。
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 同步项目数组。
+          headers:
+            x-kobo-synctoken:
+              description: 下一次同步游标。
+              schema:
+                type: string
+            x-kobo-sync:
+              description: 值为 continue 时继续拉取下一页。
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '401':
+          description: token 无效或已重置。
+        '403':
+          description: 无下载权限、演示模式限制或设备归属冲突。
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/v1/library/{resource}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: resource
+      in: path
+      required: true
+      description: items、search 或 tags 占位资源。
+      schema:
+        type: string
+        enum: [items, search, tags]
+    get:
+      summary: Kobo 书库辅助资源占位响应
+      description: 校验 token 与设备后返回占位结构；tags 返回空数组，其他返回空对象。
+      responses:
+        '200':
+          description: 空数组或空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    post:
+      summary: Kobo 书库辅助资源写入占位
+      description: 校验 token 后返回空对象。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    put:
+      summary: Kobo 书库辅助资源替换占位
+      description: 校验 token 后返回空对象。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    patch:
+      summary: Kobo 书库辅助资源局部更新占位
+      description: 校验 token 后返回空对象。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    delete:
+      summary: Kobo 书库辅助资源删除占位
+      description: 校验 token 后返回空对象。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/v1/library/{book_id}/metadata:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: book_id
+      in: path
+      required: true
+      description: 书籍 UUID（EntitlementId）。
+      schema:
+        type: string
+    get:
+      summary: 读取单本书籍 Kobo 元数据
+      description: 返回该书排队格式的 BookMetadata 数组；书籍不可见或不存在返回 404。
+      responses:
+        '200':
+          description: 书籍元数据数组。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '404':
+          description: 书籍不存在或不可见。
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/v1/library/{book_id}/state:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: book_id
+      in: path
+      required: true
+      description: 书籍 UUID（EntitlementId）。
+      schema:
+        type: string
+    get:
+      summary: 读取单本书籍 Kobo 阅读状态
+      description: 返回 CurrentBookmark、Statistics 与 StatusInfo 数组。
+      responses:
+        '200':
+          description: ReadingState 数组。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+      tags:
+      - user - kobo | Kobo 同步
+    put:
+      summary: 写入 Kobo 设备阅读状态
+      description: 接收 ReadingStates 数组，合并设备状态并回写 Talebook 阅读状态与进度；Statistics 的有效变化也会推进状态时间以便同步给其他设备。请求体超过上限返回 413，非法 JSON 返回 400，非法阅读状态返回 422；未知书籍返回成功 ack。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ReadingStates:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '200':
+          description: 更新结果 ack。
+          content:
+            application/json:
+              schema:
+                type: object
+        '413':
+          description: 请求体过大。
+        '422':
+          description: 阅读状态非法。
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/v1/library/{book_id}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: book_id
+      in: path
+      required: true
+      description: 书籍 UUID（EntitlementId）。
+      schema:
+        type: string
+    get:
+      summary: Kobo 删除/读取书籍状态占位
+      description: 校验 token 后返回空对象。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    delete:
+      summary: 设备侧移除或隐藏一本书
+      description: 校验 token 后标记当前设备不再推送该书，成功返回 204；未知书同样返回 204。
+      responses:
+        '204':
+          description: 已处理。
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/v1/download/{filename}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: filename
+      in: path
+      required: true
+      description: 书籍 UUID 加 .epub 或 .kepub.epub 后缀。
+      schema:
+        type: string
+    get:
+      summary: 下载 EPUB 或 KEPUB 文件
+      description: 校验 token、下载权限、验证码与文件可用性，以流式分块响应返回电子书字节，记录下载历史与计数。
+      responses:
+        '200':
+          description: 电子书文件流。
+          content:
+            application/epub+zip:
+              schema:
+                type: string
+                format: binary
+        '403':
+          description: 无下载权限或需要验证码。
+        '404':
+          description: 文件不存在或书籍不可见。
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/{image_id}/{width}/{height}/{quality}/{is_greyscale}/image.jpg:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: image_id
+      in: path
+      required: true
+      description: 书籍 UUID 或 image id。
+      schema:
+        type: string
+    - name: width
+      in: path
+      required: true
+      description: 请求宽度。
+      schema:
+        type: integer
+    - name: height
+      in: path
+      required: true
+      description: 请求高度。
+      schema:
+        type: integer
+    - name: quality
+      in: path
+      required: true
+      description: 质量参数。
+      schema:
+        type: string
+    - name: is_greyscale
+      in: path
+      required: true
+      description: 是否灰度。
+      schema:
+        type: string
+    get:
+      summary: 读取 Kobo 封面图片（带灰度段）
+      description: 需要有效 token；返回书籍封面 JPEG，缺失时返回默认封面。
+      responses:
+        '200':
+          description: JPEG 封面。
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/{image_id}/{width}/{height}/{quality}/image.jpg:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: image_id
+      in: path
+      required: true
+      description: 书籍 UUID 或 image id。
+      schema:
+        type: string
+    - name: width
+      in: path
+      required: true
+      description: 请求宽度。
+      schema:
+        type: integer
+    - name: height
+      in: path
+      required: true
+      description: 请求高度。
+      schema:
+        type: integer
+    - name: quality
+      in: path
+      required: true
+      description: 质量参数。
+      schema:
+        type: string
+    get:
+      summary: 读取 Kobo 封面图片
+      description: 需要有效 token；返回书籍封面 JPEG，缺失时返回默认封面。
+      responses:
+        '200':
+          description: JPEG 封面。
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+      tags:
+      - user - kobo | Kobo 同步
+  /kobo/{token}/{subpath}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: subpath
+      in: path
+      required: true
+      description: 其余 Kobo 协议子路径。
+      schema:
+        type: string
+    get:
+      summary: Kobo 通用协议占位响应
+      description: 校验 token 与设备后返回空对象或固定占位结构；analytics/gettests 返回 Result/TestKey/Tests，user/loyalty/benefits 返回 Benefits，library/tags 返回空数组。
+      responses:
+        '200':
+          description: 占位 JSON。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    post:
+      summary: Kobo 通用协议写入占位
+      description: 校验 token 后返回占位 JSON。
+      responses:
+        '200':
+          description: 占位 JSON。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    put:
+      summary: Kobo 通用协议替换占位
+      description: 校验 token 后返回占位 JSON。
+      responses:
+        '200':
+          description: 占位 JSON。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    patch:
+      summary: Kobo 通用协议局部更新占位
+      description: 校验 token 后返回占位 JSON。
+      responses:
+        '200':
+          description: 占位 JSON。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    delete:
+      summary: Kobo 通用协议删除占位
+      description: 校验 token 后返回占位 JSON。
+      responses:
+        '200':
+          description: 占位 JSON。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
   /api/user/kobo:
     get:
       summary: 获取当前账号的 Kobo 同步地址

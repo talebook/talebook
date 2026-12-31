@@ -412,3 +412,26 @@ def test_swagger_kobo_reading_services_contract_and_protocol_boundary():
         schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
         assert schema["type"] == "object"
         assert {"data", "totalResults"} <= schema["properties"].keys()
+
+    sync = paths["/kobo/{token}/v1/library/sync"]
+    assert [parameter["name"] for parameter in sync["parameters"]] == ["token"]
+    assert sync["get"]["responses"]["200"]["content"]["application/json"]["schema"]["type"] == "array"
+    assert "x-kobo-synctoken" in sync["get"]["responses"]["200"]["headers"]
+    for path in (
+        "/kobo/{token}",
+        "/kobo/{token}/v1/initialization",
+        "/kobo/{token}/v1/auth/{action}",
+        "/kobo/{token}/v1/user/add-device",
+        "/kobo/{token}/oauth/.well-known/openid-configuration",
+        "/kobo/{token}/oauth/{subpath}",
+        "/kobo/{token}/v1/library/{resource}",
+        "/kobo/{token}/v1/library/{book_id}/metadata",
+        "/kobo/{token}/v1/library/{book_id}/state",
+        "/kobo/{token}/v1/library/{book_id}",
+        "/kobo/{token}/v1/download/{filename}",
+        "/kobo/{token}/{image_id}/{width}/{height}/{quality}/{is_greyscale}/image.jpg",
+        "/kobo/{token}/{image_id}/{width}/{height}/{quality}/image.jpg",
+        "/kobo/{token}/{subpath}",
+    ):
+        assert path in paths, path
+        assert "get" in paths[path] or "post" in paths[path], path

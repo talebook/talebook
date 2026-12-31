@@ -236,6 +236,27 @@ class TestKoboSync(TestWithUserLogin):
         self.assertEqual(rsp.code, 200)
         return json.loads(rsp.body)
 
+    def test_generate_token_requires_active_account(self):
+        session = get_db()
+        reader = session.get(models.Reader, 1)
+        original = reader.active
+        reader.active = False
+        session.commit()
+        try:
+            denied = self.json("/api/user/kobo", method="POST", body="{}", request_timeout=60)
+            self.assertEqual(denied["err"], "user.activation_required")
+        finally:
+            session = get_db()
+            session.get(models.Reader, 1).active = original
+            session.commit()
+
+    def test_initialization_preserves_configured_base_path(self):
+        with mock.patch("webserver.handlers.kobo.BASE_PATH", "/talebook"):
+            resources = self._init_device()["Resources"]
+        self.assertTrue(resources["reading_services_host"].endswith("/talebook"))
+        self.assertTrue(resources["image_host"].endswith("/talebook"))
+        self.assertTrue(resources["library_sync"].split("/kobo/")[0].endswith("/talebook"))
+
     def test_token_lifecycle_and_initialization(self):
         initial = self.json("/api/user/kobo")
         self.assertEqual(initial["err"], "ok")
@@ -374,6 +395,40 @@ class TestKoboSync(TestWithUserLogin):
         changed = [item["ChangedReadingState"]["ReadingState"] for item in items if "ChangedReadingState" in item]
         self.assertTrue(changed)
         self.assertEqual(changed[0]["StatusInfo"]["Status"], "Finished")
+
+    def test_statistics_change_advances_reading_state_timestamp(self):
+        book_uuid = self._book_uuid()
+        first = datetime.datetime(2026, 10, 10, 15, 0, 0)
+        second = first + datetime.timedelta(minutes=5)
+        base_state = {
+            "EntitlementId": book_uuid,
+            "StatusInfo": {"Status": "Reading", "LastModified": "2026-10-10T15:00:00Z"},
+            "CurrentBookmark": {
+                "ProgressPercent": 12.5,
+                "Location": {"Value": r"span#kobo\.1\.1", "Type": "KoboSpan", "Source": "OEBPS/ch1.xhtml"},
+            },
+        }
+        with mock.patch("webserver.services.kobo.kobo.utc_now", return_value=first):
+            response = self._kobo(
+                "/v1/library/%s/state" % book_uuid,
+                method="PUT",
+                body={"ReadingStates": [{**base_state, "Statistics": {"SpentReadingMinutes": 5}}]},
+            )
+        self.assertEqual(response.code, 200)
+
+        with mock.patch("webserver.services.kobo.kobo.utc_now", return_value=second):
+            response = self._kobo(
+                "/v1/library/%s/state" % book_uuid,
+                method="PUT",
+                body={"ReadingStates": [{"Statistics": {"SpentReadingMinutes": 15}}]},
+            )
+        self.assertEqual(response.code, 200)
+
+        session = get_db()
+        row = session.get(models.KoboReadingState, (1, BID_EPUB))
+        self.assertEqual(row.update_time, second)
+        self.assertEqual(row.state["Statistics"]["SpentReadingMinutes"], 15)
+        self.assertEqual(row.state["CurrentBookmark"]["ProgressPercent"], 12.5)
 
     def test_annotations_round_trip_and_change_detection(self):
         self._init_device()
