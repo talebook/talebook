@@ -55,6 +55,7 @@ from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
 from webserver.services.book_access_service import BookAccessService
 from webserver.services.book_share_service import BookShareService
+from webserver.services.book_reviews import BookReviewService, serialize_review
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
@@ -95,6 +96,11 @@ from webserver.services.metadata_search import (
 )
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
+from webserver.services.search_query import (
+    SORT_FIELDS,
+    compile_search_request,
+    describe_fields,
+)
 from webserver.services.series_index import (
     SERIES_INDEX_DEFAULT,
     InvalidSeriesIndex,
