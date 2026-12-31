@@ -2994,6 +2994,8 @@ class BookMerge(BaseHandler):
                 result = merge_books(self.cache, self.session, target_id, source_ids, user.id, private=private)
             deleted_ids = [book_id for book_id in source_ids if not self.cache.has_id(book_id)]
             self.db.data.books_deleted(deleted_ids)
+            # Legacy get_data_as_dict cache also holds the retained row's formats; refresh it too.
+            self.db.data.refresh(clear_caches=False)
         except BookMergeError as error:
             return error.response
         except Exception:

@@ -94,6 +94,8 @@ class TestBookMerge(TestWithAdminUser):
         self.assertEqual(detail["err"], "ok")
         self.assertCountEqual(detail["book"]["formats"], ["MOBI", "PDF", "TXT"])
         self.assertCountEqual([file["format"] for file in detail["book"]["files"]], ["MOBI", "PDF", "TXT"])
+        legacy_row = self.legacy.get_data_as_dict(ids=[retained])[0]
+        self.assertCountEqual(legacy_row["available_formats"], ["MOBI", "PDF", "TXT"])
         listed = self.fetch("/api/library?stream=1")
         self.assertEqual(listed.code, 200)
         rows = {book["id"]: book for book in map(json.loads, listed.body.splitlines()[1:])}
