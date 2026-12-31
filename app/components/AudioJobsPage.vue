@@ -37,9 +37,9 @@
                 icon="mdi-refresh"
                 size="small"
                 variant="text"
-                :loading="pending"
+                :loading="refreshing"
                 :aria-label="t('common.refresh')"
-                @click="refresh()"
+                @click="refreshJobs()"
             />
         </div>
 
@@ -49,7 +49,7 @@
             variant="tonal"
             class="mb-4"
         >
-            {{ error.message }}
+            {{ error }}
         </v-alert>
         <div class="job-list">
             <v-card
@@ -504,7 +504,7 @@
 
 <script setup lang="ts">
 import { studioJobPath } from '@/utils/audiobook-studio';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
 import AudiobookGenerationProgress from '@/components/AudiobookGenerationProgress.vue';
@@ -593,24 +593,28 @@ const confirming = ref(false);
 const voices = ref<any[]>([]);
 const speedOptions = ['自动', 'x0.75', 'x0.9', 'x1.0', 'x1.1', 'x1.25', 'x1.5'];
 const activeStatuses = ['queued', 'inspecting', 'awaiting_review', 'generating', 'finalizing'];
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+let jobsRequest: AbortController | undefined;
+let disposed = false;
+let openingWorkspace = false;
 let previewAudio: HTMLAudioElement | null = null;
 store.setNavbar(true);
 
-const lastConfirmedJobs = ref<AudiobookJob[]>([]);
-const { data, pending, error, refresh } = await useAsyncData<{ jobs: AudiobookJob[]; next_before?: number }>(endpoint, async () => {
-    const response = await $backend(endpoint);
+async function loadJobs(options?: { signal: AbortSignal; silent: boolean }): Promise<{ jobs: AudiobookJob[]; next_before?: number }> {
+    const response = await $backend(endpoint, options);
     if (response.err !== 'ok') throw new Error(response.msg || t('audiobook.loadFailed'));
     const jobs = (response.jobs || []).filter((job: AudiobookJob) => legacyBook
         ? String(job.book_id) === legacyBook && !job.config?.studio
         : String(job.id) === jobId);
-    lastConfirmedJobs.value = jobs;
-    return { ...response, jobs };
-}, { default: () => ({ jobs: [] }) });
-// Hydration can use the SSR payload without invoking the request handler.
-lastConfirmedJobs.value = data.value?.jobs || [];
+    return { jobs, next_before: response.next_before };
+}
 
-const filteredJobs = computed(() => error.value ? lastConfirmedJobs.value : data.value.jobs);
+const initial = await useAsyncData(endpoint, () => loadJobs(), { default: () => ({ jobs: [] }) });
+const pending = initial.pending;
+const data = shallowRef(initial.data.value);
+const error = ref(initial.error.value?.message ?? '');
+const refreshing = ref(false);
+const filteredJobs = computed(() => data.value?.jobs ?? []);
 const currentBook = computed(() => filteredJobs.value[0]?.book);
 if (jobId && filteredJobs.value[0]?.config?.studio) {
     await navigateTo(studioJobPath(filteredJobs.value[0]), { replace: true });
@@ -622,30 +626,71 @@ const voiceOptions = computed(() => voices.value.map(item => ({
 const normalizationReport = computed(() => workspace.value?.normalization || {});
 const hasNormalizationReport = computed(() => Object.keys(normalizationReport.value).length > 0);
 
-watch(() => data.value?.jobs, (jobs) => {
+const reviewJob = computed(() => {
     const selected = jobId;
-    const job = jobs?.find(item => String(item.id) === selected);
-    if (job?.status === 'awaiting_review' && !job.config?.studio && !workspaceDialog.value) void openWorkspace(job);
+    return filteredJobs.value.find(job => String(job.id) === selected && job.status === 'awaiting_review' && !job.config?.studio);
+});
+watch(() => reviewJob.value?.id, () => {
+    if (reviewJob.value && !workspaceDialog.value) void openWorkspace(reviewJob.value);
 }, { immediate: true });
 
 onMounted(async () => {
+    schedulePoll();
     const response = await $backend('/audio-voices');
-    voices.value = response.catalog?.voices || [];
-    pollTimer = setInterval(() => refresh(), 1500);
+    if (!disposed) voices.value = response.catalog?.voices || [];
 });
 onBeforeUnmount(() => {
-    if (pollTimer) clearInterval(pollTimer);
+    disposed = true;
+    clearTimeout(pollTimer);
+    jobsRequest?.abort();
     previewAudio?.pause();
 });
 
-async function openWorkspace(job: any) {
+function schedulePoll() {
+    pollTimer = setTimeout(() => void refreshJobs(true), 1500);
+}
+
+async function refreshJobs(background = false) {
+    if (disposed) return;
+    clearTimeout(pollTimer);
+    // A manual refresh or a completed task action supersedes the previous status read.
+    jobsRequest?.abort();
+    const request = new AbortController();
+    jobsRequest = request;
+    refreshing.value = !background;
+    try {
+        const updated = await loadJobs({ signal: request.signal, silent: background });
+        if (request.signal.aborted) return;
+        data.value = updated;
+        error.value = '';
+    } catch (cause) {
+        if (!request.signal.aborted) {
+            error.value = cause instanceof Error ? cause.message : t('audiobook.loadFailed');
+        }
+    } finally {
+        if (jobsRequest === request && !disposed) {
+            jobsRequest = undefined;
+            refreshing.value = false;
+            schedulePoll();
+        }
+    }
+}
+
+async function openWorkspace(job: AudiobookJob) {
     if (job.config?.studio) return navigateTo(studioJobPath(job));
-    const response = await $backend(`/audio-job/${job.id}/workspace`);
-    if (response.err !== 'ok') return $alert('error', response.msg);
-    workspaceJob.value = response.job || job;
-    workspace.value = response.workspace;
-    workspaceDialog.value = true;
-    selectChapter(workspace.value.chapters[0]);
+    if (openingWorkspace) return;
+    openingWorkspace = true;
+    try {
+        const response = await $backend(`/audio-job/${job.id}/workspace`);
+        if (disposed) return;
+        if (response.err !== 'ok') return $alert('error', response.msg);
+        workspaceJob.value = response.job || job;
+        workspace.value = response.workspace;
+        workspaceDialog.value = true;
+        selectChapter(workspace.value.chapters[0]);
+    } finally {
+        openingWorkspace = false;
+    }
 }
 
 function selectChapter(item: any) {
@@ -705,7 +750,7 @@ async function confirmWorkspace(scope: 'book' | 'chapter') {
         });
         if (response.err === 'ok') {
             workspaceDialog.value = false;
-            await refresh();
+            await refreshJobs();
         } else $alert('error', response.msg);
     } finally {
         confirming.value = false;
@@ -717,7 +762,7 @@ async function jobAction(job: any, action: string) {
         method: 'PATCH',
         body: JSON.stringify({ action }),
     });
-    if (response.err === 'ok') await refresh();
+    if (response.err === 'ok') await refreshJobs();
     else $alert('error', response.msg);
 }
 

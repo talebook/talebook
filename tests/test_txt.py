@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
+import json
+
 from tests.test_main import TestWithUserLogin, testdir
 from tests.test_main import setUpModule as init
 from webserver.plugins.parser.txt import TxtParser, get_file_encoding
@@ -43,6 +45,48 @@ class TestTxtParse(TestWithUserLogin):
         # self.assertEqual(toc, self.BOOK_TOC)
 
 
+class TestTxtRead(TestWithUserLogin):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from webserver.handlers.base import BaseHandler
+
+        super().setUp()
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tempdir.cleanup)
+        self.path = Path(self.tempdir.name) / "book.txt"
+        self.book = {"id": 2, "title": "XSS 测试", "fmt_txt": str(self.path)}
+        patch = mock.patch.object(BaseHandler, "get_book", return_value=self.book)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_read_returns_plain_text_without_html_formatting(self):
+        from unittest import mock
+
+        text = '第一行 <img src=x onerror="alert(1)">\n<script>alert(2)</script> & "引号"\n\n末行'
+        with open(self.path, "wb") as file:
+            file.write(text.replace("\n", "\r\n").encode("utf-8"))
+        with mock.patch("webserver.handlers.book.get_content_encoding", return_value="utf-8"):
+            rsp = self.json("/api/read/txt?id=2&start=0&end=-1")
+        self.assertEqual(rsp["err"], "ok")
+        self.assertEqual(rsp["content"], text)
+        self.assertNotIn("<br>", rsp["content"])
+
+    def test_read_range_keeps_special_characters_as_plain_text(self):
+        from unittest import mock
+
+        content = '<b>第一章</b>\n"第二行"'
+        with open(self.path, "wb") as file:
+            file.write(content.encode("utf-8"))
+        end = len(content.encode("utf-8"))
+        with mock.patch("webserver.handlers.book.get_content_encoding", return_value="utf-8"):
+            rsp = self.json(f"/api/read/txt?id=2&start=0&end={end}")
+        self.assertEqual(rsp["err"], "ok")
+        self.assertEqual(rsp["content"], content)
+
+
 class TestTxtInit(TestWithUserLogin):
     def setUp(self):
         import tempfile
@@ -76,6 +120,8 @@ class TestTxtInit(TestWithUserLogin):
         self.assertEqual(rsp["err"], "ok")
         self.assertEqual(rsp["data"]["que"], 0)
         self.assertEqual(rsp["data"]["wait"], 30)
+        self.assertNotIn("path", rsp["data"])
+        self.assertNotIn(self.extract_dir.name, json.dumps(rsp, ensure_ascii=False))
         self.assertEqual(service.get_queue("parse_txt_content").get_nowait(), (("2", self.book["fmt_txt"]), {}))
 
     def test_existing_queue_count_excludes_new_task(self):
