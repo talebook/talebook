@@ -85,6 +85,21 @@ describe('BookDetailActions.vue', () => {
         expect(wrapper.emitted('send-to-device')).toHaveLength(1);
     });
 
+    it('offers the exploration entry to every visitor of a real book', async () => {
+        const wrapper = mountActions();
+
+        const explore = wrapper.get('[data-testid="book-action-explore"]');
+        expect(explore.text()).toContain('book.explore.open');
+        await explore.trigger('click');
+        expect(wrapper.emitted('explore')).toHaveLength(1);
+
+        while (mounted.length) mounted.pop()?.unmount();
+        document.body.innerHTML = '';
+
+        const placeholder = mountActions({ book: { ...ownerBook, id: 0, is_owner: false } });
+        expect(placeholder.find('[data-testid="book-action-explore"]').exists()).toBe(false);
+    });
+
     it('groups owner menus without hiding the primary reader controls', async () => {
         const wrapper = mountActions();
 

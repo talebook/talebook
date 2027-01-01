@@ -66,6 +66,19 @@
                 </v-btn>
 
                 <v-btn
+                    v-if="book.id > 0"
+                    color="primary"
+                    variant="tonal"
+                    data-testid="book-action-explore"
+                    @click="emit('explore')"
+                >
+                    <v-icon start>
+                        mdi-compass-outline
+                    </v-icon>
+                    {{ t('book.explore.open') }}
+                </v-btn>
+
+                <v-btn
                     v-if="book.id > 0 && book.media_type !== 'comic'"
                     color="amber-darken-3"
                     variant="tonal"
@@ -336,6 +349,7 @@ const emit = defineEmits([
     'get-refer',
     'set-scope',
     'share',
+    'explore',
     'delete-book',
     'annotation-merge',
 ]);

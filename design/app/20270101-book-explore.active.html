@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Talebook 内部方案：从书籍详情按元数据维度探索相关书籍" />
+    <link rel="icon" href="data:," />
+    <title>书籍探索面板</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .pass { color: var(--green); font-weight: 800; }
+      .fail { color: var(--red); font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#evidence"><span class="rail-index">04</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">08</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <header class="hero">
+        <h1>从书籍详情按元数据维度探索相关书籍</h1>
+        <p class="sub">读者在书籍详情页只能看到这本书本身，想找同一作者、同一丛书或同一标签下的书只能离开详情自己搜索。这份方案在详情页加一个探索面板：以当前书为起点列出可探索维度，逐层查看相关书籍并支持返回上一层。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2027-01-01</span>
+          <span class="chip">所属模块：app</span>
+          <span class="chip">影响范围：webserver/handlers/book_explore.py、webserver/services/book_explore.py、app/components/BookExploreDialog.vue、app/pages/book/[bid]/index.vue、spec/书籍.md</span>
+          <span class="chip">需求来源：TB-744（父工单 TB-625）</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“在书籍详情页增加「图书探索」能力，让读者从当前书籍出发，按元数据维度逐层发现相关书籍……首期先做基于现有元数据的探索面板，验证体验和需求后，再考虑关键词索引或图可视化。”</div>
+            <p>工单同时明确了首期边界：不引入画布/图形依赖、不新增全文索引与数据库迁移、不做跨会话探索历史。验收要求覆盖四个维度（作者、出版社、标签、丛书）、私藏与无权书籍的过滤、分页与非法参数反馈、逐层探索与返回、三语文案以及前后端测试。</p>
+          </section>
+
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul>
+                <li>书籍详情页有明确的探索入口，面板首层列出当前书的作者、出版社、标签、丛书维度及其可见相关书数量。</li>
+                <li>选择维度后分页展示相关书籍，结果不含当前书；除作者、出版社、标签、丛书外的维度值不接受任意关键字。</li>
+                <li>所有结果与计数逐本按当前访问者的可见性口径过滤（他人私藏、访客不可见的私藏、无权查看、已删除的书都不出现）。</li>
+                <li>逐层探索与返回可用，点击书籍可进入详情页；加载、空结果、错误与重试状态齐备，桌面与窄屏都可操作。</li>
+                <li>接口只读：不写元数据、不累计访问/下载计数、不写阅读进度、不触发扫描或转换任务。</li>
+              </ul></article>
+              <article class="choice"><h3>非目标</h3><ul>
+                <li>不新增数据库表、迁移或全文/关键词分词索引。</li>
+                <li>不引入 Konva 等画布依赖，不做自由缩放平移的关系图。</li>
+                <li>不保存探索历史，不修改阅读记录，不改变书库列表、搜索与 OPDS/WebDAV 行为。</li>
+                <li>「同语言」「同评分」等扩展维度本期内不做。</li>
+              </ul></article>
+            </div>
+          </section>
+
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <p>以读者能完成的任务为行。权限列描述结果可见性，而不是入口可见性：探索入口对所有能打开该书的访问者可见。</p>
+            <div class="matrix-legend" aria-label="功能矩阵图例">
+              <span class="matrix-yes">支持</span>
+              <span class="matrix-conditional">条件支持</span>
+              <span class="matrix-no">不支持 / 不在范围</span>
+            </div>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>用户任务 / 功能</th><th>游客</th><th>登录用户</th><th>管理员</th><th>Web</th><th>移动端</th><th>API</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">发现相关书</th>
+                    <td><strong>从一本书沿元数据找同作者、同出版社、同标签、同丛书的其他书</strong><br /><span class="matrix-note">不用离开详情页自己搜</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">仅公开书</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">含自己的私藏</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">全部可见</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>四个维度都能列出相关书且不含当前书；他人私藏在列表和计数中都被过滤</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">逐层探索</th>
+                    <td><strong>从面板内的另一本书继续展开下一层，并可返回上一层</strong><br /><span class="matrix-note">一次会话内可连续逛书库</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">仅公开书</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td>进入下一层后能看到该书的维度，返回上一层恢复上一本书的结果列表</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">参数与权限反馈</th>
+                    <td><strong>看到明确的空态、错误提示与重试</strong><br /><span class="matrix-note">非法维度、超长值、非法分页与无权书都有结构化反馈</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>无相关书显示空态；请求失败显示错误并可重试；接口返回 book.not_found 与 params.* 错误码</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">关键词搜索 / 图可视化</th>
+                    <td><strong>按关键词匹配或可视化关系图</strong><br /><span class="matrix-note">二期评估，本期不做</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td>不在本期范围，评审时明确排除</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="evidence" class="card">
+            <h2>4. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>详情页只能看到本书，元数据区给出作者/出版社/丛书/标签的跳转链接</td><td><code>app/pages/book/[bid]/index.vue:551</code> 起的 book-facts 区</td><td>跳转是离开详情页的搜索/分类页，没有「沿关系继续逛」的连续路径</td></tr>
+                  <tr><td>书库已具备统一的可见性口径</td><td><code>webserver/services/library_access.py</code> 的 <code>can_view_book()</code> / <code>private_book_ids()</code></td><td>探索必须复用同一套口径，不能再写第二份权限判断</td></tr>
+                  <tr><td>已有可复用的元数据检索能力</td><td><code>webserver/services/search_query.py</code> 的精确匹配写法；<code>webserver/handlers/book.py:1463</code> 的分类筛选</td><td>可以用 <code>field:"=value"</code> 缩小候选，再用书库缓存逐本核对字段值</td></tr>
+                  <tr><td>书籍摘要字段已有统一序列化</td><td><code>webserver/utils.py:213</code> 的 <code>SimpleBookFormatter</code></td><td>探索结果复用现有字段与封面地址，不手工拼字段</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>calibre 搜索表达式在不同版本上对引号内 <code>=</code> 的解析存在边界差异。为不依赖解析细节，实现先按搜索取候选、再用 <code>cache.field_for()</code> 逐本校验字段值是否等于目标值，匹配语义由后者决定。</div>
+          </section>
+
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>新增两个只读接口 <code>/api/book/&lt;id&gt;/explore</code> 与 <code>/api/book/&lt;id&gt;/explore/&lt;dimension&gt;</code>，由 <code>BookExploreService</code> 负责「当前书有哪些维度值、每个值对应哪些可见书」；handler 只做参数校验、可见性传入与摘要序列化。前端用一个 <code>BookExploreDialog</code> 维护层级栈，详情页的操作区增加「探索」入口。失败时返回既有 <code>err/msg</code> 结构，前端按层级展示错误与重试。</div>
+
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>书籍编号 + 维度键 + 维度值 + 分页</b><p>维度键只接受 author/publisher/tag/series，值长度上限 200，start ≥ 0，size 1..60</p></article>
+              <article class="step"><span class="label">Guard</span><b>可见性与归属校验</b><p><code>can_view_book()</code> 判定当前书；维度值必须取自当前书（大小写不敏感归一化），否则 params.value.invalid</p></article>
+              <article class="step"><span class="label">Core</span><b>候选检索 + 逐本核对 + 可见性过滤</b><p>搜索表达式取候选，<code>cache.field_for()</code> 核对值相等，剔除当前书与 <code>private_book_ids()</code>，按入库时间倒序后分页</p></article>
+              <article class="step"><span class="label">Output</span><b>摘要列表或结构化错误</b><p><code>SimpleBookFormatter</code> 输出 id/标题/作者/封面等字段，附带阅读状态角标；响应 <code>Cache-Control: private, no-store</code></p></article>
+            </div>
+
+            <h3>接口契约</h3>
+            <pre aria-label="接口示例"><code>GET /api/book/3/explore
+{
+  "err": "ok", "book_id": 3,
+  "dimensions": [
+    {"key": "author", "field": "authors", "label": "作者", "value_count": 1, "total": 0,
+     "values": [{"value": "安徒生", "count": 0}]},
+    {"key": "series", "field": "series", "label": "丛书", "value_count": 1, "total": 2,
+     "values": [{"value": "译文名著文库", "count": 2}]}
+  ]
+}
+
+GET /api/book/3/explore/series?value=译文名著文库&amp;start=0&amp;size=12
+{
+  "err": "ok", "book_id": 3, "dimension": "series", "value": "译文名著文库",
+  "total": 2, "start": 0, "size": 12, "has_more": false,
+  "books": [{"id": 9, "title": "鲁滨孙历险记", "authors": ["笛福"], "img": "...", "...": "..."}]
+}</code></pre>
+
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>匹配语义</td><td>搜索取候选后用书库缓存核对字段值相等</td><td>不依赖 calibre 搜索语法对引号/等号的解析版本差异，匹配结果确定</td><td>只依赖 <code>search_getting_ids()</code> 的结果，存在语法差异风险</td></tr>
+                  <tr><td>维度值来源</td><td>严格取自当前书；请求值需与之一致（大小写不敏感）</td><td>避免接口变成任意元数据查询入口，也不会查询到与该书无关的字段值</td><td>接受任意关键字并直接查询全库</td></tr>
+                  <tr><td>可见性</td><td>服务端传入 <code>private_book_ids()</code>，逐本过滤后再计数与分页</td><td>计数与列表口径一致；分页在过滤后进行，不出现某页为空而总数不为零</td><td>先分页再过滤（会出现空页与计数不一致）</td></tr>
+                  <tr><td>布局与交互</td><td>单一面板 + 层级栈，逐层下滑与返回</td><td>不引入画布依赖，窄屏可用，键盘与屏幕阅读器按普通按钮操作</td><td>Konva 图可视化、自由缩放平移</td></tr>
+                  <tr><td>文案</td><td>维度名与状态文案在前端三语 i18n，后端只返回稳定的 key 与兜底 label</td><td>俄语用户也能看到本地化维度名；后端 zh/en 目录无需为维度名维护第三份</td><td>只显示后端返回的中文 label</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p>新增 <code>webserver/handlers/book_explore.py</code>、<code>webserver/services/book_explore.py</code> 与路由注册；新增 <code>app/components/BookExploreDialog.vue</code>，在 <code>BookDetailActions.vue</code> 增加「探索」按钮并在 <code>app/pages/book/[bid]/index.vue</code> 挂载面板；三语 i18n 新增 <code>book.explore.*</code>；Swagger 新增两个接口；<code>spec/书籍.md</code> 增加探索行为与实现对照；新增后端与前端测试。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>书籍详情的既有字段、权限与操作不变；书库列表、搜索、OPDS/WebDAV、阅读进度与计数逻辑不变；不新增数据库表，不改变任何模型；已有接口的响应结构不变。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>维度值较多的书（标签特别多）会带来多次检索 → 触发条件：单本书标签数量大 → 缓解：每维度最多扫描 60 个值、最多返回 30 个值，值长度上限 200；若书库很大而单次请求变慢，可后续按需增加缓存。<br />私藏过滤遗漏 → 触发条件：新增可见性口径时未同步 → 缓解：服务层只接受调用方传入的 <code>private_book_ids()</code>，测试覆盖他人私藏与访客场景。</div>
+            <div class="callout"><strong>回滚：</strong>回滚单位为一次提交：移除两个接口路由与前端入口即可，探索面板不再被引用；不涉及数据迁移或配置清理，已存在的书籍、阅读状态与计数不受影响。</div>
+          </section>
+
+          <section id="tests" class="card">
+            <h2>7. 测试计划与结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>组件单元</td><td><code>cd app &amp;&amp; npx vitest run test/components/BookExploreDialog.spec.ts test/components/BookDetailActions.spec.ts test/utils/i18n-locale-keys.spec.ts</code></td><td>维度加载、维度点击、空态、错误与重试、逐层与返回、加载更多、复用新书；入口按书号显示；三语键完整</td><td class="pass">通过（21 个用例）</td></tr>
+                  <tr><td>E2E</td><td><code>node test/mock-server.js</code>（8080）+ <code>npx nuxt dev --port 3000</code>，再 <code>npx playwright test test/e2e/book-explore.spec.ts</code></td><td>详情页打开面板、四维度可见、逐层与返回、点击书进入详情、空态、错误重试、390px 窄屏可用</td><td class="pass">通过（5 个用例）</td></tr>
+                  <tr><td>E2E 回归</td><td><code>npx playwright test test/e2e/book-detail.spec.ts test/e2e/book-lists.spec.ts test/e2e/book-scope.spec.ts</code></td><td>详情页、书单、可见范围流程不因新增按钮与面板回归</td><td class="pass">39 通过；book-detail.spec.ts:928 在批量运行中首次编译超时，单独重跑通过（判定为开发服务器冷启动抖动）</td></tr>
+                  <tr><td>后端单测</td><td><code>pytest tests/test_book_explore.py</code></td><td>维度值来自当前书、不含当前书、私藏与访客过滤、分页与上限、非法参数、只读性</td><td class="fail">未执行：本机无 calibre 依赖且 Docker daemon 不可用，需在 CI/容器内运行</td></tr>
+                  <tr><td>静态检查</td><td><code>ruff check ./webserver</code>、<code>ruff format --diff</code>、<code>npm run lint</code>、<code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code></td><td>无新增错误；spec 与方案文档校验通过</td><td class="pass">通过（lint 仅仓库既有 warning，0 error）</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout warn"><strong>未验证项：</strong>后端 pytest 未在本地执行（环境限制），<code>tests/test_book_explore.py</code> 的正确性依赖 CI；真实 Calibre 大书库下的性能未测量，只按值上限做了成本约束。</div>
+          </section>
+
+          <section id="decisions" class="card">
+            <h2>8. 决策记录</h2>
+            <ol>
+              <li><strong>2027-01-01：</strong>按工单 MVP 只做四个基于现有元数据的维度，不做关键词索引与图可视化；接口只读、不新增表。</li>
+              <li><strong>2027-01-01：</strong>维度匹配改为「搜索取候选 + 缓存核对相等」，把正确性从 calibre 搜索语法中解耦。</li>
+              <li><strong>2027-01-01：</strong>前端层级栈替代画布布局，维度名走前端 i18n，保证 zh-CN / en-US / ru-RU 三语一致。</li>
+            </ol>
+          </section>
+        </main>
+      </div>
+
+      <footer>Talebook internal design · app · ACTIVE · 2027-01-01</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          // 保留第一节作为页首默认项，遇到还未进入阅读区的章节就停止查找。
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          // 一帧内只测量一次章节位置，合并滚动和窗口尺寸变化。
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>

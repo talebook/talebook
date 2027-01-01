@@ -352,6 +352,25 @@
     "currentlyReading": "Currently Reading",
     "alreadyFinished": "Already Finished",
     "readerActions": "Book actions",
+    "explore": {
+        "open": "Explore",
+        "title": "Explore books",
+        "back": "Back",
+        "dimension": {
+            "author": "Author",
+            "publisher": "Publisher",
+            "tag": "Tag",
+            "series": "Series"
+        },
+        "booksCount": "{count} books",
+        "noDimension": "This book has no metadata to explore yet",
+        "empty": "No other related books found",
+        "error": "Failed to load. Please try again later",
+        "retry": "Retry",
+        "loadMore": "Load more",
+        "continueFrom": "Explore",
+        "fromBook": "Explore from {title}"
+    },
     "ownerActions": "Owner controls",
     "introduction": "Introduction",
     "addedBy": "Added by",

@@ -3188,6 +3188,101 @@ paths:
         description: 提交元数据 JSON，或用 multipart 独立上传 JPEG、PNG、GIF 或 WebP 封面，文件最大 5 MB。
       tags:
       - user - book_detail | 书籍详情与操作
+  /api/book/{book_id}/explore:
+    parameters:
+      - name: book_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      summary: 查询当前书籍的探索维度
+      description: 只读接口，不需要登录，不写阅读进度、访问计数或下载计数。维度值严格取自当前书籍；每个维度的计数只统计当前访问者可见的其它书籍，不含当前书本身，也不含他人私藏、无权查看或已删除的书。结果随访问者权限变化，响应带 Cache-Control private, no-store。
+      responses:
+        '200':
+          description: 探索维度或错误（book.not_found）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err: { type: string, example: ok }
+                  msg: { type: string }
+                  book_id: { type: integer }
+                  dimensions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string, enum: [author, publisher, tag, series] }
+                        field: { type: string, example: authors }
+                        label: { type: string }
+                        value_count: { type: integer }
+                        total: { type: integer, description: 该维度下可见相关书籍的合计数量（去重） }
+                        values:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              value: { type: string }
+                              count: { type: integer }
+  /api/book/{book_id}/explore/{dimension}:
+    parameters:
+      - name: book_id
+        in: path
+        required: true
+        schema: { type: integer }
+      - name: dimension
+        in: path
+        required: true
+        schema: { type: string, enum: [author, publisher, tag, series] }
+    get:
+      summary: 按维度分页查询相关书籍
+      description: 只读接口，不需要登录。value 必须取自当前书籍该维度的值，结果不含当前书，并按访问者可见性逐本过滤。size 超过 60 时按 60 处理。
+      parameters:
+        - name: value
+          in: query
+          required: true
+          schema: { type: string, maxLength: 200 }
+        - name: start
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 60, default: 12 }
+      responses:
+        '200':
+          description: 相关书籍列表或错误（book.not_found、params.dimension.invalid、params.value.required、params.value.too_long、params.value.invalid、params.pagination.invalid）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err: { type: string, example: ok }
+                  msg: { type: string }
+                  book_id: { type: integer }
+                  dimension: { type: string, enum: [author, publisher, tag, series] }
+                  value: { type: string }
+                  total: { type: integer }
+                  start: { type: integer }
+                  size: { type: integer }
+                  has_more: { type: boolean }
+                  books:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        title: { type: string }
+                        authors: { type: array, items: { type: string } }
+                        author: { type: string }
+                        publisher: { type: string }
+                        series: { type: string, nullable: true }
+                        tags: { type: array, items: { type: string } }
+                        rating: { type: integer, nullable: true }
+                        img: { type: string }
+                        thumb: { type: string }
   /api/book/{book_id}/favorite:
     parameters:
     - name: book_id

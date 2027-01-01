@@ -356,6 +356,25 @@
     "currentlyReading": "在读",
     "alreadyFinished": "已读完",
     "readerActions": "书籍操作",
+    "explore": {
+        "open": "探索",
+        "title": "图书探索",
+        "back": "返回上一层",
+        "dimension": {
+            "author": "作者",
+            "publisher": "出版社",
+            "tag": "标签",
+            "series": "丛书"
+        },
+        "booksCount": "共 {count} 本",
+        "noDimension": "这本书还没有可以继续探索的元数据",
+        "empty": "没有找到其他相关书籍",
+        "error": "加载失败，请稍后重试",
+        "retry": "重试",
+        "loadMore": "加载更多",
+        "continueFrom": "继续探索",
+        "fromBook": "从《{title}》继续探索"
+    },
     "ownerActions": "管理操作",
     "introduction": "内容简介",
     "addedBy": "上传者",
