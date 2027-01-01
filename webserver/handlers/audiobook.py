@@ -192,6 +192,8 @@ def _directory_size(path):
 
 
 def _can_subscription_view(session, reader, book_id):
+    if reader is not None and not reader.can_view():
+        return False
     if reader and reader.is_admin():
         return True
     item = session.get(Item, int(book_id))
@@ -1502,7 +1504,7 @@ def _subscription(handler, token):
         row.frozen_at = None
         row.frozen_reason = ""
     reader = handler.session.get(Reader, row.reader_id)
-    if not reader or not reader.is_active():
+    if not reader or not reader.is_active() or not reader.can_view():
         raise tornado.web.HTTPError(404)
     _enforce_podcast_rate_limit(handler, row)
     row.last_access_at = utcnow()

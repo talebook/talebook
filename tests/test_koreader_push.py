@@ -2,6 +2,7 @@
 # -*- coding: UTF-8 -*-
 """KOReader 设备推送插件单元测试。"""
 
+import contextlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,6 +31,50 @@ def _response(ok=True, status=200, text="", json_data=None):
         error.response = response
         response.raise_for_status.side_effect = error
     return response
+
+
+@contextlib.contextmanager
+def fake_sessions(*outcomes):
+    """按顺序为每次设备请求创建一个独立 Session，并记录调用。"""
+    sessions = []
+    queue = list(outcomes)
+
+    class FakeSession:
+        def __init__(self):
+            self.trust_env = True
+            self.mounts = {}
+            self.calls = []
+            self.closed = False
+            sessions.append(self)
+
+        def mount(self, prefix, adapter):
+            self.mounts[prefix] = adapter
+
+        def _call(self, method, url, **kwargs):
+            self.calls.append((method, url, kwargs))
+            outcome = queue.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        def post(self, url, **kwargs):
+            return self._call("post", url, **kwargs)
+
+        def patch(self, url, **kwargs):
+            return self._call("patch", url, **kwargs)
+
+        def close(self):
+            self.closed = True
+
+    with mock.patch("webserver.plugins.push.base.requests.Session", FakeSession):
+        yield sessions
+
+
+def _calls(sessions, method=None):
+    calls = [(name, url, kwargs) for session in sessions for name, url, kwargs in session.calls]
+    if method is None:
+        return calls
+    return [call for call in calls if call[0] == method]
 
 
 class KoreaderPushTest(unittest.TestCase):
@@ -74,63 +119,57 @@ class KoreaderPushTest(unittest.TestCase):
         login = _response(text="secret-token\n")
         created = _response(status=201, text="")
         patched = _response(status=204, text="", json_data={"ok": True})
-        with (
-            mock.patch("webserver.plugins.push.koreader.requests.post", side_effect=[login, created]) as post,
-            mock.patch("webserver.plugins.push.koreader.requests.patch", return_value=patched) as patch,
-        ):
-            result = uploader.upload("http://device.local/")
+        with fake_sessions(login, created, patched) as sessions:
+            result = uploader.upload("http://192.168.1.10/")
 
         self.assertEqual(result, {"success": True, "data": {"ok": True}})
-        login_call = post.call_args_list[0]
-        self.assertEqual(login_call.args[0], "http://device.local/api/login")
-        self.assertEqual(login_call.kwargs["json"], {"username": "", "password": "", "recaptcha": ""})
-        create_call = post.call_args_list[1]
-        self.assertIn("?override=true", create_call.args[0])
-        self.assertEqual(create_call.kwargs["headers"]["Tus-Resumable"], "1.0.0")
-        self.assertEqual(create_call.kwargs["headers"]["Upload-Length"], str(self.epub.stat().st_size))
-        self.assertEqual(create_call.kwargs["headers"]["X-Auth"], "secret-token")
-        self.assertEqual(create_call.kwargs["cookies"], {"auth": "secret-token"})
-        patch_call = patch.call_args
-        self.assertEqual(patch_call.kwargs["headers"]["Upload-Offset"], "0")
-        self.assertEqual(patch_call.kwargs["headers"]["Content-Type"], "application/offset+octet-stream")
-        self.assertEqual(patch_call.kwargs["cookies"], {"auth": "secret-token"})
+        self.assertEqual(len(sessions), 3)
+        for session in sessions:
+            self.assertFalse(session.trust_env)
+            self.assertTrue(session.closed)
+        login_call = _calls(sessions, "post")[0]
+        self.assertEqual(login_call[1], "http://192.168.1.10/api/login")
+        self.assertEqual(login_call[2]["json"], {"username": "", "password": "", "recaptcha": ""})
+        self.assertEqual(login_call[2]["timeout"], 12)
+        self.assertTrue(login_call[2]["allow_redirects"] is False)
+        create_call = _calls(sessions, "post")[1]
+        self.assertIn("?override=true", create_call[1])
+        self.assertEqual(create_call[2]["headers"]["Tus-Resumable"], "1.0.0")
+        self.assertEqual(create_call[2]["headers"]["Upload-Length"], str(self.epub.stat().st_size))
+        self.assertEqual(create_call[2]["headers"]["X-Auth"], "secret-token")
+        self.assertEqual(create_call[2]["cookies"], {"auth": "secret-token"})
+        patch_call = _calls(sessions, "patch")[0]
+        self.assertEqual(patch_call[2]["headers"]["Upload-Offset"], "0")
+        self.assertEqual(patch_call[2]["headers"]["Content-Type"], "application/offset+octet-stream")
+        self.assertEqual(patch_call[2]["cookies"], {"auth": "secret-token"})
 
     def test_upload_without_login_still_attempts(self):
         uploader = KoreaderUploader(self.epub)
         login = _response(ok=False, status=401, text="")
         created = _response(status=201)
         patched = _response(status=204, text="done")
-        with (
-            mock.patch("webserver.plugins.push.koreader.requests.post", side_effect=[login, created]) as post,
-            mock.patch("webserver.plugins.push.koreader.requests.patch", return_value=patched) as patch,
-        ):
-            result = uploader.upload("http://device.local")
+        with fake_sessions(login, created, patched) as sessions:
+            result = uploader.upload("http://192.168.1.10")
         self.assertEqual(result, {"success": True, "data": "done"})
-        create_headers = post.call_args_list[1].kwargs["headers"]
-        self.assertNotIn("X-Auth", create_headers)
-        self.assertIsNone(post.call_args_list[1].kwargs["cookies"])
-        self.assertIsNone(patch.call_args.kwargs["cookies"])
+        create_call = _calls(sessions, "post")[1]
+        self.assertNotIn("X-Auth", create_call[2]["headers"])
+        self.assertIsNone(create_call[2]["cookies"])
+        self.assertIsNone(_calls(sessions, "patch")[0][2]["cookies"])
 
     def test_upload_login_exception_is_ignored(self):
         uploader = KoreaderUploader(self.epub)
         created = _response(status=201)
         patched = _response(status=204, text="")
-        with (
-            mock.patch(
-                "webserver.plugins.push.koreader.requests.post",
-                side_effect=[requests.exceptions.ConnectionError("refused"), created],
-            ),
-            mock.patch("webserver.plugins.push.koreader.requests.patch", return_value=patched),
-        ):
-            result = uploader.upload("http://device.local")
+        with fake_sessions(requests.exceptions.ConnectionError("refused"), created, patched):
+            result = uploader.upload("http://192.168.1.10")
         self.assertTrue(result["success"])
 
     def test_upload_http_error_redacts_token(self):
         uploader = KoreaderUploader(self.epub)
         login = _response(text="secret-token")
         created = _response(ok=False, status=401, text="bad auth secret-token")
-        with mock.patch("webserver.plugins.push.koreader.requests.post", side_effect=[login, created]):
-            result = uploader.upload("http://device.local")
+        with fake_sessions(login, created):
+            result = uploader.upload("http://192.168.1.10")
         self.assertFalse(result["success"])
         self.assertEqual(result["error_type"], "http")
         self.assertEqual(result["status_code"], 401)
@@ -141,22 +180,16 @@ class KoreaderPushTest(unittest.TestCase):
         uploader = KoreaderUploader(self.epub)
         login = _response(text="token")
         created = _response(status=201)
-        with (
-            mock.patch("webserver.plugins.push.koreader.requests.post", side_effect=[login, created]),
-            mock.patch(
-                "webserver.plugins.push.koreader.requests.patch",
-                side_effect=requests.exceptions.Timeout("token timed out"),
-            ),
-        ):
-            result = uploader.upload("http://device.local")
+        with fake_sessions(login, created, requests.exceptions.Timeout("token timed out")):
+            result = uploader.upload("http://192.168.1.10")
         self.assertEqual(result["error_type"], "timeout")
         self.assertNotIn("token", result["response_text"].replace("***", ""))
 
-        with mock.patch(
-            "webserver.plugins.push.koreader.requests.post",
-            side_effect=requests.exceptions.ConnectionError("unreachable"),
+        with fake_sessions(
+            requests.exceptions.ConnectionError("unreachable"),
+            requests.exceptions.ConnectionError("unreachable"),
         ):
-            result = uploader.upload("http://127.0.0.1:9")
+            result = uploader.upload("http://192.168.1.10:9")
         self.assertFalse(result["success"])
         self.assertEqual(result["error_type"], "connection")
 
@@ -165,18 +198,24 @@ class KoreaderPushTest(unittest.TestCase):
         login = _response(text="secret-token")
         created = _response(status=201)
         patched = _response(status=204, text="", json_data={"ok": True})
-        with (
-            mock.patch("webserver.plugins.push.koreader.requests.post", side_effect=[login, created]) as post,
-            mock.patch("webserver.plugins.push.koreader.requests.patch", return_value=patched),
-        ):
+        with fake_sessions(login, created, patched) as sessions:
             result = provider.push(
                 {"path": str(self.epub), "name": self.epub.name},
-                "device.local:8080",
+                "192.168.1.10:8080",
                 {"config": {}},
             )
         self.assertEqual(result, {"success": True, "data": {"ok": True}})
-        self.assertEqual(post.call_args_list[0].args[0], "http://device.local:8080/api/login")
-        self.assertIn("/api/tus/mnt/us/documents/", post.call_args_list[1].args[0])
+        post_calls = _calls(sessions, "post")
+        self.assertEqual(post_calls[0][1], "http://192.168.1.10:8080/api/login")
+        self.assertIn("/api/tus/mnt/us/documents/", post_calls[1][1])
+
+    def test_upload_blocks_internal_address_before_any_request(self):
+        uploader = KoreaderUploader(self.epub)
+        with fake_sessions() as sessions:
+            result = uploader.upload("http://127.0.0.1:8085")
+        self.assertFalse(result["success"])
+        self.assertEqual(result["error_type"], "blocked")
+        self.assertEqual(sessions, [])
 
     def test_provider_push_requires_address(self):
         with self.assertRaises(UpstreamError):
@@ -186,9 +225,9 @@ class KoreaderPushTest(unittest.TestCase):
         provider = KoreaderProvider()
         login = _response(text="secret-token")
         created = _response(ok=False, status=500, text="secret-token exploded")
-        with mock.patch("webserver.plugins.push.koreader.requests.post", side_effect=[login, created]):
+        with fake_sessions(login, created):
             with self.assertRaises(UpstreamError) as ctx:
-                provider.push({"path": str(self.epub)}, "device.local", {"config": {}})
+                provider.push({"path": str(self.epub)}, "192.168.1.10", {"config": {}})
         self.assertEqual(ctx.exception.status_code, 500)
         self.assertNotIn("secret-token", str(ctx.exception))
 
