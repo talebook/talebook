@@ -1093,7 +1093,7 @@ class AdminBookList(BaseHandler):
                 for b in self.get_books(ids=page_ids)
             ]
 
-        return {"err": "ok", "items": books, "total": total}
+        return {"err": "ok", "items": self.attach_merge_eligibility(books), "total": total}
 
 
 class AdminBookFill(BaseHandler):

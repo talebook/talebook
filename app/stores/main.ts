@@ -18,6 +18,7 @@ export const useMainStore = defineStore('main', () => {
   const user = ref({
     id: "",
     is_admin: false,
+    can_merge_books: false,
     can_use_audio_studio: false,
     is_login: false,
     nickname: "",
@@ -78,6 +79,19 @@ export const useMainStore = defineStore('main', () => {
     if (data?.sys && data?.user) {
       sys.value = data.sys
       user.value = data.user
+    }
+  }
+
+  function logout() {
+    // 退出登录：重置用户状态，让页头隐藏登录态并让依赖登录态的组件（如 AI 助手）关闭。
+    user.value = {
+      id: "",
+      is_admin: false,
+      can_use_audio_studio: false,
+      is_login: false,
+      nickname: "",
+      kindle_email: "",
+      avatar: "",
     }
   }
 
@@ -181,6 +195,7 @@ export const useMainStore = defineStore('main', () => {
     setNavbar,
     increment,
     login,
+    logout,
     openLoginPrompt,
     closeLoginPrompt,
     completeLogin,
