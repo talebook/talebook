@@ -301,6 +301,12 @@ class SignIn(BaseHandler):
             user.save()
             logging.info("User (id=%d, username=%s) has been migrated from SHA256 to bcrypt", user.id, user.username)
 
+        if CONF.get("SECURITY_SINGLE_SESSION", False):
+            # 单账号单会话：新登录成功时使该账号其他已有会话立即失效；
+            # 当前登录的 cookie 携带新 version，因此新会话保持有效。
+            user.invalidate_sessions()
+            user.save()
+
         self.login_user(user)
         return {"err": "ok", "msg": "ok"}
 

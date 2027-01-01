@@ -58,6 +58,9 @@ settings = {
     # Public prefix for feed links behind a proxy. An empty value uses the app's base path.
     "opds_url_prefix"          : "",
 
+    # 单账号单会话：开启后，同一账号新登录会使该账号其他已有会话立即失效
+    "SECURITY_SINGLE_SESSION": False,
+
     "db_engine_args": {
         "echo": False,
         "connect_args": {
