@@ -153,7 +153,7 @@ class TestShelfFolderApi(AsyncHTTPTestCase):
 
             def get_current_user(self):
                 if self.user_id():
-                    return SimpleNamespace(id=1, username="reader", is_admin=lambda: False)
+                    return SimpleNamespace(id=1, username="reader", is_admin=lambda: False, can_view=lambda: True)
                 return None
 
         library = Mock(spec_set=["get_data_as_dict", "new_api"])
