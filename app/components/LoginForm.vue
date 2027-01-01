@@ -200,6 +200,7 @@
 
 <script setup>
 import { appendCaptchaData } from '~/utils/captcha';
+import { getClientFingerprint } from '@/utils/fingerprint';
 import { withBasePath } from '@/utils/base-path';
 import { ref, computed, onMounted } from 'vue';
 import { useMainStore } from '@/stores/main';
@@ -311,10 +312,16 @@ const allowRegister = computed(() => store.sys.allow ? store.sys.allow.register 
 
 const socialLoginUrl = (provider) => {
     const url = withBasePath('/auth/login/' + provider);
-    if (!props.returnTo) return url;
+    const doneParams = new URLSearchParams();
+    if (props.returnTo) doneParams.set('redirect', props.returnTo);
+    // 顶层跳转无法携带自定义请求头，指纹绑定开启时通过回调参数 fp 传递客户端指纹。
+    const fingerprint = typeof window === 'undefined' ? '' : getClientFingerprint();
+    if (fingerprint) doneParams.set('fp', fingerprint);
+    const query = doneParams.toString();
+    if (!query) return url;
 
     // Finalize the Talebook session before returning to the source page.
-    const callback = withBasePath('/api/done/') + '?' + new URLSearchParams({ redirect: props.returnTo });
+    const callback = withBasePath('/api/done/') + '?' + query;
     return url + '?' + new URLSearchParams({ next: callback });
 };
 

@@ -1,5 +1,6 @@
 """登录会话版本校验：密码重置或修改后旧 cookie 立即失效。"""
 
+import base64
 import datetime
 import json
 import time
@@ -445,6 +446,119 @@ class TestSessionInvalidation(AsyncHTTPTestCase):
 
 class TestFingerprintBinding(TestSessionInvalidation):
     """SECURITY_FINGERPRINT_BINDING 开启：会话绑定客户端指纹，缺失/不匹配的会话被拒绝。"""
+
+    def test_invalid_fingerprint_rejected(self):
+        from webserver.handlers.base import BaseHandler
+
+        self.assertFalse(BaseHandler.fingerprint_valid(""))
+        self.assertFalse(BaseHandler.fingerprint_valid("x" * 129))
+        self.assertFalse(BaseHandler.fingerprint_valid("fp\x01bad"))
+        self.assertFalse(BaseHandler.fingerprint_valid("fp\x7fbad"))
+        with mock.patch.dict(self.conf, {"SECURITY_FINGERPRINT_BINDING": True}):
+            login_data, _ = self.sign_in(
+                "tb674_reader", OLD_PASSWORD, headers={"X-Talebook-Fingerprint": "x" * 129}
+            )
+            self.assertEqual(login_data["err"], "params.fingerprint_invalid")
+
+    def test_session_level_binding_allows_same_account_multiple_devices(self):
+        with mock.patch.dict(self.conf, {"SECURITY_FINGERPRINT_BINDING": True}):
+            first, cookies_phone = self.sign_in(
+                "tb674_reader", OLD_PASSWORD, headers={"X-Talebook-Fingerprint": "device-phone-0001"}
+            )
+            self.assertEqual(first["err"], "ok")
+            second, cookies_laptop = self.sign_in(
+                "tb674_reader", OLD_PASSWORD, headers={"X-Talebook-Fingerprint": "device-laptop-0002"}
+            )
+            self.assertEqual(second["err"], "ok")
+            # 指纹绑定是会话级的：同一账号不同设备各自会话均有效
+            self.assertEqual(
+                self.json_response(
+                    self.protected(cookies_phone, headers={"X-Talebook-Fingerprint": "device-phone-0001"})
+                )["err"],
+                "params.invalid",
+            )
+            self.assertEqual(
+                self.json_response(
+                    self.protected(cookies_laptop, headers={"X-Talebook-Fingerprint": "device-laptop-0002"})
+                )["err"],
+                "params.invalid",
+            )
+
+    def test_basic_auth_skips_fingerprint_binding(self):
+        with mock.patch.dict(self.conf, {"SECURITY_FINGERPRINT_BINDING": True}):
+            token = base64.b64encode(f"tb674_reader:{OLD_PASSWORD}".encode()).decode()
+            response = self.fetch(
+                "/api/user/messages",
+                method="POST",
+                body="{}",
+                headers={"Content-Type": "application/json", "Authorization": "Basic " + token},
+                follow_redirects=False,
+            )
+            # HTTP Basic 认证（OPDS/KOReader 等外部客户端）不因缺少指纹被拒绝
+            self.assertEqual(self.json_response(response)["err"], "params.invalid")
+
+    def test_social_login_binds_fingerprint(self):
+        with mock.patch.dict(self.conf, {"SECURITY_FINGERPRINT_BINDING": True}):
+            with self.SessionMaker() as session:
+                reader = session.get(models.Reader, self.reader_id)
+                with mock.patch.object(user_handlers.Done, "update_userinfo", return_value=reader):
+                    denied = self.fetch("/api/done/", method="GET", follow_redirects=False)
+            self.assertEqual(denied.code, 403)
+
+            with self.SessionMaker() as session:
+                reader = session.get(models.Reader, self.reader_id)
+                with mock.patch.object(user_handlers.Done, "update_userinfo", return_value=reader):
+                    ok_response = self.fetch("/api/done/?fp=social-fp-0001", method="GET", follow_redirects=False)
+            self.assertIn(ok_response.code, (301, 302))
+            social_cookies = {}
+            self.apply_cookies(social_cookies, ok_response)
+            self.assertEqual(
+                self.json_response(
+                    self.protected(social_cookies, headers={"X-Talebook-Fingerprint": "social-fp-0001"})
+                )["err"],
+                "params.invalid",
+            )
+            self.assertEqual(
+                self.json_response(
+                    self.protected(social_cookies, headers={"X-Talebook-Fingerprint": "other-fp-0002"})
+                )["err"],
+                "user.need_login",
+            )
+
+    def test_fingerprint_not_exposed_in_public_extra_or_user_info(self):
+        with self.SessionMaker.begin() as session:
+            reader = session.get(models.Reader, self.reader_id)
+            reader.extra["fingerprint"] = "secret-session-fingerprint"
+        with self.SessionMaker() as session:
+            reader = session.get(models.Reader, self.reader_id)
+            self.assertNotIn("fingerprint", reader.public_extra())
+        with mock.patch.dict(self.conf, {"SECURITY_FINGERPRINT_BINDING": True}):
+            login_data, cookies = self.sign_in(
+                "tb674_reader", OLD_PASSWORD, headers={"X-Talebook-Fingerprint": "web-fp-0001"}
+            )
+            self.assertEqual(login_data["err"], "ok")
+            detail = self.json_response(
+                self.request(cookies, "/api/user/info?detail=1", headers={"X-Talebook-Fingerprint": "web-fp-0001"})
+            )
+            self.assertEqual(detail["err"], "ok")
+            self.assertNotIn("fingerprint", detail["user"].get("extra", {}))
+        with self.SessionMaker() as session:
+            reader = session.get(models.Reader, self.reader_id)
+            self.assertNotIn("fingerprint", reader.extra or {})
+
+    def test_fingerprint_rejection_log_does_not_leak_token(self):
+        with mock.patch.dict(self.conf, {"SECURITY_FINGERPRINT_BINDING": True}):
+            login_data, cookies = self.sign_in(
+                "tb674_reader", OLD_PASSWORD, headers={"X-Talebook-Fingerprint": "web-fp-login-0001"}
+            )
+            self.assertEqual(login_data["err"], "ok")
+            with self.assertLogs(level="WARNING") as captured:
+                response = self.protected(cookies, headers={"X-Talebook-Fingerprint": "wrong-fp-0002"})
+            self.assertEqual(self.json_response(response)["err"], "user.need_login")
+            joined = "\n".join(captured.output)
+            self.assertIn("fingerprint", joined)
+            self.assertNotIn("user_id", joined)
+            self.assertNotIn(cookies.get("session_version", "missing-token"), joined)
 
     def test_login_without_fingerprint_rejected_when_binding_enabled(self):
         with mock.patch.dict(self.conf, {"SECURITY_FINGERPRINT_BINDING": True}):

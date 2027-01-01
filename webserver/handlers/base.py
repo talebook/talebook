@@ -6,6 +6,8 @@ import asyncio
 import base64
 import binascii
 import datetime
+import hashlib
+import hmac
 import json
 import logging
 import threading
@@ -200,7 +202,14 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         return (stored or legacy) == expected
 
     def clear_auth_cookies(self):
-        for key in ("user_id", "admin_id", "admin_session_version", "lt", "session_version"):
+        for key in (
+            "user_id",
+            "admin_id",
+            "admin_session_version",
+            "lt",
+            "session_version",
+            "fingerprint_claim",
+        ):
             self.clear_cookie(key)
             if hasattr(self, "cookies_cache"):
                 self.cookies_cache[key] = None
@@ -265,6 +274,8 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if not user.can_login():
             return False
         self.mark_invited()
+        # HTTP Basic 认证按凭证逐请求核验，产生的会话跳过会话指纹校验。
+        self._auth_via_header = True
         self.login_user(user)
         return True
 
@@ -360,10 +371,22 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         BaseHandler.upgrade_requests += 1
         self.set_hosts()
         self.set_i18n()
+        self._sync_fingerprint_flag_cookie()
         self.process_auth_header()
         self.should_be_installed()
         self.should_allow_demo_request()
         self.should_be_invited()
+
+    def _sync_fingerprint_flag_cookie(self):
+        """向浏览器下发可读标记，仅在指纹绑定开启时提示前端上报指纹。
+
+        默认关闭时不下发标记，前端也不会生成或发送额外请求头（零行为变化）。
+        """
+        if CONF.get("SECURITY_FINGERPRINT_BINDING", False):
+            if self.get_cookie("tb_fp_binding") != "1":
+                self.set_cookie("tb_fp_binding", "1", expires_days=7, path="/", samesite="Lax")
+        elif self.get_cookie("tb_fp_binding"):
+            self.clear_cookie("tb_fp_binding")
 
     def set_i18n(self):
         lang = self.get_cookie("i18n_redirected")
@@ -382,6 +405,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         self.admin_user = None
         self.inactive_user = None
         self._auth_header_inactive_user = None
+        self._auth_via_header = False
         self.cookies_cache = {}
 
     def on_finish(self):
@@ -396,11 +420,31 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         else:
             return self.cdn_url + super(BaseHandler, self).static_url(path, **kwargs)
 
+    @staticmethod
+    def fingerprint_valid(value):
+        """客户端指纹格式校验：非空、不超过 128 字节、不含控制字符。"""
+        if not value or len(value) > 128:
+            return False
+        return all(ord(ch) >= 32 and ord(ch) != 127 for ch in value)
+
+    @staticmethod
+    def fingerprint_claim(user_id, session_version, fingerprint):
+        """会话级指纹绑定凭据：与会话版本、用户和当前指纹绑定，避免按账号共享。"""
+        raw = "%s\0%s\0%s" % (user_id, int(session_version or 0), fingerprint)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
     def request_fingerprint(self):
         header = self.request.headers.get("X-Talebook-Fingerprint")
         if header:
             return header.strip()
-        return self.get_cookie("fingerprint") or ""
+        # 社交登录等顶层跳转无法携带自定义请求头，前端把指纹放在回调参数 fp 中。
+        try:
+            query_fp = self.get_query_argument("fp", "")
+        except Exception:
+            query_fp = ""
+        if query_fp:
+            return query_fp.strip()
+        return (self.get_cookie("fingerprint") or "").strip()
 
     def _session_user_id(self):
         login_time = self.get_secure_cookie("lt")
@@ -413,14 +457,20 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if not user or not self.session_version_matches("session_version", user):
             self.clear_auth_cookies()
             return None
-        if CONF.get("SECURITY_FINGERPRINT_BINDING", False):
-            # 会话指纹绑定开启时，会话必须携带与绑定的指纹；缺失或不匹配则拒绝会话
-            bound = (user.extra or {}).get("fingerprint") if user.extra else None
+        if CONF.get("SECURITY_FINGERPRINT_BINDING", False) and not getattr(self, "_auth_via_header", False):
+            # 会话指纹绑定开启时，浏览器会话必须携带与当前会话绑定的指纹；
+            # 缺失、非法或不匹配则拒绝会话并清理认证 cookie（不记录指纹明文）。
             offered = self.request_fingerprint()
-            if not bound or not offered or offered != bound:
+            bound = self._cookie_text(self.get_secure_cookie("fingerprint_claim"))
+            expected = (
+                self.fingerprint_claim(user.id, user.session_version, offered)
+                if self.fingerprint_valid(offered)
+                else ""
+            )
+            if not bound or not expected or not hmac.compare_digest(bound, expected):
                 logging.warning(
-                    "SECURITY: fingerprint missing or mismatched for user id=%s; clearing auth cookies",
-                    uid,
+                    "SECURITY: session fingerprint rejected for user id=%s; clearing auth cookies",
+                    user.id,
                 )
                 self.clear_auth_cookies()
                 return None
@@ -505,13 +555,35 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         """统一的交互式登录成功入口。
 
         所有交互式登录路径（密码登录、社交登录回调等）都应通过这里完成登录：
-        开启单账号单会话时先使该账号其他已有会话失效，再写入当前会话 cookie。
-        HTTP Basic 认证（process_auth_header）按凭证逐请求核验，不触发会话失效。
+        校验并绑定当前客户端指纹（指纹绑定开启时）、使该账号其他已有会话失效
+        （单账号单会话开启时），再写入当前会话 cookie。
+        返回 None 表示成功，否则返回结构化错误字典。
+        HTTP Basic 认证（process_auth_header）按凭证逐请求核验，不触发会话失效，
+        也不参与指纹绑定。
         """
+        binding = CONF.get("SECURITY_FINGERPRINT_BINDING", False)
+        offered = ""
+        if binding:
+            offered = self.request_fingerprint()
+            if not self.fingerprint_valid(offered):
+                logging.warning("SECURITY: login rejected: invalid client fingerprint")
+                return {"err": "params.fingerprint_invalid", "msg": _("客户端指纹无效")}
         if CONF.get("SECURITY_SINGLE_SESSION", False):
             user.invalidate_sessions()
             user.save()
+        # 清理旧版本写入账号 extra 的指纹（已改为会话级签名 cookie 绑定）
+        if user.extra and "fingerprint" in user.extra:
+            user.editable_extra().pop("fingerprint", None)
         self.login_user(user)
+        if binding:
+            self.set_secure_cookie(
+                "fingerprint_claim",
+                self.fingerprint_claim(user.id, user.session_version, offered),
+                expires_days=7,
+                httponly=True,
+                samesite="Lax",
+            )
+        return None
 
     def login_user(self, user):
         logging.info("LOGIN: %s - %d - %s" % (self.request.remote_ip, user.id, user.username))

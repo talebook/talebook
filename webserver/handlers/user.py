@@ -66,7 +66,9 @@ class Done(BaseHandler):
             raise web.HTTPError(403, reason=_("账号尚未激活"))
         if not user.can_login():
             raise web.HTTPError(403, reason=_("无权登录"))
-        self.complete_login(user)
+        error = self.complete_login(user)
+        if error:
+            raise web.HTTPError(403, reason=error.get("msg", _("请先登录")))
         url = self.get_secure_cookie(COOKIE_REDIRECT)
         self.clear_cookie(COOKIE_REDIRECT)
         redirect = self.get_query_argument("redirect", "")
@@ -505,6 +507,9 @@ class UserInfo(BaseHandler):
                 "chunk_enabled": CONF.get("UPLOAD_CHUNK_ENABLED", True),
                 "chunk_threshold": utils.parse_size_safe(CONF.get("UPLOAD_CHUNK_THRESHOLD", "8MB"), "8MB"),
                 "chunk_size": utils.parse_size_safe(CONF.get("UPLOAD_CHUNK_SIZE", "4MB"), "4MB"),
+            },
+            "security": {
+                "fingerprint_binding": bool(CONF.get("SECURITY_FINGERPRINT_BINDING", False)),
             },
             "demo_mode": demo_mode.is_demo_mode(CONF),
             "ai_assistant_enabled": assistant_enabled(ai_settings),

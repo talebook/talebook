@@ -287,8 +287,11 @@ class Reader(Base, SQLAlchemyMixin):
         if social_user.provider == "github":
             self.avatar = "https://avatars.githubusercontent.com/u/%s" % social_user.extra_data["id"]
 
+    # 不进入公开序列化结果的 extra 字段（会话凭据等内部数据）
+    HIDDEN_EXTRA_KEYS = frozenset({"email_activation", "fingerprint"})
+
     def public_extra(self):
-        return {k: v for k, v in (self.extra or {}).items() if k != "email_activation"}
+        return {k: v for k, v in (self.extra or {}).items() if k not in self.HIDDEN_EXTRA_KEYS}
 
     def editable_extra(self):
         # Serialize pending account edits so a stale profile cannot restore a superseded code.
