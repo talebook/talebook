@@ -45780,6 +45780,10 @@ components:
       type: apiKey
       in: cookie
       name: lt
+    koboBearer:
+      type: http
+      scheme: bearer
+      description: Kobo Reading Services access token.
     mcpBearer:
       type: http
       scheme: bearer
