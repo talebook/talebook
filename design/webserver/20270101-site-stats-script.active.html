@@ -356,7 +356,7 @@ GET /api/site_stats
               <table>
                 <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
                 <tbody>
-                  <tr><td>后端单元</td><td><code>pytest tests/test_site_stats.py</code></td><td>白名单校验、公开配置、非法输入拒绝、src 空白/大小写回归、CSP 放行断言</td><td class="verified">28 passed</td></tr>
+                  <tr><td>后端单元</td><td><code>pytest tests/test_site_stats.py</code></td><td>白名单校验、公开配置、非法输入拒绝、src 空白/大小写回归、CSP 放行断言</td><td class="verified">29 passed</td></tr>
                   <tr><td>后端集成（设置保存/权限）</td><td><code>pytest tests/test_admin.py tests/test_settings_persistence.py</code></td><td>管理员可保存合法脚本、非管理员被拒绝、非法输入返回结构化错误</td><td class="verified">通过（本地无 calibre，见下方说明）</td></tr>
                   <tr><td>前端单元（注入/清理/幂等）</td><td><code>npx vitest run test/utils/site-stats.spec.ts</code></td><td>解析、创建脚本元素、启用注入一次、配置变更替换、关闭清理</td><td class="verified">9 passed</td></tr>
                   <tr><td>前端单元（客户端插件）</td><td><code>npx vitest run test/plugins/site-stats.spec.ts</code></td><td>加载公开配置注入、刷新替换、关闭移除、请求失败不注入</td><td class="verified">3 passed</td></tr>

@@ -76,7 +76,11 @@ def _parse_script(code, start, end):
     if script_type is not None and script_type not in ALLOWED_SCRIPT_TYPES:
         raise SiteStatsError("unsupported script type: %s" % script_type)
     if "src" in attrs:
-        src = attrs["src"].strip()
+        src = attrs["src"]
+        # 无值属性（<script src>）解析为 None，按空 src 拒绝，不能对 None 调用 strip()。
+        if src is None:
+            raise SiteStatsError("empty src")
+        src = src.strip()
         if not src:
             raise SiteStatsError("empty src")
         attrs["src"] = src

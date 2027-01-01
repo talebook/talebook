@@ -30,14 +30,27 @@ def test_parse_allows_safe_attributes_and_data_attributes():
 
 
 def test_parse_allows_allowed_src_values():
-    for src in ("https://example.com/stats.js", "http://example.com/stats.js", "/stats.js", "stats.js", "//example.com/stats.js"):
+    for src in (
+        "https://example.com/stats.js",
+        "http://example.com/stats.js",
+        "/stats.js",
+        "stats.js",
+        "//example.com/stats.js",
+    ):
         code = '<script src="%s"></script>' % src
         (script,) = site_stats.parse_site_stats_code(code)
         assert script["attrs"]["src"] == src
 
 
 def test_parse_accepts_all_allowed_types():
-    for script_type in ("", "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript", "module"):
+    for script_type in (
+        "",
+        "text/javascript",
+        "application/javascript",
+        "application/ecmascript",
+        "text/ecmascript",
+        "module",
+    ):
         code = '<script type="%s">x</script>' % script_type
         assert len(site_stats.parse_site_stats_code(code)) == 1
 
@@ -74,7 +87,7 @@ def test_parse_rejects_text_outside_script_fragments():
 
 
 def test_parse_rejects_unclosed_script_tag():
-    for code in ("<script>var x", "<script src=\"a\">", "<script>"):
+    for code in ("<script>var x", '<script src="a">', "<script>"):
         with pytest.raises(SiteStatsError):
             site_stats.parse_site_stats_code(code)
 
@@ -86,7 +99,14 @@ def test_parse_rejects_invalid_script_type():
 
 
 def test_parse_rejects_unsafe_src():
-    for src in ("javascript:alert(1)", "data:text/javascript,alert(1)", "vbscript:msgbox", "file:///etc/passwd", "ftp://example.com/x.js", "javascripts:x"):
+    for src in (
+        "javascript:alert(1)",
+        "data:text/javascript,alert(1)",
+        "vbscript:msgbox",
+        "file:///etc/passwd",
+        "ftp://example.com/x.js",
+        "javascripts:x",
+    ):
         with pytest.raises(SiteStatsError):
             site_stats.parse_site_stats_code('<script src="%s"></script>' % src)
 
@@ -102,7 +122,13 @@ def test_parse_rejects_unsupported_attributes_and_event_handlers():
 
 
 def test_parse_rejects_html_and_css_inside_script_content():
-    for inner in ("var x = '<div>';", "var x = '</div>';", "var x = '<!-- comment -->';", "var x = '<script>';", "var x = '</script>' + 1;"):
+    for inner in (
+        "var x = '<div>';",
+        "var x = '</div>';",
+        "var x = '<!-- comment -->';",
+        "var x = '<script>';",
+        "var x = '</script>' + 1;",
+    ):
         with pytest.raises(SiteStatsError):
             site_stats.parse_site_stats_code("<script>%s</script>" % inner)
 
@@ -117,7 +143,7 @@ def test_normalize_requires_bool_enabled_and_string_code():
 
 
 def test_normalize_clears_code_when_disabled():
-    result = site_stats.normalize_site_stats(False, '<script>x</script>')
+    result = site_stats.normalize_site_stats(False, "<script>x</script>")
     assert result == {"enabled": False, "code": ""}
 
 
@@ -134,10 +160,27 @@ def test_normalize_rejects_invalid_code_even_when_disabled():
 def test_parse_rejects_bad_code_when_disabled_but_structure_still_validated():
     # 关闭时 code 会被清空，但代码结构仍必须合法。
     with pytest.raises(SiteStatsError):
-        site_stats.normalize_site_stats(False, '<script>var x</div></script>')
+        site_stats.normalize_site_stats(False, "<script>var x</div></script>")
 
 
 # ---------- QA findings regression: src whitespace bypass ----------
+
+
+def test_parse_rejects_empty_src():
+    r"""\<script src\>（无值）必须被结构化拒绝。
+
+    修复前：attrs["src"] 为 None，调用 .strip() 抛 AttributeError。
+    """
+    for code in (
+        "<script src></script>",
+        "<script src ></script>",
+        "<script SRC></script>",
+        "<script src=></script>",
+        "<script src = ></script>",
+    ):
+        with pytest.raises(SiteStatsError):
+            site_stats.parse_site_stats_code(code)
+
 
 def test_parse_strips_src_before_scheme_check():
     """前导空白包裹的 javascript: src 必须被拒绝。
@@ -177,6 +220,7 @@ def test_parse_stores_stripped_src_value():
 
 # ---------- QA findings regression: attribute name case normalization ----------
 
+
 def test_parse_normalizes_attribute_names_to_lowercase():
     """HTML 属性名不区分大小写：大写/混合大小写应被接受并归一化。"""
     (script,) = site_stats.parse_site_stats_code('<script ASYNC DEFER DATA-X="1">x</script>')
@@ -209,8 +253,10 @@ def test_parse_rejects_duplicate_attributes_case_insensitively():
 
 # ---------- QA findings regression: CSP allows injected scripts on main site ----------
 
+
 def _read_repo_file(relative_path):
     from pathlib import Path
+
     return (Path(__file__).resolve().parents[1] / relative_path).read_text(encoding="utf-8")
 
 
