@@ -4,6 +4,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+STAGE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?\S+\s+AS\s+(\S+)\s*$", re.MULTILINE | re.IGNORECASE)
 TEST_TOOLS = {"flake8", "pytest", "pytest-cov", "ruff"}
 
 
@@ -27,7 +28,7 @@ def requirement_names(name: str) -> set[str]:
 
 def docker_stage(name: str) -> str:
     dockerfile = read("Dockerfile")
-    stages = list(re.finditer(r"^FROM\s+\S+\s+AS\s+(\S+)\s*$", dockerfile, re.MULTILINE | re.IGNORECASE))
+    stages = list(STAGE.finditer(dockerfile))
     for index, match in enumerate(stages):
         if match.group(1).lower() != name.lower():
             continue
@@ -38,6 +39,16 @@ def docker_stage(name: str) -> str:
 
 def dependency_names(dependencies: list[str]) -> set[str]:
     return {dependency_name(dependency) for dependency in dependencies}
+
+
+def test_spa_build_uses_native_node_without_building_ssr():
+    assert docker_stage("builder").startswith("FROM --platform=$BUILDPLATFORM node:")
+    assert "RUN npm run build-spa" in docker_stage("spa-builder")
+    assert "RUN npm run build\n" in docker_stage("ssr-builder")
+    production = docker_stage("production")
+    assert "--from=spa-builder" in production
+    assert "--from=ssr-builder" not in production
+    assert "--from=ssr-builder" in docker_stage("production-ssr")
 
 
 def test_application_base_uses_slim_image_without_vim_installation():
@@ -130,12 +141,7 @@ def test_dev_stage_uses_node_24_active_lts():
 
 
 def test_production_spa_is_the_final_default_stage():
-    stages = re.findall(
-        r"^FROM\s+\S+\s+AS\s+(\S+)\s*$",
-        read("Dockerfile"),
-        re.MULTILINE | re.IGNORECASE,
-    )
-
+    stages = STAGE.findall(read("Dockerfile"))
     assert stages[-1] == "production-spa"
 
 
