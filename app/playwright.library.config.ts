@@ -19,6 +19,7 @@ export default defineConfig(base, {
         'notifications.spec.ts',
         'weread-import.spec.ts',
         'weread-workbench.spec.ts',
+        'shelf.spec.ts',
         'admin-imports.spec.ts',
     ],
     use: { baseURL: 'http://127.0.0.1:9000' },
