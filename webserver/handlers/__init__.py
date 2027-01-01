@@ -24,6 +24,7 @@ def routes():
         files,
         format_pruning,
         koreader,
+        kobo,
         kosync,
         mcp,
         meta,
@@ -62,6 +63,7 @@ def routes():
     routes += meta.routes()
     routes += booksource_admin.routes()
     routes += koreader.routes()
+    routes += kobo.routes()
     routes += network_library.routes()
     routes += network_comic.routes()
     routes += audiobook.routes()
