@@ -1420,7 +1420,8 @@
         "permissionPush": "推送",
         "permissionRead": "阅读",
         "demoAccountLocked": "演示模式下该账号操作已锁定",
-        "allowReview": "允许发表书评"
+        "allowReview": "允许发表书评",
+        "permissionView": "浏览"
       },
       "placeholder": {
         "username": "请输入用户名，小写字母开头",
