@@ -3,7 +3,7 @@ info:
   title: Talebook API
   version: '1.0'
   description: 展开接口查看参数、请求体、权限和响应。业务错误通常使用 HTTP 200 与 err 字段。调用方可传 X-Talebook-App-Version 检测版本变更。版本不一致时返回
-    HTTP 409，维护期间返回 HTTP 503（内部就绪接口除外）。
+    HTTP 409，维护期间返回 HTTP 503（内部就绪接口除外）。Kobo 协议端点位于 `/kobo/<token>/*`，使用每读者同步凭证。
 servers:
 - url: ../../
 tags:
@@ -24614,6 +24614,22 @@ paths:
                     $ref: '#/components/schemas/McpTokenInfo'
       tags:
       - user - mcp | MCP 工具接口
+    delete:
+      summary: 撤销当前账号的全部 MCP 令牌
+      description: 需要登录；撤销当前账号全部令牌。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err: {type: string}
   /api/mcp/token/{id}:
     parameters:
     - name: id
@@ -24647,6 +24663,42 @@ paths:
                     $ref: '#/components/schemas/McpTokenInfo'
       tags:
       - user - mcp | MCP 工具接口
+    get:
+      summary: 查询指定 MCP 令牌元数据
+      description: 需要登录；只能读取绑定当前账号的令牌元数据。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err: {type: string}
+                  token_info:
+                    $ref: '#/components/schemas/McpTokenInfo'
+    post:
+      summary: 更新指定 MCP 令牌
+      description: 需要登录；更新绑定当前账号的令牌。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err: {type: string}
+                  token_info:
+                    $ref: '#/components/schemas/McpTokenInfo'
   /api/book/{book_id}/social-stats:
     parameters:
     - name: book_id
