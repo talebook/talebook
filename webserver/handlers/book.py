@@ -96,6 +96,7 @@ from webserver.services.metadata_search import (
     simplified_search_key,
 )
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
+from webserver.services.reading_progress import account_id as progress_account_id
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
 from webserver.services.search_query import (
     SORT_FIELDS,
@@ -2247,14 +2248,18 @@ class BookRead(BaseHandler):
         return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 
     def render_epub(self, book, is_ready, audiobook_edition=None, viewer=None):
-        template = "book/" + (viewer or CONF["EPUB_VIEWER"])
+        viewer = viewer or CONF["EPUB_VIEWER"]
+        template = "book/" + viewer
+        user = getattr(self, "_current_user", None)
+        if user is None and hasattr(self, "cookies_cache"):
+            user = self.current_user
         csp_nonce = os.urandom(16).hex()
         if template in READER_CSP_TEMPLATES:
             self.set_header(
                 "Content-Security-Policy",
                 READER_CSP.format(nonce=csp_nonce, static_host=_reader_static_host_source(self)),
             )
-        return self.html_page(
+        result = self.html_page(
             template,
             {
                 "book": book,
@@ -2263,10 +2268,14 @@ class BookRead(BaseHandler):
                 "CANDLE_READER_SERVER": CONF["CANDLE_READER_SERVER"],
                 "CANDLE_READER_VERSION": candle_reader_version(),
                 "reader_user_json": self._reader_user_json(),
+                "reader_progress_account": progress_account_id(user) if user and viewer == "creader.html" else "",
                 "audiobook_edition_id": audiobook_edition.id if audiobook_edition else None,
                 "csp_nonce": csp_nonce,
             },
         )
+        if viewer == "creader.html":
+            self.set_header("Cache-Control", "private, no-store")
+        return result
 
     def render_readest(self, book):
         book_id = book["id"]
