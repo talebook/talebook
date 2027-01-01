@@ -27,6 +27,7 @@ tags:
 - name: admin - system | 系统管理
 - name: admin - account | 账户
 - name: admin - library | 书库管理
+- name: admin - export | 数据导出
 - name: admin - annotation_merge | 批注合并与留言
 - name: admin - upgrade | 版本与升级
 - name: admin - opds | OPDS 订阅源与导入
@@ -5256,6 +5257,59 @@ paths:
                   type: string
       tags:
       - admin - system | 系统管理
+  /api/admin/export:
+    get:
+      summary: 管理员数据导出
+      description: >-
+        需要站点管理员权限。format=xlsx 返回 Excel 多工作表工作簿；format=csv 返回每个数据表一个 CSV 文件的 zip 压缩包。
+        数据表与字段口径见 spec/数据导出.md；导出不包含密码哈希、会话令牌、API key、插件凭据、分享提取码等敏感字段。
+        响应设置 Cache-Control: no-store，并带文件 Content-Type 与 Content-Disposition。
+      parameters:
+      - name: format
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - xlsx
+          - csv
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: 文件响应（xlsx/csv）或 JSON 响应（错误）。业务错误也以 HTTP 200 与 err 字段返回。常见错误包括 params.invalid、permission.not_admin、user.need_login、export.failed。
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+            Content-Type:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+            application/zip:
+              schema:
+                type: string
+      tags:
+      - admin - export | 数据导出
   /api/admin/library/reconnect:
     post:
       summary: 重新连接 Calibre 书库

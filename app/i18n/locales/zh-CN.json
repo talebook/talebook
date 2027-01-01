@@ -31,6 +31,15 @@
         "saveError": "操作失败，请重试。",
         "refresh": "重新加载"
     },
+  "adminExport": {
+    "title": "数据导出",
+    "description": "管理员可导出书库数据（Excel 或 CSV 压缩包），用于备份、迁移与审计。",
+    "formatXlsx": "Excel (.xlsx)",
+    "formatCsv": "CSV (.zip)",
+    "start": "开始导出",
+    "exporting": "正在导出，请稍候…",
+    "error": "导出失败，请重试。"
+  },
   "studio": {
     "newProject": "创建新项目",
     "createProjectTitle": "创建有声书项目",

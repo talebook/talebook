@@ -177,6 +177,8 @@
     "开始扫描了": "Scanning started",
     "当前用户非管理员": "Current user is not an administrator",
     "当前用户非管理员，无权操作": "Current user is not admin, no permission to operate",
+    "导出格式无效": "Invalid export format",
+    "导出失败": "Export failed",
     "待读书籍": "Books to Read",
     "忽略更新书籍 id=%d : 无法获取信息": "Skipping book id=%d update: unable to get info",
     "忽略更新书籍 id=%d : 无法获取封面": "Skipping book id=%d update: unable to get cover",

@@ -31,6 +31,15 @@
         "saveError": "Could not save the change. Try again.",
         "refresh": "Reload"
     },
+  "adminExport": {
+    "title": "Data export",
+    "description": "Admins can export library data (Excel workbook or CSV zip) for backup, migration and audit.",
+    "formatXlsx": "Excel (.xlsx)",
+    "formatCsv": "CSV (.zip)",
+    "start": "Start export",
+    "exporting": "Exporting, please wait…",
+    "error": "Export failed, please retry."
+  },
   "studio": {
     "newProject": "Create new project",
     "createProjectTitle": "Create audiobook project",
