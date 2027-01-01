@@ -141,7 +141,7 @@ SCRIPT_VERSION = 1
 ROLE_COLUMNS = ("角色", "定位", "类型", "性别", "年龄段", "地域", "音色描述", "语速", "音色覆盖")
 POSITIONS = {"旁白", "主角", "重要角色", "配角", "群体", "未知"}
 CHARACTER_TYPES = {"人类", "机器人", "怪兽", "妖怪", "灵兽", "鬼魂", "神明", "其他非人类"}
-GENDERS = {"男", "女", "中性", "未知"}
+ROLE_LABELS = {label: label for label in ("男", "女", "中性", "未知")}
 AGE_GROUPS = {"童年", "少年", "青年", "中年", "老年", "幼体", "成年", "古老", "未知"}
 SPEED_RE = re.compile(r"^x(0\.\d+|1(?:\.\d+)?)$")
 
@@ -150,7 +150,7 @@ def role_label(value: str, *, legacy: bool = False) -> str:
     """Only emit canonical role labels, never free-form profile attributes."""
     if legacy:
         return {"male": "male", "female": "female"}.get(value, "unknown")
-    return next((label for label in GENDERS if label == value), "未知")
+    return ROLE_LABELS.get(value, "未知")
 
 
 @dataclass
@@ -417,7 +417,7 @@ def parse_voicebook_script(path: Path) -> VoicebookScript:
                 raise ValueError(f"{name} 的定位无效：{position}")
             if kind not in CHARACTER_TYPES:
                 raise ValueError(f"{name} 的类型无效：{kind}")
-            if gender not in GENDERS:
+            if gender not in ROLE_LABELS:
                 raise ValueError(f"{name} 的性别无效：{gender}")
             if age not in AGE_GROUPS:
                 raise ValueError(f"{name} 的年龄段无效：{age}")
