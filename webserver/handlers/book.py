@@ -54,6 +54,8 @@ from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
 from webserver.services.book_access_service import BookAccessService
+from webserver.services.book_push import record_book_push
+from webserver.services.book_reviews import BookReviewService, serialize_review
 from webserver.services.book_share_service import BookShareService
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
@@ -99,6 +101,11 @@ from webserver.services.metadata_search import (
 )
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
+from webserver.services.search_query import (
+    SORT_FIELDS,
+    compile_search_request,
+    describe_fields,
+)
 
 
 # 调用方按能力找插件，不认识任何具体 plugin_key。
@@ -150,7 +157,14 @@ def readest_export_html():
     raise web.HTTPError(503, reason=_("暂时无法使用 Readest"))
 
 
-def require_online_read_permission(handler, structured=False, book_id=None, unauthenticated_status=None):
+def require_online_read_permission(
+    handler,
+    structured=False,
+    book_id=None,
+    unauthenticated_status=None,
+    *,
+    reader_page=False,
+):
     """Apply the permission policy shared by /read and reader resources."""
     user = handler.current_user
     if getattr(handler, "inactive_user", None) is not None:
@@ -165,7 +179,10 @@ def require_online_read_permission(handler, structured=False, book_id=None, unau
         if not CONF["ALLOW_GUEST_READ"] and not BookAccessService.share_read_granted(handler, book_id):
             if unauthenticated_status is not None:
                 raise web.HTTPError(unauthenticated_status, reason=_("请先登录"))
-            handler.redirect("/login")
+            if reader_page:
+                handler.redirect_to_login()
+            else:
+                handler.redirect("/login")
             return False
     elif user.can_read():
         if not user.is_active():
@@ -228,13 +245,35 @@ class Index(BaseHandler):
             new_books = self.get_books(ids=new_ids, check_permission=False) if new_ids else []
             new_books.sort(key=lambda book: order[book["id"]])
 
+        recent_rows = BookReviewService.recent_recommendations(self.session, ids, limit=10)
+        recent_reviews = []
+        if recent_rows:
+            readers = BookReviewService.readers_by_id(self.session, recent_rows)
+            review_book_ids = [row.book_id for row in recent_rows]
+            recent_books = {book["id"]: book for book in self.get_books(ids=review_book_ids, check_permission=False)}
+            for row in recent_rows:
+                book = recent_books.get(row.book_id)
+                if not book:
+                    continue
+                formatted = self.fmt(book)
+                review = serialize_review(self.site_url, row, readers.get(row.reader_id))
+                review["book"] = {
+                    "id": formatted["id"],
+                    "title": formatted["title"],
+                    "author": formatted["author"],
+                    "img": formatted["img"],
+                }
+                recent_reviews.append(review)
+
         return {
             "visible_books_count": len(ids),
             "recommendations_enabled": cnt_random > 0,
             "random_books_count": len(random_books),
             "new_books_count": len(new_books),
+            "recent_reviews_count": len(recent_reviews),
             "random_books": self.attach_reading_states([self.fmt(b) for b in random_books]),
             "new_books": self.attach_reading_states([self.fmt(b) for b in new_books]),
+            "recent_reviews": recent_reviews,
         }
 
 
@@ -1522,7 +1561,8 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
             if code == "not_login":
                 if self.is_opds:
                     return self.send_error_of_not_invited()
-                return self.redirect("/login")
+                book_id = self.path_args[0].partition(".")[0]
+                return self.redirect_to_login(f"/book/{book_id}")
             raise web.HTTPError(403, reason=reason)
 
     def parse_url_path(self, url_path: str) -> str:
@@ -1650,12 +1690,6 @@ class LibraryBook(ListHandler):
         return self.render_book_list([], ids=ids, title=title, sort_by_id=True)
 
 
-class SearchFields(BaseHandler):
-    @js
-    def get(self):
-        return describe_fields()
-
-
 class SearchSuggestions(BaseHandler):
     @js
     async def get(self):
@@ -1671,6 +1705,12 @@ class SearchSuggestions(BaseHandler):
             # A scope or ownership change while scanning may invalidate a candidate.
             items = []
         return {"err": "ok", "items": items}
+
+
+class SearchFields(BaseHandler):
+    @js
+    def get(self):
+        return describe_fields()
 
 
 class SearchBook(ListHandler):
@@ -2097,8 +2137,10 @@ class BookUploadBase(BaseHandler):
         else:
             book_id = self.db.import_book(mi, [fpath])
             self.user_history("upload_history", {"id": book_id, "title": mi.title})
-            item = Item()
-            item.book_id = book_id
+            item = self.session.query(Item).filter(Item.book_id == book_id).first()
+            if item is None:
+                item = Item()
+                item.book_id = book_id
             item.collector_id = self.user_id()
             item.media_type = analysis.media_type
             try:
@@ -2368,6 +2410,41 @@ def candle_reader_version():
     return "dev"
 
 
+READER_CSP = (
+    "default-src 'self'{static_host}; "
+    "script-src 'self' 'nonce-{nonce}' blob:{static_host}; "
+    "style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com{static_host}; "
+    "font-src 'self' data: blob: https://fonts.gstatic.com{static_host}; "
+    "img-src 'self' data: blob: https: http:{static_host}; "
+    "media-src 'self' data: blob:{static_host}; "
+    "connect-src 'self' https://fonts.gstatic.com{static_host}; "
+    "frame-src 'self' blob: data:; "
+    "worker-src 'self' blob:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'self'"
+)
+READER_CSP_TEMPLATES = {"book/creader.html", "book/readium.html", "book/epubjs.html"}
+READEST_ERROR_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+)
+
+
+def _reader_static_host_source(handler):
+    host = str(CONF.get("static_host") or "").strip().rstrip("/")
+    if not host:
+        return ""
+    if "://" not in host:
+        cdn_url = str(getattr(handler, "cdn_url", "") or "").rstrip("/")
+        if cdn_url.startswith(("http://", "https://")):
+            host = cdn_url
+        else:
+            protocol = getattr(getattr(handler, "request", None), "protocol", None) or "http"
+            host = "%s://%s" % (protocol, host)
+    return " " + host
+
+
 class BookRead(BaseHandler):
     def _reader_user_json(self):
         """阅读页的当前读者，交给阅读器的 user 回调；游客为 null。转义 < 防止提前结束脚本。"""
@@ -2382,8 +2459,15 @@ class BookRead(BaseHandler):
         return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 
     def render_epub(self, book, is_ready, audiobook_edition=None, viewer=None):
+        template = "book/" + (viewer or CONF["EPUB_VIEWER"])
+        csp_nonce = os.urandom(16).hex()
+        if template in READER_CSP_TEMPLATES:
+            self.set_header(
+                "Content-Security-Policy",
+                READER_CSP.format(nonce=csp_nonce, static_host=_reader_static_host_source(self)),
+            )
         return self.html_page(
-            "book/" + (viewer or CONF["EPUB_VIEWER"]),
+            template,
             {
                 "book": book,
                 "epub_dir": "/get/extract/%s" % book["id"],
@@ -2392,6 +2476,7 @@ class BookRead(BaseHandler):
                 "CANDLE_READER_VERSION": candle_reader_version(),
                 "reader_user_json": self._reader_user_json(),
                 "audiobook_edition_id": audiobook_edition.id if audiobook_edition else None,
+                "csp_nonce": csp_nonce,
             },
         )
 
@@ -2434,7 +2519,7 @@ class BookRead(BaseHandler):
 
     def get(self, id):
         guest_like = not self.current_user or demo_mode.is_demo_restricted(CONF, self.current_user)
-        if not require_online_read_permission(self, book_id=id):
+        if not require_online_read_permission(self, book_id=id, reader_page=True):
             return
 
         book = self.get_book_or_404(id)
@@ -2477,7 +2562,7 @@ class BookRead(BaseHandler):
             # PDF类书籍需要检查下载权限。
             if guest_like:
                 if not CONF["ALLOW_GUEST_DOWNLOAD"] and not BookAccessService.share_read_granted(self, book_id):
-                    return self.redirect("/login")
+                    return self.redirect_to_login()
             elif not self.current_user.can_save():
                 raise web.HTTPError(403, reason=_("无权在线阅读PDF类书籍"))
 
@@ -2492,6 +2577,7 @@ class BookRead(BaseHandler):
 
         if use_readest and ConvertService().is_book_converting(book):
             self.set_status(409)
+            self.set_header("Content-Security-Policy", READEST_ERROR_CSP)
             return self.html_page(
                 "book/readest_error.html",
                 {
@@ -2809,8 +2895,7 @@ class BookSendToDevice(BaseHandler):
 
     def _send_to_kindle(self, book, book_id, mail_to):
         """通过邮件发送书籍到Kindle设备"""
-        self.user_history("push_history", book)
-        self.count_increase(book_id, count_download=1)
+        record_book_push(self.session, CONF, self.current_user, self.cache, book, count_download=1)
         runtime = PluginRuntime(self.session, CONF)
         platform = {"book": book, "user_id": self.user_id(), "site_url": self.site_url}
         try:
@@ -3023,8 +3108,7 @@ class BookSendToMail(BaseHandler):
             return {"err": "file.too_large", "msg": _("附件过大（%.1fMB），邮件附件大小不能超过50MB") % size_mb}
 
         # 记录推送历史和增加统计
-        self.user_history("push_history", book)
-        self.count_increase(book_id, count_download=1)
+        record_book_push(self.session, CONF, self.current_user, self.cache, book, count_download=1)
         logging.info("[SEND_TO_MAIL] sending book %s (%s, %s bytes) to %s", book_id, file_format, file_size, mail_to)
         MailService().send_book(self.user_id(), self.site_url, book, mail_to, file_format, file_path)
 
@@ -3270,13 +3354,13 @@ class BookSeparate(BaseHandler):
 class BookSaveMeta(BaseHandler):
     @js
     @auth
-    def post(self, bid):
+    async def post(self, bid):
         book_id = int(bid)
         if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限，非管理员或书籍所有者无法操作")}
 
         fmt = self.get_argument("fmt", None)
-        return self.save_book_meta(book_id, fmt=fmt)
+        return await self.save_book_meta(book_id, fmt=fmt)
 
 
 class BookScoped(BaseHandler):
@@ -3361,6 +3445,7 @@ class BookFavorite(BaseHandler):
             self.session.add(reading_state)
         reading_state.set_favorite(favorite_status)
         self.session.commit()
+        BookReviewService.invalidate_stats(book_id)
         action = "收藏" if favorite_status else "取消收藏"
         return {"err": "ok", "msg": _("%s成功") % action}
 
@@ -3525,6 +3610,7 @@ class BookReadingState(BaseHandler):
         if download is not None:
             reading_state.set_download(download)
         self.session.commit()
+        BookReviewService.invalidate_stats(book_id)
         state_names = {0: "未读", 1: "在读", 2: "已读完"}
         return {"err": "ok", "msg": _("阅读状态已设置为：%s") % state_names[read_state]}
 

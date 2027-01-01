@@ -1,36 +1,36 @@
 {
-  "bookLists": {
-    "title": "My book lists",
-    "sharedTitle": "Shared book list",
-    "name": "List name",
-    "create": "New list",
-    "createFirst": "Create a book list first",
-    "rename": "Rename",
-    "delete": "Delete list",
-    "deleteConfirm": "Delete “{name}”? Its share link will expire. The books will remain in the library.",
-    "save": "Save",
-    "addBook": "Add to a book list",
-    "bookUnavailable": "The book is gone or you no longer have permission to view it.",
-    "add": "Add",
-    "added": "Added to the book list",
-    "selectList": "Choose a book list",
-    "loading": "Loading book list",
-    "emptyLists": "You have no book lists yet.",
-    "emptyOwnedBooks": "Use “Add to a book list” on a book’s details page.",
-    "emptySharedBooks": "There are no books you can view in this list.",
-    "remove": "Remove {title} from the list",
-    "share": "Enable sharing",
-    "revoke": "Revoke sharing",
-    "shareLink": "Read-only share link",
-    "shareHint": "Signed-in readers with this link can see the books they have permission to view.",
-    "copy": "Copy link",
-    "copied": "Link copied",
-    "copyError": "Select the link above and copy it manually.",
-    "unavailable": "This share link is invalid or has been revoked.",
-    "loadError": "Could not load the book list. Try again.",
-    "saveError": "Could not save the change. Try again.",
-    "refresh": "Reload"
-  },
+    "bookLists": {
+        "title": "My book lists",
+        "sharedTitle": "Shared book list",
+        "name": "List name",
+        "create": "New list",
+        "createFirst": "Create a book list first",
+        "rename": "Rename",
+        "delete": "Delete list",
+        "deleteConfirm": "Delete “{name}”? Its share link will expire. The books will remain in the library.",
+        "save": "Save",
+        "addBook": "Add to a book list",
+        "bookUnavailable": "The book is gone or you no longer have permission to view it.",
+        "add": "Add",
+        "added": "Added to the book list",
+        "selectList": "Choose a book list",
+        "loading": "Loading book list",
+        "emptyLists": "You have no book lists yet.",
+        "emptyOwnedBooks": "Use “Add to a book list” on a book’s details page.",
+        "emptySharedBooks": "There are no books you can view in this list.",
+        "remove": "Remove {title} from the list",
+        "share": "Enable sharing",
+        "revoke": "Revoke sharing",
+        "shareLink": "Read-only share link",
+        "shareHint": "Signed-in readers with this link can see the books they have permission to view.",
+        "copy": "Copy link",
+        "copied": "Link copied",
+        "copyError": "Select the link above and copy it manually.",
+        "unavailable": "This share link is invalid or has been revoked.",
+        "loadError": "Could not load the book list. Try again.",
+        "saveError": "Could not save the change. Try again.",
+        "refresh": "Reload"
+    },
   "studio": {
     "newProject": "Create new project",
     "createProjectTitle": "Create audiobook project",
@@ -1156,6 +1156,7 @@
       "section": {
         "basicInfo": "Basic Info",
         "userSettings": "User Settings",
+        "downloadQuota": "Download Quota",
         "socialLogin": "Social Login",
         "emailService": "Email Service",
         "bookCategories": "Book Categories",
@@ -1172,8 +1173,7 @@
         "updateCheck": "Check for Updates",
         "databaseManagement": "Database Management",
         "calibreLibrary": "Calibre Library",
-        "aiAssistantSettings": "In-site AI Assistant",
-        "downloadQuota": "Download Quota"
+        "aiAssistantSettings": "In-site AI Assistant"
       },
       "group": {
         "site": "Site",
@@ -1211,6 +1211,10 @@
         "inviteCode": "Access code",
         "inviteMessage": "Invitation message",
         "allowAudioStudio": "Allow readers to create and publish audiobooks for books they can read",
+        "enableDownloadQuota": "Enable daily download quota for readers",
+        "globalDownloadQuota": "Default daily download limit for readers (0 = unlimited)",
+        "enableGuestDownloadQuota": "Enable daily download quota for guests",
+        "guestDownloadQuota": "Daily download limit for guests (0 = unlimited)",
         "aiAssistantEnabled": "Enable the in-site AI chat assistant (model credentials use the AI configuration in Plugin Center)",
         "aiAssistantMaxToolCalls": "Maximum tool calls per turn (1-20)",
         "aiAssistantMaxSteps": "Maximum reasoning steps per turn (1-10)",
@@ -1283,11 +1287,7 @@
         "dbName": "Database Name",
         "dbUser": "Database Username",
         "dbPass": "Database Password",
-        "reviewRequiresApproval": "Require approval for new reviews",
-        "enableDownloadQuota": "Enable daily download quota for readers",
-        "globalDownloadQuota": "Default daily download limit for readers (0 = unlimited)",
-        "enableGuestDownloadQuota": "Enable daily download quota for guests",
-        "guestDownloadQuota": "Daily download limit for guests (0 = unlimited)"
+        "reviewRequiresApproval": "Require approval for new reviews"
       },
       "option": {
         "ssl": "SSL",
@@ -1323,6 +1323,9 @@
         "getKeysAndSetCallback": ", get the keys and set the callback address to:",
         "captchaInfo": "Enabled actions require verification. Cloudflare Turnstile needs a Site Key, Secret Key and allowed hostnames. Book access grants last 30 minutes per book and action.",
         "captchaDownloadOpdsHint": "When enabled, OPDS clients that cannot complete verification can still browse the library, but cannot download books.",
+        "downloadQuotaInfo": "Counts successful downloads per site calendar day. Admin accounts are exempt. 0 means unlimited; each reader's quota can be overridden in User Management.",
+        "downloadQuotaReaderTip": "Reader quota: resume, range requests and retries of the same book and format within 1 hour count once; failed downloads are not charged.",
+        "downloadQuotaGuestTip": "Guest quota: counted by IP, with IPv6 grouped by /64 network; the same book from the same IP counts once per day.",
         "trashDescription": "Clear Calibre trash (library/.caltrash) and upload temporary directory (upload/), free up disk space. Can only clear when total size exceeds 10MB.",
         "trashClearConfirm": "Confirm clearing trash and upload temporary directory? This action cannot be undone!",
         "upToDate": "Already up to date",
@@ -1339,10 +1342,7 @@
         "currentDb": "Current Database",
         "newDbConfig": "Migrate to New Database",
         "dbForceTitle": "Target database has existing data — confirm forced migration?",
-        "dbForceWarning": "The target database already contains {count} records. A forced migration will permanently erase all existing data before writing. This cannot be undone — please back up first!",
-        "downloadQuotaInfo": "Counts successful downloads per site calendar day. Admin accounts are exempt. 0 means unlimited; each reader's quota can be overridden in User Management.",
-        "downloadQuotaReaderTip": "Reader quota: resume, range requests and retries of the same book and format within 1 hour count once; failed downloads are not charged.",
-        "downloadQuotaGuestTip": "Guest quota: counted by IP, with IPv6 grouped by /64 network; the same book from the same IP counts once per day."
+        "dbForceWarning": "The target database already contains {count} records. A forced migration will permanently erase all existing data before writing. This cannot be undone — please back up first!"
       },
       "meta_source": {
         "baidu": "Baidu Baike",
@@ -1406,6 +1406,11 @@
         "adminQuotaExempt": "Admins are exempt",
         "unlimited": "Unlimited"
       },
+      "option": {
+        "quotaFollowGlobal": "Follow global",
+        "quotaUnlimited": "Unlimited",
+        "quotaCustom": "Custom limit"
+      },
       "placeholder": {
         "username": "Please enter username, starting with lowercase letters",
         "password": "Please enter 8-20 characters password",
@@ -1450,11 +1455,6 @@
         "quotaDialogHint": "Follow global uses the reader daily limit from system settings; Unlimited is 0; custom limits range from 1 to 100000.",
         "invalidQuota": "Enter an integer between 1 and 100000",
         "downloadQuotaSaved": "Download quota saved"
-      },
-      "option": {
-        "quotaFollowGlobal": "Follow global",
-        "quotaUnlimited": "Unlimited",
-        "quotaCustom": "Custom limit"
       }
     },
     "button": {

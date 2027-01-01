@@ -1,5 +1,5 @@
 'use strict';
-import { api, navigate, projectId, projectKey, initialScreen, assetUrl, realVoices } from './api.js';
+import { api, navigate, projectId, projectKey, fromStudio, initialScreen, assetUrl, realVoices } from './api.js';
 import { toEditor, toDocument, roleProfile } from './document.js';
 import { collections, paintPortrait } from './portraits.js';
 import { readSelection, restoreSelection, selectedText } from './selection.js';
@@ -3732,7 +3732,7 @@ function setEditing(lock) {
     document.querySelector('.timeline').inert = lock;
     document.querySelector('.editbar').inert = lock;
     byId('rawEditor').inert = lock;
-    for (const id of ['backToBook', 'chapterJump', 'export', 'saveDraft']) byId(id).disabled = lock;
+    for (const id of ['backToBook', 'chapterJump', 'export', 'closeStudio', 'saveDraft']) byId(id).disabled = lock;
 }
 function validateText(chapters) {
     for (const c of chapters) {
@@ -3955,6 +3955,7 @@ byId('insertBreak').onclick = () => {
 };
 byId('generate').onclick = generate;
 byId('export').onclick = () => outputPanel();
+byId('closeStudio').onclick = () => leaveProject('/audio-studio');
 byId('closeDialog').onclick = closeModal;
 dialog.addEventListener('cancel', () => stopAudio());
 dialog.addEventListener('close', () => {
@@ -4550,7 +4551,7 @@ window.addEventListener('resize', () => {
 let screenName = 'detail',
     firstPhase = 'new',
     creationMode = 'advanced';
-function entryPage(screen, wizard = false) {
+function entryPage(screen) {
     stopAudio();
     screenName = screen;
     window.frameElement?.dispatchEvent(new CustomEvent('studio-view', { detail: screen }));
@@ -4558,8 +4559,15 @@ function entryPage(screen, wizard = false) {
     byId('entry').hidden = false;
     document.querySelector('.shell').hidden = true;
     const body = byId('entryBody');
-    body.replaceChildren();
-    body.classList.toggle('wizard', wizard);
+    const nav = el('div', 'wizard-nav');
+    const leave = fromStudio ? () => leaveProject('/audio-studio') : returnToBook;
+    const back = button(fromStudio ? tr('有声书工作室') : tr('书籍详情'), 'back', leave, 'right');
+    const close = button('', 'icon-btn', leave, 'x');
+    close.setAttribute('aria-label', tr('关闭'));
+    close.title = tr('关闭');
+    nav.append(back, close);
+    body.replaceChildren(nav);
+    body.classList.add('wizard');
     window.scrollTo(0, 0);
     return body;
 }
@@ -4604,14 +4612,11 @@ function returnToBook() {
 }
 function creationFooter(...actions) {
     const foot = el('div', 'wizard-foot');
-    const back = projectKey
-        ? button(tr('有声书工作室'), 'back', () => leaveProject('/audio-studio'), 'right')
-        : button(tr('书籍详情'), 'back', returnToBook, 'right');
-    foot.append(back, ...actions);
+    foot.append(...actions);
     return foot;
 }
 function showUnavailable(reason) {
-    const body = entryPage('setup', true);
+    const body = entryPage('setup');
     const messages = {
         'format.not_supported': tr('这本书需要先转换为 EPUB，才能创建有声书。'),
         'disk.low': tr('可用磁盘空间不足，请清理空间后重试。'),
@@ -4620,15 +4625,13 @@ function showUnavailable(reason) {
     };
     body.append(el('h1', null, tr('创建有声书')), sourceBook());
     body.append(el('p', 'intro', messages[reason] || tr('当前状态暂不能创建有声书。')));
-    const foot = creationFooter();
     if (reason === 'format.not_supported')
-        foot.append(button(tr('转换为 EPUB 后创建'), 'btn primary', () => navigate('/book/' + projectId + '?convert=epub')));
-    body.append(foot);
+        body.append(creationFooter(button(tr('转换为 EPUB 后创建'), 'btn primary', () => navigate('/book/' + projectId + '?convert=epub'))));
 }
 function setup() {
     firstPhase = 'setup';
     checkpoint();
-    const body = entryPage('setup', true);
+    const body = entryPage('setup');
     body.append(el('h1', null, tr('创建有声书')), sourceBook());
     const form = el('fieldset', 'mode-options');
     form.append(el('legend', null, tr('制作方式')));
@@ -4662,7 +4665,7 @@ function setup() {
     body.append(form, creationFooter(submit));
 }
 function inspection() {
-    const body = entryPage('inspection', true);
+    const body = entryPage('inspection');
     body.append(
         stepBar([tr('制作方式'), tr('确认角色'), tr('校对剧本')], 1),
         el('h1', null, tr('正在识别角色')),
@@ -4672,7 +4675,7 @@ function inspection() {
         p = el('div', 'progress-host');
     p.setAttribute('aria-label', tr('识别角色中'));
     card.append(el('p', 'intro', tr('正在按章节整理旁白与对白。')), p);
-    body.append(card, creationFooter());
+    body.append(card);
     window.frameElement?.dispatchEvent(new CustomEvent('studio-progress', { detail: p }));
 }
 let previewJob = null;
@@ -4691,7 +4694,7 @@ function casting(preview) {
         installVoices({}, preview.language);
         cast = Math.min(1, roleNames.length - 1);
     }
-    const body = entryPage('cast', true);
+    const body = entryPage('cast');
     body.append(
         stepBar([tr('制作方式'), tr('确认角色'), tr('校对剧本')], 1, preview ? null : setup),
         el('h1', null, tr('确认角色与音色')),

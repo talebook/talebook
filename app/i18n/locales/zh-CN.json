@@ -1,36 +1,36 @@
 {
-  "bookLists": {
-    "title": "我的书单",
-    "sharedTitle": "分享书单",
-    "name": "书单名称",
-    "create": "新建书单",
-    "createFirst": "先创建一个书单",
-    "rename": "重命名",
-    "delete": "删除书单",
-    "deleteConfirm": "删除「{name}」？分享链接也会失效，书库中的图书会保留。",
-    "save": "保存",
-    "addBook": "加入书单",
-    "bookUnavailable": "图书已不存在或你已无权查看。",
-    "add": "加入",
-    "added": "已加入书单",
-    "selectList": "选择书单",
-    "loading": "正在加载书单",
-    "emptyLists": "还没有个人书单。",
-    "emptyOwnedBooks": "请在图书详情页选择「加入书单」。",
-    "emptySharedBooks": "此书单没有你可查看的图书。",
-    "remove": "将《{title}》移出书单",
-    "share": "开启分享",
-    "revoke": "撤销分享",
-    "shareLink": "只读分享链接",
-    "shareHint": "持有链接的读者登录后可查看其有权访问的图书。",
-    "copy": "复制链接",
-    "copied": "已复制链接",
-    "copyError": "请选中上方链接并手动复制。",
-    "unavailable": "分享链接无效或已撤销。",
-    "loadError": "无法加载书单，请重试。",
-    "saveError": "操作失败，请重试。",
-    "refresh": "重新加载"
-  },
+    "bookLists": {
+        "title": "我的书单",
+        "sharedTitle": "分享书单",
+        "name": "书单名称",
+        "create": "新建书单",
+        "createFirst": "先创建一个书单",
+        "rename": "重命名",
+        "delete": "删除书单",
+        "deleteConfirm": "删除「{name}」？分享链接也会失效，书库中的图书会保留。",
+        "save": "保存",
+        "addBook": "加入书单",
+        "bookUnavailable": "图书已不存在或你已无权查看。",
+        "add": "加入",
+        "added": "已加入书单",
+        "selectList": "选择书单",
+        "loading": "正在加载书单",
+        "emptyLists": "还没有个人书单。",
+        "emptyOwnedBooks": "请在图书详情页选择「加入书单」。",
+        "emptySharedBooks": "此书单没有你可查看的图书。",
+        "remove": "将《{title}》移出书单",
+        "share": "开启分享",
+        "revoke": "撤销分享",
+        "shareLink": "只读分享链接",
+        "shareHint": "持有链接的读者登录后可查看其有权访问的图书。",
+        "copy": "复制链接",
+        "copied": "已复制链接",
+        "copyError": "请选中上方链接并手动复制。",
+        "unavailable": "分享链接无效或已撤销。",
+        "loadError": "无法加载书单，请重试。",
+        "saveError": "操作失败，请重试。",
+        "refresh": "重新加载"
+    },
   "studio": {
     "newProject": "创建新项目",
     "createProjectTitle": "创建有声书项目",
@@ -1176,6 +1176,7 @@
       "section": {
         "basicInfo": "基础信息",
         "userSettings": "用户设置",
+        "downloadQuota": "下载配额",
         "socialLogin": "社交网络登录",
         "emailService": "邮件服务",
         "bookCategories": "书籍标签分类",
@@ -1192,8 +1193,7 @@
         "updateCheck": "检查更新",
         "databaseManagement": "数据库管理",
         "calibreLibrary": "Calibre 书库",
-        "aiAssistantSettings": "站内 AI 助手",
-        "downloadQuota": "下载配额"
+        "aiAssistantSettings": "站内 AI 助手"
       },
       "group": {
         "site": "站点",
@@ -1231,6 +1231,10 @@
         "inviteCode": "访问码",
         "inviteMessage": "提示语",
         "allowAudioStudio": "允许普通用户使用有声书工作室，制作并发布有权阅读的书籍",
+        "enableDownloadQuota": "启用读者每日下载配额",
+        "globalDownloadQuota": "读者每日下载上限（0 表示不限制）",
+        "enableGuestDownloadQuota": "启用访客每日下载配额",
+        "guestDownloadQuota": "访客每日下载上限（0 表示不限制）",
         "aiAssistantEnabled": "开启站内 AI 对话助手（模型凭据沿用插件中心的 AI 配置）",
         "aiAssistantMaxToolCalls": "单轮最多工具调用次数（1-20）",
         "aiAssistantMaxSteps": "单轮最多推理步数（1-10）",
@@ -1303,11 +1307,7 @@
         "dbName": "数据库名",
         "dbUser": "数据库用户名",
         "dbPass": "数据库密码",
-        "reviewRequiresApproval": "新书评需要管理员审核",
-        "enableDownloadQuota": "启用读者每日下载配额",
-        "globalDownloadQuota": "读者每日下载上限（0 表示不限制）",
-        "enableGuestDownloadQuota": "启用访客每日下载配额",
-        "guestDownloadQuota": "访客每日下载上限（0 表示不限制）"
+        "reviewRequiresApproval": "新书评需要管理员审核"
       },
       "option": {
         "ssl": "SSL",
@@ -1343,6 +1343,9 @@
         "getKeysAndSetCallback": "，获取密钥后设置回调地址为：",
         "captchaInfo": "启用后，对应操作需要完成人机验证。Cloudflare Turnstile 需配置公钥、私钥与允许的域名；下载和阅读验证按本书、本次操作保留 30 分钟。",
         "captchaDownloadOpdsHint": "开启后，无法完成人机验证的 OPDS 客户端仍可浏览书库，但无法下载书籍。",
+        "downloadQuotaInfo": "按站点自然日统计成功下载次数，管理员账号不受限制。0 表示不限制；在「用户管理」中可单独设置每位读者的配额。",
+        "downloadQuotaReaderTip": "读者配额：同一读者同一本书同一格式在 1 小时内的续传、分段和重试只计一次；下载失败不扣次数。",
+        "downloadQuotaGuestTip": "访客配额：按 IP 统计，IPv6 按 /64 网段归并；同一 IP 同一本书在同一天只计一本。",
         "trashDescription": "清理 Calibre 回收站（library/.caltrash）和上传临时目录（upload/），释放磁盘空间。当总大小超过 10MB 时方可清理。",
         "trashClearConfirm": "确认清理回收站和上传临时目录？此操作不可逆！",
         "upToDate": "已是最新版本",
@@ -1359,10 +1362,7 @@
         "currentDb": "当前数据库",
         "newDbConfig": "迁移到新数据库",
         "dbForceTitle": "目标数据库已有数据，确认强制迁移？",
-        "dbForceWarning": "目标数据库中已存在 {count} 条记录，强制迁移将永久清空这些数据后再写入。操作不可逆，请确认已备份！",
-        "downloadQuotaInfo": "按站点自然日统计成功下载次数，管理员账号不受限制。0 表示不限制；在「用户管理」中可单独设置每位读者的配额。",
-        "downloadQuotaReaderTip": "读者配额：同一读者同一本书同一格式在 1 小时内的续传、分段和重试只计一次；下载失败不扣次数。",
-        "downloadQuotaGuestTip": "访客配额：按 IP 统计，IPv6 按 /64 网段归并；同一 IP 同一本书在同一天只计一本。"
+        "dbForceWarning": "目标数据库中已存在 {count} 条记录，强制迁移将永久清空这些数据后再写入。操作不可逆，请确认已备份！"
       },
       "meta_source": {
         "baidu": "百度百科",
@@ -1426,6 +1426,11 @@
         "adminQuotaExempt": "管理员不受限",
         "unlimited": "不限制"
       },
+      "option": {
+        "quotaFollowGlobal": "跟随全局",
+        "quotaUnlimited": "不限制",
+        "quotaCustom": "自定义次数"
+      },
       "placeholder": {
         "username": "请输入用户名，小写字母开头",
         "password": "请输入8-20个字符的密码",
@@ -1458,6 +1463,8 @@
       "user": {
         "disabled": "已禁止",
         "enable": "开启",
+        "downloadQuota": "下载配额",
+        "editDownloadQuota": "修改下载配额",
         "accountManagement": "账号管理",
         "activateAccount": "免邮箱认证，直接激活账户",
         "removeAdmin": "取消管理员",
@@ -1468,17 +1475,10 @@
         "enabled": "已允许",
         "disable": "关闭",
         "disableReview": "禁止发表书评",
-        "enableReview": "允许发表书评",
-        "downloadQuota": "下载配额",
-        "editDownloadQuota": "修改下载配额"
+        "enableReview": "允许发表书评"
       },
       "actions": {},
-      "permissions": {},
-      "option": {
-        "quotaFollowGlobal": "跟随全局",
-        "quotaUnlimited": "不限制",
-        "quotaCustom": "自定义次数"
-      }
+      "permissions": {}
     },
     "logs": {
       "title": "系统日志",
