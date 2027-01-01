@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>浏览（v）能力位 · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: auto; padding: 1rem; color: #172235; background: #fff; font: 1rem/1.6 system-ui, sans-serif; }
+    header, section { border-bottom: 1px solid #cbd5e1; padding-bottom: 1rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>浏览（v）能力位接入服务端与用户管理</h1>
+    <p>2026-12-20 · webserver · ACTIVE · TB-685</p>
+  </header>
+  <main>
+    <section>
+      <h2>原始诉求与目标</h2>
+      <p>规范定义的能力字符集包含「浏览」（<code>v</code>），但服务端从未调用 <code>Reader.can_view()</code>，管理后台也缺少对应开关。补齐服务端可见性过滤与管理后台权限维护，保持游客及未设置该位时的默认允许行为不变。</p>
+    </section>
+    <section>
+      <h2>方案与边界</h2>
+      <ul>
+        <li><code>BaseHandler.can_view_books()</code> 作为统一判断：游客与未设置/显式允许该位的登录账号放行，显式关闭（大写 <code>V</code>）时拒绝；管理员与其他能力位一致，不能豁免。</li>
+        <li><code>can_view_book()</code> 在原有私藏书判断之前检查浏览能力；<code>_get_private_book_ids()</code> 在关闭浏览时返回全部书籍 ID，使书库列表、搜索、推荐、热门、个人书单、WAP、OPDS 与分类书籍入口统一隐藏。</li>
+        <li>不经过上述过滤的目录与统计入口显式处理：分类统计接口与书籍导航返回空集合，系统信息中的书籍/分类/格式计数归零，OPDS 分类导航为空，WebDAV 非同步目录与书籍不可见。</li>
+        <li>用户管理页增加「浏览」开关与 <code>can_view</code> 默认值，序列化输出小写 <code>v</code>（允许）或大写 <code>V</code>（禁止）；既有账号的单权限切换继续只改动对应字符，不覆盖其他能力位。</li>
+        <li>已发布的规格补充浏览权限的可见性语义：<code>spec/用户.md</code> 与 <code>spec/书库.md</code>。</li>
+      </ul>
+    </section>
+    <section>
+      <h2>影响范围</h2>
+      <p><code>webserver/handlers/base.py</code>、<code>book.py</code>、<code>meta.py</code>、<code>user.py</code>、<code>opds.py</code>、<code>admin.py</code>、<code>webserver/webdav/dav_provider.py</code>、用户管理页与三种语言文案、规格和回归测试。</p>
+    </section>
+    <section>
+      <h2>测试计划与结果</h2>
+      <ul>
+        <li>后端回归：在原生 Windows Calibre 运行时执行 <code>tests/test_view_permission.py</code>、<code>tests/test_main.py</code>、<code>tests/test_admin.py</code>、<code>tests/test_meta_pagination.py</code>、<code>tests/test_book_write_permissions.py</code>、<code>tests/test_webdav.py</code>、<code>tests/test_wap.py</code>、<code>tests/test_swagger.py</code>、<code>tests/test_models.py</code>，267 项通过、1 项跳过；另执行 <code>tests/test_check_spec.py</code> 及权限相关用例 52 项通过。覆盖关闭浏览后的书库/搜索/详情/分类统计/系统计数/WAP/OPDS/WebDAV 不可见，游客与默认/显式允许不回归，以及后台权限串 <code>V</code>/<code>v</code> 保存与字段展示。</li>
+        <li>静态检查：<code>ruff check</code> 与 <code>ruff format --diff</code> 在变更的后端文件与新增测试上通过；<code>python scripts/check_spec.py</code> 25 篇通过。</li>
+        <li>前端：<code>cd app &amp;&amp; npm run lint</code> 无错误（仅既有警告），<code>npm run build</code> 完成；使用构建产物与 mock server 运行新增 <code>app/test/e2e/admin-users-view-permission.spec.ts</code>，2 项通过，校验添加用户对话框展示「浏览」以及单权限切换提交大写 <code>V</code>。</li>
+        <li>未执行项：Chrome DevTools MCP 在本环境不可用，使用 Playwright 实际渲染核验用户管理页；<code>scripts/check_design_docs.py</code> 在本方案转为 ACTIVE 后单独校验通过。</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

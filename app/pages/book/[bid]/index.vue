@@ -607,6 +607,13 @@
                                                 </v-icon>
                                                 {{ book.series }}
                                             </v-chip>
+                                            <span
+                                                v-if="hasSeriesIndex(book.series_index)"
+                                                class="text-body-2 text-medium-emphasis ml-2"
+                                                data-testid="book-series-index"
+                                            >
+                                                {{ t('book.seriesIndexValue', { index: formatSeriesIndex(book.series_index) }) }}
+                                            </span>
                                         </dd>
                                     </div>
                                     <div class="book-facts__row">
@@ -937,6 +944,7 @@ import AnnotationPanel from '~/components/AnnotationPanel.vue';
 import BookVersions from '~/components/BookVersions.vue';
 import { READING_STATE, useBookReadingState } from '~/composables/useBookReadingState';
 import { readerPathForBook } from '~/utils/comic-reader';
+import { formatSeriesIndex, hasSeriesIndex } from '~/utils/series-index';
 import { sanitizeBookComments } from '~/utils/safe-html';
 
 const route = useRoute();
@@ -973,6 +981,7 @@ const book = ref({
     timestamp: '',
     is_owner: false,
     series: '',
+    series_index: null,
     media_type: 'unknown',
     media_type_locked: false,
     online_readable: null
