@@ -1093,7 +1093,7 @@ test('editor close keeps unsaved changes on failure and returns to the project l
     const { f, state } = await auditionProject(page);
     await f.locator('#modeMarkdown').click();
     const source = f.locator('#sourceText');
-    await source.fill((await source.inputValue()) + '\n[旁白] 离开前保存。');
+    await source.fill((await source.inputValue()) + '\n[@旁白] 离开前保存。');
     const fail = async (route: Route) => route.fulfill({
         json: { err: 'save.failed', msg: '暂时无法保存' },
     });
