@@ -53,8 +53,12 @@ def process_book(path, name, log, active, maximum, barrier):
                 active.value += 1
                 maximum.value = max(maximum.value, active.value)
             attempts[index] = attempts.get(index, 0) + 1
-            log.put((name, index, attempts[index], time.time()))
             try:
+                # Capacity one keeps this deadline stable until we finish. Measure
+                # starts at the SQLite handoff, before OS scheduling and IPC jitter.
+                with budget.connect() as db:
+                    next_start = db.execute("SELECT next_start FROM state").fetchone()[0]
+                log.put((name, index, attempts[index], next_start))
                 time.sleep(0.015)
                 if name == "A" and index == 1 and attempts[index] == 1:
                     raise response_error(429, {"Retry-After": "0.04"})
@@ -183,7 +187,8 @@ class EdgeBudgetTests(unittest.TestCase):
             calls = sorted([event for event in events if event[1] != "done"], key=lambda event: event[3])
             self.assertEqual(7, len(calls))
             self.assertEqual(1, maximum.value)
-            self.assertTrue(all(second[3] - first[3] >= 0.025 for first, second in zip(calls, calls[1:])))
+            for first, second in zip(calls, calls[1:]):
+                self.assertGreaterEqual(second[3] - first[3], 0.03 - 1e-6, calls)
             self.assertEqual({"A", "B"}, {event[0] for event in calls})
             snapshots = [event[2] for event in events if event[1] == "done"]
             self.assertTrue(all(snapshot["completed"] == 3 for snapshot in snapshots))

@@ -36,7 +36,7 @@ def preview_catalog(engine: str | None = None, *, include_paths: bool = False) -
             (item["engine"], item["voice_id"]): item
             for item in payload.get("voices", [])
         }
-    engines = [engine] if engine else sorted(CATALOGS)
+    engines = [engine] if engine else ["edgetts", "qwen3tts"]
     voices = []
     for engine_name in engines:
         if engine_name not in CATALOGS:

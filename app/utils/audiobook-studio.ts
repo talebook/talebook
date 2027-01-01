@@ -1,3 +1,5 @@
+import { chapterHeader, formatScriptRow, parseScriptRow, readScriptHeader, spokenText } from '../public/studio/script-row.js';
+
 export interface StudioTake {
     applied_voice_key?: string;
     selection?: string;
@@ -9,6 +11,7 @@ export interface StudioTake {
     created_at: string;
 }
 export interface StudioLine {
+    prompt?: string;
     locked?: boolean;
     id: string;
     locator?: Record<string, unknown>;
@@ -36,12 +39,14 @@ export interface StudioChapter {
     tracks: StudioTrack[];
 }
 export interface StudioRole {
+    prompt?: string;
     name: string;
     speed: string;
     voice_overrides: Record<string, string>;
     voice_description: string;
 }
 export interface StudioDraft {
+    prompt?: string;
     default_role?: string;
     title: string;
     author: string;
@@ -51,6 +56,16 @@ export interface StudioDraft {
     characters: StudioRole[];
     chapters: StudioChapter[];
     assets: Record<string, string>;
+}
+
+export function engineLabelKey(engine?: string) {
+    switch (engine) {
+    case 'openai': return 'audiobook.openaiTts';
+    case 'doubao3': return 'audiobook.doubao3Tts';
+    case 'doubao': return 'audiobook.doubaoTts';
+    case 'qwen3tts': return 'audiobook.qwenTts';
+    default: return 'audiobook.edgeTts';
+    }
 }
 
 export function newLine(text = '', tag = '旁白'): StudioLine {
@@ -83,7 +98,7 @@ const fence = '```';
 const escapeField = (value: string) => value.replace(/[\\)\]]/gu, '\\$&');
 export function chapterMarkdown(draft: StudioDraft, index: number) {
     const lines = chapterRows(draft, index).map(
-        (row) => (row.gap ? '[#空白 ' + row.gap + 's]\n' : '') + '[' + row.tag + '] ' + row.text,
+        (row) => (row.gap ? '[#空白 ' + row.gap + 's]\n' : '') + formatScriptRow(row.tag, row.text),
     );
     for (const track of draft.chapters[index].tracks) {
         lines.push(
@@ -93,7 +108,7 @@ export function chapterMarkdown(draft: StudioDraft, index: number) {
             fence,
         );
     }
-    return lines.join('\n');
+    return chapterHeader + lines.join('\n');
 }
 
 export function applyMarkdown(draft: StudioDraft, index: number, source: string) {
@@ -106,7 +121,8 @@ export function applyMarkdown(draft: StudioDraft, index: number, source: string)
     let kind: StudioTrack['kind'] | null = null;
     let ended = false;
     let gap: number | null = null;
-    for (const [i, raw] of source.split(/\r?\n/).entries()) {
+    const { version, lines } = readScriptHeader(source);
+    for (const [i, raw] of lines.entries()) {
         const value = raw.trim();
         if (!value) continue;
         if (!kind && (value === fence + '音效' || value === fence + '音乐')) {
@@ -148,9 +164,9 @@ export function applyMarkdown(draft: StudioDraft, index: number, source: string)
             gap = Number(pause[1]);
             continue;
         }
-        const row = /^\[([^\]]+)\]\s+(.+)$/u.exec(value);
-        if (!row || !names.has(row[1].split('@')[0])) throw new Error(String(i + 1));
-        rows.push({ ...newLine(row[2], row[1]), gap: gap ?? 0 });
+        const row = parseScriptRow(value, names, version);
+        if (!row || !names.has(row.name)) throw new Error(String(i + 1));
+        rows.push({ ...newLine(row.text, row.tag), gap: gap ?? 0 });
         gap = null;
     }
     if (kind || gap !== null || rows.length < (index === 0 ? 2 : 1))
@@ -173,10 +189,11 @@ export function applyMarkdown(draft: StudioDraft, index: number, source: string)
         const prior = matches[i] || (old[i] && !used.has(old[i].id) ? old[i] : null);
         if (prior) {
             row.id = prior.id;
+            if (prior.prompt !== undefined) row.prompt = prior.prompt;
             if (prior.locked) row.locked = true;
             used.add(prior.id);
             if (matches[i] && prior.take) row.take = prior.take;
-            if (prior.locator && prior.source_text === row.text) {
+            if (prior.locator && prior.source_text && spokenText(prior.source_text) === spokenText(row.text)) {
                 row.locator = prior.locator;
                 row.source_text = prior.source_text;
             }

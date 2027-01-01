@@ -20,6 +20,7 @@ classifiers = [
     "Topic :: Text Processing",
 ]
 dependencies = [
+    "aiohttp>=3.10",
     "edge-tts==7.3.1",
     "jieba>=0.42.1",
     "PyYAML>=6.0.2",
