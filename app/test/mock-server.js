@@ -1105,6 +1105,7 @@ router.post('/api/admin/settings', eventHandler(async (event) => {
 
   if (body?.KOBO_SYNC_ENABLED !== undefined) {
     KOBO_SYNC_ENABLED = body.KOBO_SYNC_ENABLED === true;
+  }
 
   for (const key of ['ENABLE_DOWNLOAD_QUOTA', 'ENABLE_GUEST_DOWNLOAD_QUOTA']) {
     if (typeof body?.[key] === 'boolean') downloadQuotaSettings[key] = body[key];
