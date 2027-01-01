@@ -39,7 +39,7 @@ class KoreaderUploader(BaseUploader):
 
     def _login(self, base_url):
         try:
-            response = requests.post(
+            response = self.post(
                 f"{base_url}/api/login",
                 json={"username": "", "password": "", "recaptcha": ""},
                 headers={"Accept": "*/*", "Content-Type": "application/json"},
@@ -78,7 +78,7 @@ class KoreaderUploader(BaseUploader):
                 cookies["auth"] = token
 
             file_url = self.get_upload_url(base_url)
-            create_response = requests.post(
+            create_response = self.post(
                 f"{file_url}?override=true",
                 headers={
                     "Accept": "*/*",
@@ -93,7 +93,7 @@ class KoreaderUploader(BaseUploader):
             create_response.raise_for_status()
 
             with open(self.file_path, "rb") as file:
-                patch_response = requests.patch(
+                patch_response = self.patch(
                     file_url,
                     data=file,
                     headers={

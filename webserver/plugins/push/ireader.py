@@ -1,4 +1,3 @@
-import requests
 from requests_toolbelt.multipart.encoder import MultipartEncoder
 
 from .base import BaseUploader, DevicePushProvider, _manifest
@@ -18,13 +17,11 @@ class IReaderUploader(BaseUploader):
                         "Upload": "Submit Query",
                     }
                 )
-                response = requests.post(
+                response = self.post(
                     self.get_upload_url(server_url),
                     data=multipart,
                     headers={"Content-Type": "application/octet-stream"},
-                    timeout=self.timeout,
                 )
-                response.raise_for_status()
                 try:
                     return {"success": True, "data": response.json()}
                 except Exception:

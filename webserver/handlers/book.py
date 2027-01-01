@@ -45,7 +45,7 @@ from webserver.plugins.meta.ai.api import KEY as AI_KEY
 from webserver.plugins.meta.ai.api import AIBookApi
 from webserver.plugins.meta.base import to_calibre_metadata
 from webserver.plugins.parser.txt import get_content_encoding
-from webserver.plugins.push.base import PUSH_CAPABILITY
+from webserver.plugins.push.base import PUSH_CAPABILITY, DeviceAddressBlocked, normalize_device_url
 from webserver.plugins.runtime.domains import MetadataQuery
 from webserver.plugins.runtime.protocol import UpstreamError
 from webserver.plugins.runtime.triggers import TRIGGER_AUTO, trigger_of
@@ -110,6 +110,10 @@ TRANSFORM_CAPABILITY = "integrations.tool"
 
 
 CONF = loader.get_settings()
+
+READEST_ERROR_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+)
 # 元数据来源可能发生不可取消的阻塞 I/O；全进程共享固定容量，避免每个
 # 请求各建线程池而让超时任务无限累积线程。
 _METADATA_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="metadata-lookup")
@@ -2679,6 +2683,13 @@ class BookSendToDevice(BaseHandler):
             device_url = device_url or self._saved_device_url(device_type)
             if not device_url:
                 return {"err": "params.missing", "msg": _("设备类型和设备地址不能为空")}
+            # 先做一次不需要 DNS 的语法/网段预检：明显非法的地址直接拒绝，
+            # 不写进用户连接，也不交给插件运行时。主机名解析在插件内部完成。
+            try:
+                normalize_device_url(device_url)
+            except DeviceAddressBlocked:
+                return {"err": "device.address_blocked", "msg": _("设备地址不可用，请填写局域网内可访问的设备地址")}
+
             return self._send_to_other_device(book, book_id, device_type, device_url)
 
     def _send_to_kindle(self, book, book_id, mail_to):
@@ -2819,11 +2830,14 @@ class BookSendToDevice(BaseHandler):
         except UpstreamError as exc:
             message = str(exc)
             logging.warning("[SEND_TO_DEVICE] failed: %s -> %s: %s", book_id, device_type, message)
+            if getattr(exc, "code", "") == DeviceAddressBlocked.code:
+                return {"err": "device.address_blocked", "msg": _("设备地址不可用，请填写局域网内可访问的设备地址")}
             if exc.error_type == "connection":
                 return {"err": "connection.failed", "msg": _("无法连接到设备。请确认IP地址正确，且设备已开启WiFi上传功能")}
             if exc.error_type == "timeout":
                 return {"err": "upload.timeout", "msg": _("上传超时。请检查网络连接和设备状态")}
-            return {"err": "upload.error", "msg": _("上传过程出错: %s。请查看日志获取详细信息") % message}
+            # 上游状态码/异常细节只写日志，不回显给调用方，避免成为端口与服务探测面。
+            return {"err": "upload.error", "msg": _("上传失败，请确认设备地址与设备状态后重试")}
         except PluginRuntimeError as exc:
             logging.warning("[SEND_TO_DEVICE] runtime failed: %s -> %s: %s", book_id, device_type, exc.code)
             if exc.code == "plugin.timeout":
