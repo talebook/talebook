@@ -27297,8 +27297,6 @@ components:
           name:
             type: string
   securitySchemes:
-
-  securitySchemes:
     basicAuth:
       type: http
       scheme: basic
