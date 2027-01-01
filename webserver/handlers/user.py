@@ -66,7 +66,7 @@ class Done(BaseHandler):
             raise web.HTTPError(403, reason=_("账号尚未激活"))
         if not user.can_login():
             raise web.HTTPError(403, reason=_("无权登录"))
-        self.login_user(user)
+        self.complete_login(user)
         url = self.get_secure_cookie(COOKIE_REDIRECT)
         self.clear_cookie(COOKIE_REDIRECT)
         redirect = self.get_query_argument("redirect", "")
@@ -301,13 +301,7 @@ class SignIn(BaseHandler):
             user.save()
             logging.info("User (id=%d, username=%s) has been migrated from SHA256 to bcrypt", user.id, user.username)
 
-        if CONF.get("SECURITY_SINGLE_SESSION", False):
-            # 单账号单会话：新登录成功时使该账号其他已有会话立即失效；
-            # 当前登录的 cookie 携带新 version，因此新会话保持有效。
-            user.invalidate_sessions()
-            user.save()
-
-        self.login_user(user)
+        self.complete_login(user)
         return {"err": "ok", "msg": "ok"}
 
 

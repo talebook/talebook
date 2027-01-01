@@ -1,5 +1,6 @@
 """登录会话版本校验：密码重置或修改后旧 cookie 立即失效。"""
 
+import base64
 import datetime
 import json
 import time
@@ -444,6 +445,64 @@ class TestSessionInvalidation(AsyncHTTPTestCase):
         # 开关默认关闭：同一账号的多个会话互不影响
         self.assertEqual(self.json_response(self.protected(first_cookies))["err"], "params.invalid")
         self.assertEqual(self.json_response(self.protected(second_cookies))["err"], "params.invalid")
+
+
+
+    def social_login(self, jar):
+        """模拟社交登录回调（/api/done/）完成交互式登录。"""
+        headers = {}
+        cookie = "; ".join(f"{name}={value}" for name, value in jar.items())
+        if cookie:
+            headers["Cookie"] = cookie
+        with self.SessionMaker() as session:
+            reader = session.get(models.Reader, self.reader_id)
+            with mock.patch.object(user_handlers.Done, "update_userinfo", return_value=reader):
+                return self.fetch("/api/done/", method="GET", headers=headers, follow_redirects=False)
+
+    def test_social_login_invalidates_previous_session_when_enabled(self):
+        with mock.patch.dict(self.conf, {"SECURITY_SINGLE_SESSION": True}):
+            login_data, first_cookies = self.sign_in("tb674_reader", OLD_PASSWORD)
+            self.assertEqual(login_data["err"], "ok")
+            old_cookies = dict(first_cookies)
+
+            response = self.social_login({})
+            self.assertIn(response.code, (301, 302))
+            social_cookies = {}
+            self.apply_cookies(social_cookies, response)
+            self.assertTrue(social_cookies.get("user_id"))
+
+            # 新会话有效，旧会话被拒绝并清理 cookie
+            self.assertEqual(self.json_response(self.protected(social_cookies))["err"], "params.invalid")
+            self.assert_session_rejected_and_cleared(old_cookies)
+
+    def test_social_login_keeps_existing_session_when_disabled(self):
+        login_data, first_cookies = self.sign_in("tb674_reader", OLD_PASSWORD)
+        self.assertEqual(login_data["err"], "ok")
+
+        response = self.social_login({})
+        self.assertIn(response.code, (301, 302))
+        social_cookies = {}
+        self.apply_cookies(social_cookies, response)
+
+        self.assertEqual(self.json_response(self.protected(first_cookies))["err"], "params.invalid")
+        self.assertEqual(self.json_response(self.protected(social_cookies))["err"], "params.invalid")
+
+    def test_basic_auth_does_not_invalidate_existing_session(self):
+        with mock.patch.dict(self.conf, {"SECURITY_SINGLE_SESSION": True}):
+            login_data, cookies = self.sign_in("tb674_reader", OLD_PASSWORD)
+            self.assertEqual(login_data["err"], "ok")
+
+            token = base64.b64encode(f"tb674_reader:{OLD_PASSWORD}".encode()).decode()
+            response = self.fetch(
+                "/api/user/messages",
+                method="POST",
+                body="{}",
+                headers={"Content-Type": "application/json", "Authorization": "Basic " + token},
+                follow_redirects=False,
+            )
+            self.assertEqual(self.json_response(response)["err"], "params.invalid")
+            # HTTP Basic 认证按凭证逐请求核验，不应触发单会话失效
+            self.assertEqual(self.json_response(self.protected(cookies))["err"], "params.invalid")
 
 
 class TestSingleSession(TestSessionInvalidation):
