@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import uuid
+from html import escape
 
 from sqlalchemy.exc import IntegrityError
 
@@ -99,7 +100,8 @@ class KoboBaseHandler(BaseHandler):
 
     def public_origin(self):
         scheme, host = self.public_scheme_host()
-        return "%s://%s%s" % (scheme, host, BASE_PATH)
+        # Forwarded host/proto headers are request-controlled; escape before reflecting them in generated URLs.
+        return "%s://%s%s" % (escape(scheme, quote=True), escape(host, quote=True), BASE_PATH)
 
     def base_url(self, token):
         return "%s/kobo/%s" % (self.public_origin().rstrip("/"), token)
