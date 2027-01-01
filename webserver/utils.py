@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup, Comment
 from webserver.constants import MEDIA_TYPE_UNKNOWN
 from webserver.i18n import _
 from webserver.services.media_analysis import online_readable_formats
+from webserver.services.series_index import book_series_index
 
 
 # 匹配包含z-library的括号内容，例如 (z-library.sk, 1lib.sk, z-lib.sk)
@@ -269,6 +270,7 @@ class SimpleBookFormatter:
             "publisher": self.val("publisher"),
             "comments": sanitize_book_comments(self.val("comments", _("暂无简介"))),
             "series": self.val("series", None),
+            "series_index": book_series_index(b),
             "language": self.val("language", None),
             "isbn": self.val("isbn", None),
             "img": self.resource_url + "/get/cover/%(id)s.jpg?t=%(ts)s" % b,
@@ -279,6 +281,7 @@ class SimpleBookFormatter:
             "count_download": self.val("count_download", 0),
             "media_type": self.val("media_type", MEDIA_TYPE_UNKNOWN),
             "media_type_locked": bool(b.get("media_type_locked", False)),
+            "formats": b.get("available_formats") or [],
             "online_readable": online_readable_formats(b.get("available_formats", [])),
         }
 

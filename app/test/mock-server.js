@@ -959,6 +959,7 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
     is_login: isLoggedIn,
     id: isLoggedIn ? (isAdmin ? 'admin' : 'reader') : '',
     is_admin: isLoggedIn && isAdmin,
+    can_merge_books: isLoggedIn && !demoMode,
     can_use_audio_studio: canUseAudioStudio(),
     nickname: isLoggedIn ? 'Admin' : '',
     avatar: '',
@@ -1191,7 +1192,8 @@ app.use('/api/admin/users', eventHandler(async (event) => {
         },
         can_login: true,
         can_upload: true,
-        can_read: true
+        can_read: true,
+        can_view: true
       },
       {
         id: 2,
@@ -1205,7 +1207,8 @@ app.use('/api/admin/users', eventHandler(async (event) => {
         extra: {},
         can_login: true,
         can_upload: false,
-        can_read: true
+        can_read: true,
+        can_view: true
       }
     ];
     for (const item of items) {
@@ -1239,7 +1242,7 @@ app.use('/api/admin/book/list', eventHandler(() => {
   return {
     err: 'ok',
     total: books.length,
-    items: books
+    items: books.map(book => ({ ...book, can_merge: isLoggedIn && !demoMode }))
   };
 }));
 
@@ -1464,6 +1467,7 @@ router.get('/api/library', eventHandler((event) => {
   const data = readJson('api_recent.json') || { title: '本地书库', total: 0, books: [] };
   const books = (data.books || []).map((book, index) => ({
     ...book,
+    can_merge: isLoggedIn && !demoMode,
     available_formats: (book.available_formats || []).map(value => value.toUpperCase()),
     state: { read_state: index === 0 ? 2 : 0 },
   })).filter(book => {
