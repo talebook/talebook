@@ -52,7 +52,7 @@ SPEAKER_ACTION_SUFFIX_RE = re.compile(
     r"心裡想|心里想|笑著|哭著|忙陪|陪笑|忙笑|又笑|因笑|遂笑|便笑|乃笑|拍案|施禮|"
     r"拍手稱揚|拍手称扬|向窗外看|遂向石頭|遂向石头|在傍|在旁|裡想|里想|歎|嘆|冷|陪|"
     r"聽|聞|笑|喝|問|答|叫|喊|罵|說|说|道|"
-    r"因|又|忙|便|遂|乃|即|先)+$"
+    r"因|又|忙|便|遂|乃|即|先)$"
 )
 SPEAKER_NOISE_PREFIX_RE = re.compile(r"^(?:只聽|只听|忽聽|忽听|卻聽|却听|但聽|但听|聽(?=道人)|听(?=道人)|向著|向着|向)")
 
@@ -63,7 +63,11 @@ def clean_name_candidate(candidate: str) -> str:
     previous = None
     while value != previous and len(value) >= 2:
         previous = value
-        value = SPEAKER_ACTION_SUFFIX_RE.sub("", value)
+        # Each action has at most four characters. Consume the longest ending once.
+        end = len(value)
+        while match := SPEAKER_ACTION_SUFFIX_RE.search(value, max(0, end - 4), end):
+            end = match.start()
+        value = value[:end]
         value = SPEAKER_NOISE_PREFIX_RE.sub("", value)
     return value
 

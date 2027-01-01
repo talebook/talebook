@@ -13,6 +13,11 @@ class ClassicalAttributionTests(unittest.TestCase):
         self.assertEqual("王冕", clean_name_candidate("王冕心裡想"))
         self.assertEqual("孫悟空", clean_name_candidate("孫悟空在傍"))
 
+    def test_long_action_sequences_preserve_the_name(self):
+        actions = "乃笑" * 5000
+        self.assertEqual("祖師", clean_name_candidate("祖師" + actions + "拍手稱揚"))
+        self.assertEqual(actions + "王", clean_name_candidate(actions + "王"))
+
     def test_traditional_transition_words_do_not_become_characters(self):
         text = (
             "孫悟空笑道：「師父放心。」孫悟空又道：「我去也。」\n"

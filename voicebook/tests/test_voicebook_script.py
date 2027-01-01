@@ -8,11 +8,20 @@ from book2audio.script import (
     ScriptSegment,
     VoicebookScript,
     parse_voicebook_script,
+    role_label,
     write_voicebook_script,
 )
 
 
 class VoicebookScriptTests(unittest.TestCase):
+    def test_role_output_uses_only_catalog_labels(self):
+        for label in ("男", "女", "中性", "未知"):
+            self.assertEqual(label, role_label(label))
+        for label in ("male", "female", "unknown"):
+            self.assertEqual(label, role_label(label, legacy=True))
+        self.assertEqual("未知", role_label("unexpected\nvalue"))
+        self.assertEqual("unknown", role_label("unexpected", legacy=True))
+
     def test_chinese_front_matter_and_role_table_round_trip(self):
         value = VoicebookScript(
             title="凡人修仙传",

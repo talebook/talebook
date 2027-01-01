@@ -17,6 +17,7 @@ from typing import List
 
 import edge_tts
 
+from .script import role_label
 from .parser import Chapter, split_chapters, split_segments
 
 # 双音色基线：旁白沉稳男声 + 对白统一年轻男声（--multi-voice 时按角色画像分配）
@@ -370,7 +371,7 @@ def run(input_txt: Path, output: Path, chapter_range: range, keep_temp: bool = F
         for n in sorted(voices):
             p = profiles[n]
             tag = voices[n][0]
-            print(f"  {n}: {p.gender}/{p.age_stage} → {Path(tag).stem if '/' in str(tag) else tag.replace('zh-CN-', '')}")
+            print(f"  {n}: {role_label(p.gender, legacy=True)}/{p.age_stage} → {Path(tag).stem if '/' in str(tag) else tag.replace('zh-CN-', '')}")
 
     if report_mode:
         from .report import write_report

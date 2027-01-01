@@ -80,7 +80,7 @@ def write_script(book_name: str, chapters: List[Chapter], quotes_by_ch: Dict,
         hint = ""
         if cur:
             hint = f"  # 当前自动→ {Path(cur[0]).stem if '/' in str(cur[0]) else cur[0].replace('zh-CN-', '')}"
-        lines.append(f"{n} | {p.gender} | {p.age_stage} | {hint}")
+        lines.append(f"{n} | {role_label(p.gender, legacy=True)} | {p.age_stage} | {hint}")
     lines.append("")
 
     for ch in chapters:
@@ -144,6 +144,13 @@ CHARACTER_TYPES = {"人类", "机器人", "怪兽", "妖怪", "灵兽", "鬼魂"
 GENDERS = {"男", "女", "中性", "未知"}
 AGE_GROUPS = {"童年", "少年", "青年", "中年", "老年", "幼体", "成年", "古老", "未知"}
 SPEED_RE = re.compile(r"^x(0\.\d+|1(?:\.\d+)?)$")
+
+
+def role_label(value: str, *, legacy: bool = False) -> str:
+    """Only emit canonical role labels, never free-form profile attributes."""
+    if legacy:
+        return {"male": "male", "female": "female"}.get(value, "unknown")
+    return next((label for label in GENDERS if label == value), "未知")
 
 
 @dataclass
@@ -271,7 +278,7 @@ def write_voicebook_script(script: VoicebookScript, output: Path) -> Path:
             character.name,
             character.position,
             character.character_type,
-            character.gender,
+            role_label(character.gender),
             character.age_group,
             character.region,
             character.voice_description,
