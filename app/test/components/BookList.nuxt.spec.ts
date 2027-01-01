@@ -58,10 +58,7 @@ vi.mock('vue-router', async (importOriginal) => {
     const actual = await importOriginal<typeof import('vue-router')>();
     return {
         ...actual,
-        useRoute: () => ({
-            ...(actual.useRoute() || {}),
-            ...routeState,
-        }),
+        useRoute: () => routeState,
         useRouter: () => ({ ...(actual.useRouter() || {}), push: pushMock }),
     };
 });

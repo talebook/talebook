@@ -54,8 +54,9 @@ from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
 from webserver.services.book_access_service import BookAccessService
-from webserver.services.book_share_service import BookShareService
+from webserver.services.book_push import record_book_push
 from webserver.services.book_reviews import BookReviewService, serialize_review
+from webserver.services.book_share_service import BookShareService
 from webserver.services.booksource.metadata import (
     KEY as BOOKSOURCE_KEY,
 )
@@ -245,13 +246,35 @@ class Index(BaseHandler):
             new_books = self.get_books(ids=new_ids, check_permission=False) if new_ids else []
             new_books.sort(key=lambda book: order[book["id"]])
 
+        recent_rows = BookReviewService.recent_recommendations(self.session, ids, limit=10)
+        recent_reviews = []
+        if recent_rows:
+            readers = BookReviewService.readers_by_id(self.session, recent_rows)
+            review_book_ids = [row.book_id for row in recent_rows]
+            recent_books = {book["id"]: book for book in self.get_books(ids=review_book_ids, check_permission=False)}
+            for row in recent_rows:
+                book = recent_books.get(row.book_id)
+                if not book:
+                    continue
+                formatted = self.fmt(book)
+                review = serialize_review(self.site_url, row, readers.get(row.reader_id))
+                review["book"] = {
+                    "id": formatted["id"],
+                    "title": formatted["title"],
+                    "author": formatted["author"],
+                    "img": formatted["img"],
+                }
+                recent_reviews.append(review)
+
         return {
             "visible_books_count": len(ids),
             "recommendations_enabled": cnt_random > 0,
             "random_books_count": len(random_books),
             "new_books_count": len(new_books),
+            "recent_reviews_count": len(recent_reviews),
             "random_books": self.attach_reading_states([self.fmt(b) for b in random_books]),
             "new_books": self.attach_reading_states([self.fmt(b) for b in new_books]),
+            "recent_reviews": recent_reviews,
         }
 
 
@@ -1506,20 +1529,67 @@ class SearchSuggestions(BaseHandler):
         return {"err": "ok", "items": items}
 
 
+class SearchFields(BaseHandler):
+    @js
+    def get(self):
+        return describe_fields()
+
+
 class SearchBook(ListHandler):
     @js
     async def get(self):
-        name = self.get_argument("name", "")
-        if not name.strip():
+        name = self.get_argument("name", "").strip()
+        filters = self.get_argument("filters", "")
+        sort = self.get_argument("sort", "")
+        order = self.get_argument("order", "")
+        if not name and not filters.strip():
             return {"err": "params.invalid", "msg": _("请输入搜索关键字")}
 
-        title = _("搜索：%(name)s") % {"name": name}
-        ids = await self.find_ids(name)
-        return self.render_book_list([], ids=ids, title=title)
+        compiled = compile_search_request(name=name, filters=filters, sort=sort, order=order)
+        if compiled["errors"]:
+            return {"err": "params.search.invalid", "msg": _("搜索条件有误"), "errors": compiled["errors"]}
 
-    async def find_ids(self, name):
+        canonical = compiled["canonical_query"]
+        keyword = compiled["keyword"]
+        if compiled["mode"] == "structured":
+            ids = set(await self.search_library(canonical))
+            if keyword:
+                ids = self.sort_ids_by_title_relevance(ids, keyword)
+            else:
+                ids = sorted(ids, reverse=True)
+        else:
+            ids = await self.find_ids(name, query=canonical)
+        if compiled["sort"]:
+            ids = self.sort_ids_by_field(ids, compiled["sort"], compiled["order"])
+
+        display = name if name else compiled["human_readable"]
+        title = _("搜索：%(name)s") % {"name": display}
+        rendered = self.render_book_list([], ids=ids, title=title)
+        search_meta = {
+            "mode": compiled["mode"],
+            "schema_version": 1,
+            "canonical_query": canonical,
+            "human_readable": compiled["human_readable"],
+            "match": compiled["match"],
+            "keyword": compiled["keyword"],
+            "raw_query": compiled["raw_query"],
+            "clauses": compiled["clauses"],
+            "filters": compiled["filters"],
+            "sort": compiled["sort"],
+            "order": compiled["order"],
+            "hit_count": rendered["total"],
+        }
+        rendered["canonical_query"] = canonical
+        rendered["human_readable"] = compiled["human_readable"]
+        rendered["clauses"] = compiled["clauses"]
+        rendered["hit_count"] = rendered["total"]
+        rendered["search"] = search_meta
+        return rendered
+
+    async def find_ids(self, name, query=None):
+        search_query = query if query is not None else name
         simplified = self.use_simplified_keywords(name)
-        ids = set(await self.search_library(name))
+        ids = set(await self.search_library(search_query))
         if simplified:
             title_alias_ids, author_names = await asyncio.to_thread(
                 find_simplified_alias_matches, self.settings["SessionMaker"], name
@@ -1534,6 +1604,38 @@ class SearchBook(ListHandler):
             if author_id:
                 ids.update(self.db.get_books_for_category("authors", author_id))
         return self.sort_ids_by_title_relevance(ids, name, title_alias_ids=title_alias_ids, simplified=simplified)
+
+    def sort_ids_by_field(self, ids, field, order):
+        calibre_field = SORT_FIELDS[field]["calibre"]
+
+        def value_for(book_id):
+            if field == "id":
+                return book_id
+            value = self.cache.field_for(calibre_field, book_id)
+            if isinstance(value, (list, tuple)):
+                value = " ".join(str(item) for item in value)
+            if value is None or value == "":
+                return None
+            if isinstance(value, datetime.datetime):
+                return value.timestamp()
+            if field == "rating":
+                try:
+                    return float(value)
+                except (TypeError, ValueError):
+                    return None
+            return str(value).casefold()
+
+        present = []
+        missing = []
+        for book_id in ids:
+            value = value_for(book_id)
+            if value is None:
+                missing.append(book_id)
+            else:
+                present.append((value, book_id))
+        present.sort(key=lambda item: (item[0], item[1]), reverse=(order == "desc"))
+        missing.sort(reverse=True)
+        return [book_id for _, book_id in present] + missing
 
     def sort_ids_by_title_relevance(self, ids, keyword, title_alias_ids=None, *, simplified=False):
         """calibre 的 cache.search() 返回的是未排序的匹配集合，书名命中和简介、标签等其他字段
@@ -2130,6 +2232,41 @@ def candle_reader_version():
     return "dev"
 
 
+READER_CSP = (
+    "default-src 'self'{static_host}; "
+    "script-src 'self' 'nonce-{nonce}' blob:{static_host}; "
+    "style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com{static_host}; "
+    "font-src 'self' data: blob: https://fonts.gstatic.com{static_host}; "
+    "img-src 'self' data: blob: https: http:{static_host}; "
+    "media-src 'self' data: blob:{static_host}; "
+    "connect-src 'self' https://fonts.gstatic.com{static_host}; "
+    "frame-src 'self' blob: data:; "
+    "worker-src 'self' blob:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'self'"
+)
+READER_CSP_TEMPLATES = {"book/creader.html", "book/readium.html", "book/epubjs.html"}
+READEST_ERROR_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+)
+
+
+def _reader_static_host_source(handler):
+    host = str(CONF.get("static_host") or "").strip().rstrip("/")
+    if not host:
+        return ""
+    if "://" not in host:
+        cdn_url = str(getattr(handler, "cdn_url", "") or "").rstrip("/")
+        if cdn_url.startswith(("http://", "https://")):
+            host = cdn_url
+        else:
+            protocol = getattr(getattr(handler, "request", None), "protocol", None) or "http"
+            host = "%s://%s" % (protocol, host)
+    return " " + host
+
+
 class BookRead(BaseHandler):
     def _reader_user_json(self):
         """阅读页的当前读者，交给阅读器的 user 回调；游客为 null。转义 < 防止提前结束脚本。"""
@@ -2144,8 +2281,15 @@ class BookRead(BaseHandler):
         return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 
     def render_epub(self, book, is_ready, audiobook_edition=None, viewer=None):
+        template = "book/" + (viewer or CONF["EPUB_VIEWER"])
+        csp_nonce = os.urandom(16).hex()
+        if template in READER_CSP_TEMPLATES:
+            self.set_header(
+                "Content-Security-Policy",
+                READER_CSP.format(nonce=csp_nonce, static_host=_reader_static_host_source(self)),
+            )
         return self.html_page(
-            "book/" + (viewer or CONF["EPUB_VIEWER"]),
+            template,
             {
                 "book": book,
                 "epub_dir": "/get/extract/%s" % book["id"],
@@ -2154,6 +2298,7 @@ class BookRead(BaseHandler):
                 "CANDLE_READER_VERSION": candle_reader_version(),
                 "reader_user_json": self._reader_user_json(),
                 "audiobook_edition_id": audiobook_edition.id if audiobook_edition else None,
+                "csp_nonce": csp_nonce,
             },
         )
 
@@ -2254,6 +2399,7 @@ class BookRead(BaseHandler):
 
         if use_readest and ConvertService().is_book_converting(book):
             self.set_status(409)
+            self.set_header("Content-Security-Policy", READEST_ERROR_CSP)
             return self.html_page(
                 "book/readest_error.html",
                 {
@@ -2571,8 +2717,7 @@ class BookSendToDevice(BaseHandler):
 
     def _send_to_kindle(self, book, book_id, mail_to):
         """通过邮件发送书籍到Kindle设备"""
-        self.user_history("push_history", book)
-        self.count_increase(book_id, count_download=1)
+        record_book_push(self.session, CONF, self.current_user, self.cache, book, count_download=1)
         runtime = PluginRuntime(self.session, CONF)
         platform = {"book": book, "user_id": self.user_id(), "site_url": self.site_url}
         try:
@@ -2785,8 +2930,7 @@ class BookSendToMail(BaseHandler):
             return {"err": "file.too_large", "msg": _("附件过大（%.1fMB），邮件附件大小不能超过50MB") % size_mb}
 
         # 记录推送历史和增加统计
-        self.user_history("push_history", book)
-        self.count_increase(book_id, count_download=1)
+        record_book_push(self.session, CONF, self.current_user, self.cache, book, count_download=1)
         logging.info("[SEND_TO_MAIL] sending book %s (%s, %s bytes) to %s", book_id, file_format, file_size, mail_to)
         MailService().send_book(self.user_id(), self.site_url, book, mail_to, file_format, file_path)
 
@@ -3032,13 +3176,13 @@ class BookSeparate(BaseHandler):
 class BookSaveMeta(BaseHandler):
     @js
     @auth
-    def post(self, bid):
+    async def post(self, bid):
         book_id = int(bid)
         if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限，非管理员或书籍所有者无法操作")}
 
         fmt = self.get_argument("fmt", None)
-        return self.save_book_meta(book_id, fmt=fmt)
+        return await self.save_book_meta(book_id, fmt=fmt)
 
 
 class BookScoped(BaseHandler):
@@ -3288,6 +3432,7 @@ class BookReadingState(BaseHandler):
         if download is not None:
             reading_state.set_download(download)
         self.session.commit()
+        BookReviewService.invalidate_stats(book_id)
         state_names = {0: "未读", 1: "在读", 2: "已读完"}
         return {"err": "ok", "msg": _("阅读状态已设置为：%s") % state_names[read_state]}
 
@@ -3407,6 +3552,7 @@ def routes():
     return [
         (r"/api/index", Index),
         (r"/api/search", SearchBook),
+        (r"/api/search/fields", SearchFields),
         (r"/api/search/suggestions", SearchSuggestions),
         (r"/api/recent", RecentBook),
         (r"/api/library", LibraryBook),

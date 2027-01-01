@@ -19,6 +19,7 @@ tags:
 - name: user - network_library | 网络书库
 - name: user - network_comic | 在线漫画
 - name: user - plugins | 插件
+- name: user - assistant | 站内 AI 助手
 - name: user - captcha | 验证码
 - name: user - theme | 主题
 - name: user - mcp | MCP 工具接口
@@ -35,6 +36,86 @@ tags:
 - name: admin - plugins | 插件
 - name: admin - theme | 主题
 paths:
+  /api/assistant/status:
+    get:
+      summary: 获取站内 AI 助手配置状态
+      description: 需要登录。AI 助手模块关闭时返回 err=assistant.disabled；开启时返回是否已配置模型及单轮限制，不包含接口地址或密钥。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login、assistant.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  assistant:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                        description: 站内 AI 助手模块开关是否开启。
+                      configured:
+                        type: boolean
+                        description: 当前 OpenAI 兼容模型配置是否可用于发起请求。未配置时不会向外部地址发送对话。
+                      available:
+                        type: boolean
+                      limits:
+                        type: object
+                        properties:
+                          max_tool_calls:
+                            type: integer
+                            minimum: 1
+                            maximum: 20
+                          max_steps:
+                            type: integer
+                            minimum: 1
+                            maximum: 10
+                          context_turns:
+                            type: integer
+                            minimum: 1
+                            maximum: 20
+      tags:
+      - user - assistant | 站内 AI 助手
+  /api/assistant/ws:
+    get:
+      summary: 建立站内 AI 助手 WebSocket 会话
+      description: >-
+        需要登录且 AI 助手模块开启，并校验同源 Origin 后升级为 WebSocket。握手未登录返回 HTTP 401，模块关闭返回 HTTP 403。
+        客户端消息为 JSON：chat（message）、retry、confirm（request_id、approved）、reset、ping；
+        服务端事件为 JSON：start、delta（channel=content/thinking）、tool_status、confirmation_required、done（content、truncated、hint、partial、tool_calls、steps）、error（code、message、retryable）、pong。
+        退出登录或会话失效时服务端以 4401 关闭连接，模块关闭时以 4403 关闭连接。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '101':
+          description: 切换协议为 WebSocket，随后使用上述 JSON 事件流通信。
+          headers:
+            Upgrade:
+              schema:
+                type: string
+                example: websocket
+            Connection:
+              schema:
+                type: string
+                example: Upgrade
+        '401':
+          description: 未登录或登录会话已失效。
+        '403':
+          description: AI 助手模块未开启或跨站 Origin 被拒绝。
+      tags:
+      - user - assistant | 站内 AI 助手
   /api/book/{book_id}:
     parameters:
     - name: book_id
@@ -8897,8 +8978,8 @@ paths:
       - user - book | 书库与上传
   /api/search:
     get:
-      summary: 按关键词搜索书籍
-      description: 访客可访问，仍受站点访问码与资源可见性约束。
+      summary: 按关键词或结构化条件搜索书籍
+      description: 访客可访问，仍受站点访问码与资源可见性约束。name 保留为兼容的原始查询；filters 以字段白名单编译为规范 Calibre 查询并返回可解释条件。非法条件返回 params.search.invalid 及字段级 errors。
       security: []
       responses:
         '200':
@@ -8983,20 +9064,120 @@ paths:
                           type: boolean
                         online_readable:
                           type: boolean
+                  canonical_query:
+                    type: string
+                    description: 经服务端校验、转义和规范化后实际交给 Calibre 执行的查询文本，可直接作为原始查询回放。
+                  human_readable:
+                    type: string
+                    description: 面向用户的当前条件说明。
+                  hit_count:
+                    type: integer
+                    description: 应用可见性过滤后的命中数。
+                  clauses:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index:
+                          type: integer
+                        kind:
+                          type: string
+                          enum: [filter, keyword, raw]
+                        field:
+                          type: string
+                        op:
+                          type: string
+                        negate:
+                          type: boolean
+                        text:
+                          type: string
+                        canonical:
+                          type: string
+                  search:
+                    type: object
+                    properties:
+                      mode:
+                        type: string
+                        enum: [structured, raw]
+                      schema_version:
+                        type: integer
+                        example: 1
+                      canonical_query:
+                        type: string
+                      human_readable:
+                        type: string
+                      match:
+                        type: string
+                        nullable: true
+                        enum: [all, any]
+                      clauses:
+                        type: array
+                        items:
+                          type: object
+                      filters:
+                        type: object
+                        nullable: true
+                      sort:
+                        type: string
+                        nullable: true
+                      order:
+                        type: string
+                        nullable: true
+                      hit_count:
+                        type: integer
+                  errors:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        code:
+                          type: string
+                        message:
+                          type: string
+                        field:
+                          type: string
+                        clause_index:
+                          type: integer
               example:
                 err: ok
                 msg: ''
                 title: 示例
                 total: 1
+                hit_count: 1
+                canonical_query: 'title:"三体"'
+                human_readable: 全部满足：书名包含“三体”
                 books: []
       parameters:
       - name: name
         in: query
-        required: true
+        required: false
         schema:
           type: string
-          description: 搜索关键词。
+          description: 兼容的原始查询或结构化模式下的关键词。原始模式保留复杂嵌套、正则与比较语法。
           example: 三体
+      - name: filters
+        in: query
+        required: false
+        schema:
+          type: string
+          description: JSON 编码的结构化筛选条件，含 schema_version、match（all/any）与 clauses。
+          example: '{"schema_version":1,"match":"all","clauses":[{"field":"title","op":"contains","value":"三体"}]}'
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [title, author, tag, publisher, series, format, rating, pubdate, timestamp, id]
+          description: 排序字段；缺省按相关度或入库顺序。
+      - name: order
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [asc, desc]
+          description: 排序方向；指定 sort 时生效。
       - name: start
         in: query
         required: false
@@ -9012,6 +9193,52 @@ paths:
           type: integer
           minimum: 1
           description: 返回条数，上限受站点配置约束。
+      tags:
+      - user - book | 书库与上传
+  /api/search/fields:
+    get:
+      summary: 获取高级搜索的字段与运算符能力清单
+      description: 访客可访问。返回结构化筛选支持的字段、类型、运算符、限制与 raw 模式说明。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  schema_version:
+                    type: integer
+                    example: 1
+                  fields:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        label:
+                          type: string
+                        type:
+                          type: string
+                        calibre_field:
+                          type: string
+                        ops:
+                          type: array
+                          items:
+                            type: string
+                        negate:
+                          type: boolean
+                  sort:
+                    type: object
+                  limits:
+                    type: object
+                  raw:
+                    type: object
       tags:
       - user - book | 书库与上传
   /api/search/suggestions:
@@ -11796,6 +12023,12 @@ paths:
                         type: integer
                       demo_mode:
                         type: boolean
+                      ai_assistant_enabled:
+                        type: boolean
+                        description: 站内 AI 助手模块开关是否开启；关闭时界面隐藏入口，接口与 WebSocket 拒绝请求。
+                      ai_assistant_configured:
+                        type: boolean
+                        description: 当前模型配置是否可用于发起对话；未配置时不会把对话发送到外部服务。
                       ai_enabled:
                         type: boolean
                         description: AI 模块总开关是否开启。
@@ -23678,17 +23911,25 @@ paths:
                           type: string
                         active:
                           type: boolean
-                          /api/assistant/status:
-    get:
-      summary: 获取站内 AI 助手配置状态
-      description: 需要登录。AI 助手模块关闭时返回 err=assistant.disabled；开启时返回是否已配置模型及单轮限制，不包含接口地址或密钥。
+                        components:
+                          type: object
+              example:
+                err: ok
+                msg: ''
+                themes: []
+      tags:
+      - user - theme | 主题
+  /api/themes/activate:
+    post:
+      summary: 启用主题或恢复默认主题
+      description: 需要站点管理员权限。 name 为空时恢复默认主题。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login、assistant.disabled。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、not_found、file.permission、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -23700,68 +23941,27 @@ paths:
                   msg:
                     type: string
                     example: ''
-                  assistant:
+                  theme:
                     type: object
-                    properties:
-                      enabled:
-                        type: boolean
-                        description: 站内 AI 助手模块开关是否开启。
-                      configured:
-                        type: boolean
-                        description: 当前 OpenAI 兼容模型配置是否可用于发起请求。未配置时不会向外部地址发送对话。
-                      available:
-                        type: boolean
-                      limits:
-                        type: object
-                        properties:
-                          max_tool_calls:
-                            type: integer
-                            minimum: 1
-                            maximum: 20
-                          max_steps:
-                            type: integer
-                            minimum: 1
-                            maximum: 10
-                          context_turns:
-                            type: integer
-                            minimum: 1
-                            maximum: 20
+              example:
+                err: ok
+                msg: ''
+                theme: {}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
       tags:
-      - user - assistant | 站内 AI 助手
-  /api/assistant/ws:
+      - admin - theme | 主题
+  /api/themes/active:
     get:
-      summary: 建立站内 AI 助手 WebSocket 会话
-      description: >-
-        需要登录且 AI 助手模块开启，并校验同源 Origin 后升级为 WebSocket。握手未登录返回 HTTP 401，模块关闭返回 HTTP 403。
-        客户端消息为 JSON：chat（message）、retry、confirm（request_id、approved）、reset、ping；
-        服务端事件为 JSON：start、delta（channel=content/thinking）、tool_status、confirmation_required、done（content、truncated、hint、partial、tool_calls、steps）、error（code、message、retryable）、pong。
-        退出登录或会话失效时服务端以 4401 关闭连接，模块关闭时以 4403 关闭连接。
-      security:
-      - userCookie: []
-        sessionTime: []
-      - basicAuth: []
-      responses:
-        '101':
-          description: 切换协议为 WebSocket，随后使用上述 JSON 事件流通信。
-          headers:
-            Upgrade:
-              schema:
-                type: string
-                example: websocket
-            Connection:
-              schema:
-                type: string
-                example: Upgrade
-        '401':
-          description: 未登录或登录会话已失效。
-        '403':
-          description: AI 助手模块未开启或跨站 Origin 被拒绝。
-      tags:
-      - user - assistant | 站内 AI 助手
-  /api/search/fields:
-    get:
-      summary: 获取高级搜索的字段与运算符能力清单
-      description: 访客可访问。返回结构化筛选支持的字段、类型、运算符、限制与 raw 模式说明。
+      summary: 获取当前启用的主题
+      description: 访客可访问，仍受站点访问码与资源可见性约束。
       security: []
       responses:
         '200':
@@ -23774,36 +23974,303 @@ paths:
                   err:
                     type: string
                     example: ok
-                  schema_version:
+                  msg:
+                    type: string
+                    example: ''
+                  theme:
+                    type: object
+                    nullable: true
+              example:
+                err: ok
+                msg: ''
+                theme: {}
+      tags:
+      - user - theme | 主题
+  /api/mcp:
+    post:
+      summary: MCP JSON-RPC 2.0 工具入口
+      description: '需要 AI 模块开关开启并提供绑定了账号的 Bearer 令牌（Authorization: Bearer tbmcp_...）。支持 initialize、ping、tools/list、tools/call 与通知；请求体上限 128KB，批量最多 20 条，响应体上限 256KB。开关关闭返回 HTTP 403，令牌缺失或失效返回 HTTP 401。'
+      security:
+      - mcpBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+              - type: array
+                maxItems: 20
+                items:
+                  type: object
+            example:
+              jsonrpc: '2.0'
+              id: 1
+              method: tools/list
+              params: {}
+      responses:
+        '200':
+          description: JSON-RPC 2.0 响应；批量请求返回响应数组。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                - type: array
+                  items:
+                    type: object
+        '400':
+          description: 请求体不是合法 JSON 或 JSON-RPC 结构错误（err=mcp.invalid_json 或 mcp.invalid_request）。
+        '401':
+          description: 缺少、无效、过期或已撤销的 Bearer 令牌（err=mcp.unauthorized）。
+        '403':
+          description: AI 模块开关未开启（err=mcp.disabled）。
+        '413':
+          description: 请求体超过 128KB（err=params.too_large）。
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/health:
+    get:
+      summary: MCP 服务健康检查
+      description: 访客可访问。AI 模块开关关闭时返回 err=mcp.disabled 与 enabled=false。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  enabled:
+                    type: boolean
+                  status:
+                    type: string
+                  name:
+                    type: string
+                  version:
+                    type: string
+                  protocol_versions:
+                    type: array
+                    items:
+                      type: string
+                  tool_count:
                     type: integer
-                    example: 1
-                  fields:
+                  limit_bytes:
+                    type: integer
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/usage:
+    get:
+      summary: 获取 MCP 使用说明与客户端配置示例
+      description: 需要登录会话或有效的 MCP Bearer 令牌；示例只包含令牌占位符，不返回任何真实令牌。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      - mcpBearer: []
+      responses:
+        '200':
+          description: JSON 响应。未登录返回 err=user.need_login，开关关闭返回 mcp.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  enabled:
+                    type: boolean
+                  transport:
+                    type: string
+                  endpoint:
+                    type: string
+                  authorization:
+                    type: string
+                  client_config_example:
+                    type: object
+                  curl_example:
+                    type: string
+                  token_endpoints:
+                    type: object
+                  health_endpoint:
+                    type: string
+                  tools:
                     type: array
                     items:
                       type: object
-                      properties:
-                        name:
-                          type: string
-                        label:
-                          type: string
-                        type:
-                          type: string
-                        calibre_field:
-                          type: string
-                        ops:
-                          type: array
-                          items:
-                            type: string
-                        negate:
-                          type: boolean
-                  sort:
-                    type: object
-                  limits:
-                    type: object
-                  raw:
-                    type: object
+                  notes:
+                    type: array
+                    items:
+                      type: string
       tags:
-      - user - book | 书库与上传
+      - user - mcp | MCP 工具接口
+  /api/mcp/auth:
+    post:
+      summary: 用账号密码换取绑定当前账号的 MCP 会话令牌
+      description: 不建立浏览器会话；成功时返回明文令牌（仅显示一次）与到期时间。受登录人机验证与演示模式登录策略约束。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+                  format: password
+                name:
+                  type: string
+                expires_in_days:
+                  type: integer
+                  minimum: 1
+                  maximum: 365
+                  default: 30
+              required:
+              - username
+              - password
+      responses:
+        '200':
+          description: JSON 响应。错误包括 params.invalid、params.no_user、captcha.invalid、permission、mcp.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  token:
+                    type: string
+                    description: 明文令牌，仅在创建响应中返回一次。
+                  token_type:
+                    type: string
+                    example: Bearer
+                  token_info:
+                    $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/token:
+    get:
+      summary: 列出当前账号的 MCP 令牌
+      description: 需要登录；只返回绑定当前账号的令牌元数据，不含明文与哈希。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。开关关闭返回 mcp.disabled，未登录返回 user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  tokens:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
+    post:
+      summary: 创建绑定当前账号的 MCP 令牌
+      description: 需要登录。普通读者只能创建有期限的 session 令牌（默认 30 天，最长 365 天）；管理员可创建无期限的 static 令牌。明文只在创建响应中返回一次。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind:
+                  type: string
+                  enum:
+                  - session
+                  - static
+                  default: session
+                name:
+                  type: string
+                  maxLength: 100
+                expires_in_days:
+                  type: integer
+                  minimum: 1
+                  maximum: 365
+                  description: 仅 session 令牌可设置；static 令牌不支持设置有效期。
+      responses:
+        '200':
+          description: JSON 响应。错误包括 permission、params.kind.invalid、params.name.invalid、params.expires_in_days.invalid、mcp.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  token:
+                    type: string
+                    description: 明文令牌，仅在创建响应中返回一次。
+                  token_type:
+                    type: string
+                    example: Bearer
+                  token_info:
+                    $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
+  /api/mcp/token/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      description: 令牌 ID。
+      schema:
+        type: integer
+        minimum: 1
+    delete:
+      summary: 吊销当前账号的 MCP 令牌
+      description: 只能吊销绑定当前登录账号的令牌；吊销后立即失效。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。令牌不存在或不属于当前账号返回 params.token.invalid。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  token_info:
+                    $ref: '#/components/schemas/McpTokenInfo'
+      tags:
+      - user - mcp | MCP 工具接口
   /api/book/{book_id}/social-stats:
     parameters:
     - name: book_id
@@ -24197,367 +24664,208 @@ paths:
       tags:
       - admin - system | 系统管理
 
-components:
-components:
-                          type: object
-              example:
-                err: ok
-                msg: ''
-                themes: []
+  /api/book-list:
+    get:
+      summary: 列出本人书单
       tags:
-      - user - theme | 主题
-  /api/themes/activate:
-    post:
-      summary: 启用主题或恢复默认主题
-      description: 需要站点管理员权限。 name 为空时恢复默认主题。
+      - user - reading_state | 书架（包含阅读状态）
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、not_found、file.permission、user.need_login、permission.not_admin。
+          description: JSON 响应，业务结果由 err 表示。
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  msg:
-                    type: string
-                    example: ''
-                  theme:
-                    type: object
-              example:
-                err: ok
-                msg: ''
-                theme: {}
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                name:
-                  type: string
-      tags:
-      - admin - theme | 主题
-  /api/themes/active:
-    get:
-      summary: 获取当前启用的主题
-      description: 访客可访问，仍受站点访问码与资源可见性约束。
-      security: []
-      responses:
-        '200':
-          description: JSON 响应。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  msg:
-                    type: string
-                    example: ''
-                  theme:
-                    type: object
-                    nullable: true
-              example:
-                err: ok
-                msg: ''
-                theme: {}
-      tags:
-      - user - theme | 主题
-  /api/mcp:
+                $ref: '#/components/schemas/BookListCollection'
     post:
-      summary: MCP JSON-RPC 2.0 工具入口
-      description: '需要 AI 模块开关开启并提供绑定了账号的 Bearer 令牌（Authorization: Bearer tbmcp_...）。支持 initialize、ping、tools/list、tools/call 与通知；请求体上限 128KB，批量最多 20 条，响应体上限 256KB。开关关闭返回 HTTP 403，令牌缺失或失效返回 HTTP 401。'
+      summary: 新建私有书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
       security:
-      - mcpBearer: []
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              oneOf:
-              - type: object
-              - type: array
-                maxItems: 20
-                items:
-                  type: object
-            example:
-              jsonrpc: '2.0'
-              id: 1
-              method: tools/list
-              params: {}
+              $ref: '#/components/schemas/BookListName'
       responses:
         '200':
-          description: JSON-RPC 2.0 响应；批量请求返回响应数组。
+          description: JSON 响应，业务结果由 err 表示。
           content:
             application/json:
               schema:
-                oneOf:
-                - type: object
-                - type: array
-                  items:
-                    type: object
-        '400':
-          description: 请求体不是合法 JSON 或 JSON-RPC 结构错误（err=mcp.invalid_json 或 mcp.invalid_request）。
-        '401':
-          description: 缺少、无效、过期或已撤销的 Bearer 令牌（err=mcp.unauthorized）。
-        '403':
-          description: AI 模块开关未开启（err=mcp.disabled）。
-        '413':
-          description: 请求体超过 128KB（err=params.too_large）。
-      tags:
-      - user - mcp | MCP 工具接口
-  /api/mcp/health:
-    get:
-      summary: MCP 服务健康检查
-      description: 访客可访问。AI 模块开关关闭时返回 err=mcp.disabled 与 enabled=false。
-      security: []
-      responses:
-        '200':
-          description: JSON 响应。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  msg:
-                    type: string
-                    example: ''
-                  enabled:
-                    type: boolean
-                  status:
-                    type: string
-                  name:
-                    type: string
-                  version:
-                    type: string
-                  protocol_versions:
-                    type: array
-                    items:
-                      type: string
-                  tool_count:
-                    type: integer
-                  limit_bytes:
-                    type: integer
-      tags:
-      - user - mcp | MCP 工具接口
-  /api/mcp/usage:
-    get:
-      summary: 获取 MCP 使用说明与客户端配置示例
-      description: 需要登录会话或有效的 MCP Bearer 令牌；示例只包含令牌占位符，不返回任何真实令牌。
-      security:
-      - userCookie: []
-        sessionTime: []
-      - basicAuth: []
-      - mcpBearer: []
-      responses:
-        '200':
-          description: JSON 响应。未登录返回 err=user.need_login，开关关闭返回 mcp.disabled。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  enabled:
-                    type: boolean
-                  transport:
-                    type: string
-                  endpoint:
-                    type: string
-                  authorization:
-                    type: string
-                  client_config_example:
-                    type: object
-                  curl_example:
-                    type: string
-                  token_endpoints:
-                    type: object
-                  health_endpoint:
-                    type: string
-                  tools:
-                    type: array
-                    items:
-                      type: object
-                  notes:
-                    type: array
-                    items:
-                      type: string
-      tags:
-      - user - mcp | MCP 工具接口
-  /api/mcp/auth:
-    post:
-      summary: 用账号密码换取绑定当前账号的 MCP 会话令牌
-      description: 不建立浏览器会话；成功时返回明文令牌（仅显示一次）与到期时间。受登录人机验证与演示模式登录策略约束。
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                username:
-                  type: string
-                password:
-                  type: string
-                  format: password
-                name:
-                  type: string
-                expires_in_days:
-                  type: integer
-                  minimum: 1
-                  maximum: 365
-                  default: 30
-              required:
-              - username
-              - password
-      responses:
-        '200':
-          description: JSON 响应。错误包括 params.invalid、params.no_user、captcha.invalid、permission、mcp.disabled。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  msg:
-                    type: string
-                  token:
-                    type: string
-                    description: 明文令牌，仅在创建响应中返回一次。
-                  token_type:
-                    type: string
-                    example: Bearer
-                  token_info:
-                    $ref: '#/components/schemas/McpTokenInfo'
-      tags:
-      - user - mcp | MCP 工具接口
-  /api/mcp/token:
-    get:
-      summary: 列出当前账号的 MCP 令牌
-      description: 需要登录；只返回绑定当前账号的令牌元数据，不含明文与哈希。
-      security:
-      - userCookie: []
-        sessionTime: []
-      - basicAuth: []
-      responses:
-        '200':
-          description: JSON 响应。开关关闭返回 mcp.disabled，未登录返回 user.need_login。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  tokens:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/McpTokenInfo'
-      tags:
-      - user - mcp | MCP 工具接口
-    post:
-      summary: 创建绑定当前账号的 MCP 令牌
-      description: 需要登录。普通读者只能创建有期限的 session 令牌（默认 30 天，最长 365 天）；管理员可创建无期限的 static 令牌。明文只在创建响应中返回一次。
-      security:
-      - userCookie: []
-        sessionTime: []
-      - basicAuth: []
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                kind:
-                  type: string
-                  enum:
-                  - session
-                  - static
-                  default: session
-                name:
-                  type: string
-                  maxLength: 100
-                expires_in_days:
-                  type: integer
-                  minimum: 1
-                  maximum: 365
-                  description: 仅 session 令牌可设置；static 令牌不支持设置有效期。
-      responses:
-        '200':
-          description: JSON 响应。错误包括 permission、params.kind.invalid、params.name.invalid、params.expires_in_days.invalid、mcp.disabled。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  msg:
-                    type: string
-                  token:
-                    type: string
-                    description: 明文令牌，仅在创建响应中返回一次。
-                  token_type:
-                    type: string
-                    example: Bearer
-                  token_info:
-                    $ref: '#/components/schemas/McpTokenInfo'
-      tags:
-      - user - mcp | MCP 工具接口
-  /api/mcp/token/{id}:
+                $ref: '#/components/schemas/BookListResult'
+  /api/book-list/{list_id}:
     parameters:
-    - name: id
+    - name: list_id
       in: path
       required: true
-      description: 令牌 ID。
       schema:
         type: integer
         minimum: 1
-    delete:
-      summary: 吊销当前账号的 MCP 令牌
-      description: 只能吊销绑定当前登录账号的令牌；吊销后立即失效。
+    get:
+      summary: 读取本人书单和可见图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。令牌不存在或不属于当前账号返回 params.token.invalid。
+          description: JSON 响应，业务结果由 err 表示。
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  msg:
-                    type: string
-                  token_info:
-                    $ref: '#/components/schemas/McpTokenInfo'
+                $ref: '#/components/schemas/BookListDetail'
+    patch:
+      summary: 重命名本人书单
       tags:
-      - user - mcp | MCP 工具接口
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookListName'
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+    delete:
+      summary: 删除本人书单和分享链接
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+  /api/book-list/{list_id}/book/{book_id}:
+    parameters:
+    - name: list_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: 加入可查看的图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+    delete:
+      summary: 从书单移出图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+  /api/book-list/{list_id}/share:
+    parameters:
+    - name: list_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: 开启只读分享
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListResult'
+    delete:
+      summary: 撤销分享链接
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+  /api/shared-book-list/{token}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
+    get:
+      summary: 按当前访问账号权限读取分享书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListShared'
+
 components:
   parameters:
     AudiobookStudioProject:
@@ -24915,6 +25223,79 @@ components:
       type: string
       description: 站点默认语言。空字符串表示跟随浏览器。
       enum: ['', zh-CN, en-US, ru-RU]
+    BookListName:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+    BookListSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        share_token:
+          type: string
+          nullable: true
+    BookListStatus:
+      type: object
+      properties:
+        err:
+          type: string
+          example: ok
+        msg:
+          type: string
+    BookListCollection:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - type: object
+        properties:
+          lists:
+            type: array
+            items:
+              $ref: '#/components/schemas/BookListSummary'
+    BookListResult:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - type: object
+        properties:
+          list:
+            $ref: '#/components/schemas/BookListSummary'
+    BookListVisibleBooks:
+      type: object
+      properties:
+        books:
+          type: array
+          items:
+            type: object
+            description: 书库图书摘要，按访问者权限过滤。
+            properties:
+              id:
+                type: integer
+              title:
+                type: string
+              author:
+                type: string
+              img:
+                type: string
+    BookListDetail:
+      allOf:
+      - $ref: '#/components/schemas/BookListResult'
+      - $ref: '#/components/schemas/BookListVisibleBooks'
+    BookListShared:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - $ref: '#/components/schemas/BookListVisibleBooks'
+      - type: object
+        properties:
+          name:
+            type: string
+  securitySchemes:
+
   securitySchemes:
     basicAuth:
       type: http

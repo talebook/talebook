@@ -94,6 +94,7 @@
                 :key="projectPath(project)"
                 :to="projectPath(project)"
                 class="project"
+                @click.capture="!project.legacy && openProject($event, project)"
             >
                 <span class="art">
                     <img
@@ -181,7 +182,37 @@ const visible = computed(() => {
 
 function projectPath(project: Project) {
     if (project.legacy) return '/audio-studio/legacy/' + project.book_id;
-    return studioProjectPath(project.book_id, project.project_key);
+    const path = studioProjectPath(project.book_id, project.project_key);
+    return project.project_key ? path : path + '?from=studio';
+}
+function openProject(event: MouseEvent, project: Project) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const art = (event.currentTarget as HTMLElement).querySelector('.art')!;
+    const { top, right, bottom, left } = art.getBoundingClientRect();
+    const radius = getComputedStyle(art).borderRadius;
+    const origin = `inset(${top}px ${innerWidth - right}px ${innerHeight - bottom}px ${left}px round ${radius})`;
+
+    event.preventDefault();
+    const transition = document.startViewTransition(async () => {
+        await router.push(projectPath(project));
+    });
+    // A resize or another navigation can skip the transition while routing continues.
+    transition.ready.then(() => {
+        const root = document.documentElement;
+        const duration = 400;
+        root.animate({ opacity: [1, 1] }, { duration, pseudoElement: '::view-transition-old(root)' });
+        root.animate({
+            clipPath: [origin, 'inset(0 round 0px)'],
+            opacity: [0.3, 1, 1, 1],
+            mixBlendMode: ['normal', 'normal'],
+        }, {
+            duration,
+            easing: 'cubic-bezier(.2,.86,.32,1.06)',
+            pseudoElement: '::view-transition-new(root)',
+        });
+    }, () => {});
 }
 function cover(project: Project) {
     return withBasePath(project.cover || '/get/cover/' + project.book_id + '.jpg');
