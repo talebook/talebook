@@ -19,7 +19,7 @@ from webserver.constants import DOWNLOAD_FILENAME_FORMATS
 from webserver.handlers.admin_opds_sources import AdminOpdsSources
 from webserver.handlers.base import BaseHandler, auth, is_admin, js, reader_identity_error
 from webserver.i18n import UI_LANGUAGES, _
-from webserver.models import BookShare, Item, Reader, ScanFile, is_duplicate_key_error
+from webserver.models import BookShare, Item, PersonalBookList, PersonalBookListEntry, Reader, ScanFile, is_duplicate_key_error
 from webserver.services.aliases import AliasService
 from webserver.services.autofill import AutoFillService
 from webserver.services.batch_convert import BatchConvertService
@@ -263,6 +263,13 @@ class AdminUsers(BaseHandler):
             if self.user_id() == user.id:
                 return {"err": "params.user.invalid", "msg": _("不允许删除自己")}
 
+            # SQLite 默认不启用外键级联；显式清理个人书单与条目，避免 reader ID 复用后旧书单泄露。
+            list_ids = [row[0] for row in self.session.query(PersonalBookList.id).filter_by(reader_id=user.id)]
+            if list_ids:
+                self.session.query(PersonalBookListEntry).filter(PersonalBookListEntry.list_id.in_(list_ids)).delete(
+                    synchronize_session=False
+                )
+            self.session.query(PersonalBookList).filter_by(reader_id=user.id).delete(synchronize_session=False)
             self.session.query(Reader).filter(Reader.id == user.id).delete()
             self.session.commit()
             return {"err": "ok", "msg": _("删除成功")}
@@ -1121,6 +1128,26 @@ class AdminBookFill(BaseHandler):
         return {"err": "ok", "msg": _("任务启动成功！请耐心等待，稍后再来刷新页面")}
 
 
+class AdminBookSaveMeta(BaseHandler):
+    @js
+    @is_admin
+    async def post(self):
+        try:
+            data = tornado.escape.json_decode(self.request.body)
+        except ValueError:
+            data = None
+        ids = data.get("idlist") if isinstance(data, dict) else None
+        if (
+            not isinstance(ids, list)
+            or not 1 <= len(ids) <= 5
+            or any(type(bid) is not int or not 0 < bid <= 2**63 - 1 for bid in ids)
+        ):
+            return {"err": "params.error.idlist", "msg": _("每次请求需要提供 1 到 5 个有效的书籍 ID")}
+
+        results = [await self.save_book_meta(bid) for bid in dict.fromkeys(ids)]
+        return {"err": "ok", "results": results}
+
+
 class AdminBookDelete(BaseHandler):
     @js
     @is_admin
@@ -1638,6 +1665,7 @@ def routes():
         (r"/api/admin/update", AdminUpdateCheck),
         (r"/api/admin/book/list", AdminBookList),
         (r"/api/admin/book/fill", AdminBookFill),
+        (r"/api/admin/book/savemeta", AdminBookSaveMeta),
         (r"/api/admin/book/delete", AdminBookDelete),
         (r"/api/admin/book/kindleconvert", AdminBookConvert),
         (r"/api/admin/opds/browse", AdminOPDSBrowse),

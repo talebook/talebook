@@ -19,6 +19,7 @@ tags:
 - name: user - network_library | 网络书库
 - name: user - network_comic | 在线漫画
 - name: user - plugins | 插件
+- name: user - assistant | 站内 AI 助手
 - name: user - captcha | 验证码
 - name: user - theme | 主题
 - name: user - mcp | MCP 工具接口
@@ -35,6 +36,86 @@ tags:
 - name: admin - plugins | 插件
 - name: admin - theme | 主题
 paths:
+  /api/assistant/status:
+    get:
+      summary: 获取站内 AI 助手配置状态
+      description: 需要登录。AI 助手模块关闭时返回 err=assistant.disabled；开启时返回是否已配置模型及单轮限制，不包含接口地址或密钥。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login、assistant.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  assistant:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                        description: 站内 AI 助手模块开关是否开启。
+                      configured:
+                        type: boolean
+                        description: 当前 OpenAI 兼容模型配置是否可用于发起请求。未配置时不会向外部地址发送对话。
+                      available:
+                        type: boolean
+                      limits:
+                        type: object
+                        properties:
+                          max_tool_calls:
+                            type: integer
+                            minimum: 1
+                            maximum: 20
+                          max_steps:
+                            type: integer
+                            minimum: 1
+                            maximum: 10
+                          context_turns:
+                            type: integer
+                            minimum: 1
+                            maximum: 20
+      tags:
+      - user - assistant | 站内 AI 助手
+  /api/assistant/ws:
+    get:
+      summary: 建立站内 AI 助手 WebSocket 会话
+      description: >-
+        需要登录且 AI 助手模块开启，并校验同源 Origin 后升级为 WebSocket。握手未登录返回 HTTP 401，模块关闭返回 HTTP 403。
+        客户端消息为 JSON：chat（message）、retry、confirm（request_id、approved）、reset、ping；
+        服务端事件为 JSON：start、delta（channel=content/thinking）、tool_status、confirmation_required、done（content、truncated、hint、partial、tool_calls、steps）、error（code、message、retryable）、pong。
+        退出登录或会话失效时服务端以 4401 关闭连接，模块关闭时以 4403 关闭连接。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '101':
+          description: 切换协议为 WebSocket，随后使用上述 JSON 事件流通信。
+          headers:
+            Upgrade:
+              schema:
+                type: string
+                example: websocket
+            Connection:
+              schema:
+                type: string
+                example: Upgrade
+        '401':
+          description: 未登录或登录会话已失效。
+        '403':
+          description: AI 助手模块未开启或跨站 Origin 被拒绝。
+      tags:
+      - user - assistant | 站内 AI 助手
   /api/book/{book_id}:
     parameters:
     - name: book_id
@@ -6035,214 +6116,6 @@ paths:
                     type: integer
       tags:
       - admin - library | 书库管理
-  /api/admin/book/format-pruning:
-    get:
-      summary: 查看格式精简工具配置与任务状态
-      description: 需要站点管理员权限。返回可选格式组、当前或最近一次任务的统计与后台任务进度。
-      security:
-      - userCookie: []
-        sessionTime: []
-      - basicAuth: []
-      responses:
-        '200':
-          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login、permission.not_admin。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  groups:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        key:
-                          type: string
-                          example: pdf
-                        label:
-                          type: string
-                          example: PDF
-                        formats:
-                          type: array
-                          items:
-                            type: string
-                  status:
-                    type: object
-                    properties:
-                      is_running:
-                        type: boolean
-                      task_id:
-                        type: integer
-                        nullable: true
-                      dry_run:
-                        type: boolean
-                      total:
-                        type: integer
-                      checked:
-                        type: integer
-                      cleaned:
-                        type: integer
-                      deleted_formats:
-                        type: integer
-                      protected:
-                        type: integer
-                      skipped:
-                        type: integer
-                      failed:
-                        type: integer
-                      errors:
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            book_id:
-                              type: integer
-                            error:
-                              type: string
-                      last_message:
-                        type: string
-                      task:
-                        type: object
-                        nullable: true
-              example:
-                err: ok
-                groups:
-                - key: pdf
-                  label: PDF
-                  formats:
-                  - PDF
-                status:
-                  is_running: false
-                  task_id: 1
-                  dry_run: false
-                  total: 13
-                  checked: 13
-                  cleaned: 2
-                  deleted_formats: 2
-                  protected: 1
-                  skipped: 9
-                  failed: 0
-                  errors: []
-                  last_message: 格式精简任务已完成
-                  task:
-                    id: 1
-                    status: completed
-                    progress: 100
-      tags:
-      - admin - library | 书库管理
-    post:
-      summary: 启动格式精简检查或清理任务
-      description: 需要站点管理员权限。按格式组批量清理书库冗余格式；禁止一次选择全部格式组；只删除仍保留至少一种其他格式的书籍的目标格式。请求在后台执行，返回时任务已排入队列。
-      security:
-      - userCookie: []
-        sessionTime: []
-      - basicAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-              - groups
-              properties:
-                groups:
-                  type: array
-                  items:
-                    type: string
-                    enum:
-                    - pdf
-                    - epub
-                    - kindle
-                    - txt
-                    - docx
-                  description: 要清理的格式组；不能同时包含全部五个值
-                dry_run:
-                  type: boolean
-                  default: false
-                  description: 为 true 时只统计，不删除任何文件
-                idlist:
-                  type: array
-                  items:
-                    type: integer
-                  description: 可选，限定处理的书籍 ID 列表，空列表不处理任何书籍，仅省略时扫描全库
-            example:
-              groups:
-              - pdf
-              - txt
-              dry_run: false
-      responses:
-        '200':
-          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、params.groups.empty、params.groups.all、params.groups.invalid、params.error.idlist、plugin.disabled、task.running、task.unavailable、user.need_login、permission.not_admin。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  msg:
-                    type: string
-                    example: ''
-                  task_id:
-                    type: integer
-                    nullable: true
-                  status:
-                    type: object
-              example:
-                err: ok
-                msg: 格式精简清理任务已启动，右上角可以查看进度
-                task_id: 1
-                status:
-                  is_running: true
-                  checked: 0
-      tags:
-      - admin - library | 书库管理
-  /api/admin/book/format-pruning/cancel:
-    post:
-      summary: 取消运行中的格式精简任务
-      description: 需要站点管理员权限。请求体可指定 task_id；省略时取消当前正在运行的格式精简任务。
-      security:
-      - userCookie: []
-        sessionTime: []
-      - basicAuth: []
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                task_id:
-                  type: integer
-            example:
-              task_id: 1
-      responses:
-        '200':
-          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、task.not_found、task.not_running、user.need_login、permission.not_admin。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  msg:
-                    type: string
-                    example: ''
-                  task_id:
-                    type: integer
-              example:
-                err: ok
-                msg: 已请求取消格式精简任务
-                task_id: 1
-      tags:
-      - admin - library | 书库管理
   /api/admin/book/{book_id}/annotation-merge/sources:
     parameters:
     - name: book_id
@@ -9075,8 +8948,8 @@ paths:
       - user - book | 书库与上传
   /api/search:
     get:
-      summary: 按关键词搜索书籍
-      description: 访客可访问，仍受站点访问码与资源可见性约束。
+      summary: 按关键词或结构化条件搜索书籍
+      description: 访客可访问，仍受站点访问码与资源可见性约束。name 保留为兼容的原始查询；filters 以字段白名单编译为规范 Calibre 查询并返回可解释条件。非法条件返回 params.search.invalid 及字段级 errors。
       security: []
       responses:
         '200':
@@ -9158,20 +9031,120 @@ paths:
                           type: boolean
                         online_readable:
                           type: boolean
+                  canonical_query:
+                    type: string
+                    description: 经服务端校验、转义和规范化后实际交给 Calibre 执行的查询文本，可直接作为原始查询回放。
+                  human_readable:
+                    type: string
+                    description: 面向用户的当前条件说明。
+                  hit_count:
+                    type: integer
+                    description: 应用可见性过滤后的命中数。
+                  clauses:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index:
+                          type: integer
+                        kind:
+                          type: string
+                          enum: [filter, keyword, raw]
+                        field:
+                          type: string
+                        op:
+                          type: string
+                        negate:
+                          type: boolean
+                        text:
+                          type: string
+                        canonical:
+                          type: string
+                  search:
+                    type: object
+                    properties:
+                      mode:
+                        type: string
+                        enum: [structured, raw]
+                      schema_version:
+                        type: integer
+                        example: 1
+                      canonical_query:
+                        type: string
+                      human_readable:
+                        type: string
+                      match:
+                        type: string
+                        nullable: true
+                        enum: [all, any]
+                      clauses:
+                        type: array
+                        items:
+                          type: object
+                      filters:
+                        type: object
+                        nullable: true
+                      sort:
+                        type: string
+                        nullable: true
+                      order:
+                        type: string
+                        nullable: true
+                      hit_count:
+                        type: integer
+                  errors:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        code:
+                          type: string
+                        message:
+                          type: string
+                        field:
+                          type: string
+                        clause_index:
+                          type: integer
               example:
                 err: ok
                 msg: ''
                 title: 示例
                 total: 1
+                hit_count: 1
+                canonical_query: 'title:"三体"'
+                human_readable: 全部满足：书名包含“三体”
                 books: []
       parameters:
       - name: name
         in: query
-        required: true
+        required: false
         schema:
           type: string
-          description: 搜索关键词。
+          description: 兼容的原始查询或结构化模式下的关键词。原始模式保留复杂嵌套、正则与比较语法。
           example: 三体
+      - name: filters
+        in: query
+        required: false
+        schema:
+          type: string
+          description: JSON 编码的结构化筛选条件，含 schema_version、match（all/any）与 clauses。
+          example: '{"schema_version":1,"match":"all","clauses":[{"field":"title","op":"contains","value":"三体"}]}'
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [title, author, tag, publisher, series, format, rating, pubdate, timestamp, id]
+          description: 排序字段；缺省按相关度或入库顺序。
+      - name: order
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [asc, desc]
+          description: 排序方向；指定 sort 时生效。
       - name: start
         in: query
         required: false
@@ -9187,6 +9160,52 @@ paths:
           type: integer
           minimum: 1
           description: 返回条数，上限受站点配置约束。
+      tags:
+      - user - book | 书库与上传
+  /api/search/fields:
+    get:
+      summary: 获取高级搜索的字段与运算符能力清单
+      description: 访客可访问。返回结构化筛选支持的字段、类型、运算符、限制与 raw 模式说明。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  schema_version:
+                    type: integer
+                    example: 1
+                  fields:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        label:
+                          type: string
+                        type:
+                          type: string
+                        calibre_field:
+                          type: string
+                        ops:
+                          type: array
+                          items:
+                            type: string
+                        negate:
+                          type: boolean
+                  sort:
+                    type: object
+                  limits:
+                    type: object
+                  raw:
+                    type: object
       tags:
       - user - book | 书库与上传
   /api/search/suggestions:
@@ -11941,6 +11960,12 @@ paths:
                         type: integer
                       demo_mode:
                         type: boolean
+                      ai_assistant_enabled:
+                        type: boolean
+                        description: 站内 AI 助手模块开关是否开启；关闭时界面隐藏入口，接口与 WebSocket 拒绝请求。
+                      ai_assistant_configured:
+                        type: boolean
+                        description: 当前模型配置是否可用于发起对话；未配置时不会把对话发送到外部服务。
                       ai_enabled:
                         type: boolean
                         description: AI 模块总开关是否开启。
@@ -24105,6 +24130,809 @@ paths:
                     $ref: '#/components/schemas/McpTokenInfo'
       tags:
       - user - mcp | MCP 工具接口
+  /api/book/{book_id}/social-stats:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 获取单本书的评分与社交统计
+      description: 访客可访问，受站点访问码与书籍可见性约束；统计结果缓存 60 秒，书评、收藏或阅读状态变化后立即失效。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 book.not_found。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  rating_count:
+                    type: integer
+                  rating_average:
+                    type: number
+                    nullable: true
+                  reading_count:
+                    type: integer
+                  finished_count:
+                    type: integer
+                  favorite_count:
+                    type: integer
+                  recommend_count:
+                    type: integer
+              example:
+                err: ok
+                rating_count: 2
+                rating_average: 7.5
+                reading_count: 1
+                finished_count: 3
+                favorite_count: 4
+                recommend_count: 2
+      tags:
+      - user - annotations | 笔记与评论
+  /api/book/{book_id}/reviews:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 列出单本书的公开书评
+      description: 访客可访问，受书籍可见性约束。只返回已通过且未删除的书评；登录读者自己的待审或隐藏书评会置顶返回。最多返回 50 条，不暴露邮箱和其他账号隐私。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 book.not_found。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  total:
+                    type: integer
+                  reviews:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        book_id:
+                          type: integer
+                        reader_id:
+                          type: integer
+                        nickname:
+                          type: string
+                        avatar:
+                          type: string
+                        rating:
+                          type: integer
+                          minimum: 0
+                          maximum: 10
+                        comment:
+                          type: string
+                          maxLength: 5000
+                        status:
+                          type: string
+                          enum:
+                          - pending
+                          - approved
+                          - hidden
+                        update_time:
+                          type: string
+                          nullable: true
+                        is_own:
+                          type: boolean
+      tags:
+      - user - annotations | 笔记与评论
+  /api/book/{book_id}/review:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 获取当前读者对本书的书评
+      description: 需要登录。未提交或已删除时 review 为 null。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  review:
+                    type: object
+                    nullable: true
+                    properties:
+                      id:
+                        type: integer
+                      book_id:
+                        type: integer
+                      reader_id:
+                        type: integer
+                      nickname:
+                        type: string
+                      avatar:
+                        type: string
+                      rating:
+                        type: integer
+                        minimum: 0
+                        maximum: 10
+                      comment:
+                        type: string
+                        maxLength: 5000
+                      status:
+                        type: string
+                        enum:
+                        - pending
+                        - approved
+                        - hidden
+                      update_time:
+                        type: string
+                        nullable: true
+                      is_own:
+                        type: boolean
+      tags:
+      - user - annotations | 笔记与评论
+    post:
+      summary: 提交或编辑当前读者的书评
+      description: 需要登录。每位读者每本书仅一条书评，重复提交视为编辑；评分必须为 0 到 10 的整数，书评最多 5000 字。被管理员禁止发表书评的账号返回 review.banned。审核开关开启时状态为 pending，否则为 approved；已被管理员隐藏的书评编辑或删除后重新提交仍保持 hidden，需管理员通过或恢复。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - rating
+              properties:
+                rating:
+                  type: integer
+                  minimum: 0
+                  maximum: 10
+                comment:
+                  type: string
+                  maxLength: 5000
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、params.invalid、review.banned、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  review:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      book_id:
+                        type: integer
+                      reader_id:
+                        type: integer
+                      rating:
+                        type: integer
+                      comment:
+                        type: string
+                      status:
+                        type: string
+                        enum:
+                        - pending
+                        - approved
+                        - hidden
+      tags:
+      - user - annotations | 笔记与评论
+    delete:
+      summary: 软删除当前读者对本书的书评
+      description: 需要登录。删除后书评不再公开展示，读者可再次提交恢复或重新创建记录；已被管理员隐藏的书评删除后重新提交仍保持 hidden。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、review.not_found、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  deleted:
+                    type: boolean
+                    example: true
+      tags:
+      - user - annotations | 笔记与评论
+  /api/admin/book-reviews:
+    get:
+      summary: 分页列出待审核或已审核的书评
+      description: 需要站点管理员权限。可按状态筛选，响应包含管理员可见的隐藏前状态、首次提交时间与删除时间字段。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - pending
+          - approved
+          - hidden
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 1
+          minimum: 1
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、permission.not_admin、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  page_size:
+                    type: integer
+                  reviews:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        book_id:
+                          type: integer
+                        reader_id:
+                          type: integer
+                        nickname:
+                          type: string
+                        avatar:
+                          type: string
+                        rating:
+                          type: integer
+                          minimum: 0
+                          maximum: 10
+                        comment:
+                          type: string
+                          maxLength: 5000
+                        status:
+                          type: string
+                          enum:
+                          - pending
+                          - approved
+                          - hidden
+                        update_time:
+                          type: string
+                          nullable: true
+                        is_own:
+                          type: boolean
+                        prev_status:
+                          type: string
+                          nullable: true
+                          enum:
+                          - pending
+                          - approved
+                          - hidden
+                          - null
+                        create_time:
+                          type: string
+                          nullable: true
+                        deleted_at:
+                          type: string
+                          nullable: true
+      tags:
+      - admin - system | 系统管理
+    post:
+      summary: 审核或物理删除一条书评
+      description: 需要站点管理员权限。action 为 approve、hide、restore 或 delete；restore 只适用于隐藏状态并还原隐藏前状态；delete 物理删除书评及投票记录。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              - action
+              properties:
+                id:
+                  type: integer
+                action:
+                  type: string
+                  enum:
+                  - approve
+                  - hide
+                  - restore
+                  - delete
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、review.not_found、permission.not_admin、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  deleted:
+                    type: boolean
+                  review:
+                    type: object
+                    nullable: true
+      tags:
+      - admin - system | 系统管理
+
+  /api/book-list:
+    get:
+      summary: 列出本人书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListCollection'
+    post:
+      summary: 新建私有书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookListName'
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListResult'
+  /api/book-list/{list_id}:
+    parameters:
+    - name: list_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    get:
+      summary: 读取本人书单和可见图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListDetail'
+    patch:
+      summary: 重命名本人书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookListName'
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+    delete:
+      summary: 删除本人书单和分享链接
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+  /api/book-list/{list_id}/book/{book_id}:
+    parameters:
+    - name: list_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: 加入可查看的图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+    delete:
+      summary: 从书单移出图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+  /api/book-list/{list_id}/share:
+    parameters:
+    - name: list_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: 开启只读分享
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListResult'
+    delete:
+      summary: 撤销分享链接
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+  /api/shared-book-list/{token}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
+    get:
+      summary: 按当前访问账号权限读取分享书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListShared'
+
+  /api/admin/book/format-pruning:
+    get:
+      summary: 查看格式精简工具配置与任务状态
+      description: 需要站点管理员权限。返回可选格式组、当前或最近一次任务的统计与后台任务进度。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                          example: pdf
+                        label:
+                          type: string
+                          example: PDF
+                        formats:
+                          type: array
+                          items:
+                            type: string
+                  status:
+                    type: object
+                    properties:
+                      is_running:
+                        type: boolean
+                      task_id:
+                        type: integer
+                        nullable: true
+                      dry_run:
+                        type: boolean
+                      total:
+                        type: integer
+                      checked:
+                        type: integer
+                      cleaned:
+                        type: integer
+                      deleted_formats:
+                        type: integer
+                      protected:
+                        type: integer
+                      skipped:
+                        type: integer
+                      failed:
+                        type: integer
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            book_id:
+                              type: integer
+                            error:
+                              type: string
+                      last_message:
+                        type: string
+                      task:
+                        type: object
+                        nullable: true
+              example:
+                err: ok
+                groups:
+                - key: pdf
+                  label: PDF
+                  formats:
+                  - PDF
+                status:
+                  is_running: false
+                  task_id: 1
+                  dry_run: false
+                  total: 13
+                  checked: 13
+                  cleaned: 2
+                  deleted_formats: 2
+                  protected: 1
+                  skipped: 9
+                  failed: 0
+                  errors: []
+                  last_message: 格式精简任务已完成
+                  task:
+                    id: 1
+                    status: completed
+                    progress: 100
+      tags:
+      - admin - library | 书库管理
+    post:
+      summary: 启动格式精简检查或清理任务
+      description: 需要站点管理员权限。按格式组批量清理书库冗余格式；禁止一次选择全部格式组；只删除仍保留至少一种其他格式的书籍的目标格式。请求在后台执行，返回时任务已排入队列。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - groups
+              properties:
+                groups:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                    - pdf
+                    - epub
+                    - kindle
+                    - txt
+                    - docx
+                  description: 要清理的格式组；不能同时包含全部五个值
+                dry_run:
+                  type: boolean
+                  default: false
+                  description: 为 true 时只统计，不删除任何文件
+                idlist:
+                  type: array
+                  items:
+                    type: integer
+                  description: 可选，限定处理的书籍 ID 列表，空列表不处理任何书籍，仅省略时扫描全库
+            example:
+              groups:
+              - pdf
+              - txt
+              dry_run: false
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、params.groups.empty、params.groups.all、params.groups.invalid、params.error.idlist、plugin.disabled、task.running、task.unavailable、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+                    nullable: true
+                  status:
+                    type: object
+              example:
+                err: ok
+                msg: 格式精简清理任务已启动，右上角可以查看进度
+                task_id: 1
+                status:
+                  is_running: true
+                  checked: 0
+      tags:
+      - admin - library | 书库管理
+  /api/admin/book/format-pruning/cancel:
+    post:
+      summary: 取消运行中的格式精简任务
+      description: 需要站点管理员权限。请求体可指定 task_id；省略时取消当前正在运行的格式精简任务。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                task_id:
+                  type: integer
+            example:
+              task_id: 1
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、task.not_found、task.not_running、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+              example:
+                err: ok
+                msg: 已请求取消格式精简任务
+                task_id: 1
+      tags:
+      - admin - library | 书库管理
 components:
   parameters:
     AudiobookStudioProject:
@@ -24462,6 +25290,79 @@ components:
       type: string
       description: 站点默认语言。空字符串表示跟随浏览器。
       enum: ['', zh-CN, en-US, ru-RU]
+    BookListName:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+    BookListSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        share_token:
+          type: string
+          nullable: true
+    BookListStatus:
+      type: object
+      properties:
+        err:
+          type: string
+          example: ok
+        msg:
+          type: string
+    BookListCollection:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - type: object
+        properties:
+          lists:
+            type: array
+            items:
+              $ref: '#/components/schemas/BookListSummary'
+    BookListResult:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - type: object
+        properties:
+          list:
+            $ref: '#/components/schemas/BookListSummary'
+    BookListVisibleBooks:
+      type: object
+      properties:
+        books:
+          type: array
+          items:
+            type: object
+            description: 书库图书摘要，按访问者权限过滤。
+            properties:
+              id:
+                type: integer
+              title:
+                type: string
+              author:
+                type: string
+              img:
+                type: string
+    BookListDetail:
+      allOf:
+      - $ref: '#/components/schemas/BookListResult'
+      - $ref: '#/components/schemas/BookListVisibleBooks'
+    BookListShared:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - $ref: '#/components/schemas/BookListVisibleBooks'
+      - type: object
+        properties:
+          name:
+            type: string
+  securitySchemes:
+
   securitySchemes:
     basicAuth:
       type: http
