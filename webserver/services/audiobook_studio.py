@@ -22,9 +22,7 @@ from book2audio.script import (
     parse_voicebook_script,
     write_voicebook_script,
 )
-from book2audio.tool_pipeline import SPEAKABLE_RE
-
-from webserver.services.audiobook_voices import EDGE_SPEAKABLE
+from book2audio.tool_pipeline import speakable_pattern as speakable
 
 
 def _ffmpeg_command():
@@ -35,10 +33,6 @@ def _ffmpeg_command():
         if bundled.is_file():
             return str(bundled)
     return "ffmpeg"
-
-
-def speakable(engine):
-    return EDGE_SPEAKABLE if engine == "edgetts" else SPEAKABLE_RE
 
 
 def line(tag, text):

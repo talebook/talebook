@@ -11,6 +11,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
+from book2audio.chapters import clean_draft
 from sqlalchemy.orm import defer
 from tornado.web import HTTPError
 
@@ -49,7 +50,6 @@ from webserver.services.audiobook import (
     stable_json_hash,
     utcnow,
 )
-from webserver.services.audiobook_chapters import clean_draft
 
 
 def snapshot(edition):
@@ -532,7 +532,7 @@ class StudioTakes(StudioProjectHandler):
                 write_voicebook_script(script, path / "take.script")
                 runner = VoicebookProcess(AudiobookStorage())
                 proc = await asyncio.create_subprocess_exec(
-                    *runner.generation_command(engine),
+                    *runner.command,
                     "generate",
                     str(path / "take.script"),
                     "-o",

@@ -155,10 +155,7 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
     $dependencies = Join-Path $context 'dependencies'
     & $Python @pythonArgs -m pip install --no-build-isolation --no-deps --requirement (Join-Path $PSScriptRoot 'requirements.lock') --target $dependencies
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the Windows backend dependencies.' }
-    $voicebook = @(Get-Content -LiteralPath (Join-Path $repo 'requirements.txt') | Where-Object { $_ -match '^voicebook-tool @ https://github\.com/talebook/voicebook/archive/[0-9a-f]{40}\.tar\.gz$' })
-    if ($voicebook.Count -ne 1) { throw 'Expected one commit-pinned Voicebook requirement.' }
-    # Let pip install the build backend declared by the pinned Voicebook source.
-    & $Python @pythonArgs -m pip install --no-deps --target $dependencies $voicebook[0]
+    & $Python @pythonArgs -m pip install --no-deps --target $dependencies (Join-Path $repo 'voicebook')
     if ($LASTEXITCODE -ne 0) { throw 'Could not install Voicebook for Windows.' }
 
     & robocopy.exe (Join-Path $repo 'webserver') (Join-Path $context 'webserver') /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD __pycache__ /XF *.pyc auto.py manual.py
@@ -187,7 +184,7 @@ location @nuxt { proxy_pass http://127.0.0.1:9000; }
         }
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'start-upgrade.ps1') -Destination $upgrade
         Add-Type -Path (Join-Path $PSScriptRoot 'AppService.cs') -ReferencedAssemblies System.ServiceProcess.dll -OutputType ConsoleApplication -OutputAssembly (Join-Path $upgrade 'AppService.exe')
-        & $Python @pythonArgs (Join-Path $tools 'windows_image.py') $repo $context $baseId $expected (Get-FileHash -LiteralPath $nginxArchive).Hash $voicebook[0] $Version $Sequence $Commit
+        & $Python @pythonArgs (Join-Path $tools 'windows_image.py') $repo $context $baseId $expected (Get-FileHash -LiteralPath $nginxArchive).Hash $Version $Sequence $Commit
         if ($LASTEXITCODE -ne 0) { throw 'Could not stamp the Windows SPA image.' }
     }
 

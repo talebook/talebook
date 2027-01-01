@@ -121,13 +121,14 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 FROM application-base AS server
 
 COPY requirements.txt /tmp/
-RUN --mount=from=python-wheel-build,source=/opt/wheels,target=/tmp/talebook-wheels,ro \
+RUN --mount=type=bind,source=voicebook,target=/tmp/voicebook \
+    --mount=from=python-wheel-build,source=/opt/wheels,target=/tmp/talebook-wheels,ro \
     --mount=type=cache,target=/root/.cache/pip \
     python3 -m pip install \
         --no-index \
         --find-links=/tmp/talebook-wheels \
         psutil cffi "pillow>=10.4.0" && \
-    python3 -m pip install -r /tmp/requirements.txt
+    cd /tmp && python3 -m pip install -r /tmp/requirements.txt
 
 
 # ----------------------------------------

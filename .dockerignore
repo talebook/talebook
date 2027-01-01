@@ -4,6 +4,14 @@
 !Dockerfile
 !requirements.txt
 !requirements-test.txt
+!voicebook/
+!voicebook/pyproject.toml
+!voicebook/README.md
+!voicebook/src/
+!voicebook/src/**
+voicebook/.venv
+voicebook/tests
+voicebook/dist
 !server.py
 !scripts/
 !scripts/upgrade/

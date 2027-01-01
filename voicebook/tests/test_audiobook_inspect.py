@@ -6,7 +6,7 @@ from book2audio.books import BookChapter, BookDocument
 from book2audio.machine import GenerationCancelled
 
 from scripts.benchmark_audiobook_roles import BOOKS, read_reference, review_candidates, score
-from webserver.services.audiobook_inspect import cast_roles, dialogue, inspect_book
+from book2audio.inspection import cast_roles, dialogue, inspect_book
 
 
 def chapters(*bodies):
@@ -16,7 +16,7 @@ def chapters(*bodies):
 def test_cast_preview_and_saved_script_agree_on_lead_role(tmp_path, monkeypatch):
     quote = "杨间说道：“" + "门外还有人正在敲门。" * 6 + "”"
     book = BookDocument("选角测试", chapters=chapters(quote, quote + "张伟道：“知道了。”"))
-    monkeypatch.setattr("webserver.services.audiobook_inspect.read_book", lambda _: book)
+    monkeypatch.setattr("book2audio.inspection.read_book", lambda _: book)
     script = inspect_book("test.epub", tmp_path / "book.script", cancel=tmp_path / "cancel", attempt="first")
     preview = json.loads((tmp_path / "casting.json").read_text())
     assert preview["language"] == book.language
@@ -124,7 +124,7 @@ def test_reference_lists_are_separate_and_aliases_count_once():
 def test_epub_duplicate_headings_and_page_continuations_keep_paragraph_locators():
     from book2audio.books import BookDocument, BookParagraph
 
-    from webserver.services.audiobook_chapters import clean_book
+    from book2audio.chapters import clean_book
 
     def section(index, source, title, *rows):
         return BookChapter(index, title, "\n".join(rows), source_key=source,
@@ -150,7 +150,7 @@ def test_epub_duplicate_headings_and_page_continuations_keep_paragraph_locators(
 def test_pending_draft_cleanup_protects_manual_changes_and_chapter_ids():
     from copy import deepcopy
 
-    from webserver.services.audiobook_chapters import clean_draft
+    from book2audio.chapters import clean_draft
 
     def section(i, title, text):
         return {
@@ -176,7 +176,7 @@ def test_pending_draft_cleanup_protects_manual_changes_and_chapter_ids():
 
 
 def test_deduplication_only_tolerates_an_extra_stop_in_long_matching_chapters():
-    from webserver.services.audiobook_chapters import clean_sections
+    from book2audio.chapters import clean_sections
 
     def pair(body, other):
         return [{"title": "第一章", "source_key": f"{i}.html#id", "lines": [{"text": line, "tag": "杨间"}]}
