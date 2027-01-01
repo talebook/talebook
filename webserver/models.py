@@ -12,6 +12,8 @@ import time
 import bcrypt
 from social_sqlalchemy.storage import JSONType, SQLAlchemyMixin
 from sqlalchemy import (
+
+BOOK_LIST_NAME_MAX_LENGTH = 100
     BigInteger,
     Boolean,
     Column,
