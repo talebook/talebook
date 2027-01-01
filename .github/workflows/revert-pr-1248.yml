@@ -1,0 +1,26 @@
+name: Prepare revert for PR 1248
+
+on:
+  push:
+    branches:
+      - revert-pr-1248
+
+permissions:
+  contents: write
+
+jobs:
+  revert:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Revert PR 1248
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git revert -m 1 --no-edit be8dbb158ddd539c7959c80aa34875bfb4f245fb
+          git rm .github/workflows/revert-pr-1248.yml
+          git commit --amend --no-edit
+          git push origin HEAD:refs/heads/revert-pr-1248
