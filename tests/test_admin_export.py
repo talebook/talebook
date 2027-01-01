@@ -107,20 +107,21 @@ class TestDataExportRender(unittest.TestCase):
         ]
         return data
 
-    def test_csv_zip_contains_utf8_chinese_headers_and_files(self):
+    def test_csv_zip_contains_utf8_files_with_column_headers(self):
         payload = render_export("csv", self._data())
         archive = zipfile.ZipFile(io.BytesIO(payload))
         self.assertIn("用户.csv", archive.namelist())
         content = archive.read("用户.csv").decode("utf-8")
-        self.assertIn("用户名", content)
+        self.assertEqual(content.splitlines()[0], ",".join(dict(EXPORT_COLUMNS)["用户"]))
+        self.assertIn("alice", content)
 
     def test_csv_formula_injection_is_defended(self):
         data = self._data(username="=cmd()")
         payload = render_export("csv", data)
         archive = zipfile.ZipFile(io.BytesIO(payload))
         content = archive.read("用户.csv").decode("utf-8")
-        self.assertNotIn("=cmd()", content)
-        self.assertIn("'=cmd()", content)
+        cells = content.splitlines()[1].split(",")
+        self.assertEqual(cells[1], "'=cmd()")
 
     def test_csv_safe_covers_formula_prefixes(self):
         for value in ("=1", "+1", "-1", "@x", "plain"):
