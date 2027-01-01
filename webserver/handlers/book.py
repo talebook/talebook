@@ -2199,6 +2199,41 @@ def candle_reader_version():
     return "dev"
 
 
+READER_CSP = (
+    "default-src 'self'{static_host}; "
+    "script-src 'self' 'nonce-{nonce}' blob:{static_host}; "
+    "style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com{static_host}; "
+    "font-src 'self' data: blob: https://fonts.gstatic.com{static_host}; "
+    "img-src 'self' data: blob: https: http:{static_host}; "
+    "media-src 'self' data: blob:{static_host}; "
+    "connect-src 'self' https://fonts.gstatic.com{static_host}; "
+    "frame-src 'self' blob: data:; "
+    "worker-src 'self' blob:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'self'"
+)
+READER_CSP_TEMPLATES = {"book/creader.html", "book/readium.html", "book/epubjs.html"}
+READEST_ERROR_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+)
+
+
+def _reader_static_host_source(handler):
+    host = str(CONF.get("static_host") or "").strip().rstrip("/")
+    if not host:
+        return ""
+    if "://" not in host:
+        cdn_url = str(getattr(handler, "cdn_url", "") or "").rstrip("/")
+        if cdn_url.startswith(("http://", "https://")):
+            host = cdn_url
+        else:
+            protocol = getattr(getattr(handler, "request", None), "protocol", None) or "http"
+            host = "%s://%s" % (protocol, host)
+    return " " + host
+
+
 class BookRead(BaseHandler):
     def _reader_user_json(self):
         """阅读页的当前读者，交给阅读器的 user 回调；游客为 null。转义 < 防止提前结束脚本。"""
@@ -2214,9 +2249,18 @@ class BookRead(BaseHandler):
 
     def render_epub(self, book, is_ready, audiobook_edition=None, viewer=None):
         viewer = viewer or CONF["EPUB_VIEWER"]
-        user = self.current_user
-        self.html_page(
-            "book/" + viewer,
+        template = "book/" + viewer
+        user = getattr(self, "_current_user", None)
+        if user is None and hasattr(self, "cookies_cache"):
+            user = self.current_user
+        csp_nonce = os.urandom(16).hex()
+        if template in READER_CSP_TEMPLATES:
+            self.set_header(
+                "Content-Security-Policy",
+                READER_CSP.format(nonce=csp_nonce, static_host=_reader_static_host_source(self)),
+            )
+        result = self.html_page(
+            template,
             {
                 "book": book,
                 "epub_dir": "/get/extract/%s" % book["id"],
@@ -2226,10 +2270,12 @@ class BookRead(BaseHandler):
                 "reader_user_json": self._reader_user_json(),
                 "reader_progress_account": progress_account_id(user) if user and viewer == "creader.html" else "",
                 "audiobook_edition_id": audiobook_edition.id if audiobook_edition else None,
+                "csp_nonce": csp_nonce,
             },
         )
         if viewer == "creader.html":
             self.set_header("Cache-Control", "private, no-store")
+        return result
 
     def render_readest(self, book):
         book_id = book["id"]
@@ -2328,6 +2374,7 @@ class BookRead(BaseHandler):
 
         if use_readest and ConvertService().is_book_converting(book):
             self.set_status(409)
+            self.set_header("Content-Security-Policy", READEST_ERROR_CSP)
             return self.html_page(
                 "book/readest_error.html",
                 {
@@ -3104,13 +3151,13 @@ class BookSeparate(BaseHandler):
 class BookSaveMeta(BaseHandler):
     @js
     @auth
-    def post(self, bid):
+    async def post(self, bid):
         book_id = int(bid)
         if not self.current_user.can_edit() or not (self.is_admin() or self.is_book_owner(book_id, self.user_id())):
             return {"err": "user.no_permission", "msg": _("无权限，非管理员或书籍所有者无法操作")}
 
         fmt = self.get_argument("fmt", None)
-        return self.save_book_meta(book_id, fmt=fmt)
+        return await self.save_book_meta(book_id, fmt=fmt)
 
 
 class BookScoped(BaseHandler):

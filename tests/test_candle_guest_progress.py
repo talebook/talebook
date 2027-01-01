@@ -114,7 +114,7 @@ class TestCandleGuestProgress(unittest.TestCase):
         self.assertNotIn(restore, account)
 
         def host_script(html):
-            script = html.split('<script type="module">', 1)[1].split("</script>", 1)[0]
+            script = html.split('<script type="module"', 1)[1].split(">", 1)[1].split("</script>", 1)[0]
             return "\n".join(line for line in script.splitlines() if not line.strip().startswith("import "))
 
         result = subprocess.run(
