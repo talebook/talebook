@@ -20,6 +20,7 @@ from webserver.handlers.admin_opds_sources import AdminOpdsSources
 from webserver.handlers.base import BaseHandler, auth, is_admin, js, reader_identity_error
 from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import BookShare, Item, PersonalBookList, PersonalBookListEntry, Reader, ScanFile, is_duplicate_key_error
+from webserver.services import site_stats
 from webserver.services.aliases import AliasService
 from webserver.services.autofill import AutoFillService
 from webserver.services.batch_convert import BatchConvertService
@@ -568,6 +569,18 @@ class AdminSettings(BaseHandler):
         if "REVIEW_REQUIRES_APPROVAL" in data and type(data["REVIEW_REQUIRES_APPROVAL"]) is not bool:
             return {"err": "params.review_requires_approval", "msg": _("书评审核开关需要布尔值")}
 
+        if "SITE_STATS_ENABLED" in data and type(data["SITE_STATS_ENABLED"]) is not bool:
+            return {"err": "params.site_stats_enabled", "msg": _("站点统计开关需要布尔值")}
+        if "SITE_STATS_ENABLED" in data or "SITE_STATS_CODE" in data:
+            try:
+                enabled = data.get("SITE_STATS_ENABLED", CONF.get("SITE_STATS_ENABLED", False))
+                code = data.get("SITE_STATS_CODE", CONF.get("SITE_STATS_CODE", ""))
+                normalized = site_stats.normalize_site_stats(enabled, code)
+            except site_stats.SiteStatsError as e:
+                return {"err": "params.site_stats", "msg": str(e)}
+            data["SITE_STATS_ENABLED"] = normalized["enabled"]
+            data["SITE_STATS_CODE"] = normalized["code"]
+
         if "AUDIOBOOK_BACKUP_RETENTION" in data:
             try:
                 retention = int(data["AUDIOBOOK_BACKUP_RETENTION"])
@@ -659,6 +672,8 @@ class AdminSettings(BaseHandler):
             "settings_path",
             "avatar_service",
             "google_analytics_id",
+            "SITE_STATS_ENABLED",
+            "SITE_STATS_CODE",
             # 人机验证配置
             "CAPTCHA_PROVIDER",
             "CAPTCHA_ENABLE_FOR_REGISTER",

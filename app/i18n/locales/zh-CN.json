@@ -1175,6 +1175,7 @@
       "title": "系统设置",
       "section": {
         "basicInfo": "基础信息",
+        "siteStats": "站点统计",
         "userSettings": "用户设置",
         "socialLogin": "社交网络登录",
         "emailService": "邮件服务",
@@ -1217,6 +1218,8 @@
       },
       "label": {
         "navSection": "配置分类",
+        "siteStatsEnabled": "开启站点统计",
+        "siteStatsCode": "统计脚本代码",
         "siteTitle": "网站标题",
         "siteAnnouncement": "网站公告",
         "siteFooter": "网站脚注",
@@ -1322,6 +1325,12 @@
         "geetest": "GeeTest (极验)"
       },
       "message": {
+        "siteStatsInfo": "站点统计：仅管理员可配置的统计脚本片段。开启后，前台页面会按此代码注入执行；关闭后，前台不注入，公开配置中的代码恒为空。",
+        "siteStatsEnabledHint": "开启状态：前台页面会注入这些脚本执行。",
+        "siteStatsDisabledHint": "关闭状态：前台页面不注入任何脚本。",
+        "siteStatsCodeLengthHint": "代码长度 {codeLength}/{codeMax} 字符",
+        "siteStatsScriptCountHint": "脚本数量 {scriptCount}/{scriptMax}",
+        "siteStatsPrivacy": "注意：管理员配置的脚本可能访问页面数据与用户信息。",
         "emailServiceInfo": "邮箱注册、推送 Kindle 依赖此配置 (SMTP 服务器地址可带端口，或者不带端口，默认为 465 号)",
         "bookCategoriesInfo": "配置「分类导航」页面里预设的分类。添加书籍时，若书名或者作者名称出现以下分类，则自动添加对应的标签。",
         "bookInfoSourcesInfo": "配置从互联网获取书籍元数据的来源。支持多个信息源同时启用。",

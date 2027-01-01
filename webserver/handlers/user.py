@@ -22,6 +22,7 @@ from webserver.handlers.captcha import check_captcha
 from webserver.i18n import UI_LANGUAGES, _
 from webserver.models import Device, Message, Reader, is_duplicate_key_error
 from webserver.plugins.push.base import PUSH_CAPABILITY
+from webserver.services import site_stats
 from webserver.services.mail import MailService
 from webserver.services.plugin_runtime import PluginRuntime, ensure_runtime_installations
 from webserver.settings import settings as default_settings
@@ -590,6 +591,18 @@ class SiteLocale(web.RequestHandler):
         return {"err": "ok", "site_default_locale": locale if locale in UI_LANGUAGES else ""}
 
 
+class SiteStats(web.RequestHandler):
+    """公开站点统计配置：{enabled, code}，code 在关闭时恒为空字符串。"""
+
+    @js
+    def get(self):
+        self.set_header("Cache-Control", "no-store")
+        payload = site_stats.public_site_stats_config(
+            bool(CONF.get("SITE_STATS_ENABLED", False)), CONF.get("SITE_STATS_CODE", "")
+        )
+        return {"err": "ok", **payload}
+
+
 class Welcome(BaseHandler):
     def should_be_invited(self):
         pass
@@ -733,6 +746,7 @@ class UserDevices(BaseHandler):
 def routes():
     return [
         (r"/api/site/locale", SiteLocale),
+        (r"/api/site_stats", SiteStats),
         (r"/api/welcome", Welcome),
         (r"/api/user/info", UserInfo),
         (r"/api/user/messages", UserMessages),

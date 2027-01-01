@@ -11833,6 +11833,30 @@ paths:
                 notes: []
       tags:
       - user - koreader | KOReader 同步
+  /api/site_stats:
+    get:
+      summary: 读取站点统计配置
+      description: 访客可访问。只返回统计开关与脚本代码；关闭时 code 恒为空字符串，不暴露任何其他设置。配置被手改且不合法时同样不下发脚本。
+      security: []
+      responses:
+        '200':
+          description: 站点的统计配置。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  enabled:
+                    type: boolean
+                    description: 是否启用站点统计。
+                  code:
+                    type: string
+                    description: 统计脚本代码；enabled 为 false 时恒为空字符串。
+      tags:
+      - user - account | 账户
   /api/site/locale:
     get:
       summary: 读取站点默认语言

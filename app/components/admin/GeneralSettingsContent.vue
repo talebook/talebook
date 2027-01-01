@@ -144,6 +144,21 @@
                             </template>
                         </template>
 
+                        <template v-if="card.key === 'siteStats'">
+                            <p class="text-caption mb-2">
+                                {{ siteStatsStateHint }}
+                            </p>
+                            <p class="text-caption mb-2">
+                                {{ t('admin.settings.message.siteStatsCodeLengthHint', { codeLength: siteStatsCodeLength, codeMax: 10000 }) }}
+                            </p>
+                            <p class="text-caption mb-2">
+                                {{ t('admin.settings.message.siteStatsScriptCountHint', { scriptCount: siteStatsScriptCount, scriptMax: 10 }) }}
+                            </p>
+                            <p class="text-caption mb-2">
+                                {{ t('admin.settings.message.siteStatsPrivacy') }}
+                            </p>
+                        </template>
+
                         <div
                             v-if="card.buttons && card.buttons.length"
                             class="mt-2 mb-2"
@@ -583,10 +598,13 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, computed, nextTick, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useHead, useNuxtApp } from 'nuxt/app';
 import { useDisplay } from 'vuetify';
+import { useSiteLocaleOptions } from '@/composables/useSiteLocaleOptions';
 import SSLManager from '~/components/SSLManager.vue';
 import RoutePageToolbar from '@/components/RoutePageToolbar.vue';
 import { useMainStore } from '@/stores/main';
+import { countSiteStatsScripts } from '@/utils/site-stats';
 
 const store = useMainStore();
 const { $backend, $alert } = useNuxtApp();
@@ -597,7 +615,7 @@ const display = useDisplay();
 store.setNavbar(true);
 
 const sns_items = ref([]);
-const settings = ref({ FRIENDS: [], SOCIALS: [] }); // Init with defaults to avoid v-if errors
+const settings = ref({ FRIENDS: [], SOCIALS: [], SITE_STATS_ENABLED: false, SITE_STATS_CODE: '' }); // Init with defaults to avoid v-if errors
 const friendKeys = new WeakMap();
 const friendDeleteButtons = new WeakMap();
 const friendOrderStatus = ref('');
@@ -689,6 +707,14 @@ const captchaProviders = [
     { text: 'Cloudflare Turnstile', value: 'turnstile' },
 ];
 
+const siteStatsCode = computed(() => (settings.value.SITE_STATS_CODE || ''));
+const siteStatsCodeLength = computed(() => siteStatsCode.value.length);
+const siteStatsScriptCount = computed(() => countSiteStatsScripts(siteStatsCode.value));
+const siteStatsEnabled = computed(() => settings.value.SITE_STATS_ENABLED === true);
+const siteStatsStateHint = computed(() => (siteStatsEnabled.value
+    ? t('admin.settings.message.siteStatsEnabledHint')
+    : t('admin.settings.message.siteStatsDisabledHint')));
+
 const cards = computed(() => [
     {
         key: 'basicInfo',
@@ -731,6 +757,15 @@ const cards = computed(() => [
                     { icon: 'mdi-account', key: 'INVITE_MESSAGE', type: 'textarea', label: t('admin.settings.label.inviteMessage') },
                 ],
             },
+        ],
+    },
+    {
+        key: 'siteStats',
+        title: t('admin.settings.section.siteStats'),
+        subtitle: t('admin.settings.message.siteStatsInfo'),
+        fields: [
+            { icon: 'mdi-shield-check', key: 'SITE_STATS_ENABLED', label: t('admin.settings.label.siteStatsEnabled'), type: 'checkbox' },
+            { icon: 'mdi-code', key: 'SITE_STATS_CODE', label: t('admin.settings.label.siteStatsCode'), type: 'textarea' },
         ],
     },
     {
@@ -957,7 +992,7 @@ const cards = computed(() => [
 
 // 左侧导航分组：定义分组内包含的分类 key 及其顺序
 const navGroupDefs = [
-    { key: 'site', titleKey: 'admin.settings.group.site', keys: ['basicInfo', 'bookCategories', 'friendshipLinks'] },
+    { key: 'site', titleKey: 'admin.settings.group.site', keys: ['basicInfo', 'siteStats', 'bookCategories', 'friendshipLinks'] },
     { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'socialLogin', 'captchaSettings'] },
     { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings', 'koreaderSettings'] },
     { key: 'system', titleKey: 'admin.settings.group.system', keys: ['advancedSettings', 'calibreLibrary', 'databaseManagement', 'sslManagement', 'trashManagement', 'updateCheck'] },
@@ -1109,6 +1144,9 @@ const save_settings = () => {
                     store.sys.upload.max_books = rsp.rsp.MAX_UPLOAD_BOOKS;
                 }
                 if ($alert) $alert('success', t('admin.settings.message.saveSuccess'));
+                if (import.meta.client) {
+                    window.dispatchEvent(new Event('talebook:site-stats-refresh'));
+                }
             }
         });
 };

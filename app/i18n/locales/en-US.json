@@ -1155,6 +1155,7 @@
       "title": "System Settings",
       "section": {
         "basicInfo": "Basic Info",
+        "siteStats": "Site Stats",
         "userSettings": "User Settings",
         "socialLogin": "Social Login",
         "emailService": "Email Service",
@@ -1197,6 +1198,8 @@
       },
       "label": {
         "navSection": "Section",
+        "siteStatsEnabled": "Enable site stats",
+        "siteStatsCode": "Site stats script code",
         "siteTitle": "Site Title",
         "siteAnnouncement": "Site Announcement",
         "siteFooter": "Site Footer",
@@ -1302,6 +1305,12 @@
         "geetest": "GeeTest"
       },
       "message": {
+        "siteStatsInfo": "Site stats: a script fragment that only the admin can configure. When enabled, public pages inject and run it; when disabled, public pages inject nothing and the public config code is always empty.",
+        "siteStatsEnabledHint": "Enabled: public pages inject and run these scripts.",
+        "siteStatsDisabledHint": "Disabled: public pages do not inject any script.",
+        "siteStatsCodeLengthHint": "Code length: {codeLength}/{codeMax} characters",
+        "siteStatsScriptCountHint": "Script count: {scriptCount}/{scriptMax}",
+        "siteStatsPrivacy": "Note: scripts configured by the admin may access page data and user info.",
         "emailServiceInfo": "Email registration and Kindle push rely on this configuration (SMTP server address can include port or not, default is 465)",
         "bookCategoriesInfo": "Configure preset categories for the 'Categories' page. When adding books, if the book title or author name contains these categories, the corresponding tags will be automatically added.",
         "bookInfoSourcesInfo": "Configure sources for fetching book metadata from the internet. Multiple sources can be enabled simultaneously.",

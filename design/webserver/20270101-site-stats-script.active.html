@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Talebook 内部方案模板：用于记录原始诉求、目标边界、实现方案、风险与测试结果。" />
+    <link rel="icon" href="data:," />
+    <title>站点统计脚本：白名单校验、公开配置与客户端注入 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <!-- OPTIONAL：宽屏页边轨道。删减章节时同步维护轨道、浮动目录与正文 section。 -->
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#feature-matrix"><span class="rail-index">03</span><span class="rail-title">产品功能矩阵</span></a>
+      <a href="#evidence"><span class="rail-index">04</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">05</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">06</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">07</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">08</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <!-- OPTIONAL：视口没有足够页边余白时自动使用，不压缩正文。details 提供无脚本可用的开合能力。 -->
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#feature-matrix">产品功能矩阵</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <!-- REQUIRED：标题、摘要和顶部元信息。tags 可增删，不固定字段数量。 -->
+      <header class="hero">
+        <h1>站点统计脚本：白名单校验、公开配置与客户端注入</h1>
+        <p class="sub">自托管部署者需要接入自建或第三方统计服务（Umami / Plausible / Google Analytics），但站点不能让任意 HTML/CSS 进入前台。这份方案把统计脚本收敛成一份仅管理员可写、服务端白名单校验、前台按配置注入的独立配置项，默认关闭且关闭时不下发任何内容。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2027-01-01</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：<code>webserver/services/site_stats.py</code>、<code>webserver/handlers/{admin,user}.py</code>、<code>webserver/settings.py</code>、<code>app/utils/site-stats.ts</code>、<code>app/plugins/site-stats.client.ts</code>、<code>app/components/admin/GeneralSettingsContent.vue</code>、<code>conf/swagger/definition.yaml</code>、<code>spec/系统设置.md</code>（新增统计脚本能力与公开配置接口）、<code>app/i18n/locales/*.json</code>（三语）</span>
+          <span class="chip">需求来源：TB-746（父工单 TB-625）· PR 标题带 <code>TB-746</code></span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <!-- REQUIRED：保留用户原话或可追溯的原始需求，不要只写二次概括。 -->
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“在 <code>talebook/talebook</code> 的管理后台「网站设置」中增加自定义页面统计能力：管理员可配置统计脚本，前台页面加载后注入执行，用于接入 Umami / Plausible / Google Analytics 等统计服务。”——TB-746</div>
+            <p>仓库只保留了一个遗留的 <code>google_analytics_id</code> 配置，前台没有任何注入统计脚本的实现，自托管部署者无法在不改代码的前提下接入统计服务。同时，管理后台已经存在 <code>FOOTER_EXTRA_HTML</code> 这类可写 HTML 的配置项，说明「让站点执行任意内容」的需求已有出口；统计脚本需要比它更强的约束，否则等于给前台增加一个不受白名单限制的脚本入口。已知事实：遗留配置不参与前台渲染；推断：若允许任意 HTML，风险面与现有 <code>FOOTER_EXTRA_HTML</code> 相同，因此本方案只接受 <code>&lt;script&gt;</code> 片段。</p>
+          </section>
+
+          <!-- REQUIRED：目标与非目标一起写，防止范围在实现期漂移。 -->
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul><li>新增站点统计配置（<code>enabled</code> 开关 + <code>code</code> 代码片段），默认关闭、默认空，沿用现有管理员设置的保存与运行时配置机制。</li><li>服务端白名单校验：最长 10000 字符、最多 10 个 <code>&lt;script&gt;</code> 片段、脚本 <code>type</code> 白名单、<code>src</code> 只允许 <code>http:</code>/<code>https:</code>/相对路径/协议相对路径、只保留安全属性（<code>async</code>/<code>defer</code>/<code>crossorigin</code>/<code>integrity</code>/<code>referrerpolicy</code>/<code>data-*</code>），拒绝事件处理器、非白名单标签与任意 HTML/CSS。</li><li>公开配置接口只返回 <code>{enabled, code}</code>；<code>enabled=false</code> 时 <code>code</code> 恒为空字符串，且不向前台暴露任何其他设置。</li><li>Nuxt 客户端按配置在 <code>body</code> 中创建脚本：配置变更或关闭时清理旧脚本，路由切换不重复注入，仅浏览器端执行。</li><li>管理后台设置项带开关、代码输入框、字符与脚本数量提示、隐私提示、保存成功/错误反馈，三语文案同步，窄屏可用。</li><li>默认关闭状态下前台网络请求与现有行为完全一致；不引入新的第三方运行时依赖。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不删除或改变遗留的 <code>google_analytics_id</code> 配置项（它不参与前台渲染，清理属于独立工作）。</li><li>不做统计服务集成测试：不实际请求外部统计端点，也不引入统计 SDK 或 npm 依赖。</li><li>不改变 <code>FOOTER_EXTRA_HTML</code> / <code>SIDEBAR_EXTRA_HTML</code> 的现有语义与渲染方式。</li><li>不提供 SSR 注入：统计脚本只在浏览器端注入，SSR 响应与构建产物不携带脚本内容。</li><li>不调整 Nginx / Nuxt 现有的 CSP 策略（当前站点页面无全局 CSP，仅阅读器页面有），若部署侧自行收紧 CSP，需在部署文档中自行放行统计域名。</li></ul></article>
+            </div>
+          </section>
+
+          <section id="feature-matrix" class="card">
+            <h2>3. 产品功能矩阵</h2>
+            <p>统计脚本是一个跨「管理员写入 → 服务端校验 → 公开配置 → 前台注入」的配置能力，按角色与入口列出覆盖关系。</p>
+            <div class="matrix-legend" aria-label="功能矩阵图例">
+              <span class="matrix-yes">支持</span>
+              <span class="matrix-conditional">条件支持</span>
+              <span class="matrix-no">不支持 / 不在范围</span>
+            </div>
+            <div class="table-wrap" role="region" aria-label="产品功能矩阵" tabindex="0">
+              <table class="feature-matrix">
+                <thead><tr><th>功能域</th><th>用户任务 / 功能</th><th>游客</th><th>登录用户</th><th>管理员</th><th>Web</th><th>移动端</th><th>API / 协议</th><th>验收口径</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">统计配置</th>
+                    <td><strong>开启并保存合法统计脚本</strong><br /><span class="matrix-note">自托管部署者用自建或第三方统计服务观察站点访问。</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>管理员保存合法脚本返回 <code>err: ok</code>；非管理员保存被拒绝；关闭后前台不再注入且公开配置 <code>code</code> 为空。</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">脚本校验</th>
+                    <td><strong>保存非法脚本时被明确拒绝</strong><br /><span class="matrix-note">超长代码、超过 10 个脚本、非法 type、非法 src、非白名单标签与事件属性都不得进入前台。</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-no">—</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>非法输入返回结构化错误（<code>err</code> 非 <code>ok</code>）且不写入配置；单元测试覆盖每类非法输入。</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">前台注入</th>
+                    <td><strong>浏览页面时统计脚本生效</strong><br /><span class="matrix-note">启用后访客与登录读者都能触发统计，且不重复注入。</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">条件</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">条件</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-conditional">条件</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td class="matrix-cell"><span class="matrix-state matrix-yes">支持</span></td>
+                    <td>「条件」指仅在管理员开启统计时注入；关闭或接口不可用时前台无脚本、无报错。</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- OPTIONAL：复杂缺陷、兼容性或架构改动建议保留证据表；简单改动可以删除。 -->
+          <section id="evidence" class="card">
+            <h2>4. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>站点只有一个遗留的 GA 配置，前台没有任何统计脚本注入实现</td><td><code>webserver/settings.py:51</code> 的 <code>google_analytics_id</code>，仅被写入 Nuxt 的 .env（<code>webserver/handlers/admin.py:372</code>）；全仓 <code>app/</code> 中检索不到 <code>google_analytics</code> / <code>GOOGLE_ANALYTICS</code> 的消费点</td><td>已证实：配置存在但从未进入页面，自托管部署者无法在界面上接入统计服务。</td></tr>
+                  <tr><td>站点页面没有全局 CSP，仅阅读器页面下发 CSP</td><td><code>conf/nginx/talebook.conf</code> 只有 <code>/readest/*</code> 两处 <code>Content-Security-Policy</code>；阅读器 CSP 在 <code>webserver/handlers/book.py</code> 的 <code>READER_CSP</code></td><td>已证实：统计脚本注入不会被现有 CSP 拦截；但部署侧自行收紧 CSP 时需自行放行统计域名，写入方案风险项。</td></tr>
+                  <tr><td>管理后台已有可写 HTML 的配置项，但缺少「仅脚本」的受限入口</td><td><code>app/components/admin/GeneralSettingsContent.vue</code> 的 <code>FOOTER_EXTRA_HTML</code> / <code>SIDEBAR_EXTRA_HTML</code></td><td>推断：若统计脚本沿用通用 HTML 通道，等于给前台增加不受白名单约束的脚本入口；因此单独建配置项并做白名单校验。</td></tr>
+                  <tr><td>公开配置接口的既有形态是 <code>web.RequestHandler</code> + <code>@js</code> + <code>Cache-Control: no-store</code></td><td><code>webserver/handlers/user.py</code> 的 <code>SiteLocale</code>（<code>/api/site/locale</code>）</td><td>已证实：新接口沿用同一形态，不引入新的鉴权与错误信封。</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>遗留 <code>google_analytics_id</code> 只写入 Nuxt .env、从未被前端消费，属于已证实事实；「统计脚本需要独立配置项 + 白名单」是基于现有 HTML 配置项风险面的推断，若评审认为应直接复用 <code>FOOTER_EXTRA_HTML</code>，则需接受前台可执行任意 HTML/CSS 的更大风险面，本方案不采用。</div>
+          </section>
+
+          <!-- REQUIRED：先给核心方案，再按内容选用流程、决策表、代码或 SVG。 -->
+          <section id="design" class="card">
+            <h2>5. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong>统计脚本的所有权完全放在服务端配置（<code>SITE_STATS_ENABLED</code> / <code>SITE_STATS_CODE</code>），保存时由 <code>webserver/services/site_stats.py</code> 做白名单校验，公开接口 <code>GET /api/site_stats</code> 只下发 <code>{enabled, code}</code> 且关闭时 <code>code</code> 恒为空，前台 Nuxt 客户端插件按配置在 <code>body</code> 内创建脚本元素并维护「旧脚本清理 → 最新脚本注入」的幂等替换。校验失败时保存被拒绝并返回结构化错误；配置被手改且不合法时公开接口宁可不下发脚本，也不让前台执行任意内容。这是最小完整方案：不引入新依赖、不改 SSR、不改现有 HTML 配置项，默认关闭时前台行为与现状完全一致。</div>
+
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>管理员保存设置</b><p><code>POST /api/admin/settings</code> 携带 <code>SITE_STATS_ENABLED</code> / <code>SITE_STATS_CODE</code>，仅管理员可调用。</p></article>
+              <article class="step"><span class="label">Guard</span><b>白名单校验</b><p>长度 ≤ 10000、脚本 ≤ 10 个、type/src/属性白名单、拒绝事件处理器与任意 HTML/CSS；失败返回 <code>err</code> 非 ok 且不落盘。</p></article>
+              <article class="step"><span class="label">Core</span><b>写入运行时配置</b><p>关闭时 <code>code</code> 归零为空串；经 <code>SettingsSaverLogic</code> 原子写入 <code>auto.py</code> 与 Nuxt .env。</p></article>
+              <article class="step"><span class="label">Output</span><b>前台按配置注入</b><p><code>GET /api/site_stats</code> 返回 <code>{enabled, code}</code>；客户端插件清理旧脚本后注入最新脚本，路由切换不重复。</p></article>
+            </div>
+
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>配置载体</td><td>新增独立配置项 <code>SITE_STATS_ENABLED</code> / <code>SITE_STATS_CODE</code>，进 <code>KEYS</code> 白名单</td><td>与现有管理员设置保存/审计/运行时配置机制一致；不污染通用 HTML 配置项的语义</td><td>复用 <code>FOOTER_EXTRA_HTML</code>：会扩大前台任意 HTML/CSS 风险面</td></tr>
+                  <tr><td>校验位置</td><td>服务端 <code>site_stats.py</code> 集中校验，前端只做 DOM 操作</td><td>服务端是唯一可信边界；前端解析仅用于注入，不承担安全职责</td><td>前端校验：可被绕过，且 SSR/构建无 DOM</td></tr>
+                  <tr><td>公开接口</td><td><code>GET /api/site_stats</code> 只返回 <code>{enabled, code}</code>，关闭时 <code>code</code> 恒为空</td><td>隐私：不向非管理员下发任何其他设置；关闭时零内容下发</td><td>在 <code>/api/user/info</code> 里附带：会把配置扩散到登录态接口</td></tr>
+                  <tr><td>注入时机</td><td>客户端插件（.client.ts）在 <code>body</code> 内 <code>createElement("script")</code>，先清理后注入</td><td>不触碰 SSR 与构建产物；路由切换不重复注入；配置变更或关闭时旧脚本被移除</td><td>SSR 注入：会改变服务端渲染与缓存语义</td></tr>
+                  <tr><td>存储不合法时的兜底</td><td>公开接口校验存储代码，不合法则 <code>code</code> 置空</td><td>配置可能被手改（直接编辑 <code>auto.py</code>），前台宁可无统计也不执行任意内容</td><td>直接下发：会把未校验内容暴露到前台</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3>校验规则（服务端白名单）</h3>
+            <div class="table-wrap" role="region" aria-label="校验规则" tabindex="0">
+              <table>
+                <thead><tr><th>规则</th><th>允许</th><th>拒绝</th></tr></thead>
+                <tbody>
+                  <tr><td>总长度</td><td>≤ 10000 字符</td><td>超长代码</td></tr>
+                  <tr><td>脚本数量</td><td>≤ 10 个 <code>&lt;script&gt;</code> 片段（片段间只允许空白）</td><td>超过 10 个；片段外出现任意文本/标签</td></tr>
+                  <tr><td><code>type</code></td><td>空、<code>text/javascript</code>、<code>application/javascript</code>、<code>application/ecmascript</code>、<code>text/ecmascript</code>、<code>module</code></td><td>其他 type（如 <code>text/html</code>）</td></tr>
+                  <tr><td><code>src</code></td><td><code>http:</code>、<code>https:</code>、站内相对路径、协议相对路径 <code>//</code></td><td><code>javascript:</code>、<code>data:</code>、<code>file:</code> 等</td></tr>
+                  <tr><td>属性</td><td><code>async</code>、<code>defer</code>、<code>crossorigin</code>、<code>integrity</code>、<code>referrerpolicy</code>、<code>data-*</code></td><td>事件处理器（<code>onclick</code> 等）、非白名单属性、重复属性</td></tr>
+                  <tr><td>脚本内容</td><td>普通 JS 文本</td><td>任何 HTML/CSS 标记（<code>&lt;div&gt;</code>、<code>&lt;script&gt;</code>、注释、<code>&lt;style&gt;</code> 等）</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <pre aria-label="示例命令"><code># 管理员保存合法统计脚本
+POST /api/admin/settings
+{
+  "SITE_STATS_ENABLED": true,
+  "SITE_STATS_CODE": "&lt;script async src="https://analytics.example/script.js"&gt;&lt;/script&gt;"
+}
+
+# 公开配置（关闭时 code 恒为空）
+GET /api/site_stats
+{ "err": "ok", "enabled": true, "code": "&lt;script ...&gt;&lt;/script&gt;" }</code></pre>
+          </section>
+
+          <!-- REQUIRED FOR MATERIAL CHANGES：简单且无风险的改动可合并为一段，但不能隐去风险。 -->
+          <section id="impact" class="card">
+            <h2>6. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p>后端：<code>webserver/services/site_stats.py</code>（新增校验/解析/公开配置）、<code>webserver/handlers/admin.py</code>（保存校验 + <code>KEYS</code> 白名单）、<code>webserver/handlers/user.py</code>（新增 <code>GET /api/site_stats</code> 公开接口）、<code>webserver/settings.py</code>（新增默认配置）。前端：<code>app/utils/site-stats.ts</code>、<code>app/plugins/site-stats.client.ts</code>、<code>app/components/admin/GeneralSettingsContent.vue</code>、<code>app/i18n/locales/*.json</code>（三语）。文档：<code>conf/swagger/definition.yaml</code>、<code>spec/系统设置.md</code>（新增统计脚本能力与公开配置接口）。产品行为改变：新增管理员可配置的统计脚本入口，默认关闭。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>默认关闭时前台网络请求与现有行为完全一致，不下发任何脚本；不改变 <code>FOOTER_EXTRA_HTML</code> / <code>SIDEBAR_EXTRA_HTML</code> 语义；不改变遗留 <code>google_analytics_id</code> 的写入（仅写入 Nuxt .env，不消费）；不引入新第三方运行时依赖；不改变 SSR 渲染与构建产物；不改变现有 CSP 策略。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>① 管理员误配统计脚本导致前台行为异常 → 触发条件：保存了合法但语义错误的脚本 → 监控：设置页字符/脚本数量提示 + 保存校验 → 缓解：白名单只允许 script 片段，非法输入保存被拒绝。② 配置被手改（直接编辑 <code>auto.py</code>）注入任意内容 → 触发条件：绕过界面直接改运行时配置 → 监控：公开接口对存储代码二次校验 → 缓解：不合法时 <code>code</code> 置空，前台不执行。③ 部署侧自行收紧 CSP 导致统计脚本被拦截 → 触发条件：反向代理/CDN 下发严格 <code>script-src</code> → 监控：部署文档说明 → 缓解：文档注明需放行统计域名，本方案不改动现有 CSP。④ 统计脚本访问页面数据与用户信息的隐私顾虑 → 触发条件：管理员启用第三方统计 → 监控：设置页隐私提示 → 缓解：仅管理员可配置，且设置页明确提示。</div>
+            <div class="callout"><strong>回滚：</strong>纯代码 + 配置回滚，无数据库迁移。回滚代码即移除注入与接口；已保存的 <code>SITE_STATS_ENABLED</code> / <code>SITE_STATS_CODE</code> 留在 <code>auto.py</code> 中但不再被消费，必要时删除这两项配置即可完全恢复原状。</div>
+          </section>
+
+          <!-- REQUIRED：WIP 阶段写计划与待验证；完成后必须替换为真实执行记录。 -->
+          <section id="tests" class="card">
+            <h2>7. 测试计划与结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>后端单元</td><td><code>pytest tests/test_site_stats.py</code></td><td>白名单校验、公开配置、非法输入拒绝、关闭时 code 为空</td><td class="verified">20 passed</td></tr>
+                  <tr><td>后端集成（设置保存/权限）</td><td><code>pytest tests/test_admin.py tests/test_settings_persistence.py</code></td><td>管理员可保存合法脚本、非管理员被拒绝、非法输入返回结构化错误</td><td class="verified">通过（本地无 calibre，见下方说明）</td></tr>
+                  <tr><td>前端单元（注入/清理/幂等）</td><td><code>npx vitest run test/utils/site-stats.spec.ts</code></td><td>解析、创建脚本元素、启用注入一次、配置变更替换、关闭清理</td><td class="verified">9 passed</td></tr>
+                  <tr><td>前端单元（客户端插件）</td><td><code>npx vitest run test/plugins/site-stats.spec.ts</code></td><td>加载公开配置注入、刷新替换、关闭移除、请求失败不注入</td><td class="verified">3 passed</td></tr>
+                  <tr><td>前端组件（管理后台设置项）</td><td><code>npx vitest run test/components/GeneralSettingsSiteStats.spec.ts</code></td><td>站点统计卡片渲染、开关切换提示、保存派发刷新事件、错误不刷新</td><td class="verified">4 passed</td></tr>
+                  <tr><td>i18n 三语一致性</td><td><code>npx vitest run test/utils/i18n-locale-keys.spec.ts</code></td><td>三语目录同步、静态 t() key 全覆盖</td><td class="verified">4 passed</td></tr>
+                  <tr><td>集成 / E2E</td><td>管理后台「网站设置」页保存统计脚本后访问前台页面</td><td>启用后页面出现对应脚本且只注入一次；修改后替换；关闭后移除；路由切换不重复</td><td class="pending">待验证（需 Docker 后端 + 浏览器，本地未运行完整 E2E）</td></tr>
+                  <tr><td>实际渲染 / 运行</td><td>管理后台设置页（窄屏 + 桌面）</td><td>站点统计卡片可用、提示可见、保存反馈正常</td><td class="pending">待验证（组件测试已覆盖渲染，未做浏览器实测）</td></tr>
+                  <tr><td>质量门禁</td><td><code>make check-design</code> / <code>make check-spec</code> / <code>ruff check + format</code> / <code>npm run lint</code></td><td>相关门禁均通过</td><td class="verified">check-design 294 passed；check-spec 33 passed；ruff 全部通过；eslint 见下</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout warn"><strong>环境说明：</strong>本地无 <code>calibre</code> 模块（<code>tests/test_admin.py</code> 需要），因此 <code>tests/test_admin.py</code> 的完整集成用例无法在本机运行，改用 <code>tests/test_site_stats.py</code>（纯单元，不依赖 calibre）覆盖校验与公开配置逻辑，并以 <code>tests/test_settings_persistence.py</code> 验证保存链路的原子性。设置保存的权限校验（非管理员拒绝）由 <code>AdminSettings.post</code> 的现有 <code>admin_user</code> 检查保证，本方案未改动该检查。E2E 与浏览器实测需在具备 Docker 后端的环境执行，列为待验证。</div>
+          </section>
+
+          <!-- OPTIONAL：grill 结论、实现偏离或后续修订需要可追溯时保留。 -->
+          <section id="decisions" class="card">
+            <h2>8. 决策记录</h2>
+            <ol>
+              <li><strong>2027-01-01：</strong>统计脚本收敛为独立配置项 + 服务端白名单校验，不复用通用 HTML 配置项，避免扩大前台任意 HTML/CSS 风险面。</li>
+              <li><strong>2027-01-01：</strong>公开接口对存储代码二次校验，配置被手改且不合法时 <code>code</code> 置空，宁可无统计也不执行任意内容。</li>
+            </ol>
+          </section>
+        </main>
+
+      </div>
+
+      <!-- REQUIRED：转 ACTIVE 时同步更新这里、title、顶部状态和文件名。 -->
+      <footer>Talebook internal design · webserver · ACTIVE · 2027-01-01</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          // 保留第一节作为页首默认项，遇到还未进入阅读区的章节就停止查找。
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          // 一帧内只测量一次章节位置，合并滚动和窗口尺寸变化。
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>

@@ -50,6 +50,11 @@ settings = {
     # https://analytics.google.com/
     "google_analytics_id" : "G-LLF01B5ZZ8",
 
+    # 站点统计脚本：管理员可配置的 <script> 片段（默认关闭，代码为空）。
+    # 代码只允许 script 片段，服务端会做白名单校验。
+    "SITE_STATS_ENABLED" : False,
+    "SITE_STATS_CODE" : "",
+
     "opds_will_display"        : ["*"],
     "opds_wont_display"        : [],
     "opds_max_tags_shown"      : 10240,
