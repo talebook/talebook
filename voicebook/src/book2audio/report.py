@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Dict, List
 
+from .script import role_label
 from .parser import Chapter
 
 
@@ -20,7 +21,7 @@ def write_report(book_name: str, chapters: List[Chapter], quotes_by_ch: Dict,
         voice_label = f"{voice.replace('zh-CN-', '')} {spec[2]}" if len(spec) == 3 else voice
         age = f"{p.age}岁/{p.age_stage}" if p.age else p.age_stage
         ev = p.evidence[0].replace("|", "丨") if p.evidence else "-"
-        lines.append(f"| {n} | {p.gender} | {age} | {voice_label} | {ev} |")
+        lines.append(f"| {n} | {role_label(p.gender, legacy=True)} | {age} | {voice_label} | {ev} |")
     lines.append("")
 
     method_label = {"R1": "规则·后随", "R1b": "规则·后随主语", "R2": "规则·前导",

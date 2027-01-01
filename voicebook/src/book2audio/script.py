@@ -81,7 +81,7 @@ def write_script(book_name: str, chapters: List[Chapter], quotes_by_ch: Dict,
         hint = ""
         if cur:
             hint = f"  # 当前自动→ {Path(cur[0]).stem if '/' in str(cur[0]) else cur[0].replace('zh-CN-', '')}"
-        lines.append(f"{n} | {p.gender} | {p.age_stage} | {hint}")
+        lines.append(f"{n} | {role_label(p.gender, legacy=True)} | {p.age_stage} | {hint}")
     lines.append("")
 
     for ch in chapters:
@@ -222,6 +222,13 @@ def parse_segment_line(line: str, version: int = SCRIPT_VERSION) -> tuple[str, s
     return tag, body
 
 
+def role_label(value: str, *, legacy: bool = False) -> str:
+    """Only emit canonical role labels, never free-form profile attributes."""
+    if legacy:
+        return {"male": "male", "female": "female"}.get(value, "unknown")
+    return next((label for label in GENDERS if label == value), "未知")
+
+
 @dataclass
 class ScriptCharacter:
     name: str
@@ -354,7 +361,7 @@ def write_voicebook_script(script: VoicebookScript, output: Path) -> Path:
             character.name,
             character.position,
             character.character_type,
-            character.gender,
+            role_label(character.gender),
             character.age_group,
             character.region,
             character.voice_description,

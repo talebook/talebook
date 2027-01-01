@@ -13,6 +13,7 @@ from pathlib import Path
 from .cloud_tts import MODELS
 from .machine import GenerationCancelled, ProgressEmitter, check_cancelled
 from .previews import preview_catalog
+from .script import role_label
 from .tool_pipeline import DEFAULT_ENGINE, convert_book, generate_audio, inspect_book
 
 
@@ -256,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 for voice in catalog["voices"]:
                     state = "十场景可试听" if voice["preview_available"] else "试听资产未安装"
-                    print(f"{voice['engine']}\t{voice['voice_id']}\t{voice['gender']}\t{state}")
+                    print(f"{voice['engine']}\t{voice['voice_id']}\t{role_label(voice['gender'])}\t{state}")
             return 0
     except GenerationCancelled as exc:
         if progress and progress.last_event != "cancelled":
