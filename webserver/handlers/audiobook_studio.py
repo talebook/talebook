@@ -11,6 +11,8 @@ import uuid
 import zipfile
 from pathlib import Path
 
+from book2audio.chapters import clean_draft
+from book2audio.script import normalize_prompt
 from sqlalchemy.orm import defer
 from tornado.web import HTTPError
 
@@ -35,8 +37,10 @@ from webserver.models import (
     studio_project_query,
 )
 from webserver.services import audiobook_studio as studio
+from webserver.services import studio_bge
 from webserver.services.audiobook import (
     ACTIVE_JOB_STATUSES,
+    CALL_TRACE_FILE,
     AudiobookLeaseLost,
     AudiobookScheduler,
     AudiobookStorage,
@@ -49,7 +53,6 @@ from webserver.services.audiobook import (
     stable_json_hash,
     utcnow,
 )
-from webserver.services.audiobook_chapters import clean_draft
 
 
 def snapshot(edition):
@@ -227,6 +230,31 @@ def casting_preview(job, storage):
     return None
 
 
+class StudioToneReview(StudioProjectHandler):
+    @js
+    @auth
+    def get(self, book_id):
+        project = self.project(book_id)
+        if not project:
+            return {"err": "not_found", "msg": "工作室项目不存在"}
+        self.set_header("Cache-Control", "private, no-store")
+        try:
+            return {"err": "ok", **studio_bge.status(self.asset_dir(project).parent)}
+        except (OSError, ValueError):
+            return {"err": "ok", "status": "failed"}
+
+    @js
+    @auth
+    def post(self, book_id):
+        project = self.project(book_id)
+        if not project or not project.draft:
+            return {"err": "not_found", "msg": "剧本尚未就绪"}
+        try:
+            return {"err": "ok", **studio_bge.start(self.asset_dir(project).parent, studio.current_draft(project.draft))}
+        except (OSError, RuntimeError, ValueError):
+            return {"err": "ok", "status": "failed"}
+
+
 class StudioDetail(StudioProjectHandler):
     @js
     @auth
@@ -262,7 +290,8 @@ class StudioDetail(StudioProjectHandler):
                 result["casting"] = preview
         if not status_only:
             waiting = scoped_jobs and scoped_jobs[0].status == "awaiting_review"
-            result["draft"] = clean_draft(project.draft) if waiting else project.draft
+            draft = studio.current_draft(project.draft)
+            result["draft"] = clean_draft(draft) if waiting else draft
         return result
 
     @js
@@ -275,6 +304,7 @@ class StudioDetail(StudioProjectHandler):
             body = _json_body(self)
             draft = body.get("draft")
             studio.validate(draft, self.asset_dir(project))
+            draft = studio.current_draft(draft)
             with tempfile.TemporaryDirectory() as temp:
                 studio.write_snapshot(draft, Path(temp))
             if not self.lock_revision(project, body.get("revision")):
@@ -285,6 +315,57 @@ class StudioDetail(StudioProjectHandler):
             return {"err": "ok", "revision": project.revision}
         except ValueError as exc:
             return {"err": "script.invalid", "msg": str(exc)}
+
+
+def _read_calls(directory, **filters):
+    path = directory / CALL_TRACE_FILE
+    if path.is_symlink() or not path.is_file():
+        return {"calls": [], "next_before": None}
+    from book2audio.call_trace import read_calls
+
+    return read_calls(path, **filters)
+
+
+class StudioJobCalls(StudioProjectHandler):
+    @js
+    @auth
+    def get(self, book_id, job_id):
+        self.set_header("Cache-Control", "private, no-store")
+        project = self.project(book_id)
+        job = self.session.get(AudiobookJob, int(job_id)) if project and len(job_id) <= 18 else None
+        if (
+            not job
+            or job.book_id != project.book_id
+            or not (job.config or {}).get("studio")
+            or job.config.get("studio_project") != getattr(project, "project_key", None)
+            or not owns_studio(self, job.config, job.creator_id)
+        ):
+            return {"err": "not_found", "msg": "生成任务不存在"}
+
+        def positive_number(name, default=None, maximum=2**63 - 1):
+            value = self.get_argument(name, None)
+            if value is None:
+                return default
+            if not value.isdecimal() or len(value) > 19 or not 1 <= int(value) <= maximum:
+                raise ValueError()
+            return int(value)
+
+        try:
+            chapter = positive_number("chapter")
+            before = positive_number("before")
+            limit = positive_number("limit", 50, 100)
+        except ValueError:
+            return {"err": "params.invalid", "msg": "章节或分页参数无效"}
+        # A standalone chapter snapshot starts at 1. A revision uses the full book numbering.
+        selection = job.chapter_selection or ""
+        original = int(selection) if selection.isdecimal() and not (job.data or {}).get("revision") else None
+        if original and chapter and chapter != original:
+            return {"err": "ok", "calls": [], "next_before": None}
+        page = _read_calls(AudiobookStorage().job_dir(job.id), chapter=1 if original else chapter, before=before, limit=limit)
+        if original:
+            for call in page["calls"]:
+                call["chapter"] = original
+        return {"err": "ok", **page}
 
 
 class StudioAssets(StudioProjectHandler):
@@ -310,7 +391,8 @@ def copy_baseline(storage, source, target, draft, number):
 
     def other_content(doc):
         return (
-            doc["characters"],
+            doc.get("prompt", ""),
+            [{**role, "prompt": role.get("prompt", "")} for role in doc["characters"]],
             doc["opening"] if number != 1 else None,
             doc.get("protagonist_voices"),
             [c["id"] for c in doc["chapters"]],
@@ -358,9 +440,10 @@ class StudioGenerate(StudioProjectHandler):
             if job.status in ACTIVE_JOB_STATUSES and job.status != "awaiting_review":
                 return {"err": "state.conflict", "msg": "请等待当前生成任务完成"}
             engine = body.get("engine", job.config["engine"])
-            if engine not in ("edgetts", "qwen3tts"):
+            if engine not in VoicebookProcess(AudiobookStorage()).engines():
                 return {"err": "state.invalid", "msg": "语音引擎无效"}
             prior = self.session.get(AudiobookEdition, job.edition_id)
+            project.draft = studio.current_draft(project.draft)
             if job.status == "awaiting_review":
                 project.draft = clean_draft(project.draft)
             number = body.get("chapter_number")
@@ -452,7 +535,7 @@ class StudioTakes(StudioProjectHandler):
             for i in range(len(project.draft["chapters"])):
                 for row in studio.chapter_rows(project.draft, i):
                     if row["id"] == line_id:
-                        return project, row
+                        return project, row if project.draft.get("script_version") == 2 else studio.legacy_line(row)
         return None, None
 
     @js
@@ -464,13 +547,15 @@ class StudioTakes(StudioProjectHandler):
         history = self.asset_dir(project).parent / "takes" / line_id
         takes = [json.loads(p.read_text(encoding="utf-8")) for p in history.glob("*.json")]
         engine = self.session.get(AudiobookJob, project.latest_job_id).config["engine"]
+        takes = [take if take.get("script_version") == 2 else studio.legacy_line(take) for take in takes]
         for take in takes:
-            take["applied_voice_key"] = studio.voice_key(project.draft, take, engine)
+            take["applied_voice_key"] = studio.voice_key(project.draft, {**take, "prompt": row.get("prompt", "")}, engine)
         return {"err": "ok", "takes": sorted(takes, key=lambda v: v["created_at"], reverse=True)}
 
     @js
     @auth
     async def post(self, book_id, line_id):
+        self.set_header("Cache-Control", "private, no-store")
         project, row = self._line(book_id, line_id)
         if not row or not CONF.get("AUDIOBOOK_ENABLED", True):
             return {"err": "state.invalid", "msg": "段落不可生成"}
@@ -484,31 +569,41 @@ class StudioTakes(StudioProjectHandler):
             try:
                 phrase = studio._field(audition["text"], 5000)
                 voice = studio._field(audition.get("voice", ""), 128, empty=True)
+                prompt = normalize_prompt(audition.get("prompt", audition.get("direction", "")))
                 engine = audition["engine"]
-                if engine not in ("edgetts", "qwen3tts") or any(c in voice for c in "|[]"):
+                if engine not in VoicebookProcess(AudiobookStorage()).engines() or any(c in voice for c in "|[]"):
                     raise ValueError()
             except (KeyError, ValueError):
                 return {"err": "params.invalid", "msg": "试听文本、音色或模型无效"}
-            row = {**row, "text": phrase, "tag": "旁白"}
+            row = {**row, "text": phrase, "tag": "旁白", "prompt": prompt}
         text = body.get("selection") or row["text"]
         if len(row["text"]) > 5000:
             return {"err": "params.invalid", "msg": "单段试听最多支持 5000 字，请先拆分段落"}
         job = self.session.get(AudiobookJob, project.latest_job_id)
         engine = audition["engine"] if audition is not None else job.config["engine"]
-        if not isinstance(text, str) or not studio.speakable(engine).search(text) or text not in row["text"]:
+        if engine not in VoicebookProcess(AudiobookStorage()).engines():
+            return {"err": "voicebook.unavailable", "msg": "语音服务未配置，请联系管理员"}
+        if not isinstance(text, str) or not studio.is_speakable(text, engine) or text not in row["text"]:
             return {"err": "params.invalid", "msg": "请选择本段中最多 5000 字的文本"}
         if book_id in _auditions or len(_auditions) >= max(1, int(CONF.get("AUDIOBOOK_WORKERS", 1))):
             return {"err": "state.conflict", "msg": "正在生成试听，请稍后再试"}
         draft = project.draft
         if audition is not None:
             narrator = next(r for r in draft["characters"] if r["name"] == "旁白")
-            draft = {**draft, "characters": [{**narrator, "voice_overrides": {engine: voice} if voice else {}}]}
+            draft = {
+                **draft,
+                "prompt": "",
+                "characters": [
+                    {**narrator, "prompt": "", "voice_description": "", "voice_overrides": {engine: voice} if voice else {}}
+                ],
+            }
         assets = self.asset_dir(project)
         if shutil.disk_usage(AudiobookStorage().root).free < float(CONF.get("AUDIOBOOK_MIN_FREE_GB", 5)) * 1024**3:
             return {"err": "audiobook.disk_low", "msg": "可用磁盘空间不足"}
         assets.mkdir(parents=True, exist_ok=True)
         self.session.rollback()
         _auditions.add(book_id)
+        calls = []
         try:
             with tempfile.TemporaryDirectory(dir=assets.parent) as directory:
                 from book2audio.script import (
@@ -520,11 +615,16 @@ class StudioTakes(StudioProjectHandler):
                 )
 
                 path = Path(directory)
-                chapters = [ScriptChapter(1, "试听", [ScriptSegment(row["tag"], row["text"])])]
+
+                def sample(phrase):
+                    return ScriptSegment(row["tag"], phrase, prompt=row.get("prompt", ""))
+
+                chapters = [ScriptChapter(1, "试听", [sample(row["text"])])]
                 if text != row["text"]:
-                    chapters.append(ScriptChapter(2, "选区", [ScriptSegment(row["tag"], text)]))
+                    chapters.append(ScriptChapter(2, "选区", [sample(text)]))
                 script = VoicebookScript(
                     "试听",
+                    prompt=draft.get("prompt", ""),
                     characters=[ScriptCharacter(**r) for r in draft["characters"]],
                     chapters=chapters,
                     protagonist_voices=draft.get("protagonist_voices", {}),
@@ -532,7 +632,7 @@ class StudioTakes(StudioProjectHandler):
                 write_voicebook_script(script, path / "take.script")
                 runner = VoicebookProcess(AudiobookStorage())
                 proc = await asyncio.create_subprocess_exec(
-                    *runner.generation_command(engine),
+                    *runner.command,
                     "generate",
                     str(path / "take.script"),
                     "-o",
@@ -540,6 +640,7 @@ class StudioTakes(StudioProjectHandler):
                     "--engine",
                     engine,
                     *runner.generation_options(engine),
+                    env=runner.environment(engine, trace_directory=path),
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
                 )
@@ -550,12 +651,14 @@ class StudioTakes(StudioProjectHandler):
                     if proc.returncode is None:
                         proc.kill()
                         await proc.wait()
+                    calls = _read_calls(path, limit=100)["calls"]
                 # A deleted project cannot acquire new audio after a long-running audition.
                 if not self.project(book_id):
                     return {"err": "not_found", "msg": "项目不存在"}
                 digest = studio.store_audio(assets, studio.extract_take(path))
                 preview = studio.store_audio(assets, studio.extract_take(path, 2)) if len(chapters) == 2 else digest
                 take = {
+                    "script_version": 2,
                     "asset": digest,
                     "voice_key": studio.voice_key(draft, row, engine),
                     "tag": row["tag"],
@@ -566,15 +669,18 @@ class StudioTakes(StudioProjectHandler):
                     + (f"?project={project.project_key}" if getattr(project, "project_key", None) else ""),
                 }
                 if audition is not None:
-                    return {"err": "ok", "take": take}
+                    return {"err": "ok", "take": take, "calls": calls}
                 history = assets.parent / "takes" / line_id
                 history.mkdir(parents=True, exist_ok=True)
                 tmp = path / "take.json"
                 tmp.write_text(json.dumps(take, ensure_ascii=False), encoding="utf-8")
                 tmp.replace(history / (uuid.uuid4().hex + ".json"))
-                return {"err": "ok", "take": take}
+                return {"err": "ok", "take": take, "calls": calls}
         except (ValueError, OSError, TimeoutError) as exc:
-            return {"err": "voicebook.unavailable", "msg": str(exc) or "试听超时"}
+            if not self.project(book_id):
+                return {"err": "not_found", "msg": "项目不存在"}
+            msg = "试听超时" if isinstance(exc, TimeoutError) else "语音服务未能生成试听"
+            return {"err": "voicebook.unavailable", "msg": msg, "calls": calls}
         finally:
             _auditions.discard(book_id)
 
@@ -686,11 +792,13 @@ class StudioPreview(BaseHandler):
 def routes():
     return [
         (r"/api/book/([0-9]+)/audio-studio/line/([a-f0-9]{32})/takes", StudioTakes),
+        (r"/api/book/([0-9]+)/audio-studio/job/([0-9]+)/calls", StudioJobCalls),
         (r"/media/audio-studio/([0-9]+)/asset/([a-f0-9]{64})\.wav", StudioAssetAudio),
         (r"/media/audio-studio/([0-9]+)/book\.zip", StudioExport),
         (r"/api/audio-studios", StudioList),
         (r"/media/audio-studio/([0-9]+)/cover", StudioCover),
         (r"/api/book/([0-9]+)/audio-studio", StudioDetail),
+        (r"/api/book/([0-9]+)/audio-studio/tone-review", StudioToneReview),
         (r"/api/book/([0-9]+)/audio-studio/assets", StudioAssets),
         (r"/api/book/([0-9]+)/audio-studio/versions", StudioGenerate),
         (r"/api/audio/([0-9]+)/studio-version", StudioVersion),

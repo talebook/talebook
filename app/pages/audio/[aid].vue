@@ -118,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { publishedBook } from '@/utils/audiobook-studio';
+import { engineLabelKey, publishedBook } from '@/utils/audiobook-studio';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
@@ -161,7 +161,7 @@ function formatDuration(ms: number) {
 }
 
 function engineLabel(engine: string) {
-    return engine === 'qwen3tts' ? t('audiobook.qwenTts') : t('audiobook.edgeTts');
+    return t(engineLabelKey(engine));
 }
 
 useHead({ title: () => detail.value?.book?.title || t('audiobook.libraryTitle') });

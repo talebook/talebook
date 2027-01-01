@@ -1,6 +1,6 @@
 """Evaluate local EPUBs without uploading text or feeding reference names to the recognizer.
 
-Run from the repository root with python -m scripts.benchmark_audiobook_roles
+Run from voicebook/ with python -m scripts.benchmark_audiobook_roles
 --book-dir /path/to/epubs [--report path.json]. Pass --book etc. for other filenames.
 """
 
@@ -14,8 +14,8 @@ from time import perf_counter
 
 from book2audio.books import read_book
 
-from webserver.services.audiobook_chapters import clean_book
-from webserver.services.audiobook_inspect import cast_roles, dialogue
+from book2audio.chapters import clean_book
+from book2audio.inspection import cast_roles, dialogue
 
 
 BOOKS = {"book": "神秘复苏", "mush": "这个地下城长蘑菇了", "lord": "诡秘之主", "buffett": "沃伦·巴菲特全集"}

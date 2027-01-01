@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="从原始书稿识别对白语气，对照固定标注衡量漏报和误报。" />
+    <link rel="icon" href="data:," />
+    <title>对白语气识别与评测 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+<div style="max-width:1040px;margin:auto;padding:20px">
+<header class="hero"><div class="eyebrow">Talebook · voicebook · 2026-12-14 · ACTIVE</div>
+<h1>对白语气识别与评测</h1>
+<p>需求来源为有声书工作室试音反馈，基于 #1171 的剧本 v2 与豆包 3.0 支持。</p></header>
+<main class="main-column">
+<section class="card"><h2>原始诉求</h2><p>“每句对白开头都要添加tag控制台词表现。” “死磕优化算法，给出TP、NF等指标。优化完毕后，就提交PR。”</p>
+<p>《神秘复苏》第 1358 章有 51 段对白。原规则只标出 3 段，其中两次将“笑着道”推成喜悦。原稿里“诧异”出现在逗号之前，原算法只看末句而漏掉。</p></section>
+<section class="card"><h2>目标与边界</h2><p>在 1 核 2 GB 下使用本地中文规则。保留书稿用词、标点、定位和既有草稿。仅在新识别时处理新对白。无外部推理，不调音高、音量或语速，不改模型或协议，不生成付费音频。</p>
+<p>验收路径包括 EPUB 识别、剧本往返、实际适配器出站字段和引擎切换。明确区分说话人、是否有标签和语气是否正确。</p></section>
+<section class="card"><h2>方案和决策</h2>
+<p>按发言人限定前后叙述，只采信与本人有关的表达线索，排除否定、宾语和下一句的发言人。识别明确的情绪、动作与对白自身的语用线索。保留现有自动状态和行内标签的边界。断句利用原文标点，跳过旁白、音效与非对白文字。谨慎处理未知角色，评估跨段短令和连续发言的恢复。不给未确认的角色生造姓名。</p>
+<p>优先逐句评测，弱证据处理单独报告。用固定试音稿和独立书目做前后对照，验证出现频率、标签类别和角色归属。标注在评分前冻结，不把原书和用户私有文件提交到仓库。以人工目标为准，每个错类同时计一次 FP 和 FN。FN 表示漏报。无标签是独立的负例，报告正确留空。</p><p>审核反馈与迭代。首次定向检查暴露了句首同形词、否定表达、长段继承和重复样本对齐的问题。规则要求有句法边界，以相邻明确说话动作或句子意图为证据，区分当前发言与新发言。以自动状态控制开头时不再叠一层标签，后续独立句重新判断。按用户先前的逐句要求，缺少强证据时将弱线索与保守默认的代价单独列出。中性样本未对齐时单列，不增加 TN。说话人修复限定为明确的下一段命令、续说和相邻自述，保留待确认的角色。</p><p>首轮独立验证失败。《诡秘之主》24 条和《这个地下城长蘑菇了》20 条，37 条非中性，7 条中性。强制填充后语气 TP 0、FP 44、FN 37，32 条被标严肃。街市群喊的说明位于整组引语之后，外文人名及代词又使大量发声动作无法归人。两组转入开发集并保留失败数字。修正方向是区分可判定的语气与说话人、按条件识别群声、扩展动作表达和情绪语用线索、控制无依据的默认项。另请独立标注者挑选三书未见章节冻结终验集，先冻结程序再做盲评。</p><p>全量回归额外暴露了“我不知道。”被强制加严肃标签的错误。保留逐句判定，明确放弃无信号时一律严肃的做法。弱证据用疑问、转折、礼貌请求等语用特征，纯中性保留本音，不为覆盖率伪造情绪。对照去除弱规则后的结果，避免混淆证据和兜底。</p></section>
+<section class="card"><h2>边界复核</h2><p>把既有发声状态词也用于未具名的说话动作，明确否定或跨发言人时禁止套用。根据第一句的原文位置区分同一句因长度拆分和真正改口。补充结巴、反问与含条件的安抚，限制把普通名词误作语气的关键词，避免原文中的小数、字面标签被改写。使用固定回归句逐项核验后再冻结程序。</p></section>
+<section class="card"><h2>盲评失败与第二轮取舍</h2><p>首轮三书新章节 71 条均对齐，TP 2、FP 20、FN 41、TN 20，F1 6.2%。22 次预测中 20 次为疑惑。此轮结果封存，保留为失败证据。仅用汇总分布定位问句偏差，不从这批台词抽规则。独立标注者重新从三书选取六章，各连续 15 条组成新盲评，冻结前不看标注。</p>
+<p>抽查三书各第 8 至 16 章和构造对抗用例。识别音量、语气或姿态修饰的发言动作，禁止挪用旁观者反应。引语之后的动作只接受同一原文段落，集体说明单独判断。按说话目的区分求助、责问、安抚、担忧、真正困惑、礼貌询问、反常惊讶和普通中性问句。结合重复和省略表达犹豫。评价按第一语气精确匹配，单列有无标签识别。</p></section>
+<section class="card"><h2>影响范围</h2><p>涉及 voicebook 的识别、剧本、评测工具与测试，更新 <code>spec/有声书.md</code> 。现有工作室消费剧本，校验行内标签、旁白、字幕、提示词、文本转义与片段定位。无 API、数据库和前端布局改动。</p></section>
+<section class="card" id="results"><h2>测试结果</h2>
+<p><strong>在调试稿上能还原许多语气，在新章节上仍需人工校对。</strong>最后六章中，程序选了 15 个开头标签，5 个精确符合独立标注。另有 6 个语气类别不同、4 个中性句被加了标签、48 个需要语气的句子未标、27 个中性句正确留空。</p>
+<p>每条完整原文引语计一个样本。对比剧本往返后的第一个生效语气，按项目词表别名归一，错类同时计一次误报和一次漏报。TN 仅统计对齐且双方都为空的样本。没有预测时精确率用横线表示，CLI 为便于脚本读取输出 0。覆盖率为有预测的样本占比，不代表准确率。句中标签不计开头命中。本次各组引语全部对齐。</p>
+<h3>最终盲评 · 六章首个语气精确匹配</h3>
+<div class="table-wrap" tabindex="0" role="region" aria-label="最终盲评 · 六章首个语气精确匹配">
+<table><thead><tr><th scope="col">集别与方案</th><th scope="col">样本</th><th scope="col">TP</th><th scope="col">FP</th><th scope="col">FN</th><th scope="col">TN</th><th scope="col">精确率</th><th scope="col">召回率</th><th scope="col">F1</th><th scope="col">覆盖率</th></tr></thead>
+<tbody>
+<tr><th scope="row">原版 #1171</th><td>90</td><td>0</td><td>0</td><td>59</td><td>31</td><td>—</td><td>0%</td><td>0%</td><td>0%</td></tr>
+<tr><th scope="row">第一轮</th><td>90</td><td>4</td><td>22</td><td>55</td><td>25</td><td>15.4%</td><td>6.8%</td><td>9.4%</td><td>28.9%</td></tr>
+<tr><th scope="row">只用叙述动作</th><td>90</td><td>3</td><td>1</td><td>56</td><td>30</td><td>75%</td><td>5.1%</td><td>9.5%</td><td>4.4%</td></tr>
+<tr><th scope="row">新版</th><td>90</td><td>5</td><td>10</td><td>54</td><td>27</td><td>33.3%</td><td>8.5%</td><td>13.5%</td><td>16.7%</td></tr>
+<tr><th scope="row">神秘复苏</th><td>30</td><td>0</td><td>3</td><td>14</td><td>14</td><td>0%</td><td>0%</td><td>0%</td><td>10%</td></tr>
+<tr><th scope="row">诡秘之主</th><td>30</td><td>1</td><td>4</td><td>18</td><td>9</td><td>20%</td><td>5.3%</td><td>8.3%</td><td>16.7%</td></tr>
+<tr><th scope="row">这个地下城长蘑菇了</th><td>30</td><td>4</td><td>3</td><td>22</td><td>4</td><td>57.1%</td><td>15.4%</td><td>24.2%</td><td>23.3%</td></tr>
+</tbody></table></div>
+<p>只用叙述动作时，保留原状态、紧邻的说话动作和群声，不使用句内意图。增加台词本身的判断后，多出的 11 次开头预测中仅 2 次精确命中，9 次错标。关切、寒暄和命令常用问句表达，单看当前说话人的措辞很难分辨。单人标注也会受演绎偏好影响。该组未用于调参。</p>
+<h3>调试集 · 首个语气精确匹配</h3>
+<div class="table-wrap" tabindex="0" role="region" aria-label="调试集 · 首个语气精确匹配">
+<table><thead><tr><th scope="col">集别与方案</th><th scope="col">样本</th><th scope="col">TP</th><th scope="col">FP</th><th scope="col">FN</th><th scope="col">TN</th><th scope="col">精确率</th><th scope="col">召回率</th><th scope="col">F1</th><th scope="col">覆盖率</th></tr></thead>
+<tbody>
+<tr><th scope="row">原版</th><td>95</td><td>0</td><td>3</td><td>88</td><td>7</td><td>0%</td><td>0%</td><td>0%</td><td>3.2%</td></tr>
+<tr><th scope="row">只用叙述动作</th><td>95</td><td>27</td><td>5</td><td>61</td><td>6</td><td>84.4%</td><td>30.7%</td><td>45%</td><td>33.7%</td></tr>
+<tr><th scope="row">新版</th><td>95</td><td>64</td><td>8</td><td>24</td><td>6</td><td>88.9%</td><td>72.7%</td><td>80%</td><td>75.8%</td></tr>
+<tr><th scope="row">神秘复苏 · 原版</th><td>51</td><td>0</td><td>3</td><td>51</td><td>0</td><td>0%</td><td>0%</td><td>0%</td><td>5.9%</td></tr>
+<tr><th scope="row">神秘复苏 · 新版</th><td>51</td><td>40</td><td>3</td><td>11</td><td>0</td><td>93%</td><td>78.4%</td><td>85.1%</td><td>84.3%</td></tr>
+<tr><th scope="row">诡秘之主 · 新版</th><td>24</td><td>15</td><td>2</td><td>4</td><td>4</td><td>88.2%</td><td>78.9%</td><td>83.3%</td><td>70.8%</td></tr>
+<tr><th scope="row">这个地下城长蘑菇了 · 新版</th><td>20</td><td>9</td><td>3</td><td>9</td><td>2</td><td>75%</td><td>50%</td><td>60%</td><td>60%</td></tr>
+</tbody></table></div>
+<h3>另计是否应当加标签与角色归属</h3>
+<div class="table-wrap" tabindex="0" role="region" aria-label="另计是否应当加标签与角色归属">
+<table><thead><tr><th scope="col">集别与方案</th><th scope="col">样本</th><th scope="col">TP</th><th scope="col">FP</th><th scope="col">FN</th><th scope="col">TN</th><th scope="col">精确率</th><th scope="col">召回率</th><th scope="col">F1</th><th scope="col">覆盖率</th></tr></thead>
+<tbody>
+<tr><th scope="row">盲评 · 是否加标签</th><td>90</td><td>11</td><td>4</td><td>48</td><td>27</td><td>73.3%</td><td>18.6%</td><td>29.7%</td><td>16.7%</td></tr>
+<tr><th scope="row">调试 · 是否加标签</th><td>95</td><td>71</td><td>1</td><td>17</td><td>6</td><td>98.6%</td><td>80.7%</td><td>88.8%</td><td>75.8%</td></tr>
+<tr><th scope="row">盲评 · 新旧说话人</th><td>80</td><td>38</td><td>7</td><td>42</td><td>0</td><td>84.4%</td><td>47.5%</td><td>60.8%</td><td>56.3%</td></tr>
+<tr><th scope="row">调试 · 原版说话人</th><td>86</td><td>59</td><td>0</td><td>27</td><td>0</td><td>100%</td><td>68.6%</td><td>81.4%</td><td>68.6%</td></tr>
+<tr><th scope="row">调试 · 新版说话人</th><td>86</td><td>63</td><td>0</td><td>23</td><td>0</td><td>100%</td><td>73.3%</td><td>84.6%</td><td>73.3%</td></tr>
+</tbody></table></div>
+<p>只在参考说话人明确的引语计角色。试音稿中发言人从 45/51 提升到 49/51。终验 80 条可评分的说话人没有净提升。两轮盲评均由独立智能体阅读上下文后逐句标注，无多人仲裁。精确匹配衡量与参考稿的一致性，不能说明合成后的听感。</p>
+<h3>数据与复核</h3>
+<p>按《神秘复苏》《诡秘之主》《这个地下城长蘑菇了》排序，章号以清洗后目录为准。调试集为 1400（书中第 1358 章）、17、3。第一轮盲评为 100、199、73。第二轮盲评为 532 和 1080、417 和 824、311 和 631，每章连续 15 条。小说与标注仅留在本机。原版固定在 <code>2dbc1a0e</code> 。冻结后只给评分器添加是否有标记的独立统计，四个生成模块的校验值均未变。</p>
+<details><summary>参考文件的 SHA-256</summary>
+<pre>试听稿  1ac4a216663b361520c64f1601cc8d905434d9aae7e1bfcd579eb8b59097b5dc
+补充集  e5ac98342d02030b6f2d35c85d4ed8fb104bf172e61a658940fb11c030e4599a
+第一轮  03371c8f46dd8c547ae60f8d9f5586c8651801d70d6586aa371fcf02d6888e39
+第二轮  b2e3255395f8a0ccfa4e22c3e26ebd0ca34a84f59771ce5371d664a7755cce92</pre></details>
+<p>使用 <code>inspect_book</code> 的工作室路径读入 EPUB，按书及章节匹配有序人工标注，最后汇总各书计数。离线评分可在 <code>voicebook/</code> 运行 <code>python -m scripts.benchmark_delivery --reference gold.json --script book.script --book 书名</code> 。README 提供标注格式。</p></section>
+<section class="card"><h2>工程验证</h2><p>断网 Docker，1 核、2 GiB，单次从《神秘复苏》完整 EPUB 到剧本写盘。1,611 章，含旁白共 388 个角色条目。旧版选角后 2.55 秒，写完 4.92 秒，峰值 RSS 570.9 MiB。新版选角后 2.63 秒，写完 5.83 秒，峰值 RSS 572.6 MiB。准备过程增加约 0.79 秒。测量不含进程启动、网络和配音，不保证其他设备耗时。</p>
+<ul>
+<li>定向测试先后复现了漏掉前置情绪、强制中性标签、跨段误判、问号过拟合、长句断裂及中性未对齐的错误。修复后执行 <code>cd voicebook &amp;&amp; python3 -m pytest tests -q</code> ，184 项通过。补充二分类统计后在本机用 <code>uv run --offline --no-sync --with pytest python -m pytest -q tests</code> 复跑，184 项通过。</li>
+<li>第一轮基础镜像缺少 git，运行库也与测试环境不同。更换带 git 的本地镜像，断网安装当前 wheel 运行 <code>pytest -q tests/test_swagger.py</code> ，2 项通过。<code>make pytest</code> 通过 2,404 项，跳过 47 项。适配器测试拦截网络，核对出站文本、开关和字幕，没有发送小说或付费合成。</li>
+<li><code>make lint-py-fix</code>、<code>make lint-py</code>、所改 Python 文件的 <code>ruff check</code>、<code>make check-spec</code>、<code>make check-design</code> 和 <code>git diff --check</code> 通过。无接口或前端代码变更，本地不另装 Nuxt 依赖。</li>
+</ul></section>
+<section class="card"><h2>界面审查</h2>
+<p><code>interface-review full</code> 只读审查以 <code>origin/master</code> 的 <code>b5f6f009</code> 为基线，包含至 <code>2dbc1a0e</code> 的全部 25 个提交和 12 个本地文件。用 <code>git merge-base origin/master HEAD</code>、<code>git diff -U0 origin/master</code>、<code>git ls-files --others --exclude-standard</code> 复核范围。183 个文件中排除 16 个媒体及字体文件、1 个锁文件、5 个夹具和第三方编码器，评审范围 160 个。展开项目主页、编辑页、旧项目页和两种导航，另两个调用方未展开。</p>
+<p>在 Nuxt、Vuetify 及独立编辑器中核对焦点与键盘操作、布局与长文换行、三语言文案、时间排版、色彩与状态提示、减少动画。间隔控件内部仍有焦点圈，Markdown 还原默认聚焦取消且有校验状态，不构成回归。此次无新增界面或前端改动。原版与新版各取 1,021 行，使用 Node 加载工作室剧本解析及写出函数，对照 Python 的标签、角色、朗读正文及序列化结果，全部一致。没有重测渲染、读屏、缩放和运行时对比度。</p>
+<p>HIGH 0，MEDIUM 0，LOW 0。静态界面审查结论为 Approve。语气识别的泛化风险见实测结果。</p></section>
+</main></div></body></html>

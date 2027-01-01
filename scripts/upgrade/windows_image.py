@@ -8,10 +8,10 @@ from pathlib import Path
 
 
 def main():
-    repo, context, base_id, calibre, nginx, voicebook, version, sequence, commit = sys.argv[1:]
+    repo, context, base_id, calibre, nginx, version, sequence, commit = sys.argv[1:]
     repo, context = Path(repo), Path(context)
     sys.path[:0] = [str(Path(__file__).resolve().parent), str(context / "dependencies")]
-    from fingerprint import database_fingerprint
+    from fingerprint import database_fingerprint, voicebook_fingerprint
     from protocol import atomic_json, canonical, digest, stamp_frontend
 
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", version) or not re.fullmatch("[0-9a-f]{40}", commit):
@@ -39,7 +39,7 @@ def main():
         "base": base_id,
         "calibre_msi": calibre,
         "nginx_zip": nginx,
-        "voicebook": voicebook,
+        "voicebook": voicebook_fingerprint(context / "dependencies/book2audio"),
         "files": {name: digest(repo / name) for name in inputs},
     }
     cli_lock = context / "calibre/calibre-cli.json"
