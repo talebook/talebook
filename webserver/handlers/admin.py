@@ -278,6 +278,10 @@ class AdminUsers(BaseHandler):
                 return {"err": "params.user.invalid", "msg": _("不允许删除自己")}
 
             deleted_id = user.id
+            # Quota cleanup opens a short transaction and rolls back any outer work,
+            # so it must happen before deleting personal lists. Otherwise the quota
+            # helper would silently roll back the list deletions on SQLite/MySQL.
+            DownloadQuotaService.delete_reader(self.session, deleted_id)
             # SQLite 默认不启用外键级联；显式清理个人书单与条目，避免 reader ID 复用后旧书单泄露。
             list_ids = [row[0] for row in self.session.query(PersonalBookList.id).filter_by(reader_id=deleted_id)]
             if list_ids:
@@ -285,9 +289,6 @@ class AdminUsers(BaseHandler):
                     synchronize_session=False
                 )
             self.session.query(PersonalBookList).filter_by(reader_id=deleted_id).delete(synchronize_session=False)
-            # Remove quota rows first so foreign keys on readers.id never block
-            # account deletion on MySQL.
-            DownloadQuotaService.delete_reader(self.session, deleted_id)
             self.session.query(Reader).filter(Reader.id == deleted_id).delete()
             self.session.commit()
             return {"err": "ok", "msg": _("删除成功")}
