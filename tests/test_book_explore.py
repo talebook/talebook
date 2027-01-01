@@ -16,7 +16,7 @@ from tests.test_main import (
 )
 from tests.test_main import setUpModule as init
 from webserver.handlers.base import BaseHandler
-from webserver.models import Item, ReadingState
+from webserver.models import Item, Reader, ReadingState
 
 
 # tests/cases 书库里的固定关系：book 3（安徒生童话）与 book 9、10 同属「译文名著文库」，
@@ -24,6 +24,12 @@ from webserver.models import Item, ReadingState
 RELATED_BY_SERIES = {9, 10}
 RELATED_BY_PUBLISHER = {9, 10}
 RELATED_BY_TAG = {5, 13}
+
+# tests/cases/users.db 里 1 号是管理员，按 spec/书籍.md 的可见性口径能看到全部私藏书；
+# 验证据可见性过滤时需要切到普通读者身份，否则测的仍然是管理员口径。
+ADMIN_ID = 1
+OTHER_READER_ID = 2
+THIRD_READER_ID = 3
 
 
 def setUpModule():
@@ -44,8 +50,11 @@ class TestBookExplore(TestWithUserLogin):
         url = "/api/book/%d/explore/%s?%s" % (book_id, dimension, "&".join("%s=%s" % (k, Q(v)) for k, v in query.items()))
         return self.json(url)
 
+    def as_reader(self, user_id):
+        return mock.patch.object(BaseHandler, "user_id", return_value=user_id)
+
     def as_guest(self):
-        return mock.patch.object(BaseHandler, "user_id", return_value=None)
+        return self.as_reader(None)
 
     def dimension_map(self, payload):
         self.assertEqual(payload["err"], "ok", payload)
@@ -113,7 +122,12 @@ class TestBookExplore(TestWithUserLogin):
         self.assertEqual([book["id"] for book in overlap["books"]], (first_ids + second_ids)[1:3])
 
     def test_private_books_are_filtered_from_results_and_counts(self):
-        with temporary_book_scope(9, "private", collector_id=2), temporary_book_scope(10, "private", collector_id=2):
+        # 他人私藏：收藏者是 THIRD_READER_ID，当前访问者是普通读者 OTHER_READER_ID。
+        with (
+            temporary_book_scope(9, "private", collector_id=THIRD_READER_ID),
+            temporary_book_scope(10, "private", collector_id=THIRD_READER_ID),
+            self.as_reader(OTHER_READER_ID),
+        ):
             dims = self.dimension_map(self.dimensions())
             series = {item["value"]: item["count"] for item in dims["series"]["values"]}
             self.assertEqual(series["译文名著文库"], 0)
@@ -130,13 +144,25 @@ class TestBookExplore(TestWithUserLogin):
             guest_series = {item["value"]: item["count"] for item in self.dimension_map(guest_dims_payload)["series"]["values"]}
             self.assertEqual(guest_series["译文名著文库"], 0)
 
-    def test_owner_and_admin_keep_their_own_private_books(self):
-        with temporary_book_scope(9, "private", collector_id=1):
+    def test_owner_keeps_their_own_private_books(self):
+        with temporary_book_scope(9, "private", collector_id=OTHER_READER_ID):
+            with self.as_reader(OTHER_READER_ID):
+                payload = self.related("series", "译文名著文库")
+                self.assertEqual(payload["err"], "ok", payload)
+                self.assertEqual({book["id"] for book in payload["books"]}, RELATED_BY_SERIES)
+                dims = self.dimension_map(self.dimensions())
+                series = {item["value"]: item["count"] for item in dims["series"]["values"]}
+                self.assertEqual(series["译文名著文库"], len(RELATED_BY_SERIES))
+
+    def test_admin_sees_other_readers_private_books(self):
+        self.assertTrue(get_db().get(Reader, ADMIN_ID).is_admin())
+        with temporary_book_scope(9, "private", collector_id=OTHER_READER_ID):
             payload = self.related("series", "译文名著文库")
+            self.assertEqual(payload["err"], "ok", payload)
             self.assertEqual({book["id"] for book in payload["books"]}, RELATED_BY_SERIES)
 
     def test_guest_sees_only_public_books(self):
-        with temporary_book_scope(9, "private", collector_id=1):
+        with temporary_book_scope(9, "private", collector_id=OTHER_READER_ID):
             with self.as_guest():
                 payload = self.related("series", "译文名著文库")
                 self.assertEqual(payload["err"], "ok", payload)
@@ -146,7 +172,7 @@ class TestBookExplore(TestWithUserLogin):
                 self.assertEqual(series["译文名著文库"], 1)
 
     def test_inaccessible_book_reports_structured_error(self):
-        with temporary_book_scope(BID_MOBI, "private", collector_id=2):
+        with temporary_book_scope(BID_MOBI, "private", collector_id=THIRD_READER_ID), self.as_reader(OTHER_READER_ID):
             payload = self.dimensions()
             self.assertEqual(payload["err"], "book.not_found")
             self.assertTrue(payload["msg"])
@@ -186,7 +212,7 @@ class TestBookExplore(TestWithUserLogin):
             self.assertEqual(len(self.json("/api/library?size=100")["books"]), before_books)
 
     def test_dimensions_endpoint_is_not_shared_cached(self):
-        with temporary_book_scope(9, "private", collector_id=1):
+        with temporary_book_scope(9, "private", collector_id=OTHER_READER_ID):
             with self.as_guest():
                 response = self.fetch("/api/book/%d/explore" % BID_MOBI)
                 self.assertEqual(response.headers["Cache-Control"], "private, no-store")
