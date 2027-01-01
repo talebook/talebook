@@ -17,6 +17,7 @@ let unreadMessages = [];
 let nextMessageId = 1;
 let isAdmin = true;
 let allowAudioStudio = true;
+let KOBO_SYNC_ENABLED = true;
 const canUseAudioStudio = () => isLoggedIn && (isAdmin || allowAudioStudio);
 let inviteMode = false;
 let isInvited = true;
@@ -64,6 +65,7 @@ let audiobookManagedEditions = [];
 let audiobookCapacityOk = true;
 let audiobookWorkspace = null;
 let podcastTokenHint = '';
+let koboToken = null;
 let trashBooks = [];
 let importSettings = {
   scan_upload_path: '/mock/scan/dir',
@@ -294,6 +296,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
   audiobookWorkspace = workspacePayload();
   audiobookCapacityOk = body?.audiobookCapacityOk !== false;
   podcastTokenHint = '';
+  koboToken = null;
   trashBooks = [
     {
       id: 91,
@@ -1076,7 +1079,11 @@ router.get('/api/admin/settings', eventHandler(() => ({
     AUDIOBOOK_BACKUP_RETENTION: 3,
     DOWNLOAD_FILENAME_FORMAT: 'id-title',
     ENABLE_KOREADER_SERVICE: true,
+
+    KOBO_SYNC_ENABLED,
+
     ...downloadQuotaSettings,
+
   }
 })));
 
@@ -1095,6 +1102,11 @@ router.post('/api/admin/settings', eventHandler(async (event) => {
   if (body?.MAIN_PAGE_REQUIRE_LOGIN !== undefined) {
     mainPageRequireLogin = body.MAIN_PAGE_REQUIRE_LOGIN === true;
   }
+
+  if (body?.KOBO_SYNC_ENABLED !== undefined) {
+    KOBO_SYNC_ENABLED = body.KOBO_SYNC_ENABLED === true;
+  }
+
   for (const key of ['ENABLE_DOWNLOAD_QUOTA', 'ENABLE_GUEST_DOWNLOAD_QUOTA']) {
     if (typeof body?.[key] === 'boolean') downloadQuotaSettings[key] = body[key];
   }
@@ -1102,6 +1114,7 @@ router.post('/api/admin/settings', eventHandler(async (event) => {
     if (body?.[key] !== undefined && body[key] !== '' && !Number.isNaN(Number(body[key]))) {
       downloadQuotaSettings[key] = Number(body[key]);
     }
+
   }
   return { err: 'ok', msg: 'Settings saved' };
 }));
@@ -1910,6 +1923,30 @@ router.get('/api/book/:id/reviews', eventHandler(() => ({
 router.get('/api/book/:id/review', eventHandler(() => {
   if (!isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
   return { err: 'ok', review: null };
+}));
+
+router.get('/api/user/kobo', eventHandler(() => ({
+  err: 'ok',
+  enabled: true,
+  token: koboToken,
+  endpoint_path: koboToken ? `/kobo/${koboToken}` : null,
+  device_count: koboToken ? 1 : 0,
+})));
+
+router.post('/api/user/kobo', eventHandler(() => {
+  koboToken = 'mock-kobo-token';
+  return {
+    err: 'ok',
+    enabled: true,
+    token: koboToken,
+    endpoint_path: `/kobo/${koboToken}`,
+    device_count: 1,
+  };
+}));
+
+router.delete('/api/user/kobo', eventHandler(() => {
+  koboToken = null;
+  return { err: 'ok', msg: 'Kobo 同步地址已重置' };
 }));
 
 router.get('/api/user/devices', eventHandler(() => {

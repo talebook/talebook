@@ -687,6 +687,7 @@ class AdminSettings(BaseHandler):
             "OPDS_ENABLED",
             "ENABLE_WEBDAV_SERVICE",
             "ENABLE_SHARE_LINK",
+            "KOBO_SYNC_ENABLED",
             "ENABLE_KOREADER_SERVICE",
             "WEBDAV_SYNC_FOLDER",
             "WEBDAV_SYNC_FOLDER_NAME",

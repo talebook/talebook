@@ -172,6 +172,24 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
                     exec(compile(file.read(), file.name, "exec"), saved)
                 self.assertIs(saved["settings"][key], enabled)
 
+    def test_settings_save_kobo_service(self):
+        conf = loader.get_settings()
+        key = "KOBO_SYNC_ENABLED"
+        self.assertTrue(self.json("/api/admin/settings")["settings"][key])
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value=tmpdir),
+            mock.patch.dict(conf, nuxt_env_path=os.path.join(tmpdir, ".env")),
+        ):
+            for enabled in (False, True):
+                response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: enabled}))
+                self.assertEqual(response["err"], "ok")
+                self.assertIs(self.json("/api/admin/settings")["settings"][key], enabled)
+                saved = {}
+                with open(os.path.join(tmpdir, "auto.py"), encoding="utf-8") as file:
+                    exec(compile(file.read(), file.name, "exec"), saved)
+                self.assertIs(saved["settings"][key], enabled)
+
     def test_settings_save_koreader_service(self):
         conf = loader.get_settings()
         key = "ENABLE_KOREADER_SERVICE"
