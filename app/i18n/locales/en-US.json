@@ -3092,7 +3092,7 @@
       "deleteFailed": "Failed to delete review. Please try again later.",
       "deleted": "Review deleted."
     }
-  }
+  },
   "bookMerge": {
     "ineligibleSelection": "Deselect saved online books and index-only books to merge the rest.",
     "cleanupPending": "The trash or temporary files still need cleanup. You can retry here.",
