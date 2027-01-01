@@ -1238,6 +1238,7 @@
         "feedbackUrl": "反馈按钮跳转地址",
         "inviteMode": "开启私人图书馆模式",
         "singleSession": "单账号单会话（可选）",
+        "fingerprintBinding": "绑定客户端指纹到会话（可选）",
         "inviteCode": "访问码",
         "inviteMessage": "提示语",
         "allowAudioStudio": "允许普通用户使用有声书工作室，制作并发布有权阅读的书籍",

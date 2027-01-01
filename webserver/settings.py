@@ -60,6 +60,8 @@ settings = {
 
     # 单账号单会话：开启后，同一账号新登录会使该账号其他已有会话立即失效
     "SECURITY_SINGLE_SESSION": False,
+    # 会话指纹绑定：开启后，会话绑定当前客户端指纹；缺失、非法或与会话不匹配的会话将被拒绝
+    "SECURITY_FINGERPRINT_BINDING": False,
 
     "db_engine_args": {
         "echo": False,

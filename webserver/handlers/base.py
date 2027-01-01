@@ -396,6 +396,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         else:
             return self.cdn_url + super(BaseHandler, self).static_url(path, **kwargs)
 
+    def request_fingerprint(self):
+        header = self.request.headers.get("X-Talebook-Fingerprint")
+        if header:
+            return header.strip()
+        return self.get_cookie("fingerprint") or ""
+
     def _session_user_id(self):
         login_time = self.get_secure_cookie("lt")
         if not login_time or int(login_time) < int(time.time()) - 7 * 86400:
@@ -407,6 +413,17 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if not user or not self.session_version_matches("session_version", user):
             self.clear_auth_cookies()
             return None
+        if CONF.get("SECURITY_FINGERPRINT_BINDING", False):
+            # 会话指纹绑定开启时，会话必须携带与绑定的指纹；缺失或不匹配则拒绝会话
+            bound = (user.extra or {}).get("fingerprint") if user.extra else None
+            offered = self.request_fingerprint()
+            if not bound or not offered or offered != bound:
+                logging.warning(
+                    "SECURITY: fingerprint missing or mismatched for user id=%s; clearing auth cookies",
+                    uid,
+                )
+                self.clear_auth_cookies()
+                return None
         return user.id
 
     def user_id(self):

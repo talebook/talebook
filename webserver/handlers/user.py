@@ -301,7 +301,9 @@ class SignIn(BaseHandler):
             user.save()
             logging.info("User (id=%d, username=%s) has been migrated from SHA256 to bcrypt", user.id, user.username)
 
-        self.complete_login(user)
+        error = self.complete_login(user)
+        if error:
+            return error
         return {"err": "ok", "msg": "ok"}
 
 
