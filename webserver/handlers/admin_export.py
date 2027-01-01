@@ -8,10 +8,22 @@ from tornado.ioloop import IOLoop
 
 from webserver.handlers.base import BaseHandler, is_admin, js
 from webserver.i18n import _
-from webserver.services.data_export import collect_export_data, render_export
+from webserver.services.data_export import (
+    EXPORT_FORMATS,
+    collect_export_data,
+    release_export,
+    render_export,
+    try_acquire_export,
+)
 
 
-EXPORT_FORMATS = ("xlsx", "csv")
+def _collect_in_thread(settings, db):
+    """在线程池中读取数据：使用独立 session，Calibre 读取加 BaseHandler._db_lock。"""
+    session = settings["SessionMaker"]()
+    try:
+        return collect_export_data(session, db, lock=BaseHandler._db_lock)
+    finally:
+        session.close()
 
 
 class AdminExport(BaseHandler):
@@ -21,13 +33,18 @@ class AdminExport(BaseHandler):
         fmt = self.get_argument("format", None)
         if fmt is None or fmt not in EXPORT_FORMATS:
             return {"err": "params.invalid", "msg": _("导出格式无效")}
+        if not try_acquire_export():
+            return {"err": "export.busy", "msg": _("已有导出任务正在进行，请稍后重试")}
         try:
-            # 数据读取与导出文件生成放入线程池执行，不阻塞事件循环。
-            data = await IOLoop.current().run_in_executor(None, functools.partial(collect_export_data, self))
-            payload = render_export(fmt, data)
+            loop = IOLoop.current()
+            # 数据读取与工作簿/压缩生成都放入线程池执行，不阻塞事件循环。
+            data, columns = await loop.run_in_executor(None, functools.partial(_collect_in_thread, self.settings, self.db))
+            payload = await loop.run_in_executor(None, functools.partial(render_export, fmt, data, columns))
         except Exception:
             logging.exception("admin data export failed")
             return {"err": "export.failed", "msg": _("导出失败")}
+        finally:
+            release_export()
         timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         ext = "xlsx" if fmt == "xlsx" else "zip"
         filename = "talebook-export-%s.%s" % (timestamp, ext)

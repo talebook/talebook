@@ -38,6 +38,7 @@
     "formatCsv": "CSV (.zip)",
     "start": "Start export",
     "exporting": "Exporting, please wait…",
+    "elapsed": "Elapsed {seconds}s",
     "error": "Export failed, please retry."
   },
   "studio": {

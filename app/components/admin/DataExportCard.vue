@@ -17,14 +17,12 @@
             >
                 <v-radio
                     value="xlsx"
-                >
-                    {{ t('adminExport.formatXlsx') }}
-                </v-radio>
+                    :label="t('adminExport.formatXlsx')"
+                />
                 <v-radio
                     value="csv"
-                >
-                    {{ t('adminExport.formatCsv') }}
-                </v-radio>
+                    :label="t('adminExport.formatCsv')"
+                />
             </v-radio-group>
             <v-btn
                 color="primary"
@@ -38,8 +36,11 @@
         <p
             v-if="exporting"
             class="text-body-2"
+            role="status"
+            aria-live="polite"
         >
             {{ t('adminExport.exporting') }}
+            {{ t('adminExport.elapsed', { seconds: elapsed }) }}
         </p>
         <v-alert
             v-if="error"
@@ -54,52 +55,55 @@
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { withBasePath } from '@/utils/base-path';
+import { buildExportUrl, filenameFromDisposition, triggerBlobDownload } from '@/utils/admin-export';
 
 const { t } = useI18n();
 
 const selectedFormat = ref('xlsx');
 const exporting = ref(false);
 const error = ref('');
+const elapsed = ref(0);
+let timer = null;
 
-function exportUrl() {
-    // 与插件里的 client 端请求保持一致：同源 + 部署子路径。
-    return withBasePath('/api/admin/export?format=' + selectedFormat.value);
-}
-
-function downloadName(disposition) {
-    const match = /filename="?([^";]+)"?/i.exec(disposition || '');
-    return match ? match[1] : 'talebook-export';
-}
-
-function saveBlob(blob, filename) {
-    const objectUrl = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = objectUrl;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(objectUrl);
+function stopTimer() {
+    if (timer) {
+        clearInterval(timer);
+        timer = null;
+    }
 }
 
 async function startExport() {
+    if (exporting.value) return;
     error.value = '';
+    elapsed.value = 0;
     exporting.value = true;
+    timer = setInterval(() => {
+        elapsed.value += 1;
+    }, 1000);
     try {
-        const response = await fetch(exportUrl(), { credentials: 'include' });
-        const contentType = response.headers.get('Content-Type') || '';
-        // 权限或参数错误时后端返回 JSON 信封，而不是导出文件。
-        if (!response.ok || contentType.includes('application/json')) {
-            throw new Error('export failed');
+        const rsp = await fetch(buildExportUrl(selectedFormat.value), { credentials: 'include' });
+        const contentType = rsp.headers.get('Content-Type') || '';
+        if (!rsp.ok) {
+            throw new Error('HTTP ' + rsp.status);
         }
-        saveBlob(await response.blob(), downloadName(response.headers.get('Content-Disposition')));
+        if (contentType.includes('application/json')) {
+            // 失败时后端以 HTTP 200 + JSON {err, msg} 返回错误信封。
+            const data = await rsp.json().catch(() => null);
+            error.value = (data && data.msg) || t('adminExport.error');
+            return;
+        }
+        const blob = await rsp.blob();
+        const fallback = selectedFormat.value === 'xlsx' ? 'talebook-export.xlsx' : 'talebook-export.zip';
+        triggerBlobDownload(blob, filenameFromDisposition(rsp.headers.get('Content-Disposition'), fallback));
     } catch {
         error.value = t('adminExport.error');
     } finally {
+        stopTimer();
         exporting.value = false;
     }
 }
+
+onBeforeUnmount(stopTimer);
 </script>

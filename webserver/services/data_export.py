@@ -2,30 +2,65 @@
 # -*- coding: UTF-8 -*-
 """管理员数据导出的表定义、数据采集与导出文件生成。
 
-导出的六个数据表与字段口径见 spec/数据导出.md：
-- 书籍元数据（Calibre 书目 + Talebook Item 关联）
+导出的数据表与字段口径见 spec/数据导出.md：
+- 书籍元数据（Calibre 书目、自定义列 + Talebook Item 馆藏字段）
 - 用户基础资料（不导出密码哈希、盐、会话令牌、API key、插件凭据、分享提取码等秘密）
 - 阅读状态与阅读进度
 - 批注与书评
 - 书单
 - 书单条目
+- 导出说明（导出时间、时区、上限与截断说明）
 
 导出在线程池执行：collect_export_data 与 render_* 只做数据读取与文件生成，
-不应在事件循环线程中执行。
+不应在事件循环线程中执行。collect_export_data 使用调用方传入的独立 session，
+Calibre 书库读取通过 lock（BaseHandler._db_lock）串行化。
 """
 
+import contextlib
 import csv
 import io
 import json
+import logging
+import threading
 import zipfile
 from datetime import date, datetime
 
 from webserver.models import Annotation, Item, PersonalBookList, PersonalBookListEntry, Reader, ReadingState
+from webserver.services.reading_stats import site_timezone_name
 
 
-# 表名 -> 列名。列顺序即表头；工作簿/CSV 表的表头使用中文（即表名）。
+EXPORT_FORMATS = ("xlsx", "csv")
+
+BOOK_TABLE = "书籍元数据"
+NOTES_TABLE = "导出说明"
+NOTES_COLUMNS = ["项目", "内容"]
+
+# 数据表 -> 列名。列顺序即表头；工作簿/CSV 表的表头使用中文（即表名）。
+# 书籍元数据的自定义列（Calibre `#label`）在采集时动态追加。
 EXPORT_COLUMNS = [
-    ("书籍元数据", ["id", "title", "authors", "tags", "series", "rating", "format", "language"]),
+    (
+        BOOK_TABLE,
+        [
+            "id",
+            "title",
+            "authors",
+            "tags",
+            "series",
+            "series_index",
+            "rating",
+            "format",
+            "publisher",
+            "pubdate",
+            "isbn",
+            "language",
+            "comments",
+            "collector_id",
+            "scope",
+            "book_type",
+            "media_type",
+            "create_time",
+        ],
+    ),
     (
         "用户",
         ["id", "username", "name", "email", "admin", "active", "permission", "create_time", "update_time"],
@@ -61,6 +96,9 @@ EXPORT_COLUMNS = [
             "author_name",
             "rating",
             "review_status",
+            "root_id",
+            "reply_to_id",
+            "thread_id",
             "deleted_at",
             "create_time",
             "update_time",
@@ -70,60 +108,171 @@ EXPORT_COLUMNS = [
     ("书单条目", ["list_id", "book_id"]),
 ]
 
-# 超长单元格的截断长度；超出部分在导出文件中明确截断，避免单元格撑爆。
-MAX_CELL_LENGTH = 32768
+# 单个单元格的长度上限（Excel 单元格上限为 32767 字符），超长按上限截断并以省略号结尾。
+MAX_CELL_LENGTH = 32767
+TRUNCATION_SUFFIX = "..."
 
-# CSV 公式注入防护：以这些字符开头的文本先加单引号，Excel 不会把它解释为公式。
+# 每张导出表的行数上限；超出部分截断并在「导出说明」表中注明。
+MAX_EXPORT_ROWS = 50000
+
+# CSV / xlsx 公式注入防护：以这些字符开头的文本先加单引号，Excel 不会把它解释为公式。
 CSV_INJECTION_PREFIXES = ("=", "+", "-", "@")
 
+# 敏感字段名片段：导出产物中任何表的列名都不应包含这些片段。
+SENSITIVE_COLUMN_MARKERS = (
+    "password",
+    "salt",
+    "session",
+    "token",
+    "api_key",
+    "secret",
+    "share_token",
+    "passwd",
+    "credential",
+)
 
-def collect_export_data(handler):
-    """读取全部导出数据表，返回 {表名: [行字典]}。
+# 同一时间只允许一个导出任务，避免并发导出互相污染或耗尽内存。
+_EXPORT_LOCK = threading.Lock()
 
-    由 handler 的 session（Talebook 应用数据库）与 db（Calibre 书库）读取，
-    调用方应在线程池中执行。
+
+def try_acquire_export():
+    """尝试占用导出名额；已有导出进行中时返回 False。"""
+    return _EXPORT_LOCK.acquire(blocking=False)
+
+
+def release_export():
+    if _EXPORT_LOCK.locked():
+        try:
+            _EXPORT_LOCK.release()
+        except RuntimeError:
+            pass
+
+
+def collect_export_data(session, db, lock=None):
+    """读取全部导出数据表，返回 (data, columns)。
+
+    session 为调用方自建的 SQLAlchemy session（不要跨线程共享请求 session）；
+    db 为 Calibre 的 LibraryDatabase，仅做只读访问；lock 为 Calibre 访问锁。
+    调用方应在线程池中执行本函数。
     """
-    session = getattr(handler, "session", None)
     data = {}
-    data["书籍元数据"] = _collect_books(handler)
+    data[BOOK_TABLE], custom_columns = _collect_books(session, db, lock)
     data["用户"] = _collect_users(session)
     data["阅读状态"] = _collect_reading_states(session)
     data["批注与书评"] = _collect_annotations(session)
     data["书单"] = _collect_book_lists(session)
     data["书单条目"] = _collect_book_list_entries(session)
-    _truncate_long_cells(data)
-    return data
+
+    columns = export_columns(custom_columns)
+    notices = _truncate_rows(data, columns)
+    notices.extend(_truncate_long_cells(data, columns))
+    data[NOTES_TABLE] = _build_notes(data, custom_columns, notices)
+    columns = columns + [(NOTES_TABLE, NOTES_COLUMNS)]
+    return data, columns
 
 
-def _collect_books(handler):
-    """书籍元数据：取 Calibre 书目，关联 Item 过滤出 Talebook 登记的书。"""
-    db = getattr(handler, "db", None)
-    session = getattr(handler, "session", None)
-    if db is None:
-        return []
-    book_ids = []
-    if session is not None:
-        book_ids = [row[0] for row in session.query(Item.book_id).all()]
-    if not book_ids:
+def export_columns(custom_columns=()):
+    """返回导出表列定义；书籍元数据追加 Calibre 自定义列。"""
+    result = []
+    for table_name, columns in EXPORT_COLUMNS:
+        if table_name == BOOK_TABLE and custom_columns:
+            columns = list(columns) + ["#%s" % key.lstrip("#") for key in custom_columns]
+        result.append((table_name, list(columns)))
+    return result
+
+
+def _calibre_lock(lock):
+    return lock if lock is not None else contextlib.nullcontext()
+
+
+def _custom_column_keys(db):
+    """读取 Calibre 自定义列的字段键（形如 #genre）。"""
+    field_metadata = getattr(db, "field_metadata", None)
+    getter = getattr(field_metadata, "custom_field_keys", None)
+    if not callable(getter):
         return []
     try:
-        books = db.get_data_as_dict(book_ids)
-    except TypeError:
-        books = db.get_data_as_dict()
+        return sorted(key for key in getter() if isinstance(key, str) and key.startswith("#"))
+    except Exception:
+        logging.warning("读取 Calibre 自定义列失败", exc_info=True)
+        return []
+
+
+def _collect_books(session, db, lock=None):
+    """书籍元数据：Calibre 书目（含自定义列）+ Talebook Item 馆藏字段。
+
+    Calibre 书库（书目、自定义列元数据与取值）的读取全部在 lock 内完成。
+    """
+    if db is None:
+        return [], []
+    book_ids = []
+    items = {}
+    if session is not None:
+        query = session.query(Item).order_by(Item.book_id).limit(MAX_EXPORT_ROWS + 1)
+        item_rows = query.all()
+        items = {item.book_id: item for item in item_rows}
+        book_ids = [item.book_id for item in item_rows]
+    with _calibre_lock(lock):
+        custom_columns = _custom_column_keys(db)
+        if not book_ids:
+            return [], custom_columns
+        try:
+            books = db.get_data_as_dict(ids=book_ids)
+        except Exception:
+            logging.exception("读取 Calibre 书库数据失败，书籍元数据导出为空表")
+            return [], custom_columns
+        cache = getattr(db, "new_api", None)
+        custom_values = {}
+        for book_id in book_ids:
+            custom_values[book_id] = {key: _custom_value(cache, key, book_id) for key in custom_columns}
     rows = []
-    for book in books or []:
+    for book in sorted(books or [], key=lambda item: item.get("id", 0) if isinstance(item, dict) else 0):
         if not isinstance(book, dict):
             continue
-        rows.append({column: _book_value(book, column) for column in EXPORT_COLUMNS[0][1]})
-    return rows
+        item = items.get(book.get("id"))
+        row = {column: _book_value(book, column) for column in EXPORT_COLUMNS[0][1]}
+        row.update(
+            {
+                "collector_id": "" if item is None or item.collector_id is None else item.collector_id,
+                "scope": "" if item is None else (item.scope or ""),
+                "book_type": "" if item is None else (item.book_type or ""),
+                "media_type": "" if item is None else (item.media_type or ""),
+                "create_time": _format_datetime(item.create_time) if item is not None else "",
+            }
+        )
+        values = custom_values.get(book.get("id"), {})
+        for key in custom_columns:
+            row[key] = values.get(key, "")
+        rows.append(row)
+    return rows, custom_columns
+
+
+def _custom_value(cache, key, book_id):
+    field_for = getattr(cache, "field_for", None)
+    if not callable(field_for) or book_id is None:
+        return ""
+    try:
+        value = field_for(key, book_id)
+    except Exception:
+        return ""
+    return _text_value(value)
 
 
 def _book_value(book, column):
     if column == "format":
-        formats = book.get("available_formats") or []
+        formats = book.get("available_formats") or book.get("formats") or []
         if isinstance(formats, (list, tuple, set)):
             return ", ".join(_text_value(fmt) for fmt in formats)
         return _text_value(formats)
+    if column == "language":
+        return _text_value(book.get("language") or book.get("languages"))
+    if column == "isbn":
+        if book.get("isbn"):
+            return _text_value(book.get("isbn"))
+        identifiers = book.get("identifiers")
+        if isinstance(identifiers, dict):
+            return _text_value(identifiers.get("isbn"))
+        return ""
     return _text_value(book.get(column))
 
 
@@ -132,7 +281,7 @@ def _collect_users(session):
     if session is None:
         return []
     rows = []
-    for user in session.query(Reader).all():
+    for user in session.query(Reader).order_by(Reader.id).limit(MAX_EXPORT_ROWS + 1).all():
         rows.append(
             {
                 "id": user.id,
@@ -153,7 +302,8 @@ def _collect_reading_states(session):
     if session is None:
         return []
     rows = []
-    for state in session.query(ReadingState).all():
+    query = session.query(ReadingState).order_by(ReadingState.book_id, ReadingState.reader_id).limit(MAX_EXPORT_ROWS + 1)
+    for state in query.all():
         rows.append(
             {
                 "book_id": state.book_id,
@@ -174,7 +324,8 @@ def _collect_annotations(session):
     if session is None:
         return []
     rows = []
-    for annotation in session.query(Annotation).all():
+    query = session.query(Annotation).order_by(Annotation.id).limit(MAX_EXPORT_ROWS + 1)
+    for annotation in query.all():
         rows.append(
             {
                 "id": annotation.id,
@@ -191,6 +342,9 @@ def _collect_annotations(session):
                 "author_name": annotation.author_name or "",
                 "rating": "" if annotation.rating is None else annotation.rating,
                 "review_status": annotation.review_status or "",
+                "root_id": "" if annotation.root_id is None else annotation.root_id,
+                "reply_to_id": "" if annotation.reply_to_id is None else annotation.reply_to_id,
+                "thread_id": "" if annotation.thread_id is None else annotation.thread_id,
                 "deleted_at": _format_datetime(annotation.deleted_at),
                 "create_time": _format_datetime(annotation.create_time),
                 "update_time": _format_datetime(annotation.update_time),
@@ -203,7 +357,8 @@ def _collect_book_lists(session):
     if session is None:
         return []
     rows = []
-    for book_list in session.query(PersonalBookList).all():
+    query = session.query(PersonalBookList).order_by(PersonalBookList.id).limit(MAX_EXPORT_ROWS + 1)
+    for book_list in query.all():
         rows.append({"id": book_list.id, "name": book_list.name or "", "reader_id": book_list.reader_id})
     return rows
 
@@ -212,45 +367,86 @@ def _collect_book_list_entries(session):
     if session is None:
         return []
     rows = []
-    for entry in session.query(PersonalBookListEntry).all():
+    query = (
+        session.query(PersonalBookListEntry)
+        .order_by(PersonalBookListEntry.list_id, PersonalBookListEntry.book_id)
+        .limit(MAX_EXPORT_ROWS + 1)
+    )
+    for entry in query.all():
         rows.append({"list_id": entry.list_id, "book_id": entry.book_id})
     return rows
 
 
-def _truncate_long_cells(data):
-    """超长单元格截断；超大结果集不在本次 MVP 中分页，由调用方限制查询规模。"""
-    for table_name, columns in EXPORT_COLUMNS:
+def _truncate_rows(data, columns):
+    """每张表限制行数上限；返回截断说明列表。"""
+    notices = []
+    for table_name, _columns in columns:
+        rows = data.get(table_name) or []
+        if len(rows) > MAX_EXPORT_ROWS:
+            data[table_name] = rows[:MAX_EXPORT_ROWS]
+            notices.append("%s：超过 %d 行上限，已截断导出前 %d 行" % (table_name, MAX_EXPORT_ROWS, MAX_EXPORT_ROWS))
+    return notices
+
+
+def _truncate_long_cells(data, columns):
+    """超长单元格截断到 Excel 单元格上限以内；返回截断说明列表。"""
+    notices = []
+    limit = MAX_CELL_LENGTH - len(TRUNCATION_SUFFIX)
+    for table_name, table_columns in columns:
+        truncated = False
         for row in data.setdefault(table_name, []):
-            for column in columns:
+            for column in table_columns:
                 value = row.get(column, "")
                 if isinstance(value, str) and len(value) > MAX_CELL_LENGTH:
-                    row[column] = value[:MAX_CELL_LENGTH] + "..."
+                    row[column] = value[:limit] + TRUNCATION_SUFFIX
+                    truncated = True
+        if truncated:
+            notices.append("%s：存在超过 %d 字符的单元格，已截断" % (table_name, MAX_CELL_LENGTH))
+    return notices
 
 
-def render_export(fmt, data):
+def _build_notes(data, custom_columns, notices):
+    rows = [
+        {"项目": "导出时间", "内容": _format_datetime(datetime.now())},
+        {"项目": "站点时区", "内容": site_timezone_name()},
+        {"项目": "每表行数上限", "内容": str(MAX_EXPORT_ROWS)},
+        {"项目": "单元格长度上限", "内容": str(MAX_CELL_LENGTH)},
+        {"项目": "Calibre 自定义列", "内容": ", ".join(custom_columns) if custom_columns else "无"},
+        {"项目": "截断说明", "内容": "；".join(notices) if notices else "无"},
+    ]
+    for table_name, columns in export_columns(custom_columns):
+        rows.append({"项目": "%s 行数" % table_name, "内容": str(len(data.get(table_name) or []))})
+    return rows
+
+
+def render_export(fmt, data, columns=None):
     """按 format 生成导出文件字节；format 为 xlsx 或 csv。"""
+    if columns is None:
+        columns = export_columns()
     if fmt == "xlsx":
-        return render_xlsx(data)
+        return render_xlsx(data, columns)
     if fmt == "csv":
-        return render_csv_zip(data)
+        return render_csv_zip(data, columns)
     raise ValueError("unsupported export format: %s" % fmt)
 
 
-def render_xlsx(data):
+def render_xlsx(data, columns=None):
     """多工作表工作簿；工作表名为表名，表头为中文列名。"""
     from openpyxl import Workbook
     from openpyxl.utils import get_column_letter
 
+    if columns is None:
+        columns = export_columns()
     workbook = Workbook()
     workbook.remove(workbook.active)
-    for table_name, columns in EXPORT_COLUMNS:
+    for table_name, table_columns in columns:
         worksheet = workbook.create_sheet(title=table_name[:31])
-        worksheet.append(columns)
+        worksheet.append(table_columns)
         rows = data.get(table_name) or []
         for row in rows:
-            worksheet.append([_xlsx_cell(row.get(column, "")) for column in columns])
+            worksheet.append([_xlsx_cell(row.get(column, "")) for column in table_columns])
         # 列宽：按表头与第一行数据，上下限，保证中文表头可见。
-        for index, column in enumerate(columns, start=1):
+        for index, column in enumerate(table_columns, start=1):
             width = len(str(column)) + 4
             for row in rows:
                 width = max(width, len(str(row.get(column, ""))) + 4)
@@ -260,17 +456,19 @@ def render_xlsx(data):
     return buffer.getvalue()
 
 
-def render_csv_zip(data):
-    """每个数据表一个 CSV 文件，打包为 zip；UTF-8 编码，CSV 输出防公式注入。"""
+def render_csv_zip(data, columns=None):
+    """每个数据表一个 CSV 文件，打包为 zip；UTF-8（带 BOM），CSV 输出防公式注入。"""
+    if columns is None:
+        columns = export_columns()
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for table_name, columns in EXPORT_COLUMNS:
+        for table_name, table_columns in columns:
             lines = io.StringIO()
             writer = csv.writer(lines, lineterminator="\n")
-            writer.writerow(columns)
+            writer.writerow(table_columns)
             for row in data.get(table_name) or []:
-                writer.writerow([_csv_safe(row.get(column, "")) for column in columns])
-            archive.writestr("%s.csv" % table_name, lines.getvalue().encode("utf-8"))
+                writer.writerow([_csv_safe(row.get(column, "")) for column in table_columns])
+            archive.writestr("%s.csv" % table_name, lines.getvalue().encode("utf-8-sig"))
     return buffer.getvalue()
 
 
@@ -279,6 +477,9 @@ def _xlsx_cell(value):
         return ""
     if isinstance(value, bool):
         return value
+    if isinstance(value, str) and value[:1] in CSV_INJECTION_PREFIXES:
+        # openpyxl 会把以 = 开头的字符串写成公式；前置单引号按纯文本写入。
+        return "'" + value
     return value
 
 
