@@ -17,6 +17,11 @@ from webserver.services.aliases import (
 )
 from webserver.services.external_index import rename_items_preserving_external_paths
 from webserver.services.metadata_search import simplified_search_key
+from webserver.services.series_index import (
+    SERIES_SORT_MODES,
+    series_index_warnings,
+    sort_series_books,
+)
 
 
 def get_author_book_ids(handler, names):
@@ -55,7 +60,9 @@ class MetaList(ListHandler):
             "format": _("全部格式"),
         }
         title = titles.get(meta, _("未知")) % vars()
-        if meta == "format":
+        if not self.can_view_books():
+            items = []
+        elif meta == "format":
             # 直接聚合 data 表：data 每行 = 一本书的一个格式。
             # 原实现遍历全库、逐本调用 new_api.formats()，20 万册规模下单次请求可达数分钟，
             # 并因 Tornado 单线程阻塞整个站点。
@@ -141,6 +148,9 @@ class MetaBooks(ListHandler):
         }
         title = titles.get(meta, _("未知")) % vars()  # noqa: F841
 
+        if not self.can_view_books():
+            return self.render_book_list([], title=title)
+
         if meta == "format":
             # 同样改为一次查询（原实现逐本 formats()，大库下极慢）。
             with self._db_lock:
@@ -179,8 +189,20 @@ class MetaBooks(ListHandler):
             else:
                 books = self.get_item_books(category, name)
 
-        books.sort(key=cmp_to_key(utils.compare_books_by_rating_or_id), reverse=True)
+        if meta == "series":
+            sort_mode = self.get_argument("sort", "series_index")
+            if sort_mode not in SERIES_SORT_MODES:
+                sort_mode = "series_index"
+            books = sort_series_books(books, sort_mode)
+            private_book_ids = self._get_private_book_ids()
+            visible_books = [book for book in books if book["id"] not in private_book_ids]
+        else:
+            sort_mode = None
+            books.sort(key=cmp_to_key(utils.compare_books_by_rating_or_id), reverse=True)
         response = self.render_book_list(books, title=title)
+        if meta == "series":
+            response["sort"] = sort_mode
+            response["series_index_warnings"] = series_index_warnings(visible_books)
         if meta == "author":
             response["canonical_author"] = author_group["canonical"]
             response["author_aliases"] = author_group["aliases"]
@@ -190,6 +212,8 @@ class MetaBooks(ListHandler):
 class AuthorAliases(ListHandler):
     @js
     def get(self, name):
+        if not self.can_view_books():
+            return {"err": "permission", "msg": _("无权操作")}
         alias_service = AliasService(self.session)
         group = alias_service.get_author_group(name)
         group["book_count"] = get_visible_author_book_count(self, group["names"])
@@ -199,7 +223,7 @@ class AuthorAliases(ListHandler):
     @js
     @auth
     def post(self, name):
-        if not self.current_user.can_edit() or not self.is_admin():
+        if not self.can_view_books() or not self.current_user.can_edit() or not self.is_admin():
             return {"err": "permission", "msg": _("无权操作")}
 
         try:

@@ -63,7 +63,8 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
             await expect(page.locator('.settings-nav-group', { hasText: g })).toBeVisible();
         }
 
-        await expect(page.locator('.settings-section')).toHaveCount(16);
+        // 系统设置包含重连所用的 Calibre 书库分类。
+        await expect(page.locator('.settings-section')).toHaveCount(17);
         await expect(page.getByRole('button', { name: 'Calibre 书库', exact: true })).toBeVisible();
         await expect(page.locator('.settings-nav-item', { hasText: '互联网书籍信息源' })).toHaveCount(0);
         await expect(page.locator('.settings-nav-item', { hasText: '全局设备管理' })).toHaveCount(0);

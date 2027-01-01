@@ -132,6 +132,9 @@
                                     :label="f.label"
                                     density="compact"
                                     type="number"
+                                    :min="f.min"
+                                    :max="f.max"
+                                    :step="f.step"
                                 />
                                 <v-text-field
                                     v-else
@@ -755,6 +758,47 @@ const cards = computed(() => [
             },
         ],
     },
+    {
+        key: 'downloadQuota',
+        title: t('admin.settings.section.downloadQuota'),
+        subtitle: t('admin.settings.message.downloadQuotaInfo'),
+        fields: [
+            {
+                icon: 'mdi-account-arrow-down',
+                key: 'ENABLE_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.enableDownloadQuota'),
+                type: 'checkbox',
+            },
+            {
+                icon: 'mdi-counter',
+                key: 'GLOBAL_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.globalDownloadQuota'),
+                type: 'number',
+                min: 0,
+                max: 100000,
+                step: 1,
+            },
+            {
+                icon: 'mdi-account-group',
+                key: 'ENABLE_GUEST_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.enableGuestDownloadQuota'),
+                type: 'checkbox',
+            },
+            {
+                icon: 'mdi-counter',
+                key: 'GUEST_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.guestDownloadQuota'),
+                type: 'number',
+                min: 0,
+                max: 100000,
+                step: 1,
+            },
+        ],
+        tips: [
+            { text: t('admin.settings.message.downloadQuotaReaderTip') },
+            { text: t('admin.settings.message.downloadQuotaGuestTip') },
+        ],
+    },
 
     {
         key: 'socialLogin',
@@ -964,7 +1008,7 @@ const cards = computed(() => [
 // 左侧导航分组：定义分组内包含的分类 key 及其顺序
 const navGroupDefs = [
     { key: 'site', titleKey: 'admin.settings.group.site', keys: ['basicInfo', 'bookCategories', 'friendshipLinks'] },
-    { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'socialLogin', 'captchaSettings'] },
+    { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'downloadQuota', 'socialLogin', 'captchaSettings'] },
     { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings', 'koreaderSettings', 'lanDiscovery'] },
     { key: 'system', titleKey: 'admin.settings.group.system', keys: ['advancedSettings', 'calibreLibrary', 'databaseManagement', 'sslManagement', 'trashManagement', 'updateCheck'] },
 ];
@@ -1066,6 +1110,16 @@ onMounted(() => {
     $backend('/admin/settings').then(rsp => {
         sns_items.value = rsp.sns;
         settings.value = rsp.settings;
+        for (const [key, fallback] of Object.entries({
+            ENABLE_DOWNLOAD_QUOTA: false,
+            GLOBAL_DOWNLOAD_QUOTA: 0,
+            ENABLE_GUEST_DOWNLOAD_QUOTA: false,
+            GUEST_DOWNLOAD_QUOTA: 10,
+        })) {
+            if (settings.value[key] === undefined || settings.value[key] === null) {
+                settings.value[key] = fallback;
+            }
+        }
         site_url.value = rsp.site_url;
 
         var m = {};

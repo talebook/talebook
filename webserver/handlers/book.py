@@ -45,7 +45,7 @@ from webserver.plugins.meta.ai.api import KEY as AI_KEY
 from webserver.plugins.meta.ai.api import AIBookApi
 from webserver.plugins.meta.base import to_calibre_metadata
 from webserver.plugins.parser.txt import get_content_encoding
-from webserver.plugins.push.base import PUSH_CAPABILITY
+from webserver.plugins.push.base import PUSH_CAPABILITY, DeviceAddressBlocked, normalize_device_url
 from webserver.plugins.runtime.domains import MetadataQuery
 from webserver.plugins.runtime.protocol import UpstreamError
 from webserver.plugins.runtime.triggers import TRIGGER_AUTO, trigger_of
@@ -54,6 +54,7 @@ from webserver.services.async_service import AsyncService
 from webserver.services.autofill import AutoFillService
 from webserver.services.background_service import BackgroundService
 from webserver.services.book_access_service import BookAccessService
+from webserver.services.book_merge import BookMergeError, merge_books, retry_merge_cleanup, unsupported_merge_book_ids
 from webserver.services.book_push import record_book_push
 from webserver.services.book_reviews import BookReviewService, serialize_review
 from webserver.services.book_share_service import BookShareService
@@ -67,6 +68,10 @@ from webserver.services.booksource.metadata import (
     metadata_to_evidence,
 )
 from webserver.services.convert import CONVERSION_TARGETS, ConvertService
+from webserver.services.download_quota import (
+    DownloadQuotaService,
+    GuestDownloadQuotaService,
+)
 from webserver.services.external_index import (
     delete_external_index_book_record,
     is_external_index_book,
@@ -102,6 +107,11 @@ from webserver.services.search_query import (
     compile_search_request,
     describe_fields,
 )
+from webserver.services.series_index import (
+    SERIES_INDEX_DEFAULT,
+    InvalidSeriesIndex,
+    parse_series_index,
+)
 
 
 # 调用方按能力找插件，不认识任何具体 plugin_key。
@@ -110,6 +120,10 @@ TRANSFORM_CAPABILITY = "integrations.tool"
 
 
 CONF = loader.get_settings()
+
+READEST_ERROR_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+)
 # 元数据来源可能发生不可取消的阻塞 I/O；全进程共享固定容量，避免每个
 # 请求各建线程池而让超时任务无限累积线程。
 _METADATA_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="metadata-lookup")
@@ -204,6 +218,17 @@ class Index(BaseHandler):
 
     @js
     def get(self):
+        if not self.can_view_books():
+            return {
+                "visible_books_count": 0,
+                "recommendations_enabled": False,
+                "random_books_count": 0,
+                "new_books_count": 0,
+                "recent_reviews_count": 0,
+                "random_books": [],
+                "new_books": [],
+                "recent_reviews": [],
+            }
         if CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False) and not self.current_user:
             return {"err": "user.need_login", "msg": _("请先登录")}
 
@@ -1107,6 +1132,29 @@ class BookEdit(BaseHandler):
         mi = self.db.get_metadata(bid, index_is_id=True)
         original_title = mi.title
         original_authors = tuple(mi.authors or ())
+        # 卷序是 Calibre 的独立数值字段，不走通用白名单循环，避免原始字符串被
+        # 直接赋给 Metadata。先确认请求后是否有丛书，再做校验，校验失败不写库。
+        series_index_present = "series_index" in data
+        parsed_series_index = SERIES_INDEX_DEFAULT
+        reset_series_index = False
+        if "series" in data:
+            series_value = data["series"]
+            if _is_delete_marker(series_value):
+                resulting_series = ""
+            else:
+                resulting_series = str(series_value or "").strip()
+        else:
+            resulting_series = str(mi.series or "").strip()
+        if series_index_present:
+            try:
+                parsed = parse_series_index(data["series_index"])
+            except InvalidSeriesIndex:
+                return {"err": "params.series_index.invalid", "msg": _("卷序参数错误，请输入数字")}
+            reset_series_index = parsed is None
+            parsed_series_index = SERIES_INDEX_DEFAULT if parsed is None else parsed
+            if not resulting_series and not reset_series_index:
+                return {"err": "params.series_index.invalid", "msg": _("请先设置丛书再填写卷序")}
+
         for key, val in data.items():
             if key in KEYS:
                 is_delete = _is_delete_marker(val)
@@ -1125,6 +1173,12 @@ class BookEdit(BaseHandler):
                     if key == "comments":
                         val = utils.sanitize_book_comments(val)
                     mi.set(key, val)
+
+        if series_index_present:
+            mi.series_index = parsed_series_index
+        elif "series" in data and not resulting_series:
+            # 丛书被清空时同步恢复默认卷序，避免残留旧索引。
+            mi.series_index = SERIES_INDEX_DEFAULT
 
         # Let Calibre regenerate sort values for changed names. A sort value
         # copied from the old metadata can otherwise still match searches.
@@ -1304,6 +1358,45 @@ def book_download_denial(handler, book_id=None, allow_share_read=False):
     return None
 
 
+class BookDownloadQuota(BaseHandler):
+    @js
+    def get(self):
+        try:
+            book_id = int(self.get_argument("book_id", ""))
+        except (TypeError, ValueError):
+            book_id = None
+        book_format = self.get_argument("format", "").strip().lower() or None
+        user = self.current_user
+        guest = not user or demo_mode.is_demo_restricted(CONF, user)
+        if guest:
+            if not CONF.get("ENABLE_GUEST_DOWNLOAD_QUOTA", False):
+                return {"err": "ok", "allowed": True, "used": 0, "quota": 0, "scope": "guest", "enabled": False}
+            result = GuestDownloadQuotaService.get_usage(self.session, self.request.remote_ip, book_id)
+            if result.allowed:
+                return {"err": "ok", "allowed": True, "used": result.used, "quota": result.quota, "scope": "guest"}
+            return {
+                "err": "quota.exceeded",
+                "allowed": False,
+                "used": result.used,
+                "quota": result.quota,
+                "scope": "guest",
+                "msg": _("访客今日下载次数已达上限(%d/%d)，请明天再试") % (result.used, result.quota),
+            }
+        if user.is_admin() or not CONF.get("ENABLE_DOWNLOAD_QUOTA", False):
+            return {"err": "ok", "allowed": True, "used": 0, "quota": 0, "scope": "reader", "exempt": bool(user.is_admin())}
+        result = DownloadQuotaService.get_usage(self.session, user, book_id, book_format)
+        if result.allowed:
+            return {"err": "ok", "allowed": True, "used": result.used, "quota": result.quota, "scope": "reader"}
+        return {
+            "err": "quota.exceeded",
+            "allowed": False,
+            "used": result.used,
+            "quota": result.quota,
+            "scope": "reader",
+            "msg": _("今日下载次数已达上限(%d/%d)，请明天再试") % (result.used, result.quota),
+        }
+
+
 class BookDownload(BaseHandler, web.StaticFileHandler):
     def set_extra_headers(self, path):
         scene = "read" if self.is_inline and not self.is_opds else "download"
@@ -1319,6 +1412,10 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         web.StaticFileHandler.initialize(self, path="/")
         self.is_opds = self.get_argument("from", "") == "opds"
         self.is_inline = self.get_argument("inline", "") == "1"
+        self._quota_book_id = None
+        self._quota_format = None
+        self._quota_book = None
+        self._active_quota_ticket = None
         BaseHandler.initialize(self)
 
     def _request_book_id(self):
@@ -1332,6 +1429,170 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         if not dot or not (bid.isascii() and bid.isdigit()) or not fmt:
             return ""
         return fmt.lower()
+
+    def head(self, path):
+        return self.get(path, include_body=False)
+
+    def _send_quota_exceeded(self, result):
+        if result.scope == "guest":
+            message = _("访客今日下载次数已达上限(%d/%d)，请明天再试") % (result.used, result.quota)
+        else:
+            message = _("今日下载次数已达上限(%d/%d)，请明天再试") % (result.used, result.quota)
+        self.clear_header("Content-Disposition")
+        self.clear_header("Content-Length")
+        self.clear_header("Content-Range")
+        self.clear_header("Content-Type")
+        self.set_status(429)
+        self.set_header("Content-Type", "application/json; charset=UTF-8")
+        self.set_header("Cache-Control", "no-store")
+        self.set_header("X-Download-Quota-Used", str(result.used))
+        self.set_header("X-Download-Quota-Limit", str(result.quota))
+        self.finish(
+            json.dumps(
+                {
+                    "err": "quota.exceeded",
+                    "allowed": False,
+                    "used": result.used,
+                    "quota": result.quota,
+                    "scope": result.scope,
+                    "msg": message,
+                },
+                ensure_ascii=False,
+            )
+        )
+        raise web.Finish()
+
+    def _charge_download_quota(self):
+        # HEAD and true inline PDF reading previews do not consume quota. Any
+        # other inline=1 request still returns an attachment (EPUB/MOBI/TXT...)
+        # and must be counted like a normal download.
+        if self.request.method == "HEAD" or (self.is_inline and not self.is_opds and self._quota_format == "pdf"):
+            return None
+        if self._quota_book_id is None or not self._quota_format:
+            return None
+        user = self.current_user
+        if not user or demo_mode.is_demo_restricted(CONF, user):
+            if not CONF.get("ENABLE_GUEST_DOWNLOAD_QUOTA", False):
+                return None
+            result = GuestDownloadQuotaService.charge(self.session, self.request.remote_ip, self._quota_book_id)
+            if not result.allowed:
+                self._send_quota_exceeded(result)
+            if result.charge_id is None:
+                return None
+            return {"kind": "guest", "result": result, "released": False}
+        if user.is_admin() or not CONF.get("ENABLE_DOWNLOAD_QUOTA", False):
+            return None
+        reader_id = user.id
+        result = DownloadQuotaService.charge(self.session, user, self._quota_book_id, self._quota_format)
+        if not result.allowed:
+            self._send_quota_exceeded(result)
+        if result.charge_id is None:
+            return None
+        return {"kind": "reader", "reader_id": reader_id, "result": result, "released": False}
+
+    def _release_download_quota(self, ticket):
+        if not ticket or ticket.get("released"):
+            return
+        ticket["released"] = True
+        result = ticket["result"]
+        if result.charge_id is None:
+            return
+        try:
+            if ticket["kind"] == "guest":
+                GuestDownloadQuotaService.release(
+                    self.session,
+                    self.request.remote_ip,
+                    self._quota_book_id,
+                    result.day,
+                    charge_id=result.charge_id,
+                )
+            else:
+                DownloadQuotaService.release(
+                    self.session,
+                    ticket["reader_id"],
+                    self._quota_book_id,
+                    self._quota_format,
+                    result.day,
+                    charge_id=result.charge_id,
+                )
+        except Exception:
+            logging.warning("[download_quota] failed to refund failed download", exc_info=True)
+
+    def _commit_download_quota(self, ticket):
+        if not ticket or ticket.get("settled") or ticket.get("released"):
+            return
+        ticket["settled"] = True
+        result = ticket["result"]
+        if result.charge_id is None:
+            return
+        try:
+            if ticket["kind"] == "guest":
+                GuestDownloadQuotaService.commit(
+                    self.session,
+                    self.request.remote_ip,
+                    self._quota_book_id,
+                    result.day,
+                    charge_id=result.charge_id,
+                )
+            else:
+                DownloadQuotaService.commit(
+                    self.session,
+                    ticket["reader_id"],
+                    self._quota_book_id,
+                    self._quota_format,
+                    charge_id=result.charge_id,
+                )
+        except Exception:
+            logging.warning("[download_quota] failed to settle completed download", exc_info=True)
+
+    async def get(self, path, include_body=True):
+        try:
+            await web.StaticFileHandler.get(self, path, include_body)
+        finally:
+            ticket = self._active_quota_ticket
+            if ticket is not None and not ticket.get("settled") and not ticket.get("stream_completed"):
+                self._release_download_quota(ticket)
+
+    @classmethod
+    def get_content_version(cls, abspath: str) -> str:
+        # StaticFileHandler computes ETag through the classmethod get_content;
+        # this subclass overrides get_content as an instance hook, so hash the
+        # base implementation directly instead of calling it with ``cls``.
+        data = web.StaticFileHandler.get_content(abspath)
+        hasher = hashlib.sha512()
+        if isinstance(data, bytes):
+            hasher.update(data)
+        else:
+            for chunk in data:
+                hasher.update(chunk)
+        return hasher.hexdigest()
+
+    def _record_download(self):
+        book = self._quota_book
+        if book is None:
+            return
+        self.user_history("download_history", book)
+        self.count_increase(book["id"], count_download=1)
+
+    def get_content(self, abspath, start=None, end=None):
+        ticket = self._charge_download_quota()
+        # Only requests that passed quota and path validation reach this point;
+        # rejected (429) or missing (404) requests must not pollute statistics.
+        self._record_download()
+        self._active_quota_ticket = ticket
+        return self._stream_with_quota(abspath, start, end, ticket)
+
+    def _stream_with_quota(self, abspath, start, end, ticket):
+        completed = False
+        try:
+            yield from web.StaticFileHandler.get_content(abspath, start, end)
+            completed = True
+            if ticket is not None:
+                self._commit_download_quota(ticket)
+                ticket["stream_completed"] = True
+        finally:
+            if ticket is not None and not completed:
+                self._release_download_quota(ticket)
 
     def prepare(self):
         BaseHandler.prepare(self)
@@ -1366,8 +1627,9 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
         if not require_book_captcha(self, bid, scene, redirect=not self.is_inline and not self.is_opds):
             raise web.Finish()
         book_id = book["id"]
-        self.user_history("download_history", book)
-        self.count_increase(book_id, count_download=1)
+        self._quota_book_id = book_id
+        self._quota_format = fmt
+        self._quota_book = book
         if "fmt_%s" % fmt not in book:
             raise web.HTTPError(404, reason=_("%s格式无法下载" % fmt))
 
@@ -1417,6 +1679,8 @@ class BookDownload(BaseHandler, web.StaticFileHandler):
 class BookNav(ListHandler):
     @js
     def get(self):
+        if not self.can_view_books():
+            return {"err": "ok", "navs": []}
         tagmap = self.all_tags_with_count()
         navs = []
         done = set()
@@ -1441,12 +1705,17 @@ class BookNav(ListHandler):
 class RecentBook(ListHandler):
     @js
     def get(self):
+        if not self.can_view_books():
+            return self.render_book_list([], ids=[], title=_("新书推荐"), sort_by_id=True)
         title = _("新书推荐")
         ids = self.books_by_id()
         return self.render_book_list([], ids=ids, title=title, sort_by_id=True)
 
 
 class LibraryBook(ListHandler):
+    def format_books(self, books):
+        return self.attach_merge_eligibility(super().format_books(books))
+
     def fmt(self, book):
         data = super().fmt(book)
         data["available_formats"] = [fmt.upper() for fmt in (book.get("available_formats") or [])]
@@ -1454,6 +1723,8 @@ class LibraryBook(ListHandler):
 
     @js
     async def get(self):
+        if not self.can_view_books():
+            return self.render_book_list([], ids=[], title=_("书库"), sort_by_id=True)
         title = _("书库")
         stream = self.get_argument("stream", None)
         ids = self.books_by_id()
@@ -1622,6 +1893,8 @@ class SearchBook(ListHandler):
 class HotBook(ListHandler):
     @js
     def get(self):
+        if not self.can_view_books():
+            return self.render_book_list([], ids=[], title=_("热度榜单"))
         title = _("热度榜单")
         user_id = self.user_id()
 
@@ -2679,6 +2952,13 @@ class BookSendToDevice(BaseHandler):
             device_url = device_url or self._saved_device_url(device_type)
             if not device_url:
                 return {"err": "params.missing", "msg": _("设备类型和设备地址不能为空")}
+            # 先做一次不需要 DNS 的语法/网段预检：明显非法的地址直接拒绝，
+            # 不写进用户连接，也不交给插件运行时。主机名解析在插件内部完成。
+            try:
+                normalize_device_url(device_url)
+            except DeviceAddressBlocked:
+                return {"err": "device.address_blocked", "msg": _("设备地址不可用，请填写局域网内可访问的设备地址")}
+
             return self._send_to_other_device(book, book_id, device_type, device_url)
 
     def _send_to_kindle(self, book, book_id, mail_to):
@@ -2819,11 +3099,14 @@ class BookSendToDevice(BaseHandler):
         except UpstreamError as exc:
             message = str(exc)
             logging.warning("[SEND_TO_DEVICE] failed: %s -> %s: %s", book_id, device_type, message)
+            if getattr(exc, "code", "") == DeviceAddressBlocked.code:
+                return {"err": "device.address_blocked", "msg": _("设备地址不可用，请填写局域网内可访问的设备地址")}
             if exc.error_type == "connection":
                 return {"err": "connection.failed", "msg": _("无法连接到设备。请确认IP地址正确，且设备已开启WiFi上传功能")}
             if exc.error_type == "timeout":
                 return {"err": "upload.timeout", "msg": _("上传超时。请检查网络连接和设备状态")}
-            return {"err": "upload.error", "msg": _("上传过程出错: %s。请查看日志获取详细信息") % message}
+            # 上游状态码/异常细节只写日志，不回显给调用方，避免成为端口与服务探测面。
+            return {"err": "upload.error", "msg": _("上传失败，请确认设备地址与设备状态后重试")}
         except PluginRuntimeError as exc:
             logging.warning("[SEND_TO_DEVICE] runtime failed: %s -> %s: %s", book_id, device_type, exc.code)
             if exc.code == "plugin.timeout":
@@ -3139,6 +3422,68 @@ class BookSeparate(BaseHandler):
             return {"err": "internal", "msg": _("分离格式时发生错误: %s") % str(e)}
 
 
+class BookMerge(BaseHandler):
+    @js
+    @auth
+    def post(self):
+        try:
+            data = tornado.escape.json_decode(self.request.body)
+            ids, target_id = data["idlist"], data["target_id"]
+        except (TypeError, ValueError, KeyError):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        if (
+            not isinstance(ids, list)
+            or len(ids) < 2
+            or any(type(book_id) is not int or book_id <= 0 for book_id in ids)
+            or len(set(ids)) != len(ids)
+            or type(target_id) is not int
+            or target_id not in ids
+        ):
+            return {"err": "params.invalid", "msg": _("请选择至少两本书籍及要保留的条目")}
+
+        user = self.current_user
+        if not (user.can_edit() and user.can_delete()):
+            return {"err": "permission", "msg": _("无权操作")}
+
+        is_admin = self.is_admin()
+        source_ids = [book_id for book_id in ids if book_id != target_id]
+        if not self.can_view_book(target_id) or not self.cache.has_id(target_id):
+            return {"err": "book.not_found", "msg": _("书籍已不存在")}
+        if not (is_admin or self.is_book_owner(target_id, user.id)):
+            return {"err": "permission", "msg": _("无权操作")}
+
+        def visibility(item):
+            return ("private", item.collector_id) if item and item.scope == "private" else ("public", None)
+
+        try:
+            result = retry_merge_cleanup(self.cache, self.session, target_id, source_ids, user.id, is_admin=is_admin)
+            if result is None:
+                target_visibility = visibility(self.session.get(Item, target_id))
+                for book_id in source_ids:
+                    if not self.can_view_book(book_id) or not self.cache.has_id(book_id):
+                        return {"err": "book.not_found", "msg": _("书籍已不存在")}
+                    if not (is_admin or self.is_book_owner(book_id, user.id)):
+                        return {"err": "permission", "msg": _("无权操作")}
+                    if visibility(self.session.get(Item, book_id)) != target_visibility:
+                        return {"err": "scope.conflict", "msg": _("只能合并可见范围和私藏收藏者相同的书籍")}
+                if unsupported_merge_book_ids(self.session, ids):
+                    return {"err": "book.unsupported", "msg": _("只能合并书库托管的非网络书籍")}
+
+                private = target_visibility[0] == "private"
+                result = merge_books(self.cache, self.session, target_id, source_ids, user.id, private=private)
+            deleted_ids = [book_id for book_id in source_ids if not self.cache.has_id(book_id)]
+            self.db.data.books_deleted(deleted_ids)
+            # Legacy get_data_as_dict cache also holds the retained row's formats; refresh it too.
+            self.db.data.refresh(clear_caches=False)
+        except BookMergeError as error:
+            return error.response
+        except Exception:
+            logging.exception("Could not merge books %s into %s", source_ids, target_id)
+            return {"err": "merge.failed", "msg": _("合并书籍失败，请查看日志")}
+
+        return result
+
+
 class BookSaveMeta(BaseHandler):
     @js
     @auth
@@ -3160,6 +3505,17 @@ class BookScoped(BaseHandler):
         user_id = self.user_id()
         title = _("私有书籍")
         stream = self.get_argument("stream", None)
+
+        if not self.can_view_books():
+            if stream == "1":
+                self.set_cors_headers()
+                self.set_header("Cache-Control", "max-age=0")
+                self.set_header("Content-Type", "application/x-ndjson")
+                self.set_header("X-Accel-Buffering", "no")
+                self.write(json.dumps({"err": "ok", "title": title, "total": 0}, ensure_ascii=False) + "\n")
+                self.finish()
+                return None
+            return {"err": "ok", "title": title, "total": 0, "books": []}
 
         db_items = (
             self.session.query(Item)
@@ -3414,84 +3770,85 @@ class BookReadingState(BaseHandler):
 
 
 class BookReadingStats(BaseHandler):
+    READING_STATS_ID_CHUNK_SIZE = 400
+
+    def _visible_book_ids(self):
+        private_book_ids = self._get_private_book_ids()
+        return [book_id for book_id in self.cache.all_book_ids() if book_id not in private_book_ids]
+
+    def _id_chunks(self, book_ids):
+        size = self.READING_STATS_ID_CHUNK_SIZE
+        for start in range(0, len(book_ids), size):
+            yield book_ids[start : start + size]
+
+    def _filter_month(self, query, month):
+        if not month:
+            return query
+        from sqlalchemy import extract
+
+        year, current_month = month
+        return query.filter(
+            extract("year", ReadingState.read_date) == year,
+            extract("month", ReadingState.read_date) == current_month,
+        )
+
+    def _count_visible_states(self, book_ids, read_state, month=None):
+        from sqlalchemy import func
+
+        user_id = self.user_id()
+        total = 0
+        for chunk in self._id_chunks(book_ids):
+            query = self.session.query(func.count(ReadingState.book_id)).filter(
+                ReadingState.reader_id == user_id,
+                ReadingState.read_state == read_state,
+                ReadingState.book_id.in_(chunk),
+            )
+            total += self._filter_month(query, month).scalar() or 0
+        return total
+
+    def _limited_visible_states(self, book_ids, read_state, limit=12, month=None):
+        user_id = self.user_id()
+        rows = []
+        for chunk in self._id_chunks(book_ids):
+            query = self.session.query(ReadingState).filter(
+                ReadingState.reader_id == user_id,
+                ReadingState.read_state == read_state,
+                ReadingState.book_id.in_(chunk),
+            )
+            rows.extend(self._filter_month(query, month).order_by(ReadingState.read_date.desc()).limit(limit).all())
+        rows.sort(key=lambda state: (state.read_date is not None, state.read_date), reverse=True)
+        return rows[:limit]
+
+    def _format_reading_states(self, states):
+        books = []
+        for state in states:
+            book = self.get_book(state.book_id, raise_exception=False)
+            if not book:
+                continue
+            book_data = utils.BookFormatter(self, book).format()
+            book_data["state"] = utils.ReadingStateFormatter.format_reading_state(state)
+            books.append(book_data)
+        return books
+
     @js
     @auth
     def get(self):
-        from sqlalchemy import extract
-
         user_id = self.user_id()
         now = datetime.datetime.now()
         current_year = now.year
         current_month = now.month
+        month = (current_year, current_month)
+        visible_book_ids = self._visible_book_ids()
 
-        total_reading = (
-            self.session.query(ReadingState).filter(ReadingState.reader_id == user_id, ReadingState.read_state == 1).count()
+        total_reading = self._count_visible_states(visible_book_ids, 1)
+        total_read_done = self._count_visible_states(visible_book_ids, 2)
+        month_reading = self._count_visible_states(visible_book_ids, 1, month)
+        month_read_done = self._count_visible_states(visible_book_ids, 2, month)
+
+        month_read_done_books = self._format_reading_states(
+            self._limited_visible_states(visible_book_ids, 2, limit=12, month=month)
         )
-
-        total_read_done = (
-            self.session.query(ReadingState).filter(ReadingState.reader_id == user_id, ReadingState.read_state == 2).count()
-        )
-
-        month_reading = (
-            self.session.query(ReadingState)
-            .filter(
-                ReadingState.reader_id == user_id,
-                ReadingState.read_state == 1,
-                extract("year", ReadingState.read_date) == current_year,
-                extract("month", ReadingState.read_date) == current_month,
-            )
-            .count()
-        )
-
-        month_read_done = (
-            self.session.query(ReadingState)
-            .filter(
-                ReadingState.reader_id == user_id,
-                ReadingState.read_state == 2,
-                extract("year", ReadingState.read_date) == current_year,
-                extract("month", ReadingState.read_date) == current_month,
-            )
-            .count()
-        )
-
-        month_read_done_states = (
-            self.session.query(ReadingState)
-            .filter(
-                ReadingState.reader_id == user_id,
-                ReadingState.read_state == 2,
-                extract("year", ReadingState.read_date) == current_year,
-                extract("month", ReadingState.read_date) == current_month,
-            )
-            .order_by(ReadingState.read_date.desc())
-            .limit(12)
-            .all()
-        )
-
-        month_read_done_books = []
-        for state in month_read_done_states:
-            book = self.get_book(state.book_id, raise_exception=False)
-            if not book:
-                continue
-            book_data = utils.BookFormatter(self, book).format()
-            book_data["state"] = utils.ReadingStateFormatter.format_reading_state(state)
-            month_read_done_books.append(book_data)
-
-        current_reading_states = (
-            self.session.query(ReadingState)
-            .filter(ReadingState.reader_id == user_id, ReadingState.read_state == 1)
-            .order_by(ReadingState.read_date.desc())
-            .limit(12)
-            .all()
-        )
-
-        current_reading_books = []
-        for state in current_reading_states:
-            book = self.get_book(state.book_id, raise_exception=False)
-            if not book:
-                continue
-            book_data = utils.BookFormatter(self, book).format()
-            book_data["state"] = utils.ReadingStateFormatter.format_reading_state(state)
-            current_reading_books.append(book_data)
+        current_reading_books = self._format_reading_states(self._limited_visible_states(visible_book_ids, 1, limit=12))
 
         from webserver.services.reading_stats import reading_stats_summary
 
@@ -3524,7 +3881,9 @@ def routes():
         (r"/api/library", LibraryBook),
         (r"/api/hot", HotBook),
         (r"/api/scopedbooks", BookScoped),
+        (r"/api/book/download_quota", BookDownloadQuota),
         (r"/api/book/nav", BookNav),
+        (r"/api/book/merge", BookMerge),
         (r"/api/book/upload", BookUpload),
         (r"/api/book/upload/chunk", BookUploadChunk),
         (r"/api/book/upload/complete", BookUploadComplete),
