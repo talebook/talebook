@@ -1219,6 +1219,9 @@
         "inviteMode": "Enable private library mode",
         "singleSession": "Single-session per account (optional)",
         "fingerprintBinding": "Bind client fingerprint to sessions (optional)",
+        "crawlEnabled": "Enable anti-crawl risk scoring (optional)",
+        "crawlMode": "Anti-crawl mode",
+        "crawlLevel": "Risk level",
         "inviteCode": "Access code",
         "inviteMessage": "Invitation message",
         "allowAudioStudio": "Allow readers to create and publish audiobooks for books they can read",
@@ -1297,6 +1300,10 @@
         "reviewRequiresApproval": "Require approval for new reviews"
       },
       "option": {
+        "crawlModeMonitor": "monitor",
+        "crawlModeChallenge": "challenge",
+        "crawlLevelStandard": "standard",
+        "crawlLevelStrict": "strict",
         "ssl": "SSL",
         "dbSqlite": "SQLite",
         "dbMysql": "MySQL / MariaDB",

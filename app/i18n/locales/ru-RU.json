@@ -1219,6 +1219,9 @@
         "inviteMode": "Включить режим личной библиотеки",
         "singleSession": "Одна сессия на аккаунт (опционально)",
         "fingerprintBinding": "Привязка клиентского отпечатка к сессиям (опционально)",
+        "crawlEnabled": "Включить оценку анти-проб роя (опционально)",
+        "crawlMode": "Режим анти-проб",
+        "crawlLevel": "Уровень риска",
         "inviteCode": "Код доступа",
         "inviteMessage": "Пригласительное сообщение",
         "allowAudioStudio": "Разрешить читателям создавать и публиковать аудиокниги из доступных для чтения книг",
@@ -1297,6 +1300,10 @@
         "reviewRequiresApproval": "Требовать одобрение новых отзывов"
       },
       "option": {
+        "crawlModeMonitor": "monitor",
+        "crawlModeChallenge": "challenge",
+        "crawlLevelStandard": "standard",
+        "crawlLevelStrict": "strict",
         "ssl": "SSL",
         "dbSqlite": "SQLite",
         "dbMysql": "MySQL / MariaDB",

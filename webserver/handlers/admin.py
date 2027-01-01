@@ -546,6 +546,12 @@ class AdminSettings(BaseHandler):
             return {"err": "params.security_single_session", "msg": _("单账号单会话开关需要布尔值")}
         if "SECURITY_FINGERPRINT_BINDING" in data and type(data["SECURITY_FINGERPRINT_BINDING"]) is not bool:
             return {"err": "params.security_fingerprint_binding", "msg": _("会话指纹绑定开关需要布尔值")}
+        if "SECURITY_CRAWL_ENABLED" in data and type(data["SECURITY_CRAWL_ENABLED"]) is not bool:
+            return {"err": "params.security_crawl_enabled", "msg": _("反爬总开关需要布尔值")}
+        if "SECURITY_CRAWL_MODE" in data and data["SECURITY_CRAWL_MODE"] not in ("monitor", "challenge"):
+            return {"err": "params.security_crawl_mode", "msg": _("反爬模式只能是 monitor 或 challenge")}
+        if "SECURITY_CRAWL_LEVEL" in data and data["SECURITY_CRAWL_LEVEL"] not in ("standard", "strict"):
+            return {"err": "params.security_crawl_level", "msg": _("反爬等级只能是 standard 或 strict")}
         if "AI_ENABLED" in data and type(data["AI_ENABLED"]) is not bool:
             return {"err": "params.ai_enabled", "msg": _("AI 模块开关需要布尔值")}
 
@@ -692,6 +698,10 @@ class AdminSettings(BaseHandler):
             # 安全防护开关
             "SECURITY_SINGLE_SESSION",
             "SECURITY_FINGERPRINT_BINDING",
+            # 反爬风险评分与挑战模式
+            "SECURITY_CRAWL_ENABLED",
+            "SECURITY_CRAWL_MODE",
+            "SECURITY_CRAWL_LEVEL",
         ]
 
         args = loader.SettingsLoader()

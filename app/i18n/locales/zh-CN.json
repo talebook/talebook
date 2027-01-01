@@ -1239,6 +1239,9 @@
         "inviteMode": "开启私人图书馆模式",
         "singleSession": "单账号单会话（可选）",
         "fingerprintBinding": "绑定客户端指纹到会话（可选）",
+        "crawlEnabled": "启用反爬风险评分（可选）",
+        "crawlMode": "反爬模式",
+        "crawlLevel": "风险等级",
         "inviteCode": "访问码",
         "inviteMessage": "提示语",
         "allowAudioStudio": "允许普通用户使用有声书工作室，制作并发布有权阅读的书籍",
@@ -1317,6 +1320,10 @@
         "reviewRequiresApproval": "新书评需要管理员审核"
       },
       "option": {
+        "crawlModeMonitor": "仅记录",
+        "crawlModeChallenge": "挑战",
+        "crawlLevelStandard": "标准",
+        "crawlLevelStrict": "严格",
         "ssl": "SSL",
         "tls": "TLS(多数邮箱为此选项)",
         "dbSqlite": "SQLite",

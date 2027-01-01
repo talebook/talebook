@@ -739,6 +739,11 @@ const cards = computed(() => [
         fields: [
             { key: 'SECURITY_SINGLE_SESSION', label: t('admin.settings.label.singleSession'), type: 'checkbox' },
             { key: 'SECURITY_FINGERPRINT_BINDING', label: t('admin.settings.label.fingerprintBinding'), type: 'checkbox' },
+            { key: 'SECURITY_CRAWL_ENABLED', label: t('admin.settings.label.crawlEnabled'), type: 'checkbox' },
+            { key: 'SECURITY_CRAWL_MODE', label: t('admin.settings.label.crawlMode'), type: 'select',
+                items: [{ text: t('admin.settings.option.crawlModeMonitor'), value: 'monitor' }, { text: t('admin.settings.option.crawlModeChallenge'), value: 'challenge' }] },
+            { key: 'SECURITY_CRAWL_LEVEL', label: t('admin.settings.label.crawlLevel'), type: 'select',
+                items: [{ text: t('admin.settings.option.crawlLevelStandard'), value: 'standard' }, { text: t('admin.settings.option.crawlLevelStrict'), value: 'strict' }] },
         ],
         tips: [
             {
