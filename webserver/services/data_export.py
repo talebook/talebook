@@ -115,7 +115,7 @@ TRUNCATION_SUFFIX = "..."
 # 每张导出表的行数上限；超出部分截断并在「导出说明」表中注明。
 MAX_EXPORT_ROWS = 50000
 
-# CSV / xlsx 公式注入防护：以这些字符开头的文本先加单引号，Excel 不会把它解释为公式。
+# CSV / xlsx 公式注入防护：以这些字符开头的文本；CSV 加单引号转义，xlsx 保持原值并强制以文本类型写入。
 CSV_INJECTION_PREFIXES = ("=", "+", "-", "@")
 
 # 敏感字段名片段：导出产物中任何表的列名都不应包含这些片段。
@@ -431,7 +431,7 @@ def render_export(fmt, data, columns=None):
 
 
 def render_xlsx(data, columns=None):
-    """多工作表工作簿；工作表名为表名，表头为中文列名。"""
+    """多工作表工作簿；工作表名为数据表名，表头为字段名（导出说明表头为「项目」「内容」）。"""
     from openpyxl import Workbook
     from openpyxl.utils import get_column_letter
 
@@ -444,8 +444,13 @@ def render_xlsx(data, columns=None):
         worksheet.append(table_columns)
         rows = data.get(table_name) or []
         for row in rows:
-            worksheet.append([_xlsx_cell(row.get(column, "")) for column in table_columns])
-        # 列宽：按表头与第一行数据，上下限，保证中文表头可见。
+            values = [row.get(column, "") for column in table_columns]
+            worksheet.append(["" if value is None else value for value in values])
+            for cell in worksheet[worksheet.max_row]:
+                if isinstance(cell.value, str):
+                    # openpyxl 会把以 = 开头的字符串识别为公式：保持原值，强制按文本类型写入。
+                    cell.data_type = "s"
+        # 列宽：按表头与数据宽度计算，上下限，保证中文表名与列名可见。
         for index, column in enumerate(table_columns, start=1):
             width = len(str(column)) + 4
             for row in rows:
@@ -470,17 +475,6 @@ def render_csv_zip(data, columns=None):
                 writer.writerow([_csv_safe(row.get(column, "")) for column in table_columns])
             archive.writestr("%s.csv" % table_name, lines.getvalue().encode("utf-8-sig"))
     return buffer.getvalue()
-
-
-def _xlsx_cell(value):
-    if value is None:
-        return ""
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str) and value[:1] in CSV_INJECTION_PREFIXES:
-        # openpyxl 会把以 = 开头的字符串写成公式；前置单引号按纯文本写入。
-        return "'" + value
-    return value
 
 
 def _csv_safe(value):

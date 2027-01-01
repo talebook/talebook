@@ -171,7 +171,9 @@ class TestAdminExportFiles(TestWithAdminUser):
         for column in ("scope", "collector_id", "publisher", "pubdate", "isbn", "comments"):
             self.assertIn(column, book_header.split(","))
         user_text = archive.read("用户.csv").decode("utf-8-sig")
-        self.assertIn("用户名", user_text)
+        self.assertEqual(user_text.splitlines()[0], ",".join(expected_columns["用户"]))
+        self.assertIn("username", user_text.splitlines()[0].split(","))
+        self.assertIn("update_time", user_text.splitlines()[0].split(","))
 
     def test_export_excludes_sensitive_columns(self):
         _response, workbook = self._xlsx()

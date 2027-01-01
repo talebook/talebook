@@ -95,15 +95,17 @@ class TestExportRender(unittest.TestCase):
         self.assertEqual(sheet.cell(row=2, column=2).value, "三体")
 
     def test_csv_formula_injection_is_defended_for_all_prefixes(self):
-        for value in ("=cmd()", "+1+1", "-1+1", "@SUM(A1)"):
+        dangerous = ("=cmd()", "+1+1", "-1+1", "@SUM(A1)")
+        for value in dangerous:
             self.assertEqual(_csv_safe(value), "'" + value)
         self.assertEqual(_csv_safe("plain"), "plain")
         columns = export_columns()
         data = empty_data(columns)
-        data["书单"] = [{"id": 1, "name": "=cmd()", "reader_id": 1}]
+        data["书单"] = [{"id": index + 1, "name": value, "reader_id": 1} for index, value in enumerate(dangerous)]
         archive = zipfile.ZipFile(io.BytesIO(render_export("csv", data, columns)))
         content = archive.read("书单.csv").decode("utf-8-sig")
-        self.assertIn("'=cmd()", content)
+        for value in dangerous:
+            self.assertIn("'" + value, content)
 
     def test_xlsx_formula_injection_is_stored_as_text(self):
         from openpyxl import load_workbook
@@ -118,7 +120,7 @@ class TestExportRender(unittest.TestCase):
         for index, value in enumerate(dangerous, start=2):
             cell = sheet.cell(row=index, column=2)
             self.assertEqual(cell.data_type, "s", value)
-            self.assertEqual(cell.value, "'" + value)
+            self.assertEqual(cell.value, value)
 
     def test_long_cell_is_truncated_within_excel_limit(self):
         columns = EXPORT_COLUMNS
