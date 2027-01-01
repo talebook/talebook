@@ -278,7 +278,7 @@ def _registered_api_routes():
 
 
 def _swagger_candidates(paths):
-    samples = ["1", "10", "x", "epub", "a" * 32, "123e4567-e89b-12d3-a456-426614174000"]
+    samples = ["1", "10", "x", "epub", "a" * 32, "a" * 64, "123e4567-e89b-12d3-a456-426614174000"]
     candidates = []
     for path in paths:
         names = re.findall(r"\{([^}]+)\}", path)
@@ -324,18 +324,13 @@ def test_swagger_documents_every_registered_api_method():
 
 def test_swagger_route_scanner_collects_triple_and_dynamic_routes():
     routes = _registered_api_routes()
-    for tool, verb in (
-        ("text-replace", "preview"),
-        ("text-replace", "run"),
-        ("txt-fixer", "analyze"),
-        ("txt-fixer", "run"),
-        ("zh-converter", "run"),
-        ("epub-beautify", "preview"),
-        ("epub-beautify", "run"),
+    for pattern, method in (
+        ("/api/plugins/tools/book-actions", "get"),
+        ("/api/plugins/tools/books", "get"),
+        ("/api/plugins/([a-z0-9.-]+)/exec/([a-z0-9_.]+)", "post"),
     ):
-        pattern = "/api/plugins/tools/%s/%s" % (tool, verb)
         assert pattern in routes
-        assert routes[pattern] == frozenset({"post"})
+        assert routes[pattern] == frozenset({method})
 
     synthetic = """
 TOOLS = (("alpha", "run"), ("beta", "preview"))

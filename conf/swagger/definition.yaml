@@ -21,6 +21,7 @@ tags:
 - name: user - network_library | 网络书库
 - name: user - network_comic | 在线漫画
 - name: user - plugins | 插件
+- name: user - assistant | 站内 AI 助手
 - name: user - captcha | 验证码
 - name: user - theme | 主题
 - name: user - mcp | MCP 工具接口
@@ -37,6 +38,88 @@ tags:
 - name: admin - plugins | 插件
 - name: admin - theme | 主题
 paths:
+  /api/assistant/status:
+    get:
+      summary: 获取站内 AI 助手配置状态
+      description: 需要登录。AI 助手模块关闭时返回 err=assistant.disabled；开启时返回是否已配置模型及单轮限制，不包含接口地址或密钥。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login、assistant.disabled。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  assistant:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                        description: 站内 AI 助手模块开关是否开启。
+                      configured:
+                        type: boolean
+                        description: 当前 OpenAI 兼容模型配置是否可用于发起请求。未配置时不会向外部地址发送对话。
+                      available:
+                        type: boolean
+                      limits:
+                        type: object
+                        properties:
+                          max_tool_calls:
+                            type: integer
+                            minimum: 1
+                            maximum: 20
+                          max_steps:
+                            type: integer
+                            minimum: 1
+                            maximum: 10
+                          context_turns:
+                            type: integer
+                            minimum: 1
+                            maximum: 20
+      tags:
+      - user - assistant | 站内 AI 助手
+
+  /api/assistant/ws:
+    get:
+      summary: 建立站内 AI 助手 WebSocket 会话
+      description: >-
+        需要登录且 AI 助手模块开启，并校验同源 Origin 后升级为 WebSocket。握手未登录返回 HTTP 401，模块关闭返回 HTTP 403。
+        客户端消息为 JSON：chat（message）、retry、confirm（request_id、approved）、reset、ping；
+        服务端事件为 JSON：start、delta（channel=content/thinking）、tool_status、confirmation_required、done（content、truncated、hint、partial、tool_calls、steps）、error（code、message、retryable）、pong。
+        退出登录或会话失效时服务端以 4401 关闭连接，模块关闭时以 4403 关闭连接。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '101':
+          description: 切换协议为 WebSocket，随后使用上述 JSON 事件流通信。
+          headers:
+            Upgrade:
+              schema:
+                type: string
+                example: websocket
+            Connection:
+              schema:
+                type: string
+                example: Upgrade
+        '401':
+          description: 未登录或登录会话已失效。
+        '403':
+          description: AI 助手模块未开启或跨站 Origin 被拒绝。
+      tags:
+      - user - assistant | 站内 AI 助手
+
   /api/book/{book_id}:
     parameters:
     - name: book_id
@@ -202,6 +285,7 @@ paths:
                 conversion_options: []
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}.{format}:
     parameters:
     - name: book_id
@@ -392,6 +476,7 @@ paths:
           type: string
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/versions:
     parameters:
       - name: book_id
@@ -443,6 +528,7 @@ paths:
       responses:
         '200':
           description: 成功或权限、参数、分组冲突错误。MySQL 死锁重试耗尽时返回可重试的 book.version.retry。
+
   /api/book/{book_id}/versions/candidates:
     parameters:
       - name: book_id
@@ -476,6 +562,7 @@ paths:
                         title: { type: string }
                         authors: { type: array, items: { type: string } }
                         publisher: { type: string }
+
   /api/book/{book_id}/versions/{version_id}:
     parameters:
       - name: book_id
@@ -507,6 +594,7 @@ paths:
       responses:
         '200':
           description: 成功或权限、关联不存在错误。MySQL 死锁重试耗尽时返回可重试的 book.version.retry。
+
   /api/book/{book_id}/annotations:
     parameters:
     - name: book_id
@@ -823,6 +911,7 @@ paths:
                   type: string
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/annotations/summary:
     parameters:
     - name: book_id
@@ -874,6 +963,7 @@ paths:
           type: string
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/annotations/{annotation_id}:
     parameters:
     - name: book_id
@@ -1110,6 +1200,7 @@ paths:
                 deleted: 1
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/annotations/{annotation_id}/replies:
     parameters:
     - name: book_id
@@ -1217,6 +1308,7 @@ paths:
           default: 20
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/annotations/{annotation_id}/vote:
     parameters:
     - name: book_id
@@ -1283,6 +1375,7 @@ paths:
               - value
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/audio-backups:
     parameters:
     - name: book_id
@@ -1342,6 +1435,7 @@ paths:
                 cleanup_warnings: []
       tags:
       - admin - audiobook | 有声书
+
   /api/audio-studios:
     parameters: []
     get:
@@ -1403,6 +1497,7 @@ paths:
                           type: string
                         published:
                           type: boolean
+
   /api/book/{book_id}/audio-studio:
     parameters:
     - name: book_id
@@ -1521,6 +1616,7 @@ paths:
                   type: integer
                 draft:
                   $ref: '#/components/schemas/AudiobookStudioDraft'
+
   /api/book/{book_id}/audio-studio/assets:
     parameters:
     - name: book_id
@@ -1560,6 +1656,7 @@ paths:
             schema:
               type: string
               format: binary
+
   /api/book/{book_id}/audio-studio/versions:
     parameters:
     - name: book_id
@@ -1610,6 +1707,7 @@ paths:
                   type: integer
                   nullable: true
                   description: 留空生成全书；单章生成保留基准版的其他章。
+
   /api/audio/{edition_id}/studio-version:
     parameters:
     - name: edition_id
@@ -1655,6 +1753,7 @@ paths:
                           type: integer
                   download_url:
                     type: string
+
   /media/audio-studio/{edition_id}/chapter/{number}.mp3:
     parameters:
     - name: edition_id
@@ -1709,6 +1808,7 @@ paths:
           description: 请求的音频字节范围
         '404':
           description: 版本不可用或没有制作权限
+
   /api/book/{book_id}/audio-studio/line/{line_id}/takes:
     parameters:
     - name: book_id
@@ -1792,6 +1892,7 @@ paths:
                     voice: {type: string}
                 selection:
                   type: string
+
   /media/audio-studio/{book_id}/cover:
     parameters:
     - name: book_id
@@ -1817,6 +1918,7 @@ paths:
             image/jpeg: {schema: {type: string, format: binary}}
         '404':
           description: 项目没有自定义封面，或当前用户没有制作权限
+
   /media/audio-studio/{book_id}/asset/{digest}.wav:
     parameters:
     - name: book_id
@@ -1875,6 +1977,7 @@ paths:
           description: 请求的音频字节范围
         '404':
           description: 版本不可用或没有制作权限
+
   /media/audio-studio/{edition_id}/book.zip:
     parameters:
     - name: edition_id
@@ -1901,6 +2004,7 @@ paths:
                 format: binary
         '404':
           description: 版本不可用或没有制作权限
+
   /api/book/{book_id}/audio-jobs:
     parameters:
     - name: book_id
@@ -2177,6 +2281,7 @@ paths:
                   maximum: 100
       tags:
       - user - audiobook | 有声书
+
   /api/book/{book_id}/audios:
     parameters:
     - name: book_id
@@ -2452,6 +2557,7 @@ paths:
                 deleted: {}
       tags:
       - admin - audiobook | 有声书
+
   /api/book/{book_id}/comic/pages:
     parameters:
     - name: book_id
@@ -2541,6 +2647,7 @@ paths:
                 msg: ''
       tags:
       - user - book_reading | 书籍阅读
+
   /api/book/{book_id}/comic/pages/{page_index}:
     parameters:
     - name: book_id
@@ -2640,6 +2747,7 @@ paths:
           description: 页清单签发的令牌。已有会话时按该会话核对阅读权限。
       tags:
       - user - book_reading | 书籍阅读
+
   /api/book/{book_id}/comic/progress:
     parameters:
     - name: book_id
@@ -2837,6 +2945,7 @@ paths:
               - progress
       tags:
       - user - book_reading | 书籍阅读
+
   /api/book/{book_id}/convert:
     parameters:
     - name: book_id
@@ -2945,6 +3054,7 @@ paths:
               - target_format
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/delete:
     parameters:
     - name: book_id
@@ -2980,6 +3090,7 @@ paths:
                 msg: ''
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/delete_format:
     parameters:
     - name: book_id
@@ -3027,6 +3138,7 @@ paths:
               - format
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/edit:
     parameters:
     - name: book_id
@@ -3109,6 +3221,7 @@ paths:
         description: 提交元数据 JSON，或用 multipart 独立上传 JPEG、PNG、GIF 或 WebP 封面，文件最大 5 MB。
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/favorite:
     parameters:
     - name: book_id
@@ -3253,6 +3366,7 @@ paths:
                   default: false
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/mailto:
     parameters:
     - name: book_id
@@ -3300,6 +3414,7 @@ paths:
               - email
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/media_type:
     parameters:
     - name: book_id
@@ -3355,6 +3470,7 @@ paths:
               - media_type
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/progress:
     parameters:
     - name: book_id
@@ -3470,6 +3586,7 @@ paths:
         description: 客户端自由定义定位字段，序列化后最多 8 KiB。
       tags:
       - user - book_reading | 书籍阅读
+
   /api/book/{book_id}/progress/conditional/{book_format}:
     parameters:
     - name: book_id
@@ -3775,6 +3892,7 @@ paths:
         description: save 需要 position。keep 确认服务端当前位置。expected_progress_version 必传，首次没有版本时传 null。
       tags:
       - user - book_reading | 书籍阅读
+
   /api/book/{book_id}/reader-bootstrap:
     parameters:
     - name: book_id
@@ -3955,6 +4073,7 @@ paths:
           - readest
       tags:
       - user - book_reading | 书籍阅读
+
   /api/book/{book_id}/readstate:
     parameters:
     - name: book_id
@@ -4071,6 +4190,7 @@ paths:
                     enum: [0, 1]
       tags:
       - user - reading_state | 书架（包含阅读状态）
+
   /api/book/{book_id}/refer:
     parameters:
     - name: book_id
@@ -4220,6 +4340,7 @@ paths:
               - provider_value
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/savemeta:
     parameters:
     - name: book_id
@@ -4265,6 +4386,7 @@ paths:
                   example: EPUB
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/send_to_device:
     parameters:
     - name: book_id
@@ -4316,6 +4438,7 @@ paths:
         description: Kindle 使用 mailbox，其他推送设备使用 device_url。
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/separate:
     parameters:
     - name: book_id
@@ -4369,6 +4492,7 @@ paths:
               - format
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/setscope:
     parameters:
     - name: book_id
@@ -4404,6 +4528,7 @@ paths:
                 msg: ''
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/shelf:
     parameters:
     - name: book_id
@@ -4548,6 +4673,7 @@ paths:
                   default: false
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/book/{book_id}/topdf:
     parameters:
     - name: book_id
@@ -4586,6 +4712,7 @@ paths:
                 content: 示例
       tags:
       - user - book_detail | 书籍详情与操作
+
   /api/admin/ssl:
     post:
       summary: 安装 HTTPS 证书和私钥
@@ -4629,6 +4756,7 @@ paths:
               - ssl_key
       tags:
       - admin - system | 系统管理
+
   /api/admin/users:
     get:
       summary: 分页列出站点账号
@@ -4792,6 +4920,7 @@ paths:
         description: 新账号需要 username、name、email、password。编辑账号传 id 和变化字段。传 id 和 delete=true 删除该账号。
       tags:
       - admin - account | 账户
+
   /api/admin/users/batch:
     post:
       summary: 批量调整账号权限
@@ -4839,6 +4968,7 @@ paths:
               - permission
       tags:
       - admin - account | 账户
+
   /api/admin/install:
     get:
       summary: 查询站点是否已安装
@@ -4977,6 +5107,7 @@ paths:
               - title
       tags:
       - admin - system | 系统管理
+
   /api/admin/settings:
     get:
       summary: 查看站点设置
@@ -5177,6 +5308,7 @@ paths:
                   type: string
       tags:
       - admin - system | 系统管理
+
   /api/admin/library/reconnect:
     post:
       summary: 重新连接 Calibre 书库
@@ -5204,6 +5336,7 @@ paths:
                 msg: ''
       tags:
       - admin - library | 书库管理
+
   /api/admin/testmail:
     post:
       summary: 发送 SMTP 测试邮件
@@ -5252,6 +5385,7 @@ paths:
               - smtp_password
       tags:
       - admin - system | 系统管理
+
   /api/admin/testdb:
     post:
       summary: 测试账号数据库连接
@@ -5313,6 +5447,7 @@ paths:
                   format: password
       tags:
       - admin - system | 系统管理
+
   /api/admin/migratedb:
     post:
       summary: 迁移账号数据库
@@ -5385,6 +5520,7 @@ paths:
                   default: '0'
       tags:
       - admin - system | 系统管理
+
   /api/admin/update:
     get:
       summary: 查看版本检查状态
@@ -5498,6 +5634,7 @@ paths:
                   last_check_time: 示例
       tags:
       - admin - upgrade | 版本与升级
+
   /api/admin/book/epub-repair:
     get:
       summary: 查看 EPUB 结构检测/修复任务状态
@@ -5677,6 +5814,7 @@ paths:
                     type: integer
       tags:
       - admin - library | 书库管理
+
   /api/admin/book/epub-repair/cancel:
     post:
       summary: 取消 EPUB 结构修复任务
@@ -5717,6 +5855,7 @@ paths:
                   description: 省略时取消当前 EPUB 结构修复任务
       tags:
       - admin - library | 书库管理
+
   /api/admin/book/list:
     get:
       summary: 分页列出书库中的书籍
@@ -5844,6 +5983,7 @@ paths:
           type: string
       tags:
       - admin - library | 书库管理
+
   /api/admin/book/fill:
     get:
       summary: 查看批量补齐元数据进度
@@ -5913,6 +6053,74 @@ paths:
               - idlist
       tags:
       - admin - library | 书库管理
+
+  /api/admin/book/savemeta:
+    post:
+      summary: 批量将元数据写入书籍文件
+      description: 需要站点管理员权限。每次请求传入 1 到 5 个有效书籍 ID，逐个返回写入结果。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.error.idlist、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        title:
+                          type: string
+                        err:
+                          type: string
+                          example: ok
+                        msg:
+                          type: string
+                        formats:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              format:
+                                type: string
+                                example: EPUB
+                              err:
+                                type: string
+                                example: ok
+                              msg:
+                                type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                idlist:
+                  type: array
+                  minItems: 1
+                  maxItems: 5
+                  items:
+                    type: integer
+              required:
+              - idlist
+      tags:
+      - admin - library | 书库管理
+
   /api/admin/book/delete:
     post:
       summary: 批量删除书籍
@@ -5953,6 +6161,7 @@ paths:
               - idlist
       tags:
       - admin - library | 书库管理
+
   /api/admin/book/kindleconvert:
     get:
       summary: 查看批量 Kindle 转 EPUB 进度
@@ -6037,6 +6246,7 @@ paths:
                     type: integer
       tags:
       - admin - library | 书库管理
+
   /api/admin/book/{book_id}/annotation-merge/sources:
     parameters:
     - name: book_id
@@ -6172,6 +6382,7 @@ paths:
                         type: boolean
       tags:
       - admin - annotation_merge | 批注合并与留言
+
   /api/admin/book/{book_id}/annotation-merge/runs:
     parameters:
     - name: book_id
@@ -6300,6 +6511,7 @@ paths:
                     $ref: '#/components/schemas/AnnotationMergeRun'
       tags:
       - admin - annotation_merge | 批注合并与留言
+
   /api/admin/annotation-merge/runs/{run_id}:
     parameters:
     - name: run_id
@@ -6338,6 +6550,7 @@ paths:
                       $ref: '#/components/schemas/AnnotationMergeEvent'
       tags:
       - admin - annotation_merge | 批注合并与留言
+
   /api/admin/annotation-merge/runs/{run_id}/cancel:
     parameters:
     - name: run_id
@@ -6372,6 +6585,7 @@ paths:
                     $ref: '#/components/schemas/AnnotationMergeRun'
       tags:
       - admin - annotation_merge | 批注合并与留言
+
   /api/admin/annotation-merge/runs/{run_id}/rollback:
     parameters:
     - name: run_id
@@ -6406,6 +6620,7 @@ paths:
                     $ref: '#/components/schemas/AnnotationMergeRun'
       tags:
       - admin - annotation_merge | 批注合并与留言
+
   /api/admin/book/{book_id}/bottles:
     parameters:
     - name: book_id
@@ -6491,6 +6706,7 @@ paths:
                     type: integer
       tags:
       - admin - annotation_merge | 批注合并与留言
+
   /api/admin/book/{book_id}/bottles/{bottle_id}:
     parameters:
     - name: book_id
@@ -6599,6 +6815,7 @@ paths:
                     type: integer
       tags:
       - admin - annotation_merge | 批注合并与留言
+
   /api/admin/opds/browse:
     post:
       summary: 浏览远程 OPDS 目录
@@ -6651,6 +6868,7 @@ paths:
         description: 优先使用完整 url，也可用 host、port、path。
       tags:
       - admin - opds | OPDS 订阅源与导入
+
   /api/admin/opds/import:
     post:
       summary: 从远程 OPDS 导入书籍
@@ -6708,6 +6926,7 @@ paths:
               - opds_url
       tags:
       - admin - opds | OPDS 订阅源与导入
+
   /api/admin/opds/import/status:
     get:
       summary: 查看 OPDS 导入进度
@@ -6751,6 +6970,7 @@ paths:
                   fail: 1
       tags:
       - admin - opds | OPDS 订阅源与导入
+
   /api/admin/opds/import/failed:
     get:
       summary: 查看 OPDS 导入失败记录
@@ -6805,6 +7025,7 @@ paths:
                 count: 1
       tags:
       - admin - opds | OPDS 订阅源与导入
+
   /api/admin/opds/import/retry:
     post:
       summary: 重试一条 OPDS 导入记录
@@ -6847,6 +7068,7 @@ paths:
         description: 提供导入失败记录的 id 或 hash。
       tags:
       - admin - opds | OPDS 订阅源与导入
+
   /api/admin/opds/sources:
     get:
       summary: 列出已保存的 OPDS 源
@@ -7023,6 +7245,7 @@ paths:
               - id
       tags:
       - admin - opds | OPDS 订阅源与导入
+
   /api/admin/trash:
     get:
       summary: 查看书库回收站
@@ -7175,6 +7398,7 @@ paths:
               - confirm
       tags:
       - admin - library | 书库管理
+
   /api/admin/trash/size:
     get:
       summary: 计算可清理的存储空间
@@ -7205,6 +7429,7 @@ paths:
                 sizes: {}
       tags:
       - admin - library | 书库管理
+
   /api/admin/trash/clear:
     post:
       summary: 清空回收站和上传目录
@@ -7232,6 +7457,7 @@ paths:
                 msg: ''
       tags:
       - admin - library | 书库管理
+
   /api/admin/log:
     get:
       summary: 查看系统日志末尾
@@ -7279,6 +7505,7 @@ paths:
           minimum: 1
       tags:
       - admin - system | 系统管理
+
   /api/admin/log/download:
     get:
       summary: 下载完整系统日志
@@ -7314,6 +7541,7 @@ paths:
           description: 日志文件不存在。
       tags:
       - admin - system | 系统管理
+
   /api/admin/upgrade:
     get:
       summary: 获取应用升级执行器状态
@@ -7420,6 +7648,7 @@ paths:
               - action
       tags:
       - admin - upgrade | 版本与升级
+
   /api/upgrade/health:
     get:
       summary: 查询应用升级内部就绪状态
@@ -7451,6 +7680,7 @@ paths:
           description: 非本机或转发请求。
       tags:
       - admin - upgrade | 版本与升级
+
   /api/admin/scan/list:
     get:
       summary: 分页列出扫描到的文件
@@ -7605,6 +7835,7 @@ paths:
           default: all
       tags:
       - admin - scan | 扫描与导入
+
   /api/admin/scan/run:
     post:
       summary: 扫描配置的导入目录
@@ -7684,6 +7915,7 @@ paths:
                   msg: 示例
       tags:
       - admin - scan | 扫描与导入
+
   /api/admin/scan/status:
     get:
       summary: 查看导入目录扫描进度
@@ -7758,6 +7990,7 @@ paths:
       deprecated: true
       tags:
       - admin - scan | 扫描与导入
+
   /api/admin/scan/delete:
     post:
       summary: 删除指定的扫描记录
@@ -7803,6 +8036,7 @@ paths:
               - hashlist
       tags:
       - admin - scan | 扫描与导入
+
   /api/admin/scan/mark:
     post:
       summary: 确认扫描标记请求
@@ -7831,6 +8065,7 @@ paths:
       deprecated: true
       tags:
       - admin - scan | 扫描与导入
+
   /api/admin/import/settings:
     get:
       summary: 查看文件导入设置
@@ -8149,6 +8384,7 @@ paths:
                   type: boolean
       tags:
       - admin - scan | 扫描与导入
+
   /api/admin/import/email/settings:
     get:
       tags:
@@ -8211,6 +8447,7 @@ paths:
       responses:
         "200":
           description: 返回与读取设置相同的结果，或 email_import 错误代码
+
   /api/admin/import/email/pull:
     post:
       tags:
@@ -8224,6 +8461,7 @@ paths:
       responses:
         "200":
           description: 返回与读取设置相同的结果，settings.error 是脱敏后的拉取错误代码
+
   /api/admin/import/email/review:
     post:
       tags:
@@ -8256,6 +8494,7 @@ paths:
               example:
                 err: ok
                 status: imported
+
   /api/admin/import/directory/check:
     post:
       summary: 检查服务器上的导入目录
@@ -8345,6 +8584,7 @@ paths:
                   example: /data/import
       tags:
       - admin - scan | 扫描与导入
+
   /api/admin/import/directory/list:
     get:
       summary: 浏览服务器上的允许导入目录
@@ -8410,6 +8650,7 @@ paths:
           example: /data/import
       tags:
       - admin - scan | 扫描与导入
+
   /api/admin/import/watch/status:
     get:
       summary: 查看自动监控导入状态
@@ -8461,6 +8702,7 @@ paths:
       deprecated: true
       tags:
       - admin - scan | 扫描与导入
+
   /api/admin/import/run:
     post:
       summary: 导入扫描结果中的指定书籍
@@ -8520,6 +8762,7 @@ paths:
               - hashlist
       tags:
       - admin - scan | 扫描与导入
+
   /api/admin/import/task:
     get:
       summary: 查看当前扫描或导入任务
@@ -8613,6 +8856,7 @@ paths:
                   failed: 1
       tags:
       - admin - scan | 扫描与导入
+
   /api/admin/import/status:
     get:
       summary: 查看最近的文件导入进度
@@ -8687,6 +8931,7 @@ paths:
       deprecated: true
       tags:
       - admin - scan | 扫描与导入
+
   /api/index:
     get:
       summary: 获取首页推荐和最近添加的书籍
@@ -8867,10 +9112,11 @@ paths:
           maximum: 200
       tags:
       - user - book | 书库与上传
+
   /api/search:
     get:
-      summary: 按关键词搜索书籍
-      description: 访客可访问，仍受站点访问码与资源可见性约束。
+      summary: 按关键词或结构化条件搜索书籍
+      description: 访客可访问，仍受站点访问码与资源可见性约束。name 保留为兼容的原始查询；filters 以字段白名单编译为规范 Calibre 查询并返回可解释条件。非法条件返回 params.search.invalid 及字段级 errors。
       security: []
       responses:
         '200':
@@ -8952,20 +9198,120 @@ paths:
                           type: boolean
                         online_readable:
                           type: boolean
+                  canonical_query:
+                    type: string
+                    description: 经服务端校验、转义和规范化后实际交给 Calibre 执行的查询文本，可直接作为原始查询回放。
+                  human_readable:
+                    type: string
+                    description: 面向用户的当前条件说明。
+                  hit_count:
+                    type: integer
+                    description: 应用可见性过滤后的命中数。
+                  clauses:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index:
+                          type: integer
+                        kind:
+                          type: string
+                          enum: [filter, keyword, raw]
+                        field:
+                          type: string
+                        op:
+                          type: string
+                        negate:
+                          type: boolean
+                        text:
+                          type: string
+                        canonical:
+                          type: string
+                  search:
+                    type: object
+                    properties:
+                      mode:
+                        type: string
+                        enum: [structured, raw]
+                      schema_version:
+                        type: integer
+                        example: 1
+                      canonical_query:
+                        type: string
+                      human_readable:
+                        type: string
+                      match:
+                        type: string
+                        nullable: true
+                        enum: [all, any]
+                      clauses:
+                        type: array
+                        items:
+                          type: object
+                      filters:
+                        type: object
+                        nullable: true
+                      sort:
+                        type: string
+                        nullable: true
+                      order:
+                        type: string
+                        nullable: true
+                      hit_count:
+                        type: integer
+                  errors:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        code:
+                          type: string
+                        message:
+                          type: string
+                        field:
+                          type: string
+                        clause_index:
+                          type: integer
               example:
                 err: ok
                 msg: ''
                 title: 示例
                 total: 1
+                hit_count: 1
+                canonical_query: 'title:"三体"'
+                human_readable: 全部满足：书名包含“三体”
                 books: []
       parameters:
       - name: name
         in: query
-        required: true
+        required: false
         schema:
           type: string
-          description: 搜索关键词。
+          description: 兼容的原始查询或结构化模式下的关键词。原始模式保留复杂嵌套、正则与比较语法。
           example: 三体
+      - name: filters
+        in: query
+        required: false
+        schema:
+          type: string
+          description: JSON 编码的结构化筛选条件，含 schema_version、match（all/any）与 clauses。
+          example: '{"schema_version":1,"match":"all","clauses":[{"field":"title","op":"contains","value":"三体"}]}'
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [title, author, tag, publisher, series, format, rating, pubdate, timestamp, id]
+          description: 排序字段；缺省按相关度或入库顺序。
+      - name: order
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [asc, desc]
+          description: 排序方向；指定 sort 时生效。
       - name: start
         in: query
         required: false
@@ -8983,6 +9329,54 @@ paths:
           description: 返回条数，上限受站点配置约束。
       tags:
       - user - book | 书库与上传
+
+  /api/search/fields:
+    get:
+      summary: 获取高级搜索的字段与运算符能力清单
+      description: 访客可访问。返回结构化筛选支持的字段、类型、运算符、限制与 raw 模式说明。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  schema_version:
+                    type: integer
+                    example: 1
+                  fields:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        label:
+                          type: string
+                        type:
+                          type: string
+                        calibre_field:
+                          type: string
+                        ops:
+                          type: array
+                          items:
+                            type: string
+                        negate:
+                          type: boolean
+                  sort:
+                    type: object
+                  limits:
+                    type: object
+                  raw:
+                    type: object
+      tags:
+      - user - book | 书库与上传
+
   /api/search/suggestions:
     get:
       summary: 查询书名或作者的搜索建议
@@ -9034,6 +9428,7 @@ paths:
           default: all
       tags:
       - user - book | 书库与上传
+
   /api/recent:
     get:
       summary: 列出最近入库的书籍
@@ -9143,6 +9538,7 @@ paths:
           description: 返回条数，上限受站点配置约束。
       tags:
       - user - book | 书库与上传
+
   /api/library:
     get:
       summary: 按作者、出版社、标签或格式浏览书库
@@ -9290,6 +9686,7 @@ paths:
           description: 传 1 时返回逐行 JSON。
       tags:
       - user - book | 书库与上传
+
   /api/hot:
     get:
       summary: 查看热门书籍
@@ -9399,6 +9796,7 @@ paths:
           description: 返回条数，上限受站点配置约束。
       tags:
       - user - book | 书库与上传
+
   /api/scopedbooks:
     get:
       summary: 查看自己的私有书籍
@@ -9521,6 +9919,7 @@ paths:
           description: 传 1 时返回逐行 JSON。
       tags:
       - user - book | 书库与上传
+
   /api/book/nav:
     get:
       summary: 获取书库分类导航
@@ -9562,6 +9961,7 @@ paths:
                 navs: []
       tags:
       - user - book | 书库与上传
+
   /api/book/upload:
     post:
       summary: 上传并导入完整书籍文件
@@ -9605,6 +10005,7 @@ paths:
               - ebook
       tags:
       - user - book | 书库与上传
+
   /api/book/upload/chunk:
     post:
       summary: 上传书籍文件的单个分片
@@ -9656,6 +10057,7 @@ paths:
               - chunk
       tags:
       - user - book | 书库与上传
+
   /api/book/upload/complete:
     post:
       summary: 合并分片并导入书籍
@@ -9706,6 +10108,7 @@ paths:
               - filename
       tags:
       - user - book | 书库与上传
+
   /api/read/txt:
     get:
       summary: 读取 TXT 书籍的指定文本范围
@@ -9772,6 +10175,7 @@ paths:
           default: -1
       tags:
       - user - book_reading | 书籍阅读
+
   /api/book/txt/init:
     get:
       summary: 开始解析 TXT 或取得解析结果
@@ -9842,6 +10246,7 @@ paths:
           type: string
       tags:
       - user - book_reading | 书籍阅读
+
   /api/favorites:
     get:
       summary: 列出个人收藏的书籍
@@ -9938,6 +10343,7 @@ paths:
                 books: []
       tags:
       - user - reading_state | 书架（包含阅读状态）
+
   /api/shelf:
     get:
       summary: 列出个人书架中的书籍
@@ -10034,6 +10440,7 @@ paths:
                 books: []
       tags:
       - user - reading_state | 书架（包含阅读状态）
+
   /api/reading:
     get:
       summary: 列出个人在读书籍
@@ -10130,6 +10537,7 @@ paths:
                 books: []
       tags:
       - user - reading_state | 书架（包含阅读状态）
+
   /api/read-done:
     get:
       summary: 列出个人已读完书籍
@@ -10226,6 +10634,7 @@ paths:
                 books: []
       tags:
       - user - reading_state | 书架（包含阅读状态）
+
   /api/reading/stats:
     get:
       summary: 查看个人阅读统计和书单
@@ -10420,6 +10829,7 @@ paths:
                 current_reading_books: []
       tags:
       - user - reading_state | 书架（包含阅读状态）
+
   /api/reading-progress/conditional:
     get:
       summary: 查询条件进度协议、实例和账号标识
@@ -10463,6 +10873,7 @@ paths:
                 formats: {}
       tags:
       - user - book_reading | 书籍阅读
+
   /api/annotations:
     get:
       summary: 按书籍与来源列出个人笔记
@@ -10621,6 +11032,7 @@ paths:
           type: string
       tags:
       - user - annotations | 笔记与评论
+
   /api/annotations/export:
     get:
       summary: 导出个人笔记及可见回复
@@ -10792,6 +11204,7 @@ paths:
       deprecated: true
       tags:
       - user - annotations | 笔记与评论
+
   /api/kosync:
     post:
       summary: 转发 KOSync 认证和进度请求
@@ -10867,6 +11280,7 @@ paths:
               - endpoint
       tags:
       - user - book_reading | 书籍阅读
+
   /api/koreader/session:
     get:
       summary: KOReader 原生同步会话与能力探测
@@ -10938,6 +11352,7 @@ paths:
                   can_save: true
       tags:
       - user - koreader | KOReader 同步
+
   /api/koreader/home:
     get:
       summary: KOReader 主页数据
@@ -10983,6 +11398,7 @@ paths:
                 sections: []
       tags:
       - user - koreader | KOReader 同步
+
   /api/koreader/states:
     get:
       summary: 批量读取书籍阅读状态
@@ -11047,6 +11463,7 @@ paths:
                     - epub
       tags:
       - user - koreader | KOReader 同步
+
   /api/koreader/search:
     get:
       summary: KOReader 书库搜索
@@ -11134,6 +11551,7 @@ paths:
                 books: []
       tags:
       - user - koreader | KOReader 同步
+
   /api/koreader/progress/{book_id}:
     parameters:
     - name: book_id
@@ -11215,6 +11633,7 @@ paths:
                   device_name: Kindle
       tags:
       - user - koreader | KOReader 同步
+
   /api/koreader/progress:
     post:
       summary: 写入 KOReader 阅读进度
@@ -11327,6 +11746,7 @@ paths:
                 server_time: 1798300000
       tags:
       - user - koreader | KOReader 同步
+
   /api/koreader/reading-seconds:
     post:
       summary: 上报 KOReader 阅读时长
@@ -11397,6 +11817,7 @@ paths:
                 skipped: []
       tags:
       - user - koreader | KOReader 同步
+
   /api/koreader/state:
     post:
       summary: 写入 KOReader 书籍阅读状态
@@ -11457,6 +11878,7 @@ paths:
                   - epub
       tags:
       - user - koreader | KOReader 同步
+
   /api/koreader/match:
     post:
       summary: 按书名与作者匹配书库书籍
@@ -11525,6 +11947,7 @@ paths:
                 candidates: []
       tags:
       - user - koreader | KOReader 同步
+
   /api/koreader/annotations:
     post:
       summary: 双向交换 KOReader 批注
@@ -11608,6 +12031,7 @@ paths:
                 notes: []
       tags:
       - user - koreader | KOReader 同步
+
   /api/site/locale:
     get:
       summary: 读取站点默认语言
@@ -11628,6 +12052,7 @@ paths:
                     $ref: '#/components/schemas/SiteDefaultLocale'
       tags:
       - user - account | 账户
+
   /api/welcome:
     get:
       summary: 查询站点访问码状态
@@ -11703,6 +12128,7 @@ paths:
               - invite_code
       tags:
       - user - account | 账户
+
   /api/user/info:
     get:
       summary: 获取当前用户和站点信息
@@ -11735,6 +12161,12 @@ paths:
                         type: integer
                       demo_mode:
                         type: boolean
+                      ai_assistant_enabled:
+                        type: boolean
+                        description: 站内 AI 助手模块开关是否开启；关闭时界面隐藏入口，接口与 WebSocket 拒绝请求。
+                      ai_assistant_configured:
+                        type: boolean
+                        description: 当前模型配置是否可用于发起对话；未配置时不会把对话发送到外部服务。
                       ai_enabled:
                         type: boolean
                         description: AI 模块总开关是否开启。
@@ -11797,6 +12229,7 @@ paths:
           example: '1'
       tags:
       - user - account | 账户
+
   /api/user/messages:
     get:
       summary: 列出未读站内通知
@@ -11874,6 +12307,7 @@ paths:
               - id
       tags:
       - user - account | 账户
+
   /api/user/sign_in:
     post:
       summary: 登录并设置会话 Cookie
@@ -11930,6 +12364,7 @@ paths:
               - password
       tags:
       - user - account | 账户
+
   /api/user/sign_up:
     post:
       summary: 注册账号并发送激活邮件
@@ -11998,6 +12433,7 @@ paths:
               - email
       tags:
       - user - account | 账户
+
   /api/user/sign_out:
     get:
       summary: 退出登录并清除登录 Cookie
@@ -12025,6 +12461,7 @@ paths:
                 msg: ''
       tags:
       - user - account | 账户
+
   /api/user/update:
     post:
       summary: 更新个人资料或密码
@@ -12080,6 +12517,7 @@ paths:
                   example: example-password
       tags:
       - user - account | 账户
+
   /api/user/reset:
     post:
       summary: 使用用户名和邮箱重置密码
@@ -12135,929 +12573,7 @@ paths:
               - email
       tags:
       - user - account | 账户
-  /kobo/{token}:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    get:
-      summary: Kobo 协议根握手
-      description: 校验路径 token 与设备归属并返回空对象，作为设备连通性检查。
-      responses:
-        '200':
-          description: 空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-        '401':
-          description: token 无效或已重置。
-        '403':
-          description: 设备归属与已登记读者不一致。
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/v1/initialization:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    get:
-      summary: 返回 Kobo 初始化资源配置
-      description: 设备登记成功后返回 device_auth、library_sync、image_url_template、reading_state、reading_services_host 等资源地址；image_host 与 reading_services_host 保留站点配置的 BASE_PATH。
-      responses:
-        '200':
-          description: Resources 资源地址映射。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  Resources:
-                    type: object
-                    additionalProperties:
-                      type: string
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/v1/auth/{action}:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    - name: action
-      in: path
-      required: true
-      description: device 或 refresh。
-      schema:
-        type: string
-        enum: [device, refresh]
-    post:
-      summary: Kobo 设备认证与令牌刷新
-      description: 接收 UserKey 等 JSON 字段，返回 AccessToken、RefreshToken 与 TokenType；路径 token 同时作为 Bearer 凭证内容。
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                UserKey:
-                  type: string
-      responses:
-        '200':
-          description: 访问令牌信息。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  AccessToken:
-                    type: string
-                  RefreshToken:
-                    type: string
-                  TokenType:
-                    type: string
-                    example: Bearer
-                  TrackingId:
-                    type: string
-                  UserKey:
-                    type: string
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/v1/user/add-device:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    post:
-      summary: 登记 Kobo 设备
-      description: 校验 token 并返回空对象确认设备添加。
-      responses:
-        '200':
-          description: 空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/oauth/.well-known/openid-configuration:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    get:
-      summary: Kobo OAuth 发现文档
-      description: 返回 issuer、authorization/token/userinfo 端点与支持的 grant 类型。
-      responses:
-        '200':
-          description: OpenID 配置。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/oauth/{subpath}:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    - name: subpath
-      in: path
-      required: true
-      description: OAuth 子路径，例如 token、auth、refresh。
-      schema:
-        type: string
-    get:
-      summary: Kobo OAuth 令牌端点（GET）
-      description: 校验 token 并返回 access_token、refresh_token、token_type 与过期时间。
-      responses:
-        '200':
-          description: OAuth 令牌响应。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-    post:
-      summary: Kobo OAuth 令牌端点（POST）
-      description: 校验 token 并返回 OAuth 令牌响应。
-      responses:
-        '200':
-          description: OAuth 令牌响应。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/v1/library/sync:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    get:
-      summary: 拉取 Kobo 书库增量
-      description: 需要 token 对应读者具备保存权限且未被演示模式限制；可选请求头 x-kobo-synctoken 表示上次同步游标。响应数组包含 NewEntitlement、ChangedReadingState 等待同步项，并为已确认同步的书籍返回 DownloadUrls。响应头 x-kobo-synctoken 返回新游标，x-kobo-sync=continue 表示还有下一页。
-      parameters:
-      - name: x-kobo-synctoken
-        in: header
-        required: false
-        description: 设备上次收到的同步游标；缺失或失效时返回完整快照。
-        schema:
-          type: string
-      - name: x-kobo-sync
-        in: header
-        required: false
-        description: 请求分页继续标记。
-        schema:
-          type: string
-      responses:
-        '200':
-          description: 同步项目数组。
-          headers:
-            x-kobo-synctoken:
-              description: 下一次同步游标。
-              schema:
-                type: string
-            x-kobo-sync:
-              description: 值为 continue 时继续拉取下一页。
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: object
-        '401':
-          description: token 无效或已重置。
-        '403':
-          description: 无下载权限、演示模式限制或设备归属冲突。
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/v1/library/{resource}:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    - name: resource
-      in: path
-      required: true
-      description: items、search 或 tags 占位资源。
-      schema:
-        type: string
-        enum: [items, search, tags]
-    get:
-      summary: Kobo 书库辅助资源占位响应
-      description: 校验 token 与设备后返回占位结构；tags 返回空数组，其他返回空对象。
-      responses:
-        '200':
-          description: 空数组或空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-    post:
-      summary: Kobo 书库辅助资源写入占位
-      description: 校验 token 后返回空对象。
-      responses:
-        '200':
-          description: 空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-    put:
-      summary: Kobo 书库辅助资源替换占位
-      description: 校验 token 后返回空对象。
-      responses:
-        '200':
-          description: 空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-    patch:
-      summary: Kobo 书库辅助资源局部更新占位
-      description: 校验 token 后返回空对象。
-      responses:
-        '200':
-          description: 空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-    delete:
-      summary: Kobo 书库辅助资源删除占位
-      description: 校验 token 后返回空对象。
-      responses:
-        '200':
-          description: 空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/v1/library/{book_id}/metadata:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    - name: book_id
-      in: path
-      required: true
-      description: 书籍 UUID（EntitlementId）。
-      schema:
-        type: string
-    get:
-      summary: 读取单本书籍 Kobo 元数据
-      description: 返回该书排队格式的 BookMetadata 数组；书籍不可见或不存在返回 404。
-      responses:
-        '200':
-          description: 书籍元数据数组。
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: object
-        '404':
-          description: 书籍不存在或不可见。
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/v1/library/{book_id}/state:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    - name: book_id
-      in: path
-      required: true
-      description: 书籍 UUID（EntitlementId）。
-      schema:
-        type: string
-    get:
-      summary: 读取单本书籍 Kobo 阅读状态
-      description: 返回 CurrentBookmark、Statistics 与 StatusInfo 数组。
-      responses:
-        '200':
-          description: ReadingState 数组。
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: object
-      tags:
-      - user - kobo | Kobo 同步
-    put:
-      summary: 写入 Kobo 设备阅读状态
-      description: 接收 ReadingStates 数组，合并设备状态并回写 Talebook 阅读状态与进度；Statistics 的有效变化也会推进状态时间以便同步给其他设备。请求体超过上限返回 413，非法 JSON 返回 400，非法阅读状态返回 422；未知书籍返回成功 ack。
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                ReadingStates:
-                  type: array
-                  items:
-                    type: object
-      responses:
-        '200':
-          description: 更新结果 ack。
-          content:
-            application/json:
-              schema:
-                type: object
-        '413':
-          description: 请求体过大。
-        '422':
-          description: 阅读状态非法。
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/v1/library/{book_id}:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    - name: book_id
-      in: path
-      required: true
-      description: 书籍 UUID（EntitlementId）。
-      schema:
-        type: string
-    get:
-      summary: Kobo 删除/读取书籍状态占位
-      description: 校验 token 后返回空对象。
-      responses:
-        '200':
-          description: 空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-    delete:
-      summary: 设备侧移除或隐藏一本书
-      description: 校验 token 后标记当前设备不再推送该书，成功返回 204；未知书同样返回 204。
-      responses:
-        '204':
-          description: 已处理。
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/v1/download/{filename}:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    - name: filename
-      in: path
-      required: true
-      description: 书籍 UUID 加 .epub 或 .kepub.epub 后缀。
-      schema:
-        type: string
-    get:
-      summary: 下载 EPUB 或 KEPUB 文件
-      description: 校验 token、下载权限、验证码与文件可用性，以流式分块响应返回电子书字节，记录下载历史与计数。
-      responses:
-        '200':
-          description: 电子书文件流。
-          content:
-            application/epub+zip:
-              schema:
-                type: string
-                format: binary
-        '403':
-          description: 无下载权限或需要验证码。
-        '404':
-          description: 文件不存在或书籍不可见。
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/{image_id}/{width}/{height}/{quality}/{is_greyscale}/image.jpg:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    - name: image_id
-      in: path
-      required: true
-      description: 书籍 UUID 或 image id。
-      schema:
-        type: string
-    - name: width
-      in: path
-      required: true
-      description: 请求宽度。
-      schema:
-        type: integer
-    - name: height
-      in: path
-      required: true
-      description: 请求高度。
-      schema:
-        type: integer
-    - name: quality
-      in: path
-      required: true
-      description: 质量参数。
-      schema:
-        type: string
-    - name: is_greyscale
-      in: path
-      required: true
-      description: 是否灰度。
-      schema:
-        type: string
-    get:
-      summary: 读取 Kobo 封面图片（带灰度段）
-      description: 需要有效 token；返回书籍封面 JPEG，缺失时返回默认封面。
-      responses:
-        '200':
-          description: JPEG 封面。
-          content:
-            image/jpeg:
-              schema:
-                type: string
-                format: binary
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/{image_id}/{width}/{height}/{quality}/image.jpg:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    - name: image_id
-      in: path
-      required: true
-      description: 书籍 UUID 或 image id。
-      schema:
-        type: string
-    - name: width
-      in: path
-      required: true
-      description: 请求宽度。
-      schema:
-        type: integer
-    - name: height
-      in: path
-      required: true
-      description: 请求高度。
-      schema:
-        type: integer
-    - name: quality
-      in: path
-      required: true
-      description: 质量参数。
-      schema:
-        type: string
-    get:
-      summary: 读取 Kobo 封面图片
-      description: 需要有效 token；返回书籍封面 JPEG，缺失时返回默认封面。
-      responses:
-        '200':
-          description: JPEG 封面。
-          content:
-            image/jpeg:
-              schema:
-                type: string
-                format: binary
-      tags:
-      - user - kobo | Kobo 同步
-  /kobo/{token}/{subpath}:
-    parameters:
-    - name: token
-      in: path
-      required: true
-      description: 每读者 Kobo 同步地址中的随机凭证。
-      schema:
-        type: string
-    - name: subpath
-      in: path
-      required: true
-      description: 其余 Kobo 协议子路径。
-      schema:
-        type: string
-    get:
-      summary: Kobo 通用协议占位响应
-      description: 校验 token 与设备后返回空对象或固定占位结构；analytics/gettests 返回 Result/TestKey/Tests，user/loyalty/benefits 返回 Benefits，library/tags 返回空数组。
-      responses:
-        '200':
-          description: 占位 JSON。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-    post:
-      summary: Kobo 通用协议写入占位
-      description: 校验 token 后返回占位 JSON。
-      responses:
-        '200':
-          description: 占位 JSON。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-    put:
-      summary: Kobo 通用协议替换占位
-      description: 校验 token 后返回占位 JSON。
-      responses:
-        '200':
-          description: 占位 JSON。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-    patch:
-      summary: Kobo 通用协议局部更新占位
-      description: 校验 token 后返回占位 JSON。
-      responses:
-        '200':
-          description: 占位 JSON。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-    delete:
-      summary: Kobo 通用协议删除占位
-      description: 校验 token 后返回占位 JSON。
-      responses:
-        '200':
-          description: 占位 JSON。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - kobo | Kobo 同步
-  /api/user/kobo:
-    get:
-      summary: 获取当前账号的 Kobo 同步地址
-      description: 需要登录。返回是否启用、当前同步凭证与设备数量；未生成时 token 与 endpoint_path 为 null。响应头 Cache-Control 设为 private, no-store。
-      security:
-      - userCookie: []
-        sessionTime: []
-      - basicAuth: []
-      responses:
-        '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  msg:
-                    type: string
-                    example: ''
-                  enabled:
-                    type: boolean
-                  token:
-                    type: string
-                    nullable: true
-                  endpoint_path:
-                    type: string
-                    nullable: true
-                    example: /kobo/0123456789abcdef0123456789abcdef
-                  device_count:
-                    type: integer
-      tags:
-      - user - account | 账户
-    post:
-      summary: 生成或读取当前账号的 Kobo 同步地址
-      description: 需要登录。已有凭证时直接返回原地址；管理员关闭 Kobo 同步时返回 kobo.disabled。响应头 Cache-Control 设为 private, no-store。
-      security:
-      - userCookie: []
-        sessionTime: []
-      - basicAuth: []
-      responses:
-        '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 kobo.disabled、db.error、user.need_login。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  msg:
-                    type: string
-                    example: ''
-                  enabled:
-                    type: boolean
-                  token:
-                    type: string
-                  endpoint_path:
-                    type: string
-                  device_count:
-                    type: integer
-      tags:
-      - user - account | 账户
-    delete:
-      summary: 重置当前账号的 Kobo 同步地址
-      description: 需要登录。立即撤销旧地址与已登记的设备身份，已推送状态会重新计算。响应头 Cache-Control 设为 private, no-store。
-      security:
-      - userCookie: []
-        sessionTime: []
-      - basicAuth: []
-      responses:
-        '200':
-          description: JSON 响应。 业务结果由 err 表示。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                    example: ok
-                  msg:
-                    type: string
-                    example: ''
-      tags:
-      - user - account | 账户
-  /api/v3/content/{content_id}/annotations:
-    parameters:
-    - name: content_id
-      in: path
-      required: true
-      description: Kobo 书籍的 EntitlementId（Calibre 书籍 UUID）。
-      schema:
-        type: string
-    get:
-      summary: 读取 Kobo 设备可见的划线、笔记与书签
-      description: 由 Kobo 阅读服务协议调用。必须携带 Bearer 凭证（Authorization 请求头，取自 /v1/auth/device 或 OAuth 端点返回的 AccessToken）；X-Kobo-Deviceid 只作设备分区与归属校验，不能单独认证。缺失、无效凭证或设备归属与 Bearer 不一致返回 401，未知书籍返回 404，避免设备清空本地标注。
-      security:
-      - koboBearer: []
-      responses:
-        '200':
-          description: 返回 annotations 与 nextPageOffsetToken，并带 ETag。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  annotations:
-                    type: array
-                    items:
-                      type: object
-                  nextPageOffsetToken:
-                    type: string
-                    nullable: true
-      tags:
-      - user - annotations | 笔记与评论
-    patch:
-      summary: 写入 Kobo 设备创建、修改或删除的标注
-      description: 由 Kobo 阅读服务协议调用。必须携带 Bearer 凭证（Authorization 请求头），X-Kobo-Deviceid 只作设备归属校验；缺失、无效或归属不匹配返回 401。更新 updatedAnnotations 并按 deletedAnnotationIds 删除，缺失或非法 clientLastModifiedUtc 的更新按无效跳过，成功返回 204。
-      security:
-      - koboBearer: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                updatedAnnotations:
-                  type: array
-                  items:
-                    type: object
-                deletedAnnotationIds:
-                  type: array
-                  items:
-                    type: string
-      responses:
-        '204':
-          description: 已接受并提交。
-      tags:
-      - user - annotations | 笔记与评论
-  /api/v3/content/checkforchanges:
-    post:
-      summary: 查询书籍标注是否发生变化
-      description: 由 Kobo 阅读服务协议调用。必须携带 Bearer 凭证（Authorization 请求头），X-Kobo-Deviceid 只作设备归属校验；缺失、无效或归属不匹配返回 401。请求为 ContentId 与 etag 列表，返回需要重新拉取标注的 ContentId 列表。
-      security:
-      - koboBearer: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: array
-              items:
-                type: object
-                properties:
-                  ContentId:
-                    type: string
-                  etag:
-                    type: string
-      responses:
-        '200':
-          description: 发生变化的 ContentId 数组。
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: string
-      tags:
-      - user - annotations | 笔记与评论
-  /api/UserStorage/{subpath}:
-    parameters:
-    - name: subpath
-      in: path
-      required: true
-      description: Kobo 用户存储子路径（可为单级或多级路径）。
-      schema:
-        type: string
-    get:
-      summary: 读取 Kobo 用户存储占位响应
-      description: 由 Kobo Reading Services 协议调用。必须携带 Bearer 凭证（Authorization 请求头）；X-Kobo-Deviceid 只作设备归属校验，缺失、无效或归属不匹配返回 401。路径以 Metadata 结尾时返回 continuationToken 与空 metadata 列表，其余返回空对象。
-      security:
-      - koboBearer: []
-      responses:
-        '200':
-          description: 空存储结构。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  continuationToken:
-                    type: string
-                    nullable: true
-                  metadata:
-                    type: array
-                    items:
-                      type: object
-      tags:
-      - user - annotations | 笔记与评论
-    post:
-      summary: Kobo 用户存储写入占位响应
-      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
-      security:
-      - koboBearer: []
-      responses:
-        '200':
-          description: 空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - annotations | 笔记与评论
-    put:
-      summary: Kobo 用户存储替换占位响应
-      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
-      security:
-      - koboBearer: []
-      responses:
-        '200':
-          description: 空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - annotations | 笔记与评论
-    patch:
-      summary: Kobo 用户存储局部更新占位响应
-      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
-      security:
-      - koboBearer: []
-      responses:
-        '200':
-          description: 空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - annotations | 笔记与评论
-    delete:
-      summary: Kobo 用户存储删除占位响应
-      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
-      security:
-      - koboBearer: []
-      responses:
-        '200':
-          description: 空对象。
-          content:
-            application/json:
-              schema:
-                type: object
-      tags:
-      - user - annotations | 笔记与评论
-  /api/internal/notebooks:
-    get:
-      summary: 读取 Kobo 笔记本占位响应
-      description: 由 Kobo Reading Services 协议调用。必须携带 Bearer 凭证（Authorization 请求头）；X-Kobo-Deviceid 只作设备归属校验，缺失、无效或归属不匹配返回 401。返回空笔记本列表。
-      security:
-      - koboBearer: []
-      responses:
-        '200':
-          description: 空笔记本列表。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      type: object
-                  totalResults:
-                    type: integer
-                    example: 0
-      tags:
-      - user - annotations | 笔记与评论
-    post:
-      summary: Kobo 笔记本写入占位响应
-      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空笔记本列表。
-      security:
-      - koboBearer: []
-      responses:
-        '200':
-          description: 空笔记本列表。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      type: object
-                  totalResults:
-                    type: integer
-                    example: 0
-      tags:
-      - user - annotations | 笔记与评论
+
   /api/user/devices:
     get:
       summary: 列出个人和实例默认推送设备
@@ -13178,6 +12694,7 @@ paths:
                         example: reader@example.invalid
       tags:
       - user - account | 账户
+
   /api/user/active/send:
     get:
       summary: 重新发送账号激活邮件
@@ -13231,6 +12748,7 @@ paths:
                 msg: ''
       tags:
       - user - account | 账户
+
   /api/active/{username}/{code}:
     parameters:
     - name: username
@@ -13280,6 +12798,7 @@ paths:
       tags:
       - user - account | 账户
       deprecated: true
+
   /api/done/:
     get:
       summary: 完成第三方登录并跳转
@@ -13302,6 +12821,7 @@ paths:
           description: 当前登录身份无权登录。
       tags:
       - user - account | 账户
+
   /api/author/{name}/alias:
     parameters:
     - name: name
@@ -13412,6 +12932,7 @@ paths:
                   type: boolean
       tags:
       - admin - meta | 分类与作者
+
   /api/author:
     get:
       summary: 查询作者、出版社、标签等分类项
@@ -13488,6 +13009,7 @@ paths:
           minimum: 1
       tags:
       - user - meta | 分类与作者
+
   /api/publisher:
     get:
       summary: 查询作者、出版社、标签等分类项
@@ -13564,6 +13086,7 @@ paths:
           minimum: 1
       tags:
       - user - meta | 分类与作者
+
   /api/tag:
     get:
       summary: 查询作者、出版社、标签等分类项
@@ -13640,6 +13163,7 @@ paths:
           minimum: 1
       tags:
       - user - meta | 分类与作者
+
   /api/rating:
     get:
       summary: 查询作者、出版社、标签等分类项
@@ -13716,6 +13240,7 @@ paths:
           minimum: 1
       tags:
       - user - meta | 分类与作者
+
   /api/series:
     get:
       summary: 查询作者、出版社、标签等分类项
@@ -13792,6 +13317,7 @@ paths:
           minimum: 1
       tags:
       - user - meta | 分类与作者
+
   /api/format:
     get:
       summary: 查询作者、出版社、标签等分类项
@@ -13868,6 +13394,7 @@ paths:
           minimum: 1
       tags:
       - user - meta | 分类与作者
+
   /api/author/{name}:
     parameters:
     - name: name
@@ -13992,6 +13519,7 @@ paths:
           description: 返回条数，上限受站点配置约束。
       tags:
       - user - meta | 分类与作者
+
   /api/publisher/{name}:
     parameters:
     - name: name
@@ -14116,6 +13644,7 @@ paths:
           description: 返回条数，上限受站点配置约束。
       tags:
       - user - meta | 分类与作者
+
   /api/tag/{name}:
     parameters:
     - name: name
@@ -14240,6 +13769,7 @@ paths:
           description: 返回条数，上限受站点配置约束。
       tags:
       - user - meta | 分类与作者
+
   /api/rating/{name}:
     parameters:
     - name: name
@@ -14364,6 +13894,7 @@ paths:
           description: 返回条数，上限受站点配置约束。
       tags:
       - user - meta | 分类与作者
+
   /api/series/{name}:
     parameters:
     - name: name
@@ -14488,6 +14019,7 @@ paths:
           description: 返回条数，上限受站点配置约束。
       tags:
       - user - meta | 分类与作者
+
   /api/format/{name}:
     parameters:
     - name: name
@@ -14612,6 +14144,7 @@ paths:
           description: 返回条数，上限受站点配置约束。
       tags:
       - user - meta | 分类与作者
+
   /api/admin/booksource/list:
     get:
       summary: 列出书源与分组
@@ -14753,6 +14286,7 @@ paths:
           maximum: 200
       tags:
       - admin - booksource | 书源管理
+
   /api/admin/booksource/export:
     get:
       summary: 导出 Legado 书源
@@ -14803,6 +14337,7 @@ paths:
                 sources: []
       tags:
       - admin - booksource | 书源管理
+
   /api/admin/booksource/import:
     post:
       summary: 导入 Legado 书源
@@ -14907,6 +14442,7 @@ paths:
         description: 提供 json 或 url。url 由服务器获取，已存在的书源默认保留。
       tags:
       - admin - booksource | 书源管理
+
   /api/admin/booksource/seed:
     post:
       summary: 加入内置书源
@@ -14957,6 +14493,7 @@ paths:
                 check_task: 示例
       tags:
       - admin - booksource | 书源管理
+
   /api/admin/booksource/toggle:
     post:
       summary: 启用或停用书源
@@ -15018,6 +14555,7 @@ paths:
         description: 指定 id 或 ids。批量操作需要 enabled，单个书源可省略 enabled 以取反。
       tags:
       - admin - booksource | 书源管理
+
   /api/admin/booksource/check/status:
     get:
       summary: 查看书源检测进度
@@ -15068,6 +14606,7 @@ paths:
                 last_error: 示例
       tags:
       - admin - booksource | 书源管理
+
   /api/admin/booksource/check:
     post:
       summary: 检查全部书源
@@ -15127,6 +14666,7 @@ paths:
                 last_error: 示例
       tags:
       - admin - booksource | 书源管理
+
   /api/admin/booksource/clean-invalid:
     post:
       summary: 触发旧版书源检测
@@ -15187,6 +14727,7 @@ paths:
       deprecated: true
       tags:
       - admin - booksource | 书源管理
+
   /api/admin/booksource/test:
     post:
       summary: 试用一个书源并记录结果
@@ -15275,6 +14816,7 @@ paths:
               - id
       tags:
       - admin - booksource | 书源管理
+
   /api/admin/booksource:
     post:
       summary: 创建书源
@@ -15468,6 +15010,7 @@ paths:
                       type: string
       tags:
       - admin - booksource | 书源管理
+
   /api/book-sources:
     get:
       summary: 列出可用网络书源
@@ -15536,6 +15079,7 @@ paths:
                   configured_sources: 1
       tags:
       - user - network_library | 网络书库
+
   /api/book-sources/search/status:
     get:
       summary: 查询跨书源搜索进度
@@ -15635,6 +15179,7 @@ paths:
           example: sample-task
       tags:
       - user - network_library | 网络书库
+
   /api/book-sources/search:
     get:
       summary: 发起跨书源搜索
@@ -15708,6 +15253,7 @@ paths:
           default: top
       tags:
       - user - network_library | 网络书库
+
   /api/book-sources/browse:
     get:
       summary: 浏览书源发现页
@@ -15795,6 +15341,7 @@ paths:
           default: 1
       tags:
       - user - network_library | 网络书库
+
   /api/book-sources/categories:
     get:
       summary: 列出书源发现分类
@@ -15842,6 +15389,7 @@ paths:
           example: '42'
       tags:
       - user - network_library | 网络书库
+
   /api/book-sources/book:
     get:
       summary: 读取网络书籍详情
@@ -15932,6 +15480,7 @@ paths:
           example: https://example.org/book/42
       tags:
       - user - network_library | 网络书库
+
   /api/book-sources/toc:
     get:
       summary: 读取网络书籍章节目录
@@ -16000,6 +15549,7 @@ paths:
           type: string
       tags:
       - user - network_library | 网络书库
+
   /api/book-sources/content:
     get:
       summary: 读取网络书籍章节正文
@@ -16060,6 +15610,7 @@ paths:
           default: '1'
       tags:
       - user - network_library | 网络书库
+
   /api/book-sources/save/status:
     get:
       summary: 查询网络书籍保存进度
@@ -16123,6 +15674,7 @@ paths:
           example: https://example.org/book/42
       tags:
       - user - network_library | 网络书库
+
   /api/book-sources/save:
     post:
       summary: 保存网络书籍到本地书库
@@ -16177,6 +15729,7 @@ paths:
               - book_url
       tags:
       - user - network_library | 网络书库
+
   /api/network/sources:
     get:
       summary: 列出可用网络书源
@@ -16246,6 +15799,7 @@ paths:
       tags:
       - user - network_library | 网络书库
       deprecated: true
+
   /api/network/search/status:
     get:
       summary: 查询跨书源搜索进度
@@ -16346,6 +15900,7 @@ paths:
       tags:
       - user - network_library | 网络书库
       deprecated: true
+
   /api/network/search:
     get:
       summary: 发起跨书源搜索
@@ -16421,6 +15976,7 @@ paths:
       tags:
       - user - network_library | 网络书库
       deprecated: true
+
   /api/network/explore:
     get:
       summary: 浏览书源发现页
@@ -16509,6 +16065,7 @@ paths:
       tags:
       - user - network_library | 网络书库
       deprecated: true
+
   /api/network/categories:
     get:
       summary: 列出书源发现分类
@@ -16557,6 +16114,7 @@ paths:
       tags:
       - user - network_library | 网络书库
       deprecated: true
+
   /api/network/book:
     get:
       summary: 读取网络书籍详情
@@ -16648,6 +16206,7 @@ paths:
       tags:
       - user - network_library | 网络书库
       deprecated: true
+
   /api/network/toc:
     get:
       summary: 读取网络书籍章节目录
@@ -16717,6 +16276,7 @@ paths:
       tags:
       - user - network_library | 网络书库
       deprecated: true
+
   /api/network/content:
     get:
       summary: 读取网络书籍章节正文
@@ -16778,6 +16338,7 @@ paths:
       tags:
       - user - network_library | 网络书库
       deprecated: true
+
   /api/network/save/status:
     get:
       summary: 查询网络书籍保存进度
@@ -16843,6 +16404,7 @@ paths:
       tags:
       - user - network_library | 网络书库
       deprecated: true
+
   /api/network/save:
     post:
       summary: 保存网络书籍到本地书库
@@ -16898,6 +16460,7 @@ paths:
       tags:
       - user - network_library | 网络书库
       deprecated: true
+
   /api/network/status:
     get:
       summary: 查询入库书籍的网络来源
@@ -17028,6 +16591,7 @@ paths:
               - serialize_status
       tags:
       - user - network_library | 网络书库
+
   /api/library/online:
     get:
       summary: 列出从网络书库保存的书
@@ -17149,6 +16713,7 @@ paths:
           - finished
       tags:
       - user - network_library | 网络书库
+
   /api/book-sources/comic/pages:
     get:
       summary: 列出在线漫画一章的图片
@@ -17199,6 +16764,7 @@ paths:
           type: string
       tags:
       - user - network_comic | 在线漫画
+
   /api/book-sources/comic/image:
     get:
       summary: 读取在线漫画图片
@@ -17250,6 +16816,7 @@ paths:
           description: 章节图片列表中的短期签名令牌，与当前用户绑定。
       tags:
       - user - network_comic | 在线漫画
+
   /api/audios/home:
     get:
       summary: 获取有声书首页
@@ -17695,6 +17262,7 @@ paths:
                 completed: []
       tags:
       - user - audiobook | 有声书
+
   /api/audios:
     get:
       summary: 搜索已发布的有声书
@@ -17853,6 +17421,7 @@ paths:
           description: 匹配书名或作者。
       tags:
       - user - audiobook | 有声书
+
   /api/audio-jobs:
     get:
       summary: 列出有声书生成任务
@@ -18048,6 +17617,7 @@ paths:
           example: queued
       tags:
       - user - audiobook | 有声书
+
   /api/audio-job/{job_id}:
     parameters:
     - name: job_id
@@ -18289,6 +17859,7 @@ paths:
               - action
       tags:
       - user - audiobook | 有声书
+
   /api/audio-job/{job_id}/workspace:
     parameters:
     - name: job_id
@@ -18628,6 +18199,7 @@ paths:
         description: kind=characters 提供 characters。kind=chapter 提供 chapter_number 和 text。
       tags:
       - user - audiobook | 有声书
+
   /api/audio-job/{job_id}/confirm:
     parameters:
     - name: job_id
@@ -18865,6 +18437,7 @@ paths:
         description: 重新生成指定章节时传 scope=chapter 和 chapter_number。
       tags:
       - user - audiobook | 有声书
+
   /api/audio/{edition_id}/revisions:
     parameters:
     - name: edition_id
@@ -19165,6 +18738,7 @@ paths:
                     online_readable: false
       tags:
       - admin - audiobook | 有声书
+
   /api/audio/{edition_id}:
     parameters:
     - name: edition_id
@@ -19440,6 +19014,7 @@ paths:
               - action
       tags:
       - admin - audiobook | 有声书
+
   /api/audio/{edition_id}/chapter/{chapter_number}/timeline:
     parameters:
     - name: edition_id
@@ -19483,6 +19058,7 @@ paths:
                 timeline: {}
       tags:
       - user - audiobook | 有声书
+
   /api/audio/{edition_id}/sessions:
     parameters:
     - name: edition_id
@@ -19545,6 +19121,7 @@ paths:
                   maxLength: 128
       tags:
       - user - audiobook | 有声书
+
   /api/audio-session/{session_id}:
     parameters:
     - name: session_id
@@ -19635,6 +19212,7 @@ paths:
               - chapter_id
       tags:
       - user - audiobook | 有声书
+
   /api/audio-session/{session_id}/close:
     parameters:
     - name: session_id
@@ -19726,6 +19304,7 @@ paths:
       tags:
       - user - audiobook | 有声书
       deprecated: true
+
   /api/audio/{edition_id}/bookmarks:
     parameters:
     - name: edition_id
@@ -19866,6 +19445,7 @@ paths:
               - chapter_id
       tags:
       - user - audiobook | 有声书
+
   /api/me/podcast-subscription:
     get:
       summary: 查看个人 Podcast 订阅状态
@@ -20011,6 +19591,7 @@ paths:
                 msg: ''
       tags:
       - user - audiobook | 有声书
+
   /api/audio-voices:
     get:
       summary: 列出有声书生成可用的音色
@@ -20081,6 +19662,7 @@ paths:
                   scene_definitions: []
       tags:
       - user - audiobook | 有声书
+
   /media/audio-voice/{engine}/{voice_id}.mp3:
     parameters:
     - name: engine
@@ -20133,6 +19715,7 @@ paths:
           description: 样例不可用或无工作室权限
         '416':
           description: 请求的范围无效
+
   /api/audio-stats/me:
     get:
       summary: 查看个人有声书收听统计
@@ -20183,6 +19766,7 @@ paths:
                   bytes: 1
       tags:
       - user - audiobook | 有声书
+
   /api/admin/audio-stats:
     get:
       summary: 查看全站有声书和 Podcast 统计
@@ -20240,6 +19824,7 @@ paths:
                   failed: 1
       tags:
       - admin - audiobook | 有声书
+
   /api/admin/podcast-audits:
     get:
       summary: 查看 Podcast 访问审计
@@ -20372,6 +19957,7 @@ paths:
         description: 冻结或解冻需提供 action 和 subscription_id。设置记录保留需提供 ids 和 protected。
       tags:
       - admin - audiobook | 有声书
+
   /api/admin/plugins:
     get:
       summary: 列出插件定义、安装和内置能力状态
@@ -20454,6 +20040,7 @@ paths:
                 builtin_state: {}
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/install:
     post:
       summary: 安装内置插件
@@ -20517,6 +20104,7 @@ paths:
               - plugin_key
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/opds-service:
     post:
       summary: 启用或停用内置 OPDS 服务
@@ -20558,6 +20146,7 @@ paths:
               - enabled
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/preferences:
     get:
       summary: 获取插件相关站点偏好
@@ -20639,6 +20228,7 @@ paths:
                     type: object
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/installations/{installation_id}/state:
     parameters:
     - name: installation_id
@@ -20704,6 +20294,7 @@ paths:
               - enabled
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/connections:
     get:
       summary: 列出站点插件连接
@@ -20901,6 +20492,7 @@ paths:
               - installation_id
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/connections/{connection_id}/state:
     parameters:
     - name: connection_id
@@ -21005,6 +20597,7 @@ paths:
               - enabled
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/connections/{connection_id}/test:
     parameters:
     - name: connection_id
@@ -21118,6 +20711,7 @@ paths:
         description: retry 和 rollback 通过 parent_run_id 指向原运行，其他输入随插件能力变化。
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/connections/{connection_id}/preview:
     parameters:
     - name: connection_id
@@ -21231,6 +20825,7 @@ paths:
         description: retry 和 rollback 通过 parent_run_id 指向原运行，其他输入随插件能力变化。
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/connections/{connection_id}/run:
     parameters:
     - name: connection_id
@@ -21344,6 +20939,7 @@ paths:
         description: retry 和 rollback 通过 parent_run_id 指向原运行，其他输入随插件能力变化。
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/connections/{connection_id}/retry:
     parameters:
     - name: connection_id
@@ -21457,6 +21053,7 @@ paths:
         description: retry 和 rollback 通过 parent_run_id 指向原运行，其他输入随插件能力变化。
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/connections/{connection_id}/rollback:
     parameters:
     - name: connection_id
@@ -21570,6 +21167,7 @@ paths:
         description: retry 和 rollback 通过 parent_run_id 指向原运行，其他输入随插件能力变化。
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/runs:
     get:
       summary: 查看站点插件运行历史
@@ -21693,6 +21291,7 @@ paths:
           default: 'false'
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/runs/{run_id}:
     parameters:
     - name: run_id
@@ -21816,6 +21415,7 @@ paths:
                 items: []
       tags:
       - admin - plugins | 插件
+
   /api/plugins:
     get:
       summary: 列出当前用户可用的插件
@@ -21980,6 +21580,7 @@ paths:
                 plugins: []
       tags:
       - user - plugins | 插件
+
   /api/plugins/connections:
     get:
       summary: 列出个人插件连接
@@ -22161,6 +21762,7 @@ paths:
         description: plugin_key 和 installation_id 二选一。credentials 的字段由所选插件定义。
       tags:
       - user - plugins | 插件
+
   /api/plugins/connections/{connection_id}/test:
     parameters:
     - name: connection_id
@@ -22274,6 +21876,7 @@ paths:
         description: retry 和 rollback 通过 parent_run_id 指向原运行，其他输入随插件能力变化。
       tags:
       - user - plugins | 插件
+
   /api/plugins/connections/{connection_id}/preview:
     parameters:
     - name: connection_id
@@ -22387,6 +21990,7 @@ paths:
         description: retry 和 rollback 通过 parent_run_id 指向原运行，其他输入随插件能力变化。
       tags:
       - user - plugins | 插件
+
   /api/plugins/connections/{connection_id}/run:
     parameters:
     - name: connection_id
@@ -22500,6 +22104,7 @@ paths:
         description: retry 和 rollback 通过 parent_run_id 指向原运行，其他输入随插件能力变化。
       tags:
       - user - plugins | 插件
+
   /api/plugins/connections/{connection_id}/retry:
     parameters:
     - name: connection_id
@@ -22613,6 +22218,7 @@ paths:
         description: retry 和 rollback 通过 parent_run_id 指向原运行，其他输入随插件能力变化。
       tags:
       - user - plugins | 插件
+
   /api/plugins/connections/{connection_id}/rollback:
     parameters:
     - name: connection_id
@@ -22726,6 +22332,7 @@ paths:
         description: retry 和 rollback 通过 parent_run_id 指向原运行，其他输入随插件能力变化。
       tags:
       - user - plugins | 插件
+
   /api/plugins/runs:
     get:
       summary: 查看个人插件运行历史
@@ -22809,6 +22416,7 @@ paths:
                 msg: ''
       tags:
       - user - plugins | 插件
+
   /api/plugins/runs/{run_id}:
     parameters:
     - name: run_id
@@ -22932,6 +22540,7 @@ paths:
                 items: []
       tags:
       - user - plugins | 插件
+
   /api/plugins/{plugin_key}:
     parameters:
     - name: plugin_key
@@ -23124,6 +22733,7 @@ paths:
                 runs: []
       tags:
       - user - plugins | 插件
+
   /api/plugins/tools/book-actions:
     get:
       summary: 列出书籍可执行的管理工具动作
@@ -23177,6 +22787,7 @@ paths:
           example: 42
       tags:
       - admin - plugins | 插件
+
   /api/plugins/tools/books:
     get:
       summary: 搜索可用于插件处理的书籍
@@ -23242,6 +22853,7 @@ paths:
           enum: [EPUB, TXT]
       tags:
       - user - plugins | 插件
+
   /api/plugins/{plugin_key}/exec/{action}:
     parameters:
     - name: plugin_key
@@ -23424,6 +23036,7 @@ paths:
           使用 params.query。三个探测动作均可指定 connection_id。插件自有动作接受 params，只读动作还可以传入 credentials。
       tags:
       - user - plugins | 插件
+
   /api/admin/plugins/{plugin_key}/metadata/search:
     parameters:
     - name: plugin_key
@@ -23490,6 +23103,7 @@ paths:
       deprecated: true
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/{plugin_key}/source/search:
     parameters:
     - name: plugin_key
@@ -23556,6 +23170,7 @@ paths:
       deprecated: true
       tags:
       - admin - plugins | 插件
+
   /api/admin/plugins/{plugin_key}/reviews/lookup:
     parameters:
     - name: plugin_key
@@ -23633,6 +23248,7 @@ paths:
       deprecated: true
       tags:
       - admin - plugins | 插件
+
   /api/plugins/{plugin_key}/features/{feature}:
     parameters:
     - name: plugin_key
@@ -23748,6 +23364,7 @@ paths:
       deprecated: true
       tags:
       - user - plugins | 插件
+
   /api/plugins/tools/epub-beautify/presets:
     get:
       summary: 获取旧版 EPUB 排版预设
@@ -23791,6 +23408,7 @@ paths:
       deprecated: true
       tags:
       - user - plugins | 插件
+
   /api/plugins/tools/text-replace/preview:
     post:
       summary: 旧版预览文本替换
@@ -23852,6 +23470,7 @@ paths:
       deprecated: true
       tags:
       - user - plugins | 插件
+
   /api/plugins/tools/text-replace/run:
     post:
       summary: 旧版执行文本替换
@@ -23929,6 +23548,7 @@ paths:
       deprecated: true
       tags:
       - admin - plugins | 插件
+
   /api/plugins/tools/txt-fixer/analyze:
     post:
       summary: 旧版分析 TXT 编码
@@ -23987,6 +23607,7 @@ paths:
       deprecated: true
       tags:
       - user - plugins | 插件
+
   /api/plugins/tools/txt-fixer/run:
     post:
       summary: 旧版修复 TXT 编码
@@ -24058,6 +23679,7 @@ paths:
       deprecated: true
       tags:
       - admin - plugins | 插件
+
   /api/plugins/tools/zh-converter/run:
     post:
       summary: 旧版转换繁简中文
@@ -24128,6 +23750,7 @@ paths:
       deprecated: true
       tags:
       - admin - plugins | 插件
+
   /api/plugins/tools/epub-beautify/preview:
     post:
       summary: 旧版预览 EPUB 排版美化
@@ -24188,6 +23811,7 @@ paths:
       deprecated: true
       tags:
       - user - plugins | 插件
+
   /api/plugins/tools/epub-beautify/run:
     post:
       summary: 旧版执行 EPUB 排版美化
@@ -24292,6 +23916,7 @@ paths:
       deprecated: true
       tags:
       - admin - plugins | 插件
+
   /api/captcha/config:
     get:
       summary: 查询验证提供商及启用场景
@@ -24341,6 +23966,7 @@ paths:
                   read: false
       tags:
       - user - captcha | 验证码
+
   /api/captcha/image:
     get:
       summary: 生成图片验证码
@@ -24372,6 +23998,7 @@ paths:
                 image: 示例
       tags:
       - user - captcha | 验证码
+
   /api/captcha/verify:
     post:
       summary: 校验验证码并签发读书或下载授权
@@ -24432,6 +24059,7 @@ paths:
               - provider
       tags:
       - user - captcha | 验证码
+
   /api/themes:
     get:
       summary: 列出内置主题
@@ -24470,6 +24098,7 @@ paths:
                 themes: []
       tags:
       - user - theme | 主题
+
   /api/themes/activate:
     post:
       summary: 启用主题或恢复默认主题
@@ -24509,6 +24138,7 @@ paths:
                   type: string
       tags:
       - admin - theme | 主题
+
   /api/themes/active:
     get:
       summary: 获取当前启用的主题
@@ -24537,79 +24167,7 @@ paths:
                 theme: {}
       tags:
       - user - theme | 主题
-  /api/plugins/list:
-    get:
-      summary: 管理员按能力和书籍格式查询可用插件
-      security:
-      - userCookie: []
-        sessionTime: []
-      - basicAuth: []
-      parameters:
-      - name: capability
-        in: query
-        schema:
-          type: string
-      - name: book_id
-        in: query
-        schema:
-          type: integer
-          minimum: 1
-      responses:
-        '200':
-          description: 返回当前可用插件。无效书籍编号返回 params.invalid，书籍不存在时返回 book.not_found。
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  err:
-                    type: string
-                  plugins:
-                    type: array
-                    items:
-                      type: object
-  /get/progress/{id}:
-    parameters:
-    - name: id
-      in: path
-      required: true
-      description: 书库中的书籍 ID。
-      schema:
-        type: integer
-        minimum: 0
-    get:
-      summary: 读取书籍转换进度日志
-      description: 返回该书籍的转换命令输出纯文本，其中出现的站点配置值已替换为 XXX。匿名访客仅在 ALLOW_GUEST_READ 开启时可访问；登录用户须具有在线阅读权限且账号已激活。书籍不存在或当前访问者不可见时返回 404。
-      security:
-      - {}
-      - userCookie: []
-        sessionTime: []
-      responses:
-        '200':
-          description: 已擦除敏感配置值的转换日志文本。
-          headers:
-            Cache-Control:
-              description: 始终为 no-store，避免转换日志被缓存。
-              schema:
-                type: string
-                example: no-store
-            X-Content-Type-Options:
-              description: 始终为 nosniff。
-              schema:
-                type: string
-                example: nosniff
-          content:
-            text/plain:
-              schema:
-                type: string
-        '401':
-          description: 站点关闭游客阅读时，匿名访客（及受演示模式限制的访问者）需要登录。
-        '403':
-          description: 已登录用户缺少在线阅读权限，或账号尚未激活。
-        '404':
-          description: 书籍不存在、当前访问者不可见，或转换进度日志不存在。
-      tags:
-      - user - book_reading | 书籍阅读
+
   /api/mcp:
     post:
       summary: MCP JSON-RPC 2.0 工具入口
@@ -24653,6 +24211,7 @@ paths:
           description: 请求体超过 128KB（err=params.too_large）。
       tags:
       - user - mcp | MCP 工具接口
+
   /api/mcp/health:
     get:
       summary: MCP 服务健康检查
@@ -24690,6 +24249,7 @@ paths:
                     type: integer
       tags:
       - user - mcp | MCP 工具接口
+
   /api/mcp/usage:
     get:
       summary: 获取 MCP 使用说明与客户端配置示例
@@ -24736,6 +24296,7 @@ paths:
                       type: string
       tags:
       - user - mcp | MCP 工具接口
+
   /api/mcp/auth:
     post:
       summary: 用账号密码换取绑定当前账号的 MCP 会话令牌
@@ -24786,6 +24347,7 @@ paths:
                     $ref: '#/components/schemas/McpTokenInfo'
       tags:
       - user - mcp | MCP 工具接口
+
   /api/mcp/token:
     get:
       summary: 列出当前账号的 MCP 令牌
@@ -24882,6 +24444,7 @@ paths:
       responses:
         '200':
           description: 返回吊销结果。缺少令牌 ID 时返回 params.invalid。
+
   /api/mcp/token/{id}:
     parameters:
     - name: id
@@ -24948,6 +24511,1627 @@ paths:
                     $ref: '#/components/schemas/McpTokenInfo'
       tags:
       - user - mcp | MCP 工具接口
+
+  /api/book/{book_id}/social-stats:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 获取单本书的评分与社交统计
+      description: 访客可访问，受站点访问码与书籍可见性约束；统计结果缓存 60 秒，书评、收藏或阅读状态变化后立即失效。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 book.not_found。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  rating_count:
+                    type: integer
+                  rating_average:
+                    type: number
+                    nullable: true
+                  reading_count:
+                    type: integer
+                  finished_count:
+                    type: integer
+                  favorite_count:
+                    type: integer
+                  recommend_count:
+                    type: integer
+              example:
+                err: ok
+                rating_count: 2
+                rating_average: 7.5
+                reading_count: 1
+                finished_count: 3
+                favorite_count: 4
+                recommend_count: 2
+      tags:
+      - user - annotations | 笔记与评论
+
+  /api/book/{book_id}/reviews:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 列出单本书的公开书评
+      description: 访客可访问，受书籍可见性约束。只返回已通过且未删除的书评；登录读者自己的待审或隐藏书评会置顶返回。最多返回 50 条，不暴露邮箱和其他账号隐私。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 book.not_found。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  total:
+                    type: integer
+                  reviews:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        book_id:
+                          type: integer
+                        reader_id:
+                          type: integer
+                        nickname:
+                          type: string
+                        avatar:
+                          type: string
+                        rating:
+                          type: integer
+                          minimum: 0
+                          maximum: 10
+                        comment:
+                          type: string
+                          maxLength: 5000
+                        status:
+                          type: string
+                          enum:
+                          - pending
+                          - approved
+                          - hidden
+                        update_time:
+                          type: string
+                          nullable: true
+                        is_own:
+                          type: boolean
+      tags:
+      - user - annotations | 笔记与评论
+
+  /api/book/{book_id}/review:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 获取当前读者对本书的书评
+      description: 需要登录。未提交或已删除时 review 为 null。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  review:
+                    type: object
+                    nullable: true
+                    properties:
+                      id:
+                        type: integer
+                      book_id:
+                        type: integer
+                      reader_id:
+                        type: integer
+                      nickname:
+                        type: string
+                      avatar:
+                        type: string
+                      rating:
+                        type: integer
+                        minimum: 0
+                        maximum: 10
+                      comment:
+                        type: string
+                        maxLength: 5000
+                      status:
+                        type: string
+                        enum:
+                        - pending
+                        - approved
+                        - hidden
+                      update_time:
+                        type: string
+                        nullable: true
+                      is_own:
+                        type: boolean
+      tags:
+      - user - annotations | 笔记与评论
+    post:
+      summary: 提交或编辑当前读者的书评
+      description: 需要登录。每位读者每本书仅一条书评，重复提交视为编辑；评分必须为 0 到 10 的整数，书评最多 5000 字。被管理员禁止发表书评的账号返回 review.banned。审核开关开启时状态为 pending，否则为 approved；已被管理员隐藏的书评编辑或删除后重新提交仍保持 hidden，需管理员通过或恢复。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - rating
+              properties:
+                rating:
+                  type: integer
+                  minimum: 0
+                  maximum: 10
+                comment:
+                  type: string
+                  maxLength: 5000
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、params.invalid、review.banned、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  review:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      book_id:
+                        type: integer
+                      reader_id:
+                        type: integer
+                      rating:
+                        type: integer
+                      comment:
+                        type: string
+                      status:
+                        type: string
+                        enum:
+                        - pending
+                        - approved
+                        - hidden
+      tags:
+      - user - annotations | 笔记与评论
+    delete:
+      summary: 软删除当前读者对本书的书评
+      description: 需要登录。删除后书评不再公开展示，读者可再次提交恢复或重新创建记录；已被管理员隐藏的书评删除后重新提交仍保持 hidden。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.book.invalid、review.not_found、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  deleted:
+                    type: boolean
+                    example: true
+      tags:
+      - user - annotations | 笔记与评论
+
+  /api/admin/book-reviews:
+    get:
+      summary: 分页列出待审核或已审核的书评
+      description: 需要站点管理员权限。可按状态筛选，响应包含管理员可见的隐藏前状态、首次提交时间与删除时间字段。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - pending
+          - approved
+          - hidden
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 1
+          minimum: 1
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、permission.not_admin、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  page_size:
+                    type: integer
+                  reviews:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        book_id:
+                          type: integer
+                        reader_id:
+                          type: integer
+                        nickname:
+                          type: string
+                        avatar:
+                          type: string
+                        rating:
+                          type: integer
+                          minimum: 0
+                          maximum: 10
+                        comment:
+                          type: string
+                          maxLength: 5000
+                        status:
+                          type: string
+                          enum:
+                          - pending
+                          - approved
+                          - hidden
+                        update_time:
+                          type: string
+                          nullable: true
+                        is_own:
+                          type: boolean
+                        prev_status:
+                          type: string
+                          nullable: true
+                          enum:
+                          - pending
+                          - approved
+                          - hidden
+                          - null
+                        create_time:
+                          type: string
+                          nullable: true
+                        deleted_at:
+                          type: string
+                          nullable: true
+      tags:
+      - admin - system | 系统管理
+    post:
+      summary: 审核或物理删除一条书评
+      description: 需要站点管理员权限。action 为 approve、hide、restore 或 delete；restore 只适用于隐藏状态并还原隐藏前状态；delete 物理删除书评及投票记录。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              - action
+              properties:
+                id:
+                  type: integer
+                action:
+                  type: string
+                  enum:
+                  - approve
+                  - hide
+                  - restore
+                  - delete
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、review.not_found、permission.not_admin、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  deleted:
+                    type: boolean
+                  review:
+                    type: object
+                    nullable: true
+      tags:
+      - admin - system | 系统管理
+
+  /api/book-list:
+    get:
+      summary: 列出本人书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListCollection'
+    post:
+      summary: 新建私有书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookListName'
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListResult'
+
+  /api/book-list/{list_id}:
+    parameters:
+    - name: list_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    get:
+      summary: 读取本人书单和可见图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListDetail'
+    patch:
+      summary: 重命名本人书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookListName'
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+    delete:
+      summary: 删除本人书单和分享链接
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+
+  /api/book-list/{list_id}/book/{book_id}:
+    parameters:
+    - name: list_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: 加入可查看的图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+    delete:
+      summary: 从书单移出图书
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+
+  /api/book-list/{list_id}/share:
+    parameters:
+    - name: list_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: 开启只读分享
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListResult'
+    delete:
+      summary: 撤销分享链接
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListStatus'
+
+  /api/shared-book-list/{token}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
+    get:
+      summary: 按当前访问账号权限读取分享书单
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应，业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookListShared'
+
+  /kobo/{token}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    get:
+      summary: Kobo 协议根握手
+      description: 校验路径 token 与设备归属并返回空对象，作为设备连通性检查。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: token 无效或已重置。
+        '403':
+          description: 设备归属与已登记读者不一致。
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/v1/initialization:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    get:
+      summary: 返回 Kobo 初始化资源配置
+      description: 设备登记成功后返回 device_auth、library_sync、image_url_template、reading_state、reading_services_host 等资源地址；image_host 与 reading_services_host 保留站点配置的 BASE_PATH。
+      responses:
+        '200':
+          description: Resources 资源地址映射。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Resources:
+                    type: object
+                    additionalProperties:
+                      type: string
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/v1/auth/{action}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: action
+      in: path
+      required: true
+      description: device 或 refresh。
+      schema:
+        type: string
+        enum: [device, refresh]
+    post:
+      summary: Kobo 设备认证与令牌刷新
+      description: 接收 UserKey 等 JSON 字段，返回 AccessToken、RefreshToken 与 TokenType；路径 token 同时作为 Bearer 凭证内容。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                UserKey:
+                  type: string
+      responses:
+        '200':
+          description: 访问令牌信息。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  AccessToken:
+                    type: string
+                  RefreshToken:
+                    type: string
+                  TokenType:
+                    type: string
+                    example: Bearer
+                  TrackingId:
+                    type: string
+                  UserKey:
+                    type: string
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/v1/user/add-device:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    post:
+      summary: 登记 Kobo 设备
+      description: 校验 token 并返回空对象确认设备添加。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/oauth/.well-known/openid-configuration:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    get:
+      summary: Kobo OAuth 发现文档
+      description: 返回 issuer、authorization/token/userinfo 端点与支持的 grant 类型。
+      responses:
+        '200':
+          description: OpenID 配置。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/oauth/{subpath}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: subpath
+      in: path
+      required: true
+      description: OAuth 子路径，例如 token、auth、refresh。
+      schema:
+        type: string
+    get:
+      summary: Kobo OAuth 令牌端点（GET）
+      description: 校验 token 并返回 access_token、refresh_token、token_type 与过期时间。
+      responses:
+        '200':
+          description: OAuth 令牌响应。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    post:
+      summary: Kobo OAuth 令牌端点（POST）
+      description: 校验 token 并返回 OAuth 令牌响应。
+      responses:
+        '200':
+          description: OAuth 令牌响应。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/v1/library/sync:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    get:
+      summary: 拉取 Kobo 书库增量
+      description: 需要 token 对应读者具备保存权限且未被演示模式限制；可选请求头 x-kobo-synctoken 表示上次同步游标。响应数组包含 NewEntitlement、ChangedReadingState 等待同步项，并为已确认同步的书籍返回 DownloadUrls。响应头 x-kobo-synctoken 返回新游标，x-kobo-sync=continue 表示还有下一页。
+      parameters:
+      - name: x-kobo-synctoken
+        in: header
+        required: false
+        description: 设备上次收到的同步游标；缺失或失效时返回完整快照。
+        schema:
+          type: string
+      - name: x-kobo-sync
+        in: header
+        required: false
+        description: 请求分页继续标记。
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 同步项目数组。
+          headers:
+            x-kobo-synctoken:
+              description: 下一次同步游标。
+              schema:
+                type: string
+            x-kobo-sync:
+              description: 值为 continue 时继续拉取下一页。
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '401':
+          description: token 无效或已重置。
+        '403':
+          description: 无下载权限、演示模式限制或设备归属冲突。
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/v1/library/{resource}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: resource
+      in: path
+      required: true
+      description: items、search 或 tags 占位资源。
+      schema:
+        type: string
+        enum: [items, search, tags]
+    get:
+      summary: Kobo 书库辅助资源占位响应
+      description: 校验 token 与设备后返回占位结构；tags 返回空数组，其他返回空对象。
+      responses:
+        '200':
+          description: 空数组或空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    post:
+      summary: Kobo 书库辅助资源写入占位
+      description: 校验 token 后返回空对象。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    put:
+      summary: Kobo 书库辅助资源替换占位
+      description: 校验 token 后返回空对象。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    patch:
+      summary: Kobo 书库辅助资源局部更新占位
+      description: 校验 token 后返回空对象。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    delete:
+      summary: Kobo 书库辅助资源删除占位
+      description: 校验 token 后返回空对象。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/v1/library/{book_id}/metadata:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: book_id
+      in: path
+      required: true
+      description: 书籍 UUID（EntitlementId）。
+      schema:
+        type: string
+    get:
+      summary: 读取单本书籍 Kobo 元数据
+      description: 返回该书排队格式的 BookMetadata 数组；书籍不可见或不存在返回 404。
+      responses:
+        '200':
+          description: 书籍元数据数组。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '404':
+          description: 书籍不存在或不可见。
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/v1/library/{book_id}/state:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: book_id
+      in: path
+      required: true
+      description: 书籍 UUID（EntitlementId）。
+      schema:
+        type: string
+    get:
+      summary: 读取单本书籍 Kobo 阅读状态
+      description: 返回 CurrentBookmark、Statistics 与 StatusInfo 数组。
+      responses:
+        '200':
+          description: ReadingState 数组。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+      tags:
+      - user - kobo | Kobo 同步
+    put:
+      summary: 写入 Kobo 设备阅读状态
+      description: 接收 ReadingStates 数组，合并设备状态并回写 Talebook 阅读状态与进度；Statistics 的有效变化也会推进状态时间以便同步给其他设备。请求体超过上限返回 413，非法 JSON 返回 400，非法阅读状态返回 422；未知书籍返回成功 ack。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ReadingStates:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '200':
+          description: 更新结果 ack。
+          content:
+            application/json:
+              schema:
+                type: object
+        '413':
+          description: 请求体过大。
+        '422':
+          description: 阅读状态非法。
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/v1/library/{book_id}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: book_id
+      in: path
+      required: true
+      description: 书籍 UUID（EntitlementId）。
+      schema:
+        type: string
+    get:
+      summary: Kobo 删除/读取书籍状态占位
+      description: 校验 token 后返回空对象。
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    delete:
+      summary: 设备侧移除或隐藏一本书
+      description: 校验 token 后标记当前设备不再推送该书，成功返回 204；未知书同样返回 204。
+      responses:
+        '204':
+          description: 已处理。
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/v1/download/{filename}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: filename
+      in: path
+      required: true
+      description: 书籍 UUID 加 .epub 或 .kepub.epub 后缀。
+      schema:
+        type: string
+    get:
+      summary: 下载 EPUB 或 KEPUB 文件
+      description: 校验 token、下载权限、验证码与文件可用性，以流式分块响应返回电子书字节，记录下载历史与计数。
+      responses:
+        '200':
+          description: 电子书文件流。
+          content:
+            application/epub+zip:
+              schema:
+                type: string
+                format: binary
+        '403':
+          description: 无下载权限或需要验证码。
+        '404':
+          description: 文件不存在或书籍不可见。
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/{image_id}/{width}/{height}/{quality}/{is_greyscale}/image.jpg:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: image_id
+      in: path
+      required: true
+      description: 书籍 UUID 或 image id。
+      schema:
+        type: string
+    - name: width
+      in: path
+      required: true
+      description: 请求宽度。
+      schema:
+        type: integer
+    - name: height
+      in: path
+      required: true
+      description: 请求高度。
+      schema:
+        type: integer
+    - name: quality
+      in: path
+      required: true
+      description: 质量参数。
+      schema:
+        type: string
+    - name: is_greyscale
+      in: path
+      required: true
+      description: 是否灰度。
+      schema:
+        type: string
+    get:
+      summary: 读取 Kobo 封面图片（带灰度段）
+      description: 需要有效 token；返回书籍封面 JPEG，缺失时返回默认封面。
+      responses:
+        '200':
+          description: JPEG 封面。
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/{image_id}/{width}/{height}/{quality}/image.jpg:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: image_id
+      in: path
+      required: true
+      description: 书籍 UUID 或 image id。
+      schema:
+        type: string
+    - name: width
+      in: path
+      required: true
+      description: 请求宽度。
+      schema:
+        type: integer
+    - name: height
+      in: path
+      required: true
+      description: 请求高度。
+      schema:
+        type: integer
+    - name: quality
+      in: path
+      required: true
+      description: 质量参数。
+      schema:
+        type: string
+    get:
+      summary: 读取 Kobo 封面图片
+      description: 需要有效 token；返回书籍封面 JPEG，缺失时返回默认封面。
+      responses:
+        '200':
+          description: JPEG 封面。
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+      tags:
+      - user - kobo | Kobo 同步
+
+  /kobo/{token}/{subpath}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      description: 每读者 Kobo 同步地址中的随机凭证。
+      schema:
+        type: string
+    - name: subpath
+      in: path
+      required: true
+      description: 其余 Kobo 协议子路径。
+      schema:
+        type: string
+    get:
+      summary: Kobo 通用协议占位响应
+      description: 校验 token 与设备后返回空对象或固定占位结构；analytics/gettests 返回 Result/TestKey/Tests，user/loyalty/benefits 返回 Benefits，library/tags 返回空数组。
+      responses:
+        '200':
+          description: 占位 JSON。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    post:
+      summary: Kobo 通用协议写入占位
+      description: 校验 token 后返回占位 JSON。
+      responses:
+        '200':
+          description: 占位 JSON。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    put:
+      summary: Kobo 通用协议替换占位
+      description: 校验 token 后返回占位 JSON。
+      responses:
+        '200':
+          description: 占位 JSON。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    patch:
+      summary: Kobo 通用协议局部更新占位
+      description: 校验 token 后返回占位 JSON。
+      responses:
+        '200':
+          description: 占位 JSON。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+    delete:
+      summary: Kobo 通用协议删除占位
+      description: 校验 token 后返回占位 JSON。
+      responses:
+        '200':
+          description: 占位 JSON。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - kobo | Kobo 同步
+
+  /api/user/kobo:
+    get:
+      summary: 获取当前账号的 Kobo 同步地址
+      description: 需要登录。返回是否启用、当前同步凭证与设备数量；未生成时 token 与 endpoint_path 为 null。响应头 Cache-Control 设为 private, no-store。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  enabled:
+                    type: boolean
+                  token:
+                    type: string
+                    nullable: true
+                  endpoint_path:
+                    type: string
+                    nullable: true
+                    example: /kobo/0123456789abcdef0123456789abcdef
+                  device_count:
+                    type: integer
+      tags:
+      - user - account | 账户
+    post:
+      summary: 生成或读取当前账号的 Kobo 同步地址
+      description: 需要登录。已有凭证时直接返回原地址；管理员关闭 Kobo 同步时返回 kobo.disabled。响应头 Cache-Control 设为 private, no-store。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 kobo.disabled、db.error、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  enabled:
+                    type: boolean
+                  token:
+                    type: string
+                  endpoint_path:
+                    type: string
+                  device_count:
+                    type: integer
+      tags:
+      - user - account | 账户
+    delete:
+      summary: 重置当前账号的 Kobo 同步地址
+      description: 需要登录。立即撤销旧地址与已登记的设备身份，已推送状态会重新计算。响应头 Cache-Control 设为 private, no-store。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+      tags:
+      - user - account | 账户
+
+  /api/v3/content/{content_id}/annotations:
+    parameters:
+    - name: content_id
+      in: path
+      required: true
+      description: Kobo 书籍的 EntitlementId（Calibre 书籍 UUID）。
+      schema:
+        type: string
+    get:
+      summary: 读取 Kobo 设备可见的划线、笔记与书签
+      description: 由 Kobo 阅读服务协议调用。必须携带 Bearer 凭证（Authorization 请求头，取自 /v1/auth/device 或 OAuth 端点返回的 AccessToken）；X-Kobo-Deviceid 只作设备分区与归属校验，不能单独认证。缺失、无效凭证或设备归属与 Bearer 不一致返回 401，未知书籍返回 404，避免设备清空本地标注。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 返回 annotations 与 nextPageOffsetToken，并带 ETag。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  annotations:
+                    type: array
+                    items:
+                      type: object
+                  nextPageOffsetToken:
+                    type: string
+                    nullable: true
+      tags:
+      - user - annotations | 笔记与评论
+    patch:
+      summary: 写入 Kobo 设备创建、修改或删除的标注
+      description: 由 Kobo 阅读服务协议调用。必须携带 Bearer 凭证（Authorization 请求头），X-Kobo-Deviceid 只作设备归属校验；缺失、无效或归属不匹配返回 401。更新 updatedAnnotations 并按 deletedAnnotationIds 删除，缺失或非法 clientLastModifiedUtc 的更新按无效跳过，成功返回 204。
+      security:
+      - koboBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                updatedAnnotations:
+                  type: array
+                  items:
+                    type: object
+                deletedAnnotationIds:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '204':
+          description: 已接受并提交。
+      tags:
+      - user - annotations | 笔记与评论
+
+  /api/v3/content/checkforchanges:
+    post:
+      summary: 查询书籍标注是否发生变化
+      description: 由 Kobo 阅读服务协议调用。必须携带 Bearer 凭证（Authorization 请求头），X-Kobo-Deviceid 只作设备归属校验；缺失、无效或归属不匹配返回 401。请求为 ContentId 与 etag 列表，返回需要重新拉取标注的 ContentId 列表。
+      security:
+      - koboBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+                properties:
+                  ContentId:
+                    type: string
+                  etag:
+                    type: string
+      responses:
+        '200':
+          description: 发生变化的 ContentId 数组。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+      tags:
+      - user - annotations | 笔记与评论
+
+  /api/UserStorage/{subpath}:
+    parameters:
+    - name: subpath
+      in: path
+      required: true
+      description: Kobo 用户存储子路径（可为单级或多级路径）。
+      schema:
+        type: string
+    get:
+      summary: 读取 Kobo 用户存储占位响应
+      description: 由 Kobo Reading Services 协议调用。必须携带 Bearer 凭证（Authorization 请求头）；X-Kobo-Deviceid 只作设备归属校验，缺失、无效或归属不匹配返回 401。路径以 Metadata 结尾时返回 continuationToken 与空 metadata 列表，其余返回空对象。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空存储结构。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  continuationToken:
+                    type: string
+                    nullable: true
+                  metadata:
+                    type: array
+                    items:
+                      type: object
+      tags:
+      - user - annotations | 笔记与评论
+    post:
+      summary: Kobo 用户存储写入占位响应
+      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - annotations | 笔记与评论
+    put:
+      summary: Kobo 用户存储替换占位响应
+      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - annotations | 笔记与评论
+    patch:
+      summary: Kobo 用户存储局部更新占位响应
+      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - annotations | 笔记与评论
+    delete:
+      summary: Kobo 用户存储删除占位响应
+      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空对象。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空对象。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - annotations | 笔记与评论
+
+  /api/internal/notebooks:
+    get:
+      summary: 读取 Kobo 笔记本占位响应
+      description: 由 Kobo Reading Services 协议调用。必须携带 Bearer 凭证（Authorization 请求头）；X-Kobo-Deviceid 只作设备归属校验，缺失、无效或归属不匹配返回 401。返回空笔记本列表。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空笔记本列表。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                  totalResults:
+                    type: integer
+                    example: 0
+      tags:
+      - user - annotations | 笔记与评论
+    post:
+      summary: Kobo 笔记本写入占位响应
+      description: 由 Kobo Reading Services 协议调用，认证同 GET；返回空笔记本列表。
+      security:
+      - koboBearer: []
+      responses:
+        '200':
+          description: 空笔记本列表。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                  totalResults:
+                    type: integer
+                    example: 0
+      tags:
+      - user - annotations | 笔记与评论
+
+  /api/plugins/list:
+    get:
+      summary: 管理员按能力和书籍格式查询可用插件
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      parameters:
+      - name: capability
+        in: query
+        schema:
+          type: string
+      - name: book_id
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: 返回当前可用插件。无效书籍编号返回 params.invalid，书籍不存在时返回 book.not_found。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                  plugins:
+                    type: array
+                    items:
+                      type: object
+
+  /get/progress/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      description: 书库中的书籍 ID。
+      schema:
+        type: integer
+        minimum: 0
+    get:
+      summary: 读取书籍转换进度日志
+      description: 返回该书籍的转换命令输出纯文本，其中出现的站点配置值已替换为 XXX。匿名访客仅在 ALLOW_GUEST_READ 开启时可访问；登录用户须具有在线阅读权限且账号已激活。书籍不存在或当前访问者不可见时返回 404。
+      security:
+      - {}
+      - userCookie: []
+        sessionTime: []
+      responses:
+        '200':
+          description: 已擦除敏感配置值的转换日志文本。
+          headers:
+            Cache-Control:
+              description: 始终为 no-store，避免转换日志被缓存。
+              schema:
+                type: string
+                example: no-store
+            X-Content-Type-Options:
+              description: 始终为 nosniff。
+              schema:
+                type: string
+                example: nosniff
+          content:
+            text/plain:
+              schema:
+                type: string
+        '401':
+          description: 站点关闭游客阅读时，匿名访客（及受演示模式限制的访问者）需要登录。
+        '403':
+          description: 已登录用户缺少在线阅读权限，或账号尚未激活。
+        '404':
+          description: 书籍不存在、当前访问者不可见，或转换进度日志不存在。
+      tags:
+      - user - book_reading | 书籍阅读
+
   /api/admin/share/book/{book_id}:
     parameters:
     - name: book_id
@@ -25129,6 +26313,7 @@ paths:
                   share: null
       tags:
       - admin - share | 分享管理
+
   /api/admin/share/{share_id}/cancel:
     parameters:
     - name: share_id
@@ -25161,6 +26346,7 @@ paths:
                     example: ''
       tags:
       - admin - share | 分享管理
+
   /api/admin/share/{share_id}/delete:
     parameters:
     - name: share_id
@@ -25193,6 +26379,7 @@ paths:
                     example: ''
       tags:
       - admin - share | 分享管理
+
   /api/admin/shares:
     get:
       summary: 分页列出外部分享记录
@@ -25302,6 +26489,7 @@ paths:
                           type: string
       tags:
       - admin - share | 分享管理
+
   /api/share/{token}:
     parameters:
     - name: token
@@ -25372,6 +26560,7 @@ paths:
                   expire_time: null
       tags:
       - user - share | 分享链接
+
   /api/share/{token}/verify:
     parameters:
     - name: token
@@ -25452,7 +26641,6 @@ paths:
                   expire_time: null
       tags:
       - user - share | 分享链接
-
 
 components:
   parameters:
@@ -25811,6 +26999,79 @@ components:
       type: string
       description: 站点默认语言。空字符串表示跟随浏览器。
       enum: ['', zh-CN, en-US, ru-RU]
+    BookListName:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+    BookListSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        share_token:
+          type: string
+          nullable: true
+    BookListStatus:
+      type: object
+      properties:
+        err:
+          type: string
+          example: ok
+        msg:
+          type: string
+    BookListCollection:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - type: object
+        properties:
+          lists:
+            type: array
+            items:
+              $ref: '#/components/schemas/BookListSummary'
+    BookListResult:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - type: object
+        properties:
+          list:
+            $ref: '#/components/schemas/BookListSummary'
+    BookListVisibleBooks:
+      type: object
+      properties:
+        books:
+          type: array
+          items:
+            type: object
+            description: 书库图书摘要，按访问者权限过滤。
+            properties:
+              id:
+                type: integer
+              title:
+                type: string
+              author:
+                type: string
+              img:
+                type: string
+    BookListDetail:
+      allOf:
+      - $ref: '#/components/schemas/BookListResult'
+      - $ref: '#/components/schemas/BookListVisibleBooks'
+    BookListShared:
+      allOf:
+      - $ref: '#/components/schemas/BookListStatus'
+      - $ref: '#/components/schemas/BookListVisibleBooks'
+      - type: object
+        properties:
+          name:
+            type: string
+  securitySchemes:
+
   securitySchemes:
     basicAuth:
       type: http

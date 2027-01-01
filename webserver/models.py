@@ -12,8 +12,6 @@ import time
 import bcrypt
 from social_sqlalchemy.storage import JSONType, SQLAlchemyMixin
 from sqlalchemy import (
-
-BOOK_LIST_NAME_MAX_LENGTH = 100
     BigInteger,
     Boolean,
     Column,
@@ -36,6 +34,7 @@ from webserver.constants import BOOK_TYPE_EBOOK, MEDIA_TYPE_UNKNOWN
 from webserver.i18n import _
 
 
+BOOK_LIST_NAME_MAX_LENGTH = 100
 READ_STATE_UNREAD = 0
 READ_STATE_READING = 1
 READ_STATE_FINISHED = 2
@@ -123,6 +122,23 @@ class MutableDict(Mutable, dict):
         if not dict.__contains__(self, key):
             return ""
         return dict.__getitem__(self, key)
+
+
+class PersonalBookList(Base):
+    __tablename__ = "personal_book_lists"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(BOOK_LIST_NAME_MAX_LENGTH), nullable=False)
+    share_token = Column(String(64), unique=True)
+
+
+class PersonalBookListEntry(Base):
+    __tablename__ = "personal_book_list_entries"
+
+    list_id = Column(Integer, ForeignKey("personal_book_lists.id", ondelete="CASCADE"), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
 
 
 class Reader(Base, SQLAlchemyMixin):
@@ -736,6 +752,11 @@ class Annotation(Base, SQLAlchemyMixin):
     root_id = Column(Integer, nullable=True, index=True)
     reply_to_id = Column(Integer, nullable=True)
     thread_id = Column(Integer, nullable=True, index=True)
+    # 书评扩展字段：rating 非空即表示该行是书评，仅书评接口读写。
+    rating = Column(Integer, nullable=True)
+    review_status = Column(String(16), nullable=True)
+    review_prev_status = Column(String(16), nullable=True)
+    deleted_at = Column(DateTime, nullable=True)
     user_modified_at = Column(DateTime, nullable=True)
     create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
     update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
@@ -1809,8 +1830,13 @@ class McpToken(Base, SQLAlchemyMixin):
 
 
 def user_syncdb(engine):
-    from webserver.migrate_db import ensure_reader_session_version, ensure_studio_draft_capacity
+    from webserver.migrate_db import (
+        ensure_book_review_columns,
+        ensure_reader_session_version,
+        ensure_studio_draft_capacity,
+    )
 
     Base.metadata.create_all(engine)
     ensure_reader_session_version(engine)
+    ensure_book_review_columns(engine)
     ensure_studio_draft_capacity(engine)
