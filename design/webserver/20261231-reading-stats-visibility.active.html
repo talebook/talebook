@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>个人阅读统计可见性过滤与分块聚合 · ACTIVE</title>
+<style>
+body { margin: 2rem auto; max-width: 52rem; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header><h1>个人阅读统计可见性过滤与分块聚合</h1><p>2026-12-31 · webserver · ACTIVE · TB-702 / PR #1226</p></header>
+<main>
+<h2>1. 原始诉求</h2>
+<p>个人阅读统计接口此前直接按读者取出全部在读与读完记录，先截断列表再按书目数据过滤，导致已删除书籍和其他读者的私藏书仍计入统计数字，也可能让可见书目列表不足 12 本；同时每个月度统计都会把全部历史状态加载为 ORM 对象。</p>
+<h2>2. 目标与边界</h2>
+<ul>
+<li>四个统计数字只覆盖当前读者可见且仍存在的书籍。</li>
+<li>统计页展示的本月读完与当前在读书目各最多 12 本，先过滤可见性再截断。</li>
+<li>计数在数据库侧按可见书 ID 分块聚合；列表查询每块最多取 12 条后合并排序，不加载读者全部历史 ORM 对象。</li>
+<li>不改变统计接口响应结构、月度口径（按状态最后变更时间）和其他阅读状态接口。</li>
+</ul>
+<h2>3. 方案</h2>
+<ol>
+<li><code>BookReadingStats</code> 先由 <code>cache.all_book_ids()</code> 减去当前用户不可见的私藏书集合，得到可见书 ID 列表。</li>
+<li>统计计数使用 <code>COUNT</code> 按 400 个 ID 分块查询并求和，月度计数附加年月条件。</li>
+<li>书目列表按同样的 ID 分块查询，每块按 <code>read_date</code> 倒序限制 12 条，合并后再排序截断 12 条并格式化。</li>
+<li>同步更新 <code>spec/阅读状态.md</code> 的阅读统计口径与实现定义。</li>
+</ol>
+<h2>4. 测试结果</h2>
+<ul>
+<li>保留并扩展 <code>tests/test_reading_state.py</code>：覆盖其他读者私藏书与已删除书籍不计入四个数字、过滤后再截断 12 本，以及将分块大小临时设为 1 时跨块计数与列表结果一致。</li>
+<li>本机缺少 Calibre Python 模块，依赖 Calibre 的接口用例无法在本地执行；已通过 <code>python -m py_compile</code>、规格/方案文档校验，相关接口回归由 CI 的 <code>make pytest</code> 执行。</li>
+</ul>
+<h2>5. 决策记录</h2>
+<ul>
+<li><strong>2026-12-31：</strong>选用数据库侧分块 <code>COUNT</code> 与分块限量查询，避免因可见书集合变化引入跨库 JOIN 或物化全部历史；分块大小 400 兼容 SQLite 绑定变量限制。</li>
+</ul>
+</main>
+</body>
+</html>
