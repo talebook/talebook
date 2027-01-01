@@ -1,5 +1,6 @@
 import {
     mdiAccount,
+    mdiAccountArrowDown,
     mdiAccountBox,
     mdiAccountCheck,
     mdiAccountCircle,
@@ -73,6 +74,7 @@ import {
     mdiCommentTextOutline,
     mdiContentCopy,
     mdiCopyright,
+    mdiCounter,
     mdiCrosshairsGps,
     mdiDatabase,
     mdiDatabaseArrowRight,
@@ -225,6 +227,7 @@ import { h, type Component, type FunctionalComponent } from 'vue';
  */
 export const localMdiPaths: Readonly<Record<string, string>> = {
     'mdi-account': mdiAccount,
+    'mdi-account-arrow-down': mdiAccountArrowDown,
     'mdi-account-box': mdiAccountBox,
     'mdi-account-check': mdiAccountCheck,
     'mdi-account-circle': mdiAccountCircle,
@@ -299,6 +302,7 @@ export const localMdiPaths: Readonly<Record<string, string>> = {
     'mdi-comment-check-outline': mdiCommentCheckOutline,
     'mdi-content-copy': mdiContentCopy,
     'mdi-copyright': mdiCopyright,
+    'mdi-counter': mdiCounter,
     'mdi-crosshairs-gps': mdiCrosshairsGps,
     'mdi-database': mdiDatabase,
     'mdi-database-arrow-right': mdiDatabaseArrowRight,

@@ -37,7 +37,12 @@ export function restoreSelection(root, { start, end = start, backward = false })
         const text = root.children[index].querySelector('.line-copy');
         const nodes = doc.createTreeWalker(text, NodeFilter.SHOW_TEXT);
         while (nodes.nextNode()) {
-            if (offset <= nodes.currentNode.length) return [nodes.currentNode, offset];
+            if (offset <= nodes.currentNode.length) {
+                // A speech cue is a single atomic control; never restore a caret inside its button.
+                const tag = nodes.currentNode.parentElement.closest('.voice-tag');
+                if (tag) return [text, Array.prototype.indexOf.call(text.childNodes, tag) + Number(offset > 0)];
+                return [nodes.currentNode, offset];
+            }
             offset -= nodes.currentNode.length;
         }
         return [text, text.childNodes.length];

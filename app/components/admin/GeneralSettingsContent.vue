@@ -132,6 +132,9 @@
                                     :label="f.label"
                                     density="compact"
                                     type="number"
+                                    :min="f.min"
+                                    :max="f.max"
+                                    :step="f.step"
                                 />
                                 <v-text-field
                                     v-else
@@ -143,6 +146,41 @@
                                 />
                             </template>
                         </template>
+
+                        <div v-if="card.key === 'audiobookSettings'">
+                            <h3 class="text-subtitle-1 font-weight-medium mb-1">
+                                {{ t('admin.settings.label.cloudNarration') }}
+                            </h3>
+                            <p class="text-body-2 text-medium-emphasis mb-4">
+                                {{ t('admin.settings.label.cloudBilling') }}
+                            </p>
+                            <div
+                                v-for="provider in speechProviders"
+                                :key="provider.key"
+                                class="d-flex align-start ga-2 mb-3"
+                            >
+                                <v-text-field
+                                    v-model="speechInput[provider.key]"
+                                    type="password"
+                                    autocomplete="new-password"
+                                    density="compact"
+                                    variant="outlined"
+                                    maxlength="1024"
+                                    :disabled="!!removeSpeech[provider.key]"
+                                    :label="t(provider.label)"
+                                    :hint="t(removeSpeech[provider.key] ? 'admin.settings.label.removePending' : settings[provider.key + '_CONFIGURED'] ? 'admin.settings.label.keepKey' : 'admin.settings.label.noKey')"
+                                    persistent-hint
+                                />
+                                <v-btn
+                                    v-if="settings[provider.key + '_CONFIGURED']"
+                                    variant="text"
+                                    :aria-label="t(removeSpeech[provider.key] ? 'admin.settings.label.undoRemove' : 'admin.settings.label.removeKey') + ' · ' + t(provider.label)"
+                                    @click="removeSpeech[provider.key] = !removeSpeech[provider.key]"
+                                >
+                                    {{ t(removeSpeech[provider.key] ? 'admin.settings.label.undoRemove' : 'admin.settings.label.removeKey') }}
+                                </v-btn>
+                            </div>
+                        </div>
 
                         <div
                             v-if="card.buttons && card.buttons.length"
@@ -750,6 +788,47 @@ const cards = computed(() => [
             },
         ],
     },
+    {
+        key: 'downloadQuota',
+        title: t('admin.settings.section.downloadQuota'),
+        subtitle: t('admin.settings.message.downloadQuotaInfo'),
+        fields: [
+            {
+                icon: 'mdi-account-arrow-down',
+                key: 'ENABLE_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.enableDownloadQuota'),
+                type: 'checkbox',
+            },
+            {
+                icon: 'mdi-counter',
+                key: 'GLOBAL_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.globalDownloadQuota'),
+                type: 'number',
+                min: 0,
+                max: 100000,
+                step: 1,
+            },
+            {
+                icon: 'mdi-account-group',
+                key: 'ENABLE_GUEST_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.enableGuestDownloadQuota'),
+                type: 'checkbox',
+            },
+            {
+                icon: 'mdi-counter',
+                key: 'GUEST_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.guestDownloadQuota'),
+                type: 'number',
+                min: 0,
+                max: 100000,
+                step: 1,
+            },
+        ],
+        tips: [
+            { text: t('admin.settings.message.downloadQuotaReaderTip') },
+            { text: t('admin.settings.message.downloadQuotaGuestTip') },
+        ],
+    },
 
     {
         key: 'socialLogin',
@@ -958,7 +1037,7 @@ const cards = computed(() => [
 // 左侧导航分组：定义分组内包含的分类 key 及其顺序
 const navGroupDefs = [
     { key: 'site', titleKey: 'admin.settings.group.site', keys: ['basicInfo', 'bookCategories', 'friendshipLinks'] },
-    { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'socialLogin', 'captchaSettings'] },
+    { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'downloadQuota', 'socialLogin', 'captchaSettings'] },
     { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings', 'koreaderSettings'] },
     { key: 'system', titleKey: 'admin.settings.group.system', keys: ['advancedSettings', 'calibreLibrary', 'databaseManagement', 'sslManagement', 'trashManagement', 'updateCheck'] },
 ];
@@ -1060,6 +1139,16 @@ onMounted(() => {
     $backend('/admin/settings').then(rsp => {
         sns_items.value = rsp.sns;
         settings.value = rsp.settings;
+        for (const [key, fallback] of Object.entries({
+            ENABLE_DOWNLOAD_QUOTA: false,
+            GLOBAL_DOWNLOAD_QUOTA: 0,
+            ENABLE_GUEST_DOWNLOAD_QUOTA: false,
+            GUEST_DOWNLOAD_QUOTA: 10,
+        })) {
+            if (settings.value[key] === undefined || settings.value[key] === null) {
+                settings.value[key] = fallback;
+            }
+        }
         site_url.value = rsp.site_url;
 
         var m = {};
@@ -1096,15 +1185,33 @@ onBeforeUnmount(() => {
     if (scrollRaf) cancelAnimationFrame(scrollRaf);
 });
 
+const speechProviders = [
+    { key: 'VOICEBOOK_OPENAI_API_KEY', label: 'admin.settings.label.openaiSpeechKey' },
+    { key: 'VOICEBOOK_DOUBAO_API_KEY', label: 'admin.settings.label.doubaoSpeechKey' },
+];
+const speechInput = ref({});
+const removeSpeech = ref({});
+
 const save_settings = () => {
+    const updates = { ...settings.value };
+    for (const { key } of speechProviders) {
+        delete updates[key + '_CONFIGURED'];
+        if (removeSpeech.value[key]) updates[key] = null;
+        else if (speechInput.value[key]?.trim()) updates[key] = speechInput.value[key].trim();
+    }
     $backend('/admin/settings', {
         method: 'POST',
-        body: JSON.stringify(settings.value),
+        body: JSON.stringify(updates),
     })
         .then( rsp => {
             if ( rsp.err != 'ok' ) {
                 if ($alert) $alert('error', rsp.msg);
             } else {
+                for (const { key } of speechProviders) {
+                    if (key in updates) settings.value[key + '_CONFIGURED'] = !!rsp.rsp?.[key + '_CONFIGURED'];
+                }
+                speechInput.value = {};
+                removeSpeech.value = {};
                 if (!store.sys.demo_mode && Number.isSafeInteger(rsp.rsp?.MAX_UPLOAD_BOOKS) && store.sys.upload) {
                     store.sys.upload.max_books = rsp.rsp.MAX_UPLOAD_BOOKS;
                 }

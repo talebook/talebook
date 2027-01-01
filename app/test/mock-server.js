@@ -24,6 +24,14 @@ let demoMode = false;
 let showNetworkLibrary = true;
 let friendLinks = [];
 let mainPageRequireLogin = false;
+let downloadQuotaSettings = {
+  ENABLE_DOWNLOAD_QUOTA: false,
+  GLOBAL_DOWNLOAD_QUOTA: 0,
+  ENABLE_GUEST_DOWNLOAD_QUOTA: false,
+  GUEST_DOWNLOAD_QUOTA: 10,
+};
+let userDownloadQuotas = { 1: -1, 2: -1 };
+let userDownloadUsed = { 1: 0, 2: 2 };
 let networkSourceState = 'ready';
 let indexOverride = null;
 let readingBooksOverride = null;
@@ -193,6 +201,14 @@ router.post('/_test/reset', eventHandler(async (event) => {
   showNetworkLibrary = body?.showNetworkLibrary !== false;
   friendLinks = body?.friendLinks ?? [];
   mainPageRequireLogin = body?.mainPageRequireLogin === true;
+  downloadQuotaSettings = {
+    ENABLE_DOWNLOAD_QUOTA: false,
+    GLOBAL_DOWNLOAD_QUOTA: 0,
+    ENABLE_GUEST_DOWNLOAD_QUOTA: false,
+    GUEST_DOWNLOAD_QUOTA: 10,
+  };
+  userDownloadQuotas = { 1: -1, 2: -1 };
+  userDownloadUsed = { 1: 0, 2: 2 };
   networkSourceState = body?.networkSourceState || 'ready';
   indexOverride = body?.indexData || null;
   readingBooksOverride = body?.readingBooks ?? null;
@@ -943,6 +959,7 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
     is_login: isLoggedIn,
     id: isLoggedIn ? (isAdmin ? 'admin' : 'reader') : '',
     is_admin: isLoggedIn && isAdmin,
+    can_merge_books: isLoggedIn && !demoMode,
     can_use_audio_studio: canUseAudioStudio(),
     nickname: isLoggedIn ? 'Admin' : '',
     avatar: '',
@@ -1059,6 +1076,7 @@ router.get('/api/admin/settings', eventHandler(() => ({
     AUDIOBOOK_BACKUP_RETENTION: 3,
     DOWNLOAD_FILENAME_FORMAT: 'id-title',
     ENABLE_KOREADER_SERVICE: true,
+    ...downloadQuotaSettings,
   }
 })));
 
@@ -1076,6 +1094,14 @@ router.post('/api/admin/settings', eventHandler(async (event) => {
   }
   if (body?.MAIN_PAGE_REQUIRE_LOGIN !== undefined) {
     mainPageRequireLogin = body.MAIN_PAGE_REQUIRE_LOGIN === true;
+  }
+  for (const key of ['ENABLE_DOWNLOAD_QUOTA', 'ENABLE_GUEST_DOWNLOAD_QUOTA']) {
+    if (typeof body?.[key] === 'boolean') downloadQuotaSettings[key] = body[key];
+  }
+  for (const key of ['GLOBAL_DOWNLOAD_QUOTA', 'GUEST_DOWNLOAD_QUOTA']) {
+    if (body?.[key] !== undefined && body[key] !== '' && !Number.isNaN(Number(body[key]))) {
+      downloadQuotaSettings[key] = Number(body[key]);
+    }
   }
   return { err: 'ok', msg: 'Settings saved' };
 }));
@@ -1145,52 +1171,67 @@ router.get('/api/admin/update', eventHandler(() => ({
 })));
 
 // Admin Users - Use app.use to handle query params
-app.use('/api/admin/users', eventHandler((event) => {
+app.use('/api/admin/users', eventHandler(async (event) => {
   if (event.method === 'GET') {
+    const items = [
+      {
+        id: 1,
+        username: 'admin',
+        email: 'admin@example.com',
+        is_admin: true,
+        is_active: true,
+        is_demo: false,
+        access_time: '2023-01-01 12:00:00',
+        create_time: '2023-01-01 12:00:00',
+        extra: {
+          login_ip: '127.0.0.1',
+          visit_history: Array(10).fill('mock-book-id'),
+          read_history: Array(1).fill('mock-book-id'),
+          download_history: Array(3).fill('mock-book-id'),
+          upload_history: Array(24).fill('mock-book-id')
+        },
+        can_login: true,
+        can_upload: true,
+        can_read: true,
+        can_view: true
+      },
+      {
+        id: 2,
+        username: 'demo',
+        email: 'demo@example.com',
+        is_admin: false,
+        is_active: true,
+        is_demo: true,
+        access_time: '2023-01-01 12:00:00',
+        create_time: '2023-01-01 12:00:00',
+        extra: {},
+        can_login: true,
+        can_upload: false,
+        can_read: true,
+        can_view: true
+      }
+    ];
+    for (const item of items) {
+      const quota = userDownloadQuotas[item.id] ?? -1;
+      item.download_quota = quota;
+      item.download_quota_used = userDownloadUsed[item.id] ?? 0;
+      item.download_quota_limit = quota < 0
+        ? Number(downloadQuotaSettings.GLOBAL_DOWNLOAD_QUOTA)
+        : quota;
+    }
     return {
       err: 'ok',
       users: {
-        total: 2,
-        items: [
-          {
-            id: 1,
-            username: 'admin',
-            email: 'admin@example.com',
-            is_admin: true,
-            is_active: true,
-            is_demo: false,
-            access_time: '2023-01-01 12:00:00',
-            create_time: '2023-01-01 12:00:00',
-            extra: {
-              login_ip: '127.0.0.1',
-              visit_history: Array(10).fill('mock-book-id'),
-              read_history: Array(1).fill('mock-book-id'),
-              download_history: Array(3).fill('mock-book-id'),
-              upload_history: Array(24).fill('mock-book-id')
-            },
-            can_login: true,
-            can_upload: true,
-            can_read: true
-          },
-          {
-            id: 2,
-            username: 'demo',
-            email: 'demo@example.com',
-            is_admin: false,
-            is_active: true,
-            is_demo: true,
-            access_time: '2023-01-01 12:00:00',
-            create_time: '2023-01-01 12:00:00',
-            extra: {},
-            can_login: true,
-            can_upload: false,
-            can_read: true
-          }
-        ]
+        total: items.length,
+        items,
       }
     };
   }
   if (event.method === 'POST') {
+    const body = await readBody(event);
+    if (body?.id && body.download_quota !== undefined) {
+      userDownloadQuotas[body.id] = Number(body.download_quota);
+    }
     return { err: 'ok', msg: 'User updated' };
   }
 }));
@@ -1201,7 +1242,7 @@ app.use('/api/admin/book/list', eventHandler(() => {
   return {
     err: 'ok',
     total: books.length,
-    items: books
+    items: books.map(book => ({ ...book, can_merge: isLoggedIn && !demoMode }))
   };
 }));
 
@@ -1426,6 +1467,7 @@ router.get('/api/library', eventHandler((event) => {
   const data = readJson('api_recent.json') || { title: '本地书库', total: 0, books: [] };
   const books = (data.books || []).map((book, index) => ({
     ...book,
+    can_merge: isLoggedIn && !demoMode,
     available_formats: (book.available_formats || []).map(value => value.toUpperCase()),
     state: { read_state: index === 0 ? 2 : 0 },
   })).filter(book => {

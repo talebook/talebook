@@ -24,7 +24,7 @@ def _original(row, *, narration=True):
         return False
     return (
         (not narration or row.get("tag") == "旁白")
-        and not any(row.get(k) for k in ("gap", "take", "locked", "rendered_asset"))
+        and not any(row.get(k) for k in ("gap", "take", "locked", "rendered_asset", "prompt"))
         and not editor.keys() - {"autoText", "kind", "tagState", "specialTag"}
         and editor.get("autoText", row["text"]) == row["text"]
         and editor.get("kind", 1) == 1

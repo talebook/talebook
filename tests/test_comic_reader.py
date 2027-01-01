@@ -281,6 +281,19 @@ class TestComicReaderApi(TestWithUserLogin):
                 self.user.return_value = 1
         assert revoked.code == 403
 
+    def test_page_token_rejected_when_view_permission_disabled(self):
+        manifest = self.manifest()
+        page_url = manifest["pages"][0]["url"]
+        with mock_permission() as user:
+            user.set_permission("V")
+            try:
+                self.user.return_value = None
+                response = self.fetch(page_url)
+            finally:
+                self.user.return_value = 1
+        assert response.code == 404
+        assert self.path.encode() not in response.body
+
     def test_invite_mode_requires_grant_even_with_page_token(self):
         manifest = self.manifest()
         page_url = manifest["pages"][0]["url"]

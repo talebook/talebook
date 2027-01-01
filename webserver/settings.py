@@ -111,6 +111,8 @@ settings = {
     "AUDIOBOOK_BACKUP_RETENTION": 3,
     "AUDIOBOOK_RUNNER_ENABLED": True,
     "VOICEBOOK_COMMAND": "voicebook-tool",
+    "VOICEBOOK_OPENAI_API_KEY": "",
+    "VOICEBOOK_DOUBAO_API_KEY": "",
     "AUDIOBOOK_PROGRESS_STALE_SECONDS": 15,
     "VOICEBOOK_EDGE_CONCURRENCY": 10,
     "VOICEBOOK_QWEN_CONCURRENCY": 2,
@@ -197,9 +199,14 @@ settings = {
 
     'ALLOW_GUEST_READ' : True,
     'ENABLE_SHARE_LINK' : True,
-    'ALLOW_GUEST_PUSH' : True,
+    'ALLOW_GUEST_PUSH' : False,
     'ALLOW_GUEST_DOWNLOAD' : True,
     'ALLOW_GUEST_UPLOAD' : False,
+    # 每日下载配额（0 表示不限制；访客按 IP 的 IPv6 /64 归并）
+    'ENABLE_DOWNLOAD_QUOTA' : False,
+    'GLOBAL_DOWNLOAD_QUOTA' : 0,
+    'ENABLE_GUEST_DOWNLOAD_QUOTA' : False,
+    'GUEST_DOWNLOAD_QUOTA' : 10,
     'ALLOW_REGISTER' : False,
     'DEFAULT_USER_PERMISSION' : '',
     # 公开演示站可开启单账号只读模式；账号需由部署者预先创建。

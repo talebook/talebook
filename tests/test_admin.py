@@ -128,6 +128,32 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
         finally:
             conf["SHOW_NETWORK_LIBRARY"] = previous_show_network_library
 
+    def test_cloud_speech_credentials_are_write_only_and_removed_explicitly(self):
+        conf = loader.get_settings()
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value=tmpdir),
+            mock.patch.dict(conf, nuxt_env_path=os.path.join(tmpdir, ".env")),
+        ):
+            for key in ("VOICEBOOK_OPENAI_API_KEY", "VOICEBOOK_DOUBAO_API_KEY"):
+                def submit(value):
+                    return self.json("/api/admin/settings", method="POST", body=json.dumps({key: value}))
+
+                self.assertEqual(submit("invalid key")["err"], "params.speech_key")
+                self.assertEqual(submit(123)["err"], "params.speech_key")
+                result = submit("private-voice-test-value")
+                self.assertEqual(result["err"], "ok")
+                self.assertNotIn("private-voice-test-value", json.dumps(result))
+                self.assertTrue(result["rsp"][key + "_CONFIGURED"])
+                self.assertEqual(submit("")["err"], "ok")
+                self.assertEqual(conf[key], "private-voice-test-value")
+                settings = self.json("/api/admin/settings")["settings"]
+                self.assertNotIn(key, settings)
+                self.assertTrue(settings[key + "_CONFIGURED"])
+                self.assertNotIn("private-voice-test-value", json.dumps(settings))
+                self.assertFalse(submit(None)["rsp"][key + "_CONFIGURED"])
+                self.assertEqual(conf[key], "")
+
     def test_settings_save_homepage_login_requirement(self):
         conf = loader.get_settings()
         key = "MAIN_PAGE_REQUIRE_LOGIN"

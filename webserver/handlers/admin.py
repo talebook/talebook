@@ -11,6 +11,7 @@ import traceback
 import uuid
 
 import tornado
+from book2audio.cloud_tts import KEYS as SPEECH_KEYS
 from tornado.options import options as tornado_options
 
 from webserver import demo_mode, loader, utils
@@ -24,6 +25,12 @@ from webserver.services.aliases import AliasService
 from webserver.services.autofill import AutoFillService
 from webserver.services.batch_convert import BatchConvertService
 from webserver.services.book_share_service import BookShareService
+from webserver.services.download_quota import (
+    DownloadQuotaService,
+    parse_reader_quota,
+    reader_daily_quota,
+    set_reader_quota,
+)
 from webserver.services.external_index import delete_external_index_book_record, is_external_index_book
 from webserver.services.mail import MailService
 from webserver.services.opds_import import OPDSImportService
@@ -146,6 +153,10 @@ class AdminUsers(BaseHandler):
             for attr in dir(user):
                 if attr.startswith("can_"):
                     d[attr] = getattr(user, attr)()
+            usage = DownloadQuotaService.get_usage(self.session, user)
+            d["download_quota"] = reader_daily_quota(user)
+            d["download_quota_used"] = usage.used
+            d["download_quota_limit"] = usage.quota
             items.append(d)
         return {"err": "ok", "users": {"items": items, "total": total}}
 
@@ -212,6 +223,10 @@ class AdminUsers(BaseHandler):
             user.update_time = datetime.datetime.now()
             user.access_time = datetime.datetime.now()
             user.extra = {"kindle_email": ""}
+            if data.get("download_quota") is not None:
+                if parse_reader_quota(data["download_quota"]) is None:
+                    return {"err": "params.download_quota.invalid", "msg": _("下载配额设置无效")}
+                set_reader_quota(user, data["download_quota"])
             user.set_secure_password(password)
 
             # 设置权限：若未显式指定，则应用系统默认权限
@@ -263,16 +278,26 @@ class AdminUsers(BaseHandler):
             if self.user_id() == user.id:
                 return {"err": "params.user.invalid", "msg": _("不允许删除自己")}
 
+            deleted_id = user.id
+            # Quota cleanup opens a short transaction and rolls back any outer work,
+            # so it must happen before deleting personal lists. Otherwise the quota
+            # helper would silently roll back the list deletions on SQLite/MySQL.
+            DownloadQuotaService.delete_reader(self.session, deleted_id)
             # SQLite 默认不启用外键级联；显式清理个人书单与条目，避免 reader ID 复用后旧书单泄露。
-            list_ids = [row[0] for row in self.session.query(PersonalBookList.id).filter_by(reader_id=user.id)]
+            list_ids = [row[0] for row in self.session.query(PersonalBookList.id).filter_by(reader_id=deleted_id)]
             if list_ids:
                 self.session.query(PersonalBookListEntry).filter(PersonalBookListEntry.list_id.in_(list_ids)).delete(
                     synchronize_session=False
                 )
-            self.session.query(PersonalBookList).filter_by(reader_id=user.id).delete(synchronize_session=False)
-            self.session.query(Reader).filter(Reader.id == user.id).delete()
+            self.session.query(PersonalBookList).filter_by(reader_id=deleted_id).delete(synchronize_session=False)
+            self.session.query(Reader).filter(Reader.id == deleted_id).delete()
             self.session.commit()
             return {"err": "ok", "msg": _("删除成功")}
+
+        if "download_quota" in data:
+            if parse_reader_quota(data["download_quota"]) is None:
+                return {"err": "params.download_quota.invalid", "msg": _("下载配额设置无效")}
+            set_reader_quota(user, data["download_quota"])
 
         p = data.get("permission", "")
         if not isinstance(p, str):
@@ -362,6 +387,13 @@ class AdminOwnerMode(BaseHandler):
         self.redirect("/", 302)
 
 
+def _public_settings(values):
+    result = dict(values)
+    for key in set(SPEECH_KEYS.values()):
+        result[key + "_CONFIGURED"] = bool(result.pop(key, ""))
+    return result
+
+
 class SettingsSaverLogic:
     def update_nuxtjs_env(self, settings):
         # update nuxtjs .env file
@@ -428,7 +460,7 @@ GOOGLE_ANALYTICS_ID=%(google_analytics_id)s
         # Both files are durable now; only then expose the candidate to the running process.
         if args != CONF:
             CONF.update(args)
-        return {"err": "ok", "rsp": args}
+        return {"err": "ok", "rsp": _public_settings(args)}
 
 
 class AdminSettings(BaseHandler):
@@ -483,7 +515,7 @@ class AdminSettings(BaseHandler):
         ):
             settings_dict.pop(plugin_setting, None)
 
-        return {"err": "ok", "settings": settings_dict, "sns": sns, "site_url": self.site_url}
+        return {"err": "ok", "settings": _public_settings(settings_dict), "sns": sns, "site_url": self.site_url}
 
     @js
     @auth
@@ -499,7 +531,7 @@ class AdminSettings(BaseHandler):
             # 让访客可以感受保存流程但不会影响真实运行配置。
             return {
                 "err": "ok",
-                "rsp": data,
+                "rsp": _public_settings(data),
                 "msg": _("演示模式下设置不会真正保存"),
             }
         # 验证：如果启用了私人图书馆模式，访问码不能为空
@@ -522,6 +554,22 @@ class AdminSettings(BaseHandler):
             except ValueError:
                 return {"err": "params.max_upload_books", "msg": _("单次上传书籍上限必须是正整数")}
             data["MAX_UPLOAD_BOOKS"] = count
+
+        for quota_flag in ("ENABLE_DOWNLOAD_QUOTA", "ENABLE_GUEST_DOWNLOAD_QUOTA"):
+            if quota_flag in data and type(data[quota_flag]) is not bool:
+                return {"err": "params.%s" % quota_flag.lower(), "msg": _("下载配额开关需要布尔值")}
+        for quota_key in ("GLOBAL_DOWNLOAD_QUOTA", "GUEST_DOWNLOAD_QUOTA"):
+            if quota_key in data:
+                raw_quota = data[quota_key]
+                if isinstance(raw_quota, bool) or (isinstance(raw_quota, float) and not raw_quota.is_integer()):
+                    return {"err": "params.%s" % quota_key.lower(), "msg": _("每日下载配额必须是非负整数")}
+                try:
+                    quota_value = int(raw_quota)
+                except (TypeError, ValueError):
+                    return {"err": "params.%s" % quota_key.lower(), "msg": _("每日下载配额必须是非负整数")}
+                if quota_value < 0 or quota_value > 100000:
+                    return {"err": "params.%s" % quota_key.lower(), "msg": _("每日下载配额必须是非负整数")}
+                data[quota_key] = quota_value
 
         # 验证：上传相关的大小类配置必须是合法的大小字符串（如 4MB），
         # 否则会导致 /api/user/info 或 Tornado max_buffer_size 在解析时抛异常
@@ -603,6 +651,10 @@ class AdminSettings(BaseHandler):
             "ALLOW_GUEST_PUSH",
             "ALLOW_GUEST_READ",
             "ALLOW_GUEST_UPLOAD",
+            "ENABLE_DOWNLOAD_QUOTA",
+            "GLOBAL_DOWNLOAD_QUOTA",
+            "ENABLE_GUEST_DOWNLOAD_QUOTA",
+            "GUEST_DOWNLOAD_QUOTA",
             "ALLOW_REGISTER",
             "DEFAULT_USER_PERMISSION",
             "ALLOW_FEEDBACK",
@@ -691,7 +743,19 @@ class AdminSettings(BaseHandler):
         args.update(CONF)
 
         for key, val in data.items():
-            if SOCIAL_AUTH_SETTING_RE.match(key):
+            if key in SPEECH_KEYS.values():
+                # Absent / empty inputs preserve a write-only credential. Null explicitly removes it.
+                if val is None:
+                    args[key] = ""
+                elif (
+                    not isinstance(val, str)
+                    or len(val) > 1024
+                    or (val and (not val.isascii() or not val.isprintable() or " " in val))
+                ):
+                    return {"err": "params.speech_key", "msg": _("语音密钥格式不正确，请检查空格和换行")}
+                elif val:
+                    args[key] = val
+            elif SOCIAL_AUTH_SETTING_RE.match(key):
                 args[key] = val
             elif key in KEYS:
                 args[key] = val
@@ -1070,6 +1134,8 @@ class AdminBookList(BaseHandler):
         logging.debug("num=%s, page=%d, sort=%s, desc=%s" % (num, page, sort, desc))
 
         all_ids = list(await self.search_library(search))
+        private_ids = self._get_private_book_ids()
+        all_ids = [book_id for book_id in all_ids if book_id not in private_ids]
         self.db.sort(field=sort, ascending=(not desc))
         total = len(all_ids)
 
@@ -1091,7 +1157,7 @@ class AdminBookList(BaseHandler):
                 for b in self.get_books(ids=page_ids)
             ]
 
-        return {"err": "ok", "items": books, "total": total}
+        return {"err": "ok", "items": self.attach_merge_eligibility(books), "total": total}
 
 
 class AdminBookFill(BaseHandler):
