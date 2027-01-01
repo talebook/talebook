@@ -13,29 +13,9 @@ const { alertMock, backendMock } = vi.hoisted(() => ({
     backendMock: vi.fn(),
 }));
 
-vi.mock('nuxt/app', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('nuxt/app')>();
-    const proxies = new WeakMap<object, unknown>();
-    return {
-        ...actual,
-        useNuxtApp: () => {
-            const app = actual.useNuxtApp();
-            if (!app) return app;
-            let proxy = proxies.get(app);
-            if (!proxy) {
-                proxy = new Proxy(app, {
-                    get(target, prop) {
-                        if (prop === '$backend') return backendMock;
-                        if (prop === '$alert') return alertMock;
-                        return Reflect.get(target, prop, target);
-                    },
-                });
-                proxies.set(app, proxy);
-            }
-            return proxy;
-        },
-    };
-});
+vi.mock('nuxt/app', () => ({
+    useNuxtApp: () => ({ $backend: backendMock, $alert: alertMock }),
+}));
 
 const vuetify = createVuetify({ components, directives });
 global.ResizeObserver = require('resize-observer-polyfill');

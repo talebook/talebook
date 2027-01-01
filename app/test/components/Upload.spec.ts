@@ -31,28 +31,12 @@ const { alertMock, backendMock, pushMock, storeState } = vi.hoisted(() => ({
     },
 }));
 
-mockNuxtImport('useNuxtApp', (original) => {
-    const proxies = new WeakMap<object, unknown>();
-    return () => {
-        const app = original();
-        if (!app) return app;
-        let proxy = proxies.get(app);
-        if (!proxy) {
-            proxy = new Proxy(app, {
-                get(target, prop) {
-                    if (prop === '$backend') return backendMock;
-                    if (prop === '$alert') return alertMock;
-                    return Reflect.get(target, prop, target);
-                },
-            });
-            proxies.set(app, proxy);
-        }
-        return proxy;
-    };
+mockNuxtImport('useNuxtApp', () => {
+    return () => ({ $backend: backendMock, $alert: alertMock });
 });
 
-mockNuxtImport('useRouter', (original) => {
-    return () => ({ ...(original() || {}), push: pushMock });
+mockNuxtImport('useRouter', () => {
+    return () => ({ push: pushMock });
 });
 
 vi.mock('@/stores/main', () => ({

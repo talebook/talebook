@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.6
 # ----------------------------------------
 # 第一阶段，拉取 node 基础镜像并安装依赖，执行构建
-FROM node:24-alpine AS builder
+FROM node:20-alpine AS builder
 ARG BUILD_COUNTRY=""
 ARG TARGETARCH
 
@@ -243,11 +243,11 @@ RUN mkdir -p /var/lib/apt/lists/partial && \
     fi; \
     apt-get update -y && \
     if [ "$TARGETARCH" = "amd64" ]; then \
-        curl -fsSL https://deb.nodesource.com/setup_24.x | bash -; \
+        curl -fsSL https://deb.nodesource.com/setup_20.x | bash -; \
     elif [ "$TARGETARCH" = "arm64" ]; then \
-        curl -fsSL https://deb.nodesource.com/setup_24.x | bash -; \
+        curl -fsSL https://deb.nodesource.com/setup_20.x | bash -; \
     #elif [ "$TARGETARCH" = "arm" ] && [ "$TARGETVARIANT" = "v7" ]; then \
-        #curl -fsSL https://deb.nodesource.com/setup_24.x | bash -; \
+        #curl -fsSL https://deb.nodesource.com/setup_20.x | bash -; \
     fi && \
     apt-get install -y nodejs && \
     apt-get clean && \

@@ -75,7 +75,7 @@ jobs:
   test-ui:
     runs-on: ubuntu-latest
     container:
-      image: node:24-alpine
+      image: node:20-alpine
 
     steps:
       - name: Checkout code
@@ -118,7 +118,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 20
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci

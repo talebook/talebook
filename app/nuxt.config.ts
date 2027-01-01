@@ -191,10 +191,6 @@ export default defineNuxtConfig({
         detectBrowserLanguage: false,
         
         // Vue I18n 配置
-        vueI18n: './i18n.config.ts',
-        // SPA 静态托管需要把语言包输出到 _i18n 下，启用模块自带的预渲染。
-        experimental: {
-            prerenderMessages: true
-        }
+        vueI18n: './i18n.config.ts'
     }
 });
