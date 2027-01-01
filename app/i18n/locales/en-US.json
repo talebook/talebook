@@ -358,7 +358,15 @@
     "addedAt": "Added at",
     "adminActions": "Administrator controls",
     "annotationMerge": "Merge annotations and messages",
-    "readingStateLoginHint": "Sign in to add this book to your shelf and set its reading status."
+    "readingStateLoginHint": "Sign in to add this book to your shelf and set its reading status.",
+    "seriesIndex": "Series index",
+    "seriesIndexHint": "Whole or decimal numbers (for example 1, 2.5); leave empty to use 1",
+    "seriesIndexValue": "Series index {index}",
+    "sortBySeriesIndex": "By series index",
+    "sortByTitle": "By title",
+    "sortByPubdate": "By publication date",
+    "seriesIndexDuplicateWarning": "Duplicate series indexes: {indexes}",
+    "seriesIndexMissingWarning": "{count} books have no valid series index"
   },
   "authorAliases": {
     "manage": "Manage author aliases",

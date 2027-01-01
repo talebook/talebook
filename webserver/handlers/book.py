@@ -102,6 +102,11 @@ from webserver.services.search_query import (
     compile_search_request,
     describe_fields,
 )
+from webserver.services.series_index import (
+    SERIES_INDEX_DEFAULT,
+    InvalidSeriesIndex,
+    parse_series_index,
+)
 
 
 # 调用方按能力找插件，不认识任何具体 plugin_key。
@@ -1107,6 +1112,29 @@ class BookEdit(BaseHandler):
         mi = self.db.get_metadata(bid, index_is_id=True)
         original_title = mi.title
         original_authors = tuple(mi.authors or ())
+        # 卷序是 Calibre 的独立数值字段，不走通用白名单循环，避免原始字符串被
+        # 直接赋给 Metadata。先确认请求后是否有丛书，再做校验，校验失败不写库。
+        series_index_present = "series_index" in data
+        parsed_series_index = SERIES_INDEX_DEFAULT
+        reset_series_index = False
+        if "series" in data:
+            series_value = data["series"]
+            if _is_delete_marker(series_value):
+                resulting_series = ""
+            else:
+                resulting_series = str(series_value or "").strip()
+        else:
+            resulting_series = str(mi.series or "").strip()
+        if series_index_present:
+            try:
+                parsed = parse_series_index(data["series_index"])
+            except InvalidSeriesIndex:
+                return {"err": "params.series_index.invalid", "msg": _("卷序参数错误，请输入数字")}
+            reset_series_index = parsed is None
+            parsed_series_index = SERIES_INDEX_DEFAULT if parsed is None else parsed
+            if not resulting_series and not reset_series_index:
+                return {"err": "params.series_index.invalid", "msg": _("请先设置丛书再填写卷序")}
+
         for key, val in data.items():
             if key in KEYS:
                 is_delete = _is_delete_marker(val)
@@ -1125,6 +1153,12 @@ class BookEdit(BaseHandler):
                     if key == "comments":
                         val = utils.sanitize_book_comments(val)
                     mi.set(key, val)
+
+        if series_index_present:
+            mi.series_index = parsed_series_index
+        elif "series" in data and not resulting_series:
+            # 丛书被清空时同步恢复默认卷序，避免残留旧索引。
+            mi.series_index = SERIES_INDEX_DEFAULT
 
         # Let Calibre regenerate sort values for changed names. A sort value
         # copied from the old metadata can otherwise still match searches.

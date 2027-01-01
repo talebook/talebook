@@ -183,6 +183,9 @@ paths:
                       series:
                         type: string
                         nullable: true
+                      series_index:
+                        type: number
+                        nullable: true
                       language:
                         type: string
                         nullable: true
@@ -2122,6 +2125,9 @@ paths:
                           series:
                             type: string
                             nullable: true
+                          series_index:
+                            type: number
+                            nullable: true
                           language:
                             type: string
                             nullable: true
@@ -2326,6 +2332,9 @@ paths:
                         type: string
                       series:
                         type: string
+                        nullable: true
+                      series_index:
+                        type: number
                         nullable: true
                       language:
                         type: string
@@ -3124,7 +3133,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.aliases.invalid、params.pudate.invalid、permission、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.aliases.invalid、params.series_index.invalid、params.pudate.invalid、permission、user.need_login。
           content:
             application/json:
               schema:
@@ -3164,6 +3173,12 @@ paths:
                   type: string
                 series:
                   type: string
+                series_index:
+                  oneOf:
+                    - type: number
+                      minimum: 0
+                    - type: string
+                  description: 丛书卷序，支持整数、小数或数值字符串；空值或 __DELETE__ 恢复默认值 1。设置非空卷序前必须先有丛书。
                 rating:
                   type: number
                   minimum: 0
@@ -3260,6 +3275,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -4555,6 +4573,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -5856,6 +5877,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -8832,6 +8856,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -8893,6 +8920,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -9007,6 +9037,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -9321,6 +9354,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -9429,6 +9465,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -9577,6 +9616,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -9688,6 +9730,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -10132,6 +10177,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -10227,6 +10275,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -10324,6 +10375,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -10419,6 +10473,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -10541,6 +10598,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -10602,6 +10662,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -13245,6 +13308,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -13368,6 +13434,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -13493,6 +13562,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -13616,6 +13688,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -13741,6 +13816,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -13770,6 +13848,29 @@ paths:
                     type: array
                     items:
                       type: string
+                  sort:
+                    type: string
+                    enum: [series_index, title, pubdate]
+                    description: 丛书详情实际使用的排序方式；默认按卷序升序，缺失或非法卷序置底。
+                  series_index_warnings:
+                    type: object
+                    properties:
+                      missing:
+                        type: array
+                        items:
+                          type: integer
+                        description: 缺少有效卷序的书籍 ID。
+                      duplicates:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            index:
+                              type: number
+                            book_ids:
+                              type: array
+                              items:
+                                type: integer
               example:
                 err: ok
                 msg: ''
@@ -13779,6 +13880,13 @@ paths:
                 canonical_author: 示例
                 author_aliases: []
       parameters:
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [series_index, title, pubdate]
+        description: 丛书详情排序方式；默认 series_index，非法值回退为 series_index。
       - name: start
         in: query
         required: false
@@ -13864,6 +13972,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -16401,6 +16512,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -16622,6 +16736,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -16759,6 +16876,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -16895,6 +17015,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -17062,6 +17185,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -17301,6 +17427,9 @@ paths:
                             series:
                               type: string
                               nullable: true
+                            series_index:
+                              type: number
+                              nullable: true
                             language:
                               type: string
                               nullable: true
@@ -17497,6 +17626,9 @@ paths:
                             type: string
                           series:
                             type: string
+                            nullable: true
+                          series_index:
+                            type: number
                             nullable: true
                           language:
                             type: string
@@ -17738,6 +17870,9 @@ paths:
                             type: string
                           series:
                             type: string
+                            nullable: true
+                          series_index:
+                            type: number
                             nullable: true
                           language:
                             type: string
@@ -18078,6 +18213,9 @@ paths:
                           series:
                             type: string
                             nullable: true
+                          series_index:
+                            type: number
+                            nullable: true
                           language:
                             type: string
                             nullable: true
@@ -18375,6 +18513,9 @@ paths:
                             type: string
                           series:
                             type: string
+                            nullable: true
+                          series_index:
+                            type: number
                             nullable: true
                           language:
                             type: string

@@ -362,7 +362,15 @@
     "addedAt": "上传时间",
     "adminActions": "管理员操作",
     "annotationMerge": "批注与留言合并",
-    "readingStateLoginHint": "登录后即可将书籍加入书架并设置阅读状态。"
+    "readingStateLoginHint": "登录后即可将书籍加入书架并设置阅读状态。",
+    "seriesIndex": "卷序",
+    "seriesIndexHint": "支持整数和小数（如 1、2.5）；留空恢复为 1",
+    "seriesIndexValue": "卷序 {index}",
+    "sortBySeriesIndex": "按卷序",
+    "sortByTitle": "按书名",
+    "sortByPubdate": "按出版日期",
+    "seriesIndexDuplicateWarning": "存在重复卷序：{indexes}",
+    "seriesIndexMissingWarning": "有 {count} 本书未设置有效卷序"
   },
   "authorAliases": {
     "manage": "管理作者别名",
