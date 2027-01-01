@@ -690,7 +690,8 @@
       "invalidEmailFormat": "邮箱格式不正确",
       "passwordsNotSame": "两次输入的密码不一致",
       "activationEmailSent": "激活邮件已发出！",
-      "scopedBooks": "个人私有书籍"
+      "scopedBooks": "个人私有书籍",
+      "currentPasswordRequired": "请输入当前密码"
     },
     "basicInfo": "基本信息",
     "deviceMgt": "阅读设备",
