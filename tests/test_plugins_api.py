@@ -1,7 +1,14 @@
 import json
 from unittest import mock
 
-from tests.test_main import BID_EPUB, TestWithAdminUser, TestWithUserLogin, get_db, temporary_book_scope
+from tests.test_main import (
+    BID_EPUB,
+    TestWithAdminUser,
+    TestWithUserLogin,
+    enabled_builtin_plugin,
+    get_db,
+    temporary_book_scope,
+)
 from tests.test_main import setUpModule as init
 from webserver import loader
 from webserver.models import (
@@ -9,6 +16,7 @@ from webserver.models import (
     PluginDefinition,
     PluginEntityMatch,
     PluginInstallation,
+    PluginPermission,
     PluginRun,
     PluginRunItem,
     PluginSecret,
@@ -24,7 +32,7 @@ from webserver.plugins.runtime import (
     UpstreamAuthError,
     UpstreamRateLimitError,
 )
-from webserver.services.plugin_runtime import REGISTRY
+from webserver.services.plugin_runtime import REGISTRY, grant_declared_permissions_if_missing
 
 
 def setUpModule():
@@ -57,6 +65,7 @@ class TestPluginsApi(TestWithAdminUser):
         installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == plugin_key).one()
         previous = bool(installation.enabled)
         installation.enabled = True
+        grant_declared_permissions_if_missing(session, installation, 1)
         session.commit()
 
         def restore():
@@ -93,6 +102,40 @@ class TestPluginsApi(TestWithAdminUser):
             set(definitions),
             "所有系统内置插件都应由平台物化，管理员只负责启停",
         )
+
+    def test_discovery_list_requires_active_installations_and_matches_exact_capability(self):
+        plugin_key = "talebook.meta.calibre"
+        with enabled_builtin_plugin(plugin_key):
+            discovery = self.json("/api/plugins/list")
+            self.assertEqual(discovery["err"], "ok")
+            plugins = discovery["plugins"]
+            by_key = {item["plugin_key"]: item for item in plugins}
+            self.assertEqual(len(plugins), len(by_key))
+
+            session = get_db()
+            active = {item.plugin_key for item in session.query(PluginInstallation).filter_by(enabled=True, status="active")}
+            registered = {provider.manifest["id"] for provider in REGISTRY.providers()}
+            self.assertEqual(set(by_key), active & registered)
+            for item in plugins:
+                self.assertEqual(set(item), {"plugin_key", "name", "capabilities", "icon", "route"})
+                self.assertIsInstance(item["capabilities"], list)
+
+            self.assertIsNone(by_key[plugin_key]["route"])
+            matches = self.json("/api/plugins/list?capability=metadata.lookup")
+            self.assertEqual(matches["err"], "ok")
+            self.assertEqual(
+                {item["plugin_key"]: item for item in matches["plugins"]},
+                {key: item for key, item in by_key.items() if "metadata.lookup" in item["capabilities"]},
+            )
+            unmatched = self.json("/api/plugins/list?capability=metadata")
+            self.assertEqual((unmatched["err"], unmatched["plugins"]), ("ok", []))
+
+            installation = session.query(PluginInstallation).filter_by(plugin_key=plugin_key).one()
+            installation.status = "inactive"
+            session.commit()
+            inactive = self.json("/api/plugins/list")
+            self.assertEqual(inactive["err"], "ok")
+            self.assertNotIn(plugin_key, {item["plugin_key"] for item in inactive["plugins"]})
 
     def test_legado_global_config_is_declared_validated_and_persisted(self):
         catalog = self.json("/api/admin/plugins")
@@ -193,6 +236,7 @@ class TestPluginsApi(TestWithAdminUser):
 
         self.assertNotIn(definition.plugin_key, {item["plugin_key"] for item in data["definitions"]})
         self.assertNotIn(definition.plugin_key, {item["plugin_key"] for item in data["installations"]})
+        self.assertNotIn(definition.plugin_key, {item["plugin_key"] for item in self.json("/api/plugins/list")["plugins"]})
 
     def test_installation_state_can_be_disabled_and_reenabled_without_deleting_connection(self):
         catalog = self.json("/api/admin/plugins")
@@ -207,6 +251,7 @@ class TestPluginsApi(TestWithAdminUser):
         self.assertEqual(disabled["err"], "ok")
         self.assertFalse(disabled["installation"]["enabled"])
         self.assertEqual(len(self.json("/api/admin/plugins/connections")["connections"]), len(connections_before))
+        self.assertNotIn(installation["plugin_key"], {item["plugin_key"] for item in self.json("/api/plugins/list")["plugins"]})
 
         enabled = self.json(
             "/api/admin/plugins/installations/%d/state" % installation["id"],
@@ -395,18 +440,12 @@ class TestPluginsApi(TestWithAdminUser):
                 method="POST",
                 body=json.dumps({"params": {"title": "活着", "authors": ["余华"]}}),
             )
-            legacy = self.json(
-                "/api/admin/plugins/%s/metadata/search" % plugin_key,
-                method="POST",
-                body=json.dumps({"query": {"title": "活着", "authors": ["余华"]}}),
-            )
 
         self.assertEqual(data["err"], "ok")
-        self.assertEqual(legacy, data)
         self.assertEqual(data["capability"], "metadata.lookup")
         self.assertEqual(data["items"][0]["title"], "活着")
         self.assertNotIn("_calibre_mi", data["items"][0])
-        self.assertEqual(search.call_count, 2)
+        self.assertEqual(search.call_count, 1)
         for call in search.call_args_list:
             query = call.args[0]
             self.assertIsInstance(query, MetadataQuery)
@@ -435,17 +474,11 @@ class TestPluginsApi(TestWithAdminUser):
                 method="POST",
                 body=json.dumps({"params": {"query": "Pride"}}),
             )
-            legacy = self.json(
-                "/api/admin/plugins/%s/source/search" % plugin_key,
-                method="POST",
-                body=json.dumps({"query": "Pride"}),
-            )
 
         self.assertEqual(data["err"], "ok")
-        self.assertEqual(legacy, data)
         self.assertEqual(data["capability"], "sources.search")
         self.assertEqual(data["items"][0]["title"], "Pride and Prejudice")
-        self.assertEqual([call.args[:2] for call in search.call_args_list], [("Pride", {}), ("Pride", {})])
+        self.assertEqual([call.args[:2] for call in search.call_args_list], [("Pride", {})])
 
     def test_review_probe_calls_review_provider_lookup_contract(self):
         plugin_key = "talebook.review.google-books"
@@ -469,17 +502,11 @@ class TestPluginsApi(TestWithAdminUser):
                 method="POST",
                 body=json.dumps({"params": {"isbn": "9787506365437"}}),
             )
-            legacy = self.json(
-                "/api/admin/plugins/%s/reviews/lookup" % plugin_key,
-                method="POST",
-                body=json.dumps({"query": {"isbn": "9787506365437"}}),
-            )
 
         self.assertEqual(data["err"], "ok")
-        self.assertEqual(legacy, data)
         self.assertEqual(data["capability"], "reviews.lookup")
         self.assertEqual(data["items"][0]["rating"]["value"], 4.5)
-        self.assertEqual([call.args[0]["isbn"] for call in lookup.call_args_list], ["9787506365437", "9787506365437"])
+        self.assertEqual([call.args[0]["isbn"] for call in lookup.call_args_list], ["9787506365437"])
 
     def test_probe_uses_only_the_selected_enabled_instance_connection(self):
         plugin_key = "talebook.source.standard-ebooks"
@@ -629,6 +656,7 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
         )
         if installation is not None:
             installation.enabled = True
+            grant_declared_permissions_if_missing(session, installation, 1)
         session.commit()
 
     def setUp(self):
@@ -651,6 +679,8 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
         self.assertFalse(any(plugin_key.startswith("talebook.mock.") for plugin_key in plugins))
         self.assertTrue(all("user" in item["connection_owners"] for item in plugins.values()))
         self.assertTrue(all(connection["owner_id"] == 1 for item in plugins.values() for connection in item["connections"]))
+        self.assertEqual(self.json("/api/plugins/list")["err"], "permission.not_admin")
+        self.assertEqual(self.json("/api/plugins"), data)
 
         session = get_db()
         installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == "talebook.combo.weread").one()
@@ -763,41 +793,16 @@ class TestWereadIntegrationApi(OrdinaryUserMixin, TestWithUserLogin):
         gateway.assert_called_once_with(self.api_key, "/store/search", keyword="活着")
         self.assertNotIn(self.api_key, json.dumps(data, ensure_ascii=False))
 
-    @mock.patch("webserver.handlers.plugins.loader.get_settings", return_value={"PLUGIN_SECRET_KEY": "weread-api-test-key"})
-    @mock.patch.object(WereadProvider, "_gateway", return_value={"results": []})
-    def test_legacy_feature_route_keeps_request_and_response_compatible(self, gateway, _settings):
-        legacy = self.json(
-            "/api/plugins/talebook.combo.weread/features/search",
-            method="POST",
-            body=json.dumps({"credentials": {"api_key": self.api_key}, "params": {"keyword": "活着"}}),
-        )
-        current = self.json(
-            "/api/plugins/talebook.combo.weread/exec/search",
-            method="POST",
-            body=json.dumps({"params": {"keyword": "活着"}}),
-        )
-
-        self.assertEqual(legacy["err"], "ok")
-        self.assertEqual(current["err"], "ok")
-        self.assertEqual(legacy["data"], current["data"])
-        self.assertEqual(legacy["connection"]["id"], current["connection"]["id"])
-        self.assertNotIn(self.api_key, json.dumps(legacy, ensure_ascii=False))
-        expected = mock.call(self.api_key, "/store/search", keyword="活着")
-        self.assertEqual(gateway.call_args_list, [expected, expected])
-
-    def test_ordinary_user_cannot_access_probes_through_either_route(self):
-        for plugin_key, legacy_path, action in (
-            ("talebook.meta.calibre", "metadata/search", "metadata.search"),
-            ("talebook.source.standard-ebooks", "source/search", "source.search"),
-            ("talebook.review.google-books", "reviews/lookup", "review.lookup"),
+    def test_ordinary_user_cannot_access_probes(self):
+        for plugin_key, action in (
+            ("talebook.meta.calibre", "metadata.search"),
+            ("talebook.source.standard-ebooks", "source.search"),
+            ("talebook.review.google-books", "review.lookup"),
         ):
-            for endpoint in (
-                "/api/admin/plugins/%s/%s" % (plugin_key, legacy_path),
-                "/api/plugins/%s/exec/%s" % (plugin_key, action),
-            ):
-                with self.subTest(endpoint=endpoint):
-                    response = self.json(endpoint, method="POST", body="{}")
-                    self.assertEqual(response["err"], "permission.not_admin")
+            endpoint = "/api/plugins/%s/exec/%s" % (plugin_key, action)
+            with self.subTest(endpoint=endpoint):
+                response = self.json(endpoint, method="POST", body="{}")
+                self.assertEqual(response["err"], "permission.not_admin")
 
     def test_extra_feature_rejects_undeclared_action_and_unknown_params(self):
         unsupported = self.json(
@@ -1233,3 +1238,168 @@ class TestConnectionRoleAtRealEntrypoints(TestWithAdminUser):
         self.assertEqual(primary["err"], "ok")
         self.assertEqual(backup["err"], "ok")
         self.assertNotEqual(primary["connection"]["id"], backup["connection"]["id"])
+
+
+class TestUserPluginConnectionAuthorization(OrdinaryUserMixin, TestWithUserLogin):
+    plugin_key = "talebook.review.file-import"
+
+    def _delete_plugin_state(self):
+        session = get_db()
+        installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == self.plugin_key).first()
+        if installation is not None:
+            connection_ids = [
+                item.id
+                for item in session.query(PluginConnection).filter(PluginConnection.installation_id == installation.id).all()
+            ]
+            if connection_ids:
+                session.query(PluginRun).filter(PluginRun.connection_id.in_(connection_ids)).delete(synchronize_session=False)
+                secret_ids = [
+                    item.secret_id
+                    for item in session.query(PluginConnection).filter(PluginConnection.id.in_(connection_ids)).all()
+                    if item.secret_id
+                ]
+                session.query(PluginConnection).filter(PluginConnection.id.in_(connection_ids)).delete(
+                    synchronize_session=False
+                )
+                if secret_ids:
+                    session.query(PluginSecret).filter(PluginSecret.id.in_(secret_ids)).delete(synchronize_session=False)
+            session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id).delete(
+                synchronize_session=False
+            )
+            session.delete(installation)
+            session.commit()
+
+    def _restore_plugin_state(self):
+        from webserver.services.plugin_runtime import ensure_builtin_installations
+
+        self._delete_plugin_state()
+        session = get_db()
+        ensure_builtin_installations(session, 1, loader.get_settings())
+        installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == self.plugin_key).one()
+        installation.enabled = False
+        installation.status = "active"
+        session.commit()
+
+    def setUp(self):
+        super().setUp()
+        self._delete_plugin_state()
+        self.addCleanup(self._restore_plugin_state)
+
+    def test_ordinary_user_cannot_materialize_or_enable_default_disabled_plugin(self):
+        denied = self.json(
+            "/api/plugins/connections",
+            method="POST",
+            body=json.dumps({"plugin_key": self.plugin_key}),
+        )
+
+        self.assertEqual(denied["err"], "plugin.installation_disabled")
+        session = get_db()
+        installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == self.plugin_key).one()
+        self.assertFalse(installation.enabled)
+        self.assertEqual(
+            session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id).count(), 0
+        )
+        self.assertEqual(
+            session.query(PluginConnection)
+            .filter(
+                PluginConnection.installation_id == installation.id,
+                PluginConnection.owner_type == "user",
+                PluginConnection.owner_id == 1,
+            )
+            .count(),
+            0,
+        )
+
+    def test_admin_enable_approves_permissions_then_ordinary_user_can_connect(self):
+        denied = self.json(
+            "/api/plugins/connections",
+            method="POST",
+            body=json.dumps({"plugin_key": self.plugin_key}),
+        )
+        self.assertEqual(denied["err"], "plugin.installation_disabled")
+
+        session = get_db()
+        user = session.get(Reader, 1)
+        user.admin = True
+        session.commit()
+        try:
+            catalog = self.json("/api/admin/plugins")
+            installation = next(item for item in catalog["installations"] if item["plugin_key"] == self.plugin_key)
+            enabled = self.json(
+                "/api/admin/plugins/installations/%d/state" % installation["id"],
+                method="POST",
+                body=json.dumps({"enabled": True}),
+            )
+        finally:
+            session = get_db()
+            user = session.get(Reader, 1)
+            user.admin = False
+            session.commit()
+
+        self.assertEqual(enabled["err"], "ok")
+        approved = (
+            get_db()
+            .query(PluginPermission)
+            .filter(
+                PluginPermission.installation_id == installation["id"],
+                PluginPermission.revoked_at.is_(None),
+            )
+            .all()
+        )
+        self.assertEqual({item.permission for item in approved}, {"plugin_records.write"})
+
+        with mock.patch(
+            "webserver.handlers.plugins.loader.get_settings",
+            return_value={"PLUGIN_SECRET_KEY": "weread-api-test-key"},
+        ):
+            created = self.json(
+                "/api/plugins/connections",
+                method="POST",
+                body=json.dumps(
+                    {
+                        "plugin_key": self.plugin_key,
+                        "credentials": {"content": "[]"},
+                        "config": {"format": "json", "source": "generic"},
+                    }
+                ),
+            )
+        self.assertEqual(created["err"], "ok")
+        self.assertEqual(created["connection"]["owner_type"], "user")
+        self.assertEqual(created["connection"]["owner_id"], 1)
+
+    def test_ordinary_user_catalog_does_not_materialize_disabled_plugin_permissions(self):
+        catalog = self.json("/api/plugins")
+        self.assertEqual(catalog["err"], "ok")
+        session = get_db()
+        installation = session.query(PluginInstallation).filter(PluginInstallation.plugin_key == self.plugin_key).one()
+        self.assertFalse(installation.enabled)
+        self.assertEqual(
+            session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id).count(), 0
+        )
+
+        user = session.get(Reader, 1)
+        user.admin = True
+        session.commit()
+        try:
+            enabled = self.json(
+                "/api/admin/plugins/installations/%d/state" % installation.id,
+                method="POST",
+                body=json.dumps({"enabled": True}),
+            )
+        finally:
+            session = get_db()
+            user = session.get(Reader, 1)
+            user.admin = False
+            session.commit()
+
+        self.assertEqual(enabled["err"], "ok")
+        approved = (
+            get_db()
+            .query(PluginPermission)
+            .filter(
+                PluginPermission.installation_id == installation.id,
+                PluginPermission.revoked_at.is_(None),
+            )
+            .all()
+        )
+        self.assertEqual({item.permission for item in approved}, {"plugin_records.write"})

@@ -24,6 +24,7 @@ settings = {
     "scan_upload_path"   : "/data/books/imports/",
     "import_mode"   : "copy",
     "import_auto_watch_enabled": False,
+    "import_series_from_folder": False,
     "import_allowed_roots": ["/data/books/imports/"],
     "import_watch_interval_seconds": 30,
     "import_scan_batch_size": 500,
@@ -37,6 +38,7 @@ settings = {
     "login_url"     : "/login",
     "user_database" : 'sqlite:////data/books/calibre-webserver.db',
     "site_title"    : u"奇异书屋",
+    "site_default_locale": "",
     "ssl_crt_file"  : "/data/books/ssl/ssl.crt",
     "ssl_key_file"  : "/data/books/ssl/ssl.key",
 
@@ -70,6 +72,7 @@ settings = {
     # 允许上传的最大文件大小。分片关闭时限制单文件（整体上传）；
     # 分片开启时限制分片合并后的总文件大小（单分片大小由 UPLOAD_CHUNK_SIZE 控制）
     "MAX_UPLOAD_SIZE": "100MB",
+    "MAX_UPLOAD_BOOKS": 10,
 
     # 分片上传：允许的最大分片数量
     "MAX_CHUNK_COUNT": 4096,
@@ -84,6 +87,13 @@ settings = {
     "CANDLE_READER_SERVER": "https://brs.talebook.org",
     "EPUB_VIEWER": "creader.html",
     "PDF_VIEWER": "/static/pdfjs/web/viewer.html?file=%(pdf_url)s",
+
+    # 批注合并进 EPUB 派生版与管理员短留言配置（可在配置文件覆盖）
+    "ANNOTATION_MERGE_ENABLED": True,
+    "ANNOTATION_MERGE_UNLOCATED_THRESHOLD": 10,
+    "ANNOTATION_MERGE_MAX_ANNOTATIONS": 2000,
+    "BOTTLE_MESSAGE_MAX_LENGTH": 500,
+    "BOTTLE_MAX_PER_WRITE": 100,
 
     "AUDIOBOOK_ENABLED": True,
     "AUDIOBOOK_PATH": "/data/books/audiobooks",
@@ -162,6 +172,11 @@ settings = {
     'ai_api_key'        : "",
     'ai_model'          : "gpt-3.5-turbo",
     'ai_use_thinking'   : False,
+    # 站内 AI 对话助手总开关（默认关闭）；模型凭据沿用上方 ai_* 兼容接口配置。
+    'ai_assistant_enabled': False,
+    'ai_assistant_max_tool_calls': 6,
+    'ai_assistant_max_steps': 4,
+    'ai_assistant_context_turns': 6,
     'BOOKSOURCE_METADATA_TOP_K': 10,
     'BOOKSOURCE_METADATA_WORKERS': 6,
     'BOOKSOURCE_METADATA_TOKEN_TTL': 3600,
@@ -183,17 +198,20 @@ settings = {
     'INVITE_MESSAGE': u'''本站为私人图书馆，需输入密码才可进行访问''',
 
     'ALLOW_GUEST_READ' : True,
+    'ENABLE_SHARE_LINK' : True,
     'ALLOW_GUEST_PUSH' : True,
     'ALLOW_GUEST_DOWNLOAD' : True,
     'ALLOW_GUEST_UPLOAD' : False,
     'ALLOW_REGISTER' : False,
     'DEFAULT_USER_PERMISSION' : '',
     # 公开演示站可开启单账号只读模式；账号需由部署者预先创建。
+    'REVIEW_REQUIRES_APPROVAL' : False,
     'DEMO_MODE' : False,
     'DEMO_USERNAME' : 'demo',
     'ALLOW_FEEDBACK' : True,
     'OPDS_ENABLED' : True,
     'ENABLE_WEBDAV_SERVICE' : True,
+    'ENABLE_KOREADER_SERVICE' : True,
     'WEBDAV_SYNC_FOLDER' : False,
     'WEBDAV_SYNC_FOLDER_NAME' : 'reader',
     'WEBDAV_SYNC_ROOT' : '/data',
@@ -210,6 +228,9 @@ settings = {
     'MAIN_PAGE_RANDOM_COUNT': 12,
     'MAIN_PAGE_RECENT_COUNT': 12,
     'DEFAULT_PAGE_SIZE': 60,
+
+    # AI 模块总开关。关闭时不提供 MCP 工具入口与令牌管理接口，前端隐藏相关入口。
+    'AI_ENABLED': False,
 
     # 网络书库 / 书源配置
     'BOOKSOURCE_CLEAN_ENABLED': True,        # 保存正文时是否去广告

@@ -2,6 +2,7 @@ import { studioError, tr } from './i18n.js';
 const params = new URLSearchParams(location.search);
 export const projectId = /^\d+$/.test(params.get('book') || '') ? Number(params.get('book')) : null;
 export const projectKey = /^[0-9a-f]{32}$/.test(params.get('project') || '') ? params.get('project') : null;
+export const fromStudio = params.get('from') === 'studio' || !!projectKey;
 export const initialScreen = params.get('screen') || 'workshop';
 const base = new URL('../', location.href).pathname.replace(/\/$/, '');
 export const assetUrl = (book, asset) =>

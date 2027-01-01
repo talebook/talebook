@@ -2,7 +2,6 @@
 # -*- coding: UTF-8 -*-
 import logging
 from functools import cmp_to_key
-from urllib.parse import quote
 
 import tornado.escape
 
@@ -34,31 +33,6 @@ def get_visible_author_book_count(handler, names):
     return len(book_ids - handler._get_private_book_ids())
 
 
-class AuthorBooksUpdate(ListHandler):
-    def post(self, name):
-        category = "authors"
-        author_id = self.cache.get_item_id(category, name)
-        ids = self.db.get_books_for_category(category, author_id)
-        for book_id in list(ids)[:40]:
-            self.do_book_update(book_id)
-        self.redirect("/author/" + quote(name, safe=""), status=302)
-
-
-class PubBooksUpdate(ListHandler):
-    def post(self, name):
-        category = "publisher"
-        publisher_id = self.cache.get_item_id(category, name)
-        if publisher_id:
-            ids = self.db.get_books_for_category(category, publisher_id)
-        else:
-            ids = self.cache.search_for_books("")
-            books = self.db.get_data_as_dict(ids=ids)
-            ids = [b["id"] for b in books if not b["publisher"]]
-        for book_id in list(ids)[:40]:
-            self.do_book_update(book_id)
-        self.redirect("/publisher/" + quote(name, safe=""), status=302)
-
-
 class MetaList(ListHandler):
     @js
     def get(self, meta):
@@ -88,8 +62,10 @@ class MetaList(ListHandler):
             from collections import defaultdict
 
             format_count = defaultdict(int)
+            where, params = self._sql_exclude_private_books("book")
+            sql = "SELECT format, count(*) FROM data%s GROUP BY format" % where
             with self._db_lock:
-                rows = self.cache.backend.conn.get("SELECT format, count(*) FROM data GROUP BY format")
+                rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
             for fmt, count in rows:
                 format_count[fmt] = count
             items = [{"id": fmt, "name": fmt, "count": count} for fmt, count in format_count.items()]
@@ -108,7 +84,7 @@ class MetaList(ListHandler):
                     grouped[key]["members"].append(item["name"])
                 for item in grouped.values():
                     if len(item["members"]) > 1:
-                        item["count"] = len(get_author_book_ids(self, item["members"]))
+                        item["count"] = get_visible_author_book_count(self, item["members"])
                     item.pop("members")
                 items = list(grouped.values())
         unfiltered_total = len(items)
@@ -180,8 +156,12 @@ class MetaBooks(ListHandler):
                 ids = get_author_book_ids(self, author_group["names"])
                 books = self.db.get_data_as_dict(ids=ids)
             elif meta in ["rating"]:
-                # rating 字段需要使用 rating 值查找对应的 item_id
-                rating_value = int(name)
+                # rating 字段需要使用 rating 值查找对应的 item_id，非法名称直接返回参数错误，
+                # 避免把 ValueError 抛给前端告警弹窗。
+                try:
+                    rating_value = int(name)
+                except (TypeError, ValueError):
+                    return {"err": "params.invalid", "msg": _("参数无效")}
                 # 使用 get_item_name_map 获取 rating 映射，如果方法不存在则使用替代方案
                 try:
                     rating_map = self.cache.get_item_name_map("rating")
@@ -270,6 +250,4 @@ def routes():
         (r"/api/author/(.*)/alias", AuthorAliases),
         (r"/api/(author|publisher|tag|rating|series|format)", MetaList),
         (r"/api/(author|publisher|tag|rating|series|format)/(.*)", MetaBooks),
-        (r"/api/author/(.*)/update", AuthorBooksUpdate),
-        (r"/api/publisher/(.*)/update", PubBooksUpdate),
     ]

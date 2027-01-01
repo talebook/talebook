@@ -4,24 +4,28 @@
 
 import asyncio
 import base64
+import binascii
 import datetime
+import json
 import logging
-import os
 import threading
 import time
 from collections import defaultdict
+from urllib.parse import urlsplit
 
 from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import func as sql_func
 from tornado import escape, web
+from tornado.httputil import url_concat
 
 from webserver import demo_mode, loader, utils
 from webserver.base_path import BASE_PATH, PublicPathMixin, public_url
-from webserver.i18n import _, set_language
+from webserver.i18n import UI_LANGUAGES, _, choose_language, set_language
 
 # import social_tornado.handlers
 from webserver.models import Item, Message, Reader, ReadingState
-from webserver.services.external_index import is_external_index_format
+from webserver.services.external_index import external_index_format_paths
+from webserver.services.file_metadata import write_book_metadata
 from webserver.services.metadata_search import search_books, supports_simplified_keywords
 
 
@@ -71,16 +75,12 @@ def js(func):
         except web.Finish:
             return
         except Exception:
-            import traceback
-
-            logging.error(traceback.format_exc())
-            msg = 'Exception:<br><pre style="white-space:pre-wrap;word-break:keep-all">%s</pre>' % traceback.format_exc()
-            rsp = {"err": "exception", "msg": msg}
+            logging.exception("Unhandled exception in %s", getattr(func, "__name__", "handler"))
+            rsp = {"err": "exception", "msg": _("系统异常")}
         if self._finished:
             return
-        origin = self.request.headers.get("origin", "*")
-        self.set_header("Access-Control-Allow-Origin", origin)
-        self.set_header("Access-Control-Allow-Credentials", "true")
+        # @js 也用于不继承 BaseHandler 的公开接口。
+        BaseHandler.set_cors_headers(self)
         if "Cache-Control" not in self._headers:
             self.set_header("Cache-Control", "max-age=0")
         self.write(rsp)
@@ -90,18 +90,33 @@ def js(func):
     return do
 
 
-def auth(func):
-    def do(self, *args, **kwargs):
-        if not self.current_user:
-            return {"err": "user.need_login", "msg": _("请先登录")}
-        return func(self, *args, **kwargs)
+def activation_required_error():
+    return {"err": "user.activation_required", "msg": _("账号尚未激活")}
 
-    return do
+
+def auth(func=None, *, forbidden=False):
+    def decorate(inner):
+        def do(self, *args, **kwargs):
+            if not self.current_user:
+                if getattr(self, "inactive_user", None) is not None:
+                    if forbidden:
+                        self.set_status(403)
+                    return activation_required_error()
+                return {"err": "user.need_login", "msg": _("请先登录")}
+            return inner(self, *args, **kwargs)
+
+        return do
+
+    if func is None:
+        return decorate
+    return decorate(func)
 
 
 def is_admin(func):
     def do(self, *args, **kwargs):
         if not self.current_user:
+            if getattr(self, "inactive_user", None) is not None:
+                return activation_required_error()
             return {"err": "user.need_login", "msg": _("请先登录")}
         if not self.admin_user:
             return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
@@ -116,6 +131,14 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
     _path_to_env = {}
     # 添加一个锁来保护数据库连接的访问
     _db_lock = threading.Lock()
+
+    def redirect_to_login(self, source_path=None):
+        login_url = self.get_login_url()
+        # A signed-in demo account can still be subject to guest permissions.
+        if not self.current_user:
+            source_path = self.request.uri if source_path is None else source_path
+            login_url = url_concat(login_url, {"redirect": BASE_PATH + source_path})
+        return self.redirect(login_url)
 
     def write_error(self, status_code, **kwargs):
         exc_info = kwargs.get("exc_info")
@@ -153,11 +176,35 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         return value
 
     def get_secure_cookie(self, key):
-        if not self.cookies_cache.get(key, ""):
+        if key not in self.cookies_cache:
             self.cookies_cache[key] = super(BaseHandler, self).get_secure_cookie(key)
         return self.cookies_cache[key]
 
-    def set_secure_cookie(self, key, val, expires=None):
+    @staticmethod
+    def _cookie_text(value):
+        if value is None:
+            return ""
+        if isinstance(value, bytes):
+            return value.decode("utf-8")
+        return str(value)
+
+    @staticmethod
+    def session_version_claim(user_id, session_version):
+        return "%s:%s" % (user_id, int(session_version or 0))
+
+    def session_version_matches(self, cookie_key, user):
+        expected = self.session_version_claim(user.id, user.session_version)
+        stored = self._cookie_text(self.get_secure_cookie(cookie_key))
+        legacy = self.session_version_claim(user.id, 0)
+        return (stored or legacy) == expected
+
+    def clear_auth_cookies(self):
+        for key in ("user_id", "admin_id", "admin_session_version", "lt", "session_version"):
+            self.clear_cookie(key)
+            if hasattr(self, "cookies_cache"):
+                self.cookies_cache[key] = None
+
+    def set_secure_cookie(self, key, val, expires=None, **kwargs):
         self.cookies_cache[key] = val
         if expires:
             # Tornado 使用 expires_days 参数，需要转换为天数
@@ -165,9 +212,9 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
 
             now = datetime.datetime.now()
             expires_days = (expires - now).total_seconds() / 86400
-            super(BaseHandler, self).set_secure_cookie(key, val, expires_days=expires_days)
+            super(BaseHandler, self).set_secure_cookie(key, val, expires_days=expires_days, **kwargs)
         else:
-            super(BaseHandler, self).set_secure_cookie(key, val)
+            super(BaseHandler, self).set_secure_cookie(key, val, **kwargs)
         return None
 
     def head(self, *args, **kwargs):
@@ -197,16 +244,24 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         auth_header = self.request.headers.get("Authorization", "")
         if not auth_header.startswith("Basic "):
             return False
-        auth_decoded = base64.decodebytes(auth_header[6:].encode("ascii")).decode("UTF-8")
-        username, password = auth_decoded.split(":", 2)
+        try:
+            auth_decoded = base64.decodebytes(auth_header[6:].encode("ascii")).decode("UTF-8")
+        except (binascii.Error, UnicodeError):
+            return False
+        username, sep, password = auth_decoded.partition(":")
+        if not sep:
+            return False
         user = self.session.query(Reader).filter(Reader.username == username).first()
         if not user:
             return False
         if user.get_secure_password(password) != str(user.password):
             return False
+        if not user.is_active():
+            self._auth_header_inactive_user = user
+            return False
         if not demo_mode.can_login(CONF, user):
             return False
-        if demo_mode.is_demo_mode(CONF) and not user.can_login():
+        if not user.can_login():
             return False
         self.mark_invited()
         self.login_user(user)
@@ -236,6 +291,40 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             self.write({"err": "not_installed"})
             self.set_status(200)
             raise web.Finish()
+
+    def set_cors_headers(self):
+        """Emit CORS headers only for this site's own origin.
+
+        The JSON API is meant to be called same-origin. Never reflect arbitrary
+        Origin values, and never pair a wildcard origin with credentials.
+        """
+        origin = self.request.headers.get("Origin") or self.request.headers.get("origin", "")
+        if not origin:
+            return
+        try:
+            parsed = urlsplit(origin)
+        except ValueError:
+            return
+        request_host = getattr(self.request, "host", "")
+        site_url = getattr(self, "site_url", "")
+        try:
+            site_host = urlsplit(site_url).netloc if site_url else ""
+        except ValueError:
+            site_host = ""
+        allowed_hosts = {host.lower() for host in (request_host, site_host) if host}
+        if (
+            parsed.scheme in ("http", "https")
+            and parsed.scheme == getattr(self.request, "protocol", None)
+            and parsed.netloc
+            and parsed.netloc.lower() in allowed_hosts
+            and not parsed.username
+            and not parsed.password
+            and parsed.path in ("", "/")
+            and not parsed.query
+            and not parsed.fragment
+        ):
+            self.set_header("Access-Control-Allow-Origin", origin)
+            self.set_header("Access-Control-Allow-Credentials", "true")
 
     def set_hosts(self):
         # site_url为完整路径，用于发邮件等
@@ -276,9 +365,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         self.should_be_invited()
 
     def set_i18n(self):
-        lang = self.get_cookie("i18n_redirected", None)
-        if lang:
-            set_language(lang)
+        lang = self.get_cookie("i18n_redirected")
+        if lang not in UI_LANGUAGES:
+            lang = CONF.get("site_default_locale")
+        if lang not in UI_LANGUAGES:
+            lang = choose_language(accept_language=self.request.headers.get("Accept-Language", ""))
+        set_language(lang)
 
     def initialize(self):
         self.session = self.settings["SessionMaker"]()  # 每个请求独立的 sql session
@@ -287,6 +379,8 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         self.build_time = self.settings["build_time"]
         self.default_cover = self.settings["default_cover"]
         self.admin_user = None
+        self.inactive_user = None
+        self._auth_header_inactive_user = None
         self.cookies_cache = {}
 
     def on_finish(self):
@@ -301,47 +395,103 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         else:
             return self.cdn_url + super(BaseHandler, self).static_url(path, **kwargs)
 
-    def user_id(self):
+    def _session_user_id(self):
         login_time = self.get_secure_cookie("lt")
         if not login_time or int(login_time) < int(time.time()) - 7 * 86400:
             return None
-        uid = self.get_secure_cookie("user_id")
-        if uid:
-            uid = uid.decode("utf-8") if isinstance(uid, bytes) else uid
-            return int(uid) if uid.isdigit() else None
-        return None
+        uid = self._cookie_text(self.get_secure_cookie("user_id"))
+        if not uid.isdigit():
+            return None
+        user = self.session.get(Reader, int(uid))
+        if not user or not self.session_version_matches("session_version", user):
+            self.clear_auth_cookies()
+            return None
+        return user.id
+
+    def user_id(self):
+        uid = self._session_user_id()
+        if not uid:
+            return None
+        user = self.session.get(Reader, uid)
+        if user is None or not user.is_active() or not user.can_login() or not demo_mode.can_login(CONF, user):
+            return None
+        return uid
 
     def get_current_user(self):
+        self.inactive_user = None
+        if getattr(self, "_auth_header_inactive_user", None) is not None:
+            self.inactive_user = self._auth_header_inactive_user
+            return None
+
         user_id = self.user_id()
         if user_id:
             user_id = int(user_id)
         user = self.session.get(Reader, user_id) if user_id else None
 
+        if user is None and not user_id:
+            # user_id() hides inactive accounts from identity checks; inspect the
+            # signed session directly so callers can distinguish an inactive
+            # account from an anonymous guest.
+            raw_user_id = self._session_user_id()
+            raw_user = self.session.get(Reader, raw_user_id) if raw_user_id else None
+            if raw_user is not None and not raw_user.is_active():
+                self.inactive_user = raw_user
+                return None
+
+        if user is not None and not user.is_active():
+            self.inactive_user = user
+            return None
+        if user is not None and not user.can_login():
+            return None
         if not demo_mode.can_login(CONF, user):
             return None
 
-        admin_id = self.get_secure_cookie("admin_id")
-        if admin_id:
-            self.admin_user = self.session.get(Reader, int(admin_id))
+        self.admin_user = None
+        admin_user = None
+        admin_id = self._cookie_text(self.get_secure_cookie("admin_id"))
+        if admin_id and user is not None:
+            admin_user = self.session.get(Reader, int(admin_id)) if admin_id.isdigit() else None
+            if (
+                admin_user
+                and admin_user.is_admin()
+                and admin_user.is_active()
+                and admin_user.can_login()
+                and demo_mode.can_login(CONF, admin_user)
+                and self.session_version_matches("admin_session_version", admin_user)
+            ):
+                self.admin_user = admin_user
+            elif admin_user and not self.session_version_matches("admin_session_version", admin_user):
+                self.clear_auth_cookies()
+                return None
+            elif admin_user:
+                # An invalid admin proxy must not log out the valid ordinary user.
+                self.clear_cookie("admin_id")
+                self.clear_cookie("admin_session_version")
+                if hasattr(self, "cookies_cache"):
+                    self.cookies_cache["admin_id"] = None
+                    self.cookies_cache["admin_session_version"] = None
         elif user and user.is_admin():
             self.admin_user = user
         return user
 
     def is_admin(self):
+        if getattr(self, "inactive_user", None) is not None:
+            return False
         if self.admin_user:
-            return True
+            return self.admin_user.is_admin() and self.admin_user.is_active()
         if not self.current_user:
             return False
-        return self.current_user.is_admin()
+        return self.current_user.is_admin() and self.current_user.is_active()
 
     def login_user(self, user):
         logging.info("LOGIN: %s - %d - %s" % (self.request.remote_ip, user.id, user.username))
         self.set_secure_cookie("user_id", str(user.id))
         self.set_secure_cookie("lt", str(int(time.time())))
+        self.set_secure_cookie("session_version", self.session_version_claim(user.id, user.session_version))
         if demo_mode.is_demo_restricted(CONF, user):
             return
         user.access_time = datetime.datetime.now()
-        user.extra["login_ip"] = self.request.remote_ip
+        user.editable_extra()["login_ip"] = self.request.remote_ip
         user.save()
 
     def add_msg(self, status, msg):
@@ -367,7 +517,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         user = self.current_user
         if user is None or demo_mode.is_demo_restricted(CONF, user):
             return
-        extra = user.extra
+        extra = user.editable_extra()
         history = extra.get(action, [])
         for val in history[:12]:
             if val["id"] == book["id"]:
@@ -441,7 +591,9 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if not env:
             logging.debug("create template env for [%s]" % template_path)
             _loader = FileSystemLoader(template_path)
-            env = Environment(loader=_loader)
+            # 所有模板都是输出到浏览器的 HTML，统一开启自动转义，避免书籍标题等
+            # 用户可控内容被直接当作 HTML/JS 注入（Jinja2 默认不转义）。
+            env = Environment(loader=_loader, autoescape=True)
             env.filters["day"] = day_format
             env.filters["website"] = website_format
             # env.globals['gettext'] = _
@@ -465,7 +617,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         request.user_extra = {}
         request.admin_user = self.admin_user
         if request.user:
-            request.user_extra = self.current_user.extra
+            request.user_extra = self.current_user.public_extra()
             if not request.user.avatar:
                 request.user.avatar = "//tva1.sinaimg.cn/default/images/default_avatar_male_50.gif"
             else:
@@ -508,30 +660,15 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
 
     def can_view_book(self, book_id):
         """返回当前访问者是否有权查看指定图书。"""
-        if self.is_admin():
-            return True
+        from webserver.services.library_access import can_view_book
 
-        item = self.session.get(Item, int(book_id))
-        if not item or item.scope != "private":
-            return True
-
-        user_id = self.user_id()
-        return bool(user_id and item.collector_id == user_id)
+        return can_view_book(self.session, book_id, self.user_id(), self.is_admin())
 
     def _get_private_book_ids(self):
         """返回当前用户无权查看的 scope=private 书籍 ID 集合"""
-        if self.is_admin():
-            return set()
+        from webserver.services.library_access import private_book_ids
 
-        user_id = self.user_id()
-        if user_id:
-            return set(
-                item.book_id
-                for item in self.session.query(Item)
-                .filter(Item.scope == "private", Item.collector_id.is_distinct_from(user_id))
-                .all()
-            )
-        return set(item.book_id for item in self.session.query(Item).filter(Item.scope == "private").all())
+        return private_book_ids(self.session, self.user_id(), self.is_admin())
 
     def can_use_audio_studio(self):
         return self.is_admin() or bool(
@@ -551,81 +688,59 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         query = query.filter(Item.collector_id == user_id)
         return query.count() > 0
 
-    def save_book_meta(self, book_id, fmt=None, cover=None):
-        book = self.get_book(book_id, raise_exception=False)
-        if not book:
-            return {"err": "book.not_found", "msg": _("书籍不存在")}
-
-        logging.info("[SAVE_META] save meta for book id:%d, fmt:%s", book_id, fmt if fmt else "ALL")
-
-        supported_formats = []
-        skipped_external_formats = []
-        for f in ["epub", "azw3", "pdf"]:
-            if fmt and f != fmt.lower():
-                continue
-            fmt_key = "fmt_%s" % f
-            if fmt_key in book:
-                if is_external_index_format(self.session, book_id, f):
-                    skipped_external_formats.append(f.upper())
-                    continue
-                supported_formats.append((f, book[fmt_key]))
-
-        if not supported_formats:
-            if skipped_external_formats:
-                return {"err": "external.index.readonly", "msg": _("仅索引书籍不会写入原始文件元数据")}
-            if fmt:
-                return {"err": "format.not_supported", "msg": _("书籍没有指定的格式：%s") % fmt.upper()}
-            return {"err": "format.not_supported", "msg": _("书籍没有支持的格式（需要 EPUB、AZW3 或 PDF）")}
-
+    async def save_book_meta(self, book_id, fmt=None, cover=None):
+        result = {"id": book_id, "formats": []}
         try:
-            from calibre.ebooks.metadata.meta import set_metadata
+            book = self.get_book(book_id, raise_exception=False)
+            if not book:
+                return dict(result, err="book.not_found", msg=_("书籍不存在"))
+
+            result["title"] = book["title"]
+            logging.info("[SAVE_META] save meta for book id:%d, fmt:%s", book_id, fmt or "ALL")
+            external_formats = external_index_format_paths(self.session, book_id)
+            writable_formats = []
+            for f in ("epub", "azw3", "pdf"):
+                if fmt and f != fmt.lower():
+                    continue
+                if f.upper() in external_formats:
+                    result["formats"].append(
+                        {
+                            "format": f.upper(),
+                            "err": "external.index.readonly",
+                            "msg": _("仅索引书籍不会写入原始文件元数据"),
+                        }
+                    )
+                elif f"fmt_{f}" in book:
+                    writable_formats.append((f, book[f"fmt_{f}"]))
+
+            if not writable_formats:
+                if result["formats"]:
+                    return dict(result, err="external.index.readonly", msg=_("仅索引书籍不会写入原始文件元数据"))
+                if fmt:
+                    return dict(result, err="format.not_supported", msg=_("书籍没有指定的格式：%s") % fmt.upper())
+                return dict(result, err="format.not_supported", msg=_("书籍没有支持的格式（需要 EPUB、AZW3 或 PDF）"))
 
             mi = self.db.get_metadata(book_id, index_is_id=True)
             if not mi:
-                return {"err": "book.meta.not_found", "msg": _("无法获取书籍元数据")}
+                return dict(result, err="book.meta.not_found", msg=_("无法获取书籍元数据"))
 
-            success_formats = []
-            failed_formats = []
+            if mi.title:
+                mi.title_sort = utils.super_strip(mi.title)
+            if mi.authors:
+                mi.author_sort = utils.super_strip(mi.authors[0])
+            result["formats"].extend(await write_book_metadata(self.db, book_id, writable_formats, mi, cover))
 
-            for f, file_path in supported_formats:
-                try:
-                    if not os.path.exists(file_path):
-                        logging.warning("[SAVE_META] File not found: %s", file_path)
-                        failed_formats.append(f.upper())
-                        continue
-
-                    if mi.title:
-                        mi.title_sort = utils.super_strip(mi.title)
-                    if mi.authors:
-                        mi.author_sort = utils.super_strip(mi.authors[0])
-                    if not mi.comments:
-                        mi.comments = "<>"
-                    if cover:
-                        cover_data = cover
-                    else:
-                        cover_data = self.db.cover(book_id, index_is_id=True)
-                    if cover_data:
-                        mi.cover_data = ("jpeg", cover_data)
-
-                    with open(file_path, "rb+") as stream:
-                        set_metadata(stream, mi, stream_type=f)
-
-                    success_formats.append(f.upper())
-                except Exception as e:
-                    logging.error("[SAVE_META] Failed to save to %s: %s", f.upper(), e)
-                    failed_formats.append(f.upper())
-
-            if success_formats:
-                msg = _("成功将元数据同步到文件：%s") % ", ".join(success_formats)
-                if failed_formats:
-                    msg += _("；失败：%s") % ", ".join(failed_formats)
-                return {"err": "ok", "msg": msg}
-            else:
-                return {"err": "save.failed", "msg": _("同步元数据失败：%s") % ", ".join(failed_formats)}
-
-        except Exception as e:
-            logging.error("[SAVE_META] Error: %s", e)
-            return {"err": "internal", "msg": _("同步元数据时发生错误: %s") % str(e)}
+            succeeded = [x["format"] for x in result["formats"] if x["err"] == "ok"]
+            failed = ["%s (%s)" % (x["format"], x["msg"]) for x in result["formats"] if x["err"] != "ok"]
+            if succeeded:
+                msg = _("成功将元数据同步到文件：%s") % ", ".join(succeeded)
+                if failed:
+                    msg += _("；失败：%s") % ", ".join(failed)
+                return dict(result, err="ok", msg=msg)
+            return dict(result, err="save.failed", msg=_("同步元数据失败：%s") % ", ".join(failed))
+        except Exception:
+            logging.exception("[SAVE_META] Error processing book %d", book_id)
+            return dict(result, err="internal", msg=_("无法读取书库元数据，请查看服务器日志"))
 
     def get_books(self, *args, **kwargs):
         check_permission = kwargs.pop("check_permission", True)
@@ -699,27 +814,43 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             use_virtual_library=False,
         )
 
+    def _sql_exclude_private_books(self, column="book"):
+        """返回用于排除当前用户不可见私有书籍的 SQL WHERE 片段与参数。"""
+        private_book_ids = self._get_private_book_ids()
+        if not private_book_ids:
+            return "", ()
+        return (
+            " WHERE %s NOT IN (SELECT value FROM json_each(?))" % column,
+            (json.dumps(sorted(private_book_ids)),),
+        )
+
     def all_tags_with_count(self):
-        sql = """SELECT tags.name, count(distinct book) as count
+        where, params = self._sql_exclude_private_books("book")
+        sql = (
+            """SELECT tags.name, count(distinct book) as count
         FROM tags left join books_tags_link on tags.id = books_tags_link.tag
-        group by tags.id"""
+        %s group by tags.id"""
+            % where
+        )
         with self._db_lock:
-            tags = dict((i[0], i[1]) for i in self.cache.backend.conn.get(sql))
+            rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
+            tags = dict((i[0], i[1]) for i in rows)
         return tags
 
     def get_category_with_count(self, field):
         table = field if field in ["series"] else field + "s"
         name_column = "A.rating as name" if field in ["rating"] else "A.name"
-        args = {"table": table, "field": field, "name_column": name_column}
+        where, params = self._sql_exclude_private_books("B.book")
+        args = {"table": table, "field": field, "name_column": name_column, "where": where}
         sql = (
             """SELECT A.id, %(name_column)s, count(distinct book) as count
             FROM %(table)s as A left join books_%(table)s_link as B
-            on A.id = B.%(field)s group by A.id"""
+            on A.id = B.%(field)s%(where)s group by A.id"""
             % args
         )
         logging.debug(sql)
         with self._db_lock:
-            rows = self.cache.backend.conn.get(sql)
+            rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
         items = [{"id": a, "name": b, "count": c} for a, b, c in rows]
         if field == "author":
             # Calibre stores commas in author names as pipes; its public API
@@ -816,9 +947,7 @@ class ListHandler(BaseHandler):
             count = len(all_books)
             books = all_books[start : start + delta]
 
-        origin = self.request.headers.get("origin", "*")
-        self.set_header("Access-Control-Allow-Origin", origin)
-        self.set_header("Access-Control-Allow-Credentials", "true")
+        self.set_cors_headers()
         self.set_header("Cache-Control", "max-age=0")
         self.set_header("Content-Type", "application/x-ndjson")
         self.set_header("X-Accel-Buffering", "no")

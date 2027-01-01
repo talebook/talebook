@@ -70,6 +70,7 @@ const source = computed(() => {
         lang: locale.value,
     });
     if (/^[a-f0-9]{32}$/.test(String(route.query.project || ''))) args.set('project', String(route.query.project));
+    if (route.query.from === 'studio') args.set('from', 'studio');
     if (route.params.bid) args.set('book', String(route.params.bid));
     return withBasePath('/studio/index.html', config.app.baseURL) + '?' + args + initialHash.value;
 });

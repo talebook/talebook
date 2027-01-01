@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="修复 TXT 阅读器与在线小说阅读器将原始内容拼入 v-html 导致的 XSS 问题。" />
+    <link rel="icon" href="data:," />
+    <title>TXT 与在线小说阅读器纯文本渲染安全修复 · ACTIVE</title>
+    <style>
+      :root { color-scheme: light; --bg: #f4f6fa; --panel: #ffffff; --ink: #1f2937; --muted: #5b6778; --line: #d5deea; --accent: #b55a14; --accent-soft: #fff3e6; --safe: #1f7a53; --safe-soft: #e7f5ee; --danger: #a43d3d; --danger-soft: #fdecec; --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; }
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: var(--bg); font: 15px/1.7 var(--sans); }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code { padding: .1em .34em; border-radius: 4px; background: #eef2f7; font: .9em var(--mono); overflow-wrap: anywhere; }
+      .page { width: min(1080px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 10px 26px rgba(15, 23, 42, .07); }
+      .hero { padding: 30px 32px; margin-bottom: 18px; border-left: 8px solid var(--danger); }
+      h1 { margin: 0 0 10px; font-size: clamp(28px, 4vw, 42px); line-height: 1.15; }
+      .lead { max-width: 780px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+      .chip { display: inline-flex; align-items: center; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.active { color: var(--safe); background: var(--safe-soft); }
+      .card { margin-bottom: 18px; padding: 24px 28px; scroll-margin-top: 16px; }
+      h2 { margin: 0 0 14px; font-size: 22px; }
+      h3 { margin: 20px 0 8px; font-size: 16px; }
+      p, ul, ol { margin: 9px 0; }
+      li + li { margin-top: 6px; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+      .panel { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: #fbfcfd; }
+      .panel h3 { margin-top: 0; }
+      .callout { margin-top: 14px; padding: 14px 16px; border-left: 4px solid var(--accent); background: var(--accent-soft); }
+      .callout.good { border-color: var(--safe); background: var(--safe-soft); }
+      .callout.danger { border-color: var(--danger); background: var(--danger-soft); }
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #455868; background: #eef5ff; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      .pending { color: var(--accent); font-weight: 800; }
+      .verified { color: var(--safe); font-weight: 800; }
+      pre { padding: 14px 16px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 12px; font: 13px/1.6 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero { padding: 22px 18px; }
+        .card { padding: 20px 18px; }
+        .grid { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <h1>TXT 与在线小说阅读器纯文本渲染安全修复</h1>
+        <p class="lead">TXT 正文、TXT 章节标题、在线书源章节标题与正文不再作为 HTML 拼接进阅读页，改为纯文本插值渲染，消除阅读页的存储型与反射型 XSS。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-19</span>
+          <span class="chip">所属模块：app、webserver</span>
+          <span class="chip">影响范围：TXT 阅读器、在线小说阅读器、TxtRead 接口、回归测试</span>
+          <span class="chip">需求来源：TB-636 QA 排查 / TB-639</span>
+        </div>
+      </header>
+
+      <main>
+        <section class="card">
+          <h2>1. 原始诉求</h2>
+          <div class="callout danger">TB-639：TXT 阅读器与在线小说阅读器直接把原始内容拼入 <code>v-html</code>。后端 <code>TxtRead</code> 只把换行替换为 <code>&lt;br&gt;</code>，前端把章节标题与正文拼成 HTML 字符串，在线书源章节同样直接进入 <code>v-html</code>。</div>
+          <p>导入的 TXT 文件或书源返回内容中的 <code>&lt;img onerror=...&gt;</code>、<code>&lt;script&gt;</code> 会在阅读页执行，可窃取登录态或以用户身份调用 API。验收要求：含 <code>&lt;</code>、<code>&gt;</code>、<code>&quot;</code>、<code>&lt;img onerror=...&gt;</code> 的 TXT 与在线章节内容按纯文本显示且不执行脚本；原有换行、章节标题、翻章等行为不回归；补充对应渲染测试。</p>
+        </section>
+
+        <section class="card">
+          <h2>2. 目标与边界</h2>
+          <div class="grid">
+            <article class="panel">
+              <h3>目标</h3>
+              <ul>
+                <li>TXT 阅读器与在线小说阅读器的章节标题、正文全部以文本节点渲染。</li>
+                <li><code>/api/read/txt</code> 返回纯文本并保留换行，不再输出 <code>&lt;br&gt;</code> 等 HTML 片段。</li>
+                <li>保留原有标题层级、换行分段、翻章、侧栏目录与深色主题样式。</li>
+                <li>补充特殊字符的后端、组件与页面回归测试。</li>
+              </ul>
+            </article>
+            <article class="panel">
+              <h3>非目标</h3>
+              <ul>
+                <li>不改书籍元数据、权限、阅读进度或书源抓取规则。</li>
+                <li>不改其他阅读器（EPUB、漫画、Readest）与模板转义问题。</li>
+                <li>不引入新的前端依赖或白名单清洗库。</li>
+                <li>不调整 <code>/api/read/txt</code> 的分片参数语义与错误码。</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>3. 现状、根因与证据</h2>
+          <div class="table-wrap" role="region" aria-label="根因证据" tabindex="0">
+            <table>
+              <thead><tr><th>观察</th><th>证据</th><th>结论</th></tr></thead>
+              <tbody>
+                <tr><td>后端把正文转成 HTML 片段</td><td><code>webserver/handlers/book.py</code> 的 <code>TxtRead.get()</code> 解码后执行 <code>.replace("\n", "&lt;br&gt;")</code> 并直接返回。</td><td>接口向下游交付 HTML 片段，未声明纯文本边界。</td></tr>
+                <tr><td>TXT 前端拼接 HTML</td><td><code>app/pages/book/[bid]/readtxt.vue</code> 使用 <code>v-html="novelContent"</code>，并将 <code>title</code> 与 <code>res.content</code> 拼入字符串。</td><td>标题和正文均可注入标签与事件属性。</td></tr>
+                <tr><td>在线书源前端拼接 HTML</td><td><code>app/pages/network/read.vue</code> 将 <code>ch.name</code> 和按行拼成的 <code>&lt;p&gt;</code> 写进 <code>v-html</code>。</td><td>章节标题和正文同样缺少纯文本边界。</td></tr>
+                <tr><td>既有防注入组件模式可复用</td><td>书籍卡片简介通过 <code>{{ text }}</code> 文本插值安全显示。</td><td>直接改用 Vue 文本插值，无需引入 DOMPurify。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>4. 方案</h2>
+          <div class="callout good"><strong>核心结论：</strong>新增纯文本渲染组件 <code>app/components/ReaderChapterContent.vue</code>，标题与正文统一使用 Vue 文本插值；TXT 模式通过 <code>white-space: pre-wrap</code> 保留换行，在线小说模式逐行渲染 <code>&lt;p&gt;</code> 以保持原有段落排版。两个阅读页移除 <code>v-html</code>，把接口返回内容作为纯文本传给组件。</div>
+          <h3>后端契约</h3>
+          <p><code>TxtRead</code> 仅解码并移除 <code>\r</code>，保留 <code>\n</code> 原样返回，不再替换为 <code>&lt;br&gt;</code>。响应体仍为 JSON，字符保持字面量，由前端文本插值完成 HTML 语境下的转义，避免后端与前端重复转义。</p>
+          <pre aria-label="渲染示意"><code>&lt;!-- 之前 --&gt;
+&lt;div v-html="`&lt;h3&gt;${title}&lt;/h3&gt;&lt;br&gt;${res.content}`" /&gt;
+
+&lt;!-- 之后 --&gt;
+&lt;ReaderChapterContent :title="chapterTitle" :content="chapterText" /&gt;
+&lt;!-- 组件内部 --&gt;
+&lt;h3&gt;{{ title }}&lt;/h3&gt;
+&lt;div class="novel-text"&gt;{{ content }}&lt;/div&gt;
+&lt;p v-for="line in lines"&gt;{{ line }}&lt;/p&gt;</code></pre>
+          <h3>状态与错误态</h3>
+          <p><code>readtxt.vue</code> 保留加载中隐藏正文、翻章按钮按内容出现等行为；接口失败与网络错误仍显示原有文案，但改为纯文本插值，避免错误信息携带 HTML。在线小说页同样保留 <code>loading</code> 状态、章节标题 <code>h3</code> 与深色主题 <code>:deep(h3)</code>、<code>:deep(p)</code> 配色。</p>
+        </section>
+
+        <section class="card">
+          <h2>5. 影响范围、风险与回滚</h2>
+          <div class="grid">
+            <article class="panel">
+              <h3>影响范围</h3>
+              <p>修改 <code>webserver/handlers/book.py</code> 的 <code>TxtRead</code>、<code>app/pages/book/[bid]/readtxt.vue</code>、<code>app/pages/network/read.vue</code>，新增 <code>app/components/ReaderChapterContent.vue</code> 及前端、后端测试。</p>
+            </article>
+            <article class="panel">
+              <h3>保持不变</h3>
+              <p>TXT 分片读取（<code>start</code>/<code>end</code>）与编码检测、目录初始化、翻章、侧栏、进度与权限流程均不变；在线小说正文清理与抓取流程不变。</p>
+            </article>
+          </div>
+          <div class="callout"><strong>兼容性与风险：</strong><code>/api/read/txt</code> 的 <code>content</code> 字段由包含 <code>&lt;br&gt;</code> 的 HTML 片段改为保留 <code>\n</code> 的纯文本；仓库内唯一前端消费者 <code>readtxt.vue</code> 已同步更新，未发现其他调用方。TXT 内容中原本会被当作标签的文本现在按字面显示，这是本次安全修复的预期行为。在线章节 <code>&lt;p&gt;</code> 渲染与原来相同，仅改为文本节点。</div>
+          <p><strong>回滚：</strong>可整体回滚本次提交；无数据库迁移、配置变更或外部依赖。</p>
+        </section>
+
+        <section class="card">
+          <h2>6. 测试计划与结果</h2>
+          <div class="table-wrap" role="region" aria-label="测试结果" tabindex="0">
+            <table>
+              <thead><tr><th>验证层</th><th>实际命令或检查</th><th>关键断言</th><th>结果</th></tr></thead>
+              <tbody>
+                <tr><td>后端 HTTP 回归</td><td><code>pytest -q tests/test_txt.py::TestTxtRead</code></td><td><code>/api/read/txt</code> 返回纯文本并保留 <code>&lt;img onerror&gt;</code>、<code>&lt;script&gt;</code>、引号、换行与分片读取；结果不含 <code>&lt;br&gt;</code>。</td><td class="pending">待验证：当前环境无 Python 解释器，无法本地执行；已写入 <code>tests/test_txt.py</code>。</td></tr>
+                <tr><td>前端组件单元测试</td><td><code>cd app &amp;&amp; npx vitest run test/components/ReaderChapterContent.spec.ts</code></td><td>标题与正文按文本显示；不产生 <code>img</code>/<code>script</code>/<code>b</code>/<code>em</code> 元素；TXT 保留换行，在线模式逐行段落正确。</td><td class="pending">待验证：当前环境未安装 <code>node_modules</code>，无法本地执行；已写入组件测试。</td></tr>
+                <tr><td>前端 E2E 回归</td><td><code>cd app &amp;&amp; npx playwright test test/e2e/reader-xss.spec.ts</code></td><td>真实页面渲染含恶意标签的 TXT 与在线章节，页面按纯文本显示且无脚本执行、无注入节点。</td><td class="pending">待验证：需 mock server 与 Playwright 环境；已写入 E2E 用例。</td></tr>
+                <tr><td>静态审查</td><td>逐文件核对模板、脚本、后端返回路径与既有 E2E 断言</td><td><code>v-html</code> 在 <code>readtxt.vue</code> 与 <code>network/read.vue</code> 中清除；无其他 <code>/api/read/txt</code> 调用方；组件样式与父级 <code>:deep(h3)</code>/<code>:deep(p)</code> 兼容。</td><td class="verified">通过：静态检查未发现遗漏，现有 <code>toContainText</code> 类 E2E 断言与文本插值兼容。</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout"><strong>受限项：</strong>本机没有可用的 Python 解释器，前端仓库未安装 <code>node_modules</code>，上述自动化命令未能在本地运行。替代验证为静态审查与测试用例设计核对；合并前需在具备依赖的 CI 环境中运行后端、Vitest 与 Playwright 三组测试。</div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

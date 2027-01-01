@@ -118,6 +118,16 @@ class TestSocialRegistration(AsyncHTTPTestCase):
         assert self.session.query(self.reader).count() == 1
         assert self.session.query(FixtureStorage.user).count() == 1
 
+    def test_oauth_forwards_the_login_completion_url_with_its_return_address(self):
+        social_routes.CONF["ALLOW_REGISTER"] = True
+        callback = "/api/done/?" + urlencode({"redirect": "/me/shelf?tag=a%26b&tab=all#books"})
+
+        response = self.complete(next=callback)
+
+        assert response.code == 302
+        assert response.headers["Location"] == callback
+        self.assert_login_cookie(response)
+
     def test_enabling_registration_applies_without_rebuilding_application(self):
         social_routes.CONF["ALLOW_REGISTER"] = True
         response = self.complete()

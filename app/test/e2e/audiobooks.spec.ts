@@ -111,8 +111,16 @@ test.describe('Audiobook production and playback', () => {
         const wizard = page.frameLocator('iframe.studio-document');
         await expect(wizard.locator('.source-book')).toContainText('百年孤独');
         await expect(wizard.getByRole('radio', { name: /高级制作/ })).toBeChecked();
+        const nav = wizard.locator('.wizard-nav');
+        await page.setViewportSize({ width: 1024, height: 900 });
+        const top = () => nav.evaluate(node => node.getBoundingClientRect().top);
+        const tall = await top();
+        await page.setViewportSize({ width: 1024, height: 600 });
+        await expect.poll(top).toBeLessThan(tall);
         await wizard.getByRole('radio', { name: /快速制作/ }).check();
         await expect(wizard.getByRole('button', { name: /开始生成/ })).toBeVisible();
+        await nav.getByRole('button', { name: '关闭' }).click();
+        await expect(page).toHaveURL('/book/1');
     });
 
     test('excludes comics from every audiobook creation entry', async ({ page, request }) => {
@@ -136,7 +144,7 @@ test.describe('Audiobook production and playback', () => {
         const wizard = page.frameLocator('iframe.studio-document');
         await expect(wizard.locator('.source-book')).toContainText('安徒生童话');
         await expect(wizard.getByRole('radio')).toHaveCount(0);
-        await expect(wizard.locator('.wizard-foot > .back:first-child')).toHaveText('书籍详情');
+        await expect(wizard.locator('.wizard-nav > .back:first-child')).toHaveText('书籍详情');
         await wizard.locator('.wizard-foot').getByRole('button', { name: /转换为 EPUB/ }).click();
         await expect(page).toHaveURL('/book/3?convert=epub');
     });
@@ -279,7 +287,7 @@ test.describe('Audiobook production and playback', () => {
         await editor.fill('[旁白] 海雾散开了。\n[林夏] 我们出发吧。');
         await page.getByTestId('save-chapter').click();
         await page.getByTestId('confirm-workspace').click();
-        await expect(page.getByText('已完成', { exact: true })).toBeVisible({ timeout: 10_000 });
+        await expect(page.locator('[data-job-id="1"]').getByRole('link', { name: '查看有声书' })).toBeVisible({ timeout: 10_000 });
     });
 
     test('manages historical editions and links to studio casting', async ({ page, request }) => {

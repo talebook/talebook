@@ -77,6 +77,7 @@
                     </v-icon>
                     {{ t('audiobook.title') }}
                 </v-btn>
+                <slot name="reader-actions" />
                 <v-btn
                     v-if="book.can_create_audiobook"
                     :to="`/audio-studio/${book.id}?create=1`"
@@ -252,6 +253,22 @@
                                 </template>
                                 <v-list-item-title>{{ book.scope === 'private' ? t('book.setPublic') : t('book.setPrivate') }}</v-list-item-title>
                             </v-list-item>
+                            <v-list-item
+                                v-if="canShare"
+                                data-testid="book-action-share"
+                                @click="emit('share')"
+                            >
+                                <template #prepend>
+                                    <v-icon>mdi-share-variant-outline</v-icon>
+                                </template>
+                                <v-list-item-title>{{ t('share.entry') }}</v-list-item-title>
+                                <v-list-item-subtitle
+                                    v-if="book.scope === 'private'"
+                                    data-testid="book-action-share-private-hint"
+                                >
+                                    {{ t('share.privateBookHint') }}
+                                </v-list-item-subtitle>
+                            </v-list-item>
                             <v-divider />
                             <v-list-item @click="emit('delete-book')">
                                 <template #prepend>
@@ -263,6 +280,27 @@
                             </v-list-item>
                         </v-list>
                     </v-menu>
+                </div>
+            </div>
+
+            <div
+                v-if="isAdmin"
+                class="book-actions__owner book-actions__admin"
+                data-testid="book-admin-actions"
+            >
+                <h3 class="book-actions__subtitle">
+                    {{ t('book.adminActions') }}
+                </h3>
+                <div class="book-actions__grid book-actions__grid--owner">
+                    <v-btn
+                        color="primary"
+                        variant="outlined"
+                        prepend-icon="mdi-comment-text-multiple-outline"
+                        data-testid="book-action-annotation-merge"
+                        @click="emit('annotation-merge')"
+                    >
+                        {{ t('book.annotationMerge') }}
+                    </v-btn>
                 </div>
             </div>
         </div>
@@ -282,6 +320,8 @@ defineProps({
     hasMixedMediaFormats: { type: Boolean, default: false },
     bookToolActions: { type: Array, default: () => [] },
     settingMediaType: { type: Boolean, default: false },
+    canShare: { type: Boolean, default: false },
+    isAdmin: { type: Boolean, default: false },
 });
 
 const emit = defineEmits([
@@ -295,7 +335,9 @@ const emit = defineEmits([
     'set-media-type',
     'get-refer',
     'set-scope',
+    'share',
     'delete-book',
+    'annotation-merge',
 ]);
 
 const { t } = useI18n();

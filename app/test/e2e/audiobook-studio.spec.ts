@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 
 function tone(seconds = 1) {
     const wav = Buffer.alloc(44 + seconds * 16000);
@@ -79,7 +79,7 @@ test('design workflow persists a mix, auditions a selection, reuses an immutable
     await f.getByRole('button', { name: '开始识别角色' }).click();
     const progress = f.getByRole('progressbar', { name: '识别角色中' });
     await expect(progress).toHaveClass(/v-progress-linear--active/);
-    await expect(f.locator('.job-progress + .wizard-foot > .back:first-child')).toHaveText('书籍详情');
+    await expect(f.locator('.wizard-nav > .back:first-child')).toHaveText('书籍详情');
     await expect(progress).toHaveCSS('height', '4px');
     await expect(f.locator('progress')).toHaveCount(0);
     await expect(f.locator('.cast-list .item').first()).toContainText('旁白', { timeout: 45000 });
@@ -216,7 +216,7 @@ test('design workflow persists a mix, auditions a selection, reuses an immutable
         .toBe('published');
     expect(await (await request.get(publicPath)).body()).toEqual(oldAudio);
     await page.goto('/audio-studio');
-    await page.locator('a.project[href="/audio-studio/1"]').click();
+    await page.locator('a.project[href="/audio-studio/1?from=studio"]').click();
     await expect(row).toHaveText('这是新版本的台词。');
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(f.locator('#generate')).toBeVisible();
@@ -315,13 +315,13 @@ test('keeps Talebook navigation through setup and restores it when leaving the f
     await expect(page).toHaveURL(/audio-studio\/1\?create=1&project=[a-f0-9]{32}$/);
     await expect(frame.getByRole('heading', { name: '创建有声书' })).toBeVisible();
     await expect(page.locator('.upload-btn')).toHaveCount(0);
-    const back = frame.locator('.wizard-foot > .back:first-child');
+    const back = frame.locator('.wizard-nav > .back:first-child');
     await expect(back).toHaveText('有声书工作室');
-    await expect(frame.locator('.wizard > .back')).toHaveCount(0);
+    await expect(frame.locator('.wizard-foot > .back')).toHaveCount(0);
     const backBox = (await back.boundingBox())!;
     const start = (await frame.locator('#createJob').boundingBox())!;
     expect(backBox.x).toBeLessThan(start.x);
-    expect(Math.abs(backBox.y - start.y)).toBeLessThan(3);
+    expect(backBox.y + backBox.height).toBeLessThan(start.y);
     await expect(appbar).toBeVisible();
     const navigation = page.locator('.v-navigation-drawer');
     const menu = page.getByRole('button', { name: '切换侧边导航' });
@@ -333,7 +333,7 @@ test('keeps Talebook navigation through setup and restores it when leaving the f
     await menu.click();
     await expect(navigation).toHaveCSS('width', '56px');
     await frame.getByRole('button', { name: '开始识别角色' }).click();
-    await expect(frame.locator('.casting + .wizard-foot > .back:first-child')).toHaveText('有声书工作室', { timeout: 45000 });
+    await expect(frame.locator('.wizard:has(.casting) .wizard-nav > .back:first-child')).toHaveText('有声书工作室', { timeout: 45000 });
     await frame.getByRole('button', { name: '继续校对剧本' }).click({ timeout: 45000 });
     await expect(frame.getByRole('tab', { name: '剧本编辑' })).toBeVisible();
     await expect(appbar).toHaveCount(0);
@@ -1087,4 +1087,23 @@ test('sound library retries a failed load and cancels insertion when the panel c
     await f.locator('[data-panel="sfx"]').click();
     await add.click();
     await expect(f.locator('.track-row')).toHaveCount(2);
+});
+
+test('editor close keeps unsaved changes on failure and returns to the project list after retry', async ({ page }) => {
+    const { f, state } = await auditionProject(page);
+    await f.locator('#modeMarkdown').click();
+    const source = f.locator('#sourceText');
+    await source.fill((await source.inputValue()) + '\n[旁白] 离开前保存。');
+    const fail = async (route: Route) => route.fulfill({
+        json: { err: 'save.failed', msg: '暂时无法保存' },
+    });
+    await page.route('**/api/book/1/audio-studio', fail);
+    const close = f.locator('#closeStudio');
+    await close.click();
+    await expect(f.locator('#saveStatus')).toHaveText('未保存');
+    await expect(source).toHaveValue(/离开前保存/);
+    await page.unroute('**/api/book/1/audio-studio', fail);
+    await close.press('Enter');
+    await expect(page).toHaveURL('/audio-studio');
+    expect(state.draft.chapters[0].lines.at(-1)?.text).toBe('离开前保存。');
 });
