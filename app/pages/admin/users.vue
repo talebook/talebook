@@ -495,6 +495,7 @@
 
 <script setup>
 import { ref, onMounted, computed } from 'vue';
+import { useHead, useNuxtApp } from 'nuxt/app';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
 
@@ -563,7 +564,7 @@ const newUser = ref({
 const guestPermissions = ref({
     ALLOW_GUEST_READ: true,
     ALLOW_GUEST_DOWNLOAD: true,
-    ALLOW_GUEST_PUSH: true,
+    ALLOW_GUEST_PUSH: false,
     ALLOW_GUEST_UPLOAD: false,
 });
 
