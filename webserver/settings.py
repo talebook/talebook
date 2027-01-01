@@ -8,6 +8,8 @@ import os
 from social_core.pipeline import DEFAULT_AUTH_PIPELINE
 
 settings = {
+    "LAN_DISCOVERY_ENABLED": False,
+    "LAN_DISCOVERY_ENDPOINTS": [],
     'installed'     : False,
     "autoreload"    : True,
     "xsrf_cookies"  : False,

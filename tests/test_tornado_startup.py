@@ -25,6 +25,8 @@ class TestTornadoStartup(testing.AsyncHTTPTestCase):
         header_patch.start()
         self.addCleanup(header_patch.stop)
         super().setUp()
+        discovery = mock.Mock()
+        self._app.settings["discovery_manager"] = discovery
         # Exercise the production entry point without binding its configured
         # port, building a second book database, or starting a blocking loop.
         with (
@@ -32,15 +34,17 @@ class TestTornadoStartup(testing.AsyncHTTPTestCase):
             mock.patch.object(main, "setup_logging"),
             mock.patch.object(main, "make_app", return_value=self._app),
             mock.patch.object(main.tornado.httpserver, "HTTPServer") as server,
-            mock.patch.object(main.tornado.ioloop.IOLoop, "instance") as loop,
+            mock.patch.object(main.tornado.ioloop.IOLoop, "current") as loop,
+            mock.patch.object(main.signal, "signal"),
             mock.patch.object(main.tornado.ioloop, "PeriodicCallback") as email_poll,
         ):
             main.main()
             server.assert_called_once_with(self._app, xheaders=True, max_buffer_size=main.get_upload_size())
             server.return_value.listen.assert_called_once_with(main.options.port, main.options.host)
             loop.return_value.start.assert_called_once_with()
-            # 定时收书通过 IOLoop.instance() 拿到同一个事件循环，启动回归不能被它绕开。
-            loop.return_value.add_callback.assert_called_once_with(main.pull_email_books)
+            loop.return_value.add_callback.assert_any_call(discovery.start)
+            loop.return_value.run_sync.assert_called_once_with(discovery.close)
+            loop.return_value.add_callback.assert_any_call(main.pull_email_books)
             email_poll.return_value.start.assert_called_once_with()
             self.assertEqual(email_poll.call_args.args[1], email_import.PULL_INTERVAL_MS)
 
