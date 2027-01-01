@@ -11,6 +11,7 @@
                 </v-chip>
             </div>
             <div class="imports-title-actions">
+                <EmailImportSettings @pulled="getDataFromApi" />
                 <v-chip
                     v-if="needsSettingsAttention"
                     size="small"
@@ -193,6 +194,12 @@
             <v-tab value="failed">
                 {{ t('admin.imports.tab.failed') }} ({{ count_failed }})
             </v-tab>
+            <v-tab
+                v-if="countRejected"
+                value="rejected"
+            >
+                {{ t('admin.imports.email.rejected') }} ({{ countRejected }})
+            </v-tab>
         </v-tabs>
         <v-data-table-server
             v-model="selected"
@@ -200,6 +207,7 @@
             class="elevation-1 text-body-2"
             show-select
             item-value="hash"
+            :item-selectable="(item) => !item.data?.email"
             :search="search"
             :headers="headers"
             :items="items"
@@ -208,9 +216,33 @@
             :items-per-page="itemsPerPage"
             @update:options="updateOptions"
         >
+            <template #item.path="{ item }">
+                <div
+                    v-if="item.data?.email"
+                    class="email-attachment"
+                >
+                    <div>{{ item.data.email.filename }}</div>
+                    <div class="text-medium-emphasis">
+                        {{ t('admin.imports.email.source', [item.data.email.sender || t('admin.imports.email.unknownSender'), Math.ceil(item.data.email.size / 1024)]) }}
+                    </div>
+                    <div v-if="item.data.email.subject">
+                        {{ item.data.email.subject }}
+                    </div>
+                </div>
+                <template v-else>
+                    {{ item.path }}
+                </template>
+            </template>
             <template #item.status="{ item }">
                 <v-chip
-                    v-if="item.status == 'ready'"
+                    v-if="item.status === 'email_pending' || item.status === 'email_rejected'"
+                    size="small"
+                    :color="item.status === 'email_pending' ? 'info' : 'default'"
+                >
+                    {{ t(item.status === 'email_pending' ? 'admin.imports.email.pending' : 'admin.imports.email.rejected') }}
+                </v-chip>
+                <v-chip
+                    v-else-if="item.status == 'ready'"
                     size="small"
                     color="success"
                 >
@@ -272,7 +304,7 @@
                     size="small"
                     color="error"
                 >
-                    {{ t('admin.imports.status.failed') }}
+                    {{ t(item.data?.email_error === 'content_conflict' ? 'admin.imports.email.contentConflict' : 'admin.imports.status.failed') }}
                 </v-chip>
                 <v-chip
                     v-else-if="item.status == 'new'"
@@ -317,8 +349,35 @@
                     v-else
                     target="_blank"
                     :href="withBasePath(`/book/${item.book_id}`)"
-                >{{ item.title }}</a> <br>
-                {{ t('admin.imports.label.author') }}：{{ item.author }}
+                >{{ item.title }}</a>
+                <template v-if="!item.data?.email || item.author">
+                    <br>{{ t('admin.imports.label.author') }}：{{ item.author }}
+                </template>
+                <div
+                    v-if="item.data?.email && ['email_pending', 'failed'].includes(item.status)"
+                    class="email-review-actions"
+                >
+                    <v-btn
+                        size="small"
+                        variant="tonal"
+                        color="primary"
+                        :loading="emailReview?.hash === item.hash && emailReview.action === 'approve'"
+                        :disabled="Boolean(emailReview)"
+                        @click="reviewEmail(item, 'approve')"
+                    >
+                        {{ t(item.status === 'failed' ? 'admin.imports.email.retryImport' : 'admin.imports.email.approve') }}
+                    </v-btn>
+                    <v-btn
+                        v-if="item.status === 'email_pending'"
+                        size="small"
+                        variant="text"
+                        :loading="emailReview?.hash === item.hash && emailReview.action === 'reject'"
+                        :disabled="Boolean(emailReview)"
+                        @click="reviewEmail(item, 'reject')"
+                    >
+                        {{ t('admin.imports.email.reject') }}
+                    </v-btn>
+                </div>
             </template>
         </v-data-table-server>
     </v-card>
@@ -439,6 +498,17 @@
                     >
                         {{ t('admin.imports.settings.moveDisabled') }}
                     </v-alert>
+                </section>
+
+                <section class="settings-section">
+                    <v-switch
+                        v-model="settingsDraft.series_from_folder"
+                        color="primary"
+                        :label="t('admin.imports.settings.seriesFromFolder')"
+                        :hint="t('admin.imports.settings.seriesFromFolderHint')"
+                        :disabled="settingsSaving"
+                        persistent-hint
+                    />
                 </section>
 
                 <section class="settings-section">
@@ -604,12 +674,14 @@ const total = ref(0);
 const loading = ref(false);
 const itemsPerPage = ref(100);
 const options = ref({ page: 1, itemsPerPage: 100, sortBy: [{ key: 'create_time', order: 'desc' }] });
+let listRequestId = 0;
 
 const count_todo = ref(0);
 const count_done = ref(0);
 const count_failed = ref(0);
 const import_mode = ref('copy');
 const auto_watch_enabled = ref(false);
+const series_from_folder = ref(false);
 const directory_check = ref(null);
 const watch_status = ref({ state: 'off', queued: 0, running: 0, failed: 0, last_scan_at: null });
 const opdsImportDialogVisible = ref(false);
@@ -621,6 +693,7 @@ const settingsDraft = ref({
     scan_upload_path: '/data/books/imports/',
     import_mode: 'copy',
     auto_watch_enabled: false,
+    series_from_folder: false,
     directory_check: null,
 });
 const directoryChecking = ref(false);
@@ -760,6 +833,7 @@ const onFilterChange = () => {
 };
 
 const getDataFromApi = () => {
+    const requestId = ++listRequestId;
     loading.value = true;
     const { page, itemsPerPage, sortBy } = options.value;
 
@@ -775,6 +849,7 @@ const getDataFromApi = () => {
 
     $backend('/admin/scan/list?' + data.toString())
         .then((rsp) => {
+            if (requestId !== listRequestId) return;
             if (rsp.err != 'ok') {
                 items.value = [];
                 total.value = 0;
@@ -790,9 +865,10 @@ const getDataFromApi = () => {
             count_done.value = rsp.summary.done;
             count_todo.value = rsp.summary.todo;
             count_failed.value = rsp.summary.failed || 0;
+            countRejected.value = rsp.summary.rejected || 0;
         })
         .finally(() => {
-            loading.value = false;
+            if (requestId === listRequestId) loading.value = false;
         });
 };
 
@@ -802,6 +878,7 @@ const applyImportSettings = (settings) => {
     scan_dir.value = settings.scan_upload_path || scan_dir.value;
     import_mode.value = settings.import_mode || 'copy';
     auto_watch_enabled.value = Boolean(settings.auto_watch_enabled);
+    series_from_folder.value = Boolean(settings.series_from_folder);
     directory_check.value = settings.directory_check || null;
     watch_status.value = settings.watch_status || watch_status.value;
 };
@@ -811,6 +888,7 @@ const resetSettingsDraft = () => {
         scan_upload_path: scan_dir.value,
         import_mode: import_mode.value,
         auto_watch_enabled: auto_watch_enabled.value,
+        series_from_folder: series_from_folder.value,
         directory_check: directory_check.value,
     };
     settingsError.value = '';
@@ -843,10 +921,12 @@ const closeSettingsDialog = () => {
         path: settingsDraft.value.scan_upload_path,
         mode: settingsDraft.value.import_mode,
         watch: settingsDraft.value.auto_watch_enabled,
+        series: settingsDraft.value.series_from_folder,
     }) !== JSON.stringify({
         path: scan_dir.value,
         mode: import_mode.value,
         watch: auto_watch_enabled.value,
+        series: series_from_folder.value,
     });
     if (draftChanged && !window.confirm(t('admin.imports.settings.discardConfirm'))) {
         return;
@@ -907,6 +987,7 @@ const saveImportSettings = () => {
             scan_upload_path: settingsDraft.value.scan_upload_path,
             import_mode: settingsDraft.value.import_mode,
             auto_watch_enabled: settingsDraft.value.auto_watch_enabled,
+            series_from_folder: settingsDraft.value.series_from_folder,
         }),
     }).then((rsp) => {
         if (rsp.err !== 'ok') {
@@ -1020,6 +1101,31 @@ const openOpdsImportDialog = () => {
     opdsImportDialogVisible.value = true;
 };
 
+const countRejected = ref(0);
+const emailReview = ref(null);
+const emailReviewErrors = {
+    'email_import.conflict': 'conflict',
+    'email_import.content_conflict': 'content_conflict',
+};
+const reviewEmail = async (item, action) => {
+    if (action === 'reject' && !window.confirm(t('admin.imports.email.confirmReject', [item.data.email.filename]))) return;
+    emailReview.value = { hash: item.hash, action };
+    try {
+        const response = await $backend('/admin/import/email/review', {
+            method: 'POST',
+            body: JSON.stringify(emailReview.value),
+        });
+        if (response.err !== 'ok' && $alert) {
+            $alert('error', t(`admin.imports.email.errors.${emailReviewErrors[response.err] || 'import_failed'}`));
+        }
+    } catch {
+        if ($alert) $alert('error', t('admin.imports.email.errors.import_failed'));
+    } finally {
+        emailReview.value = null;
+        getDataFromApi();
+    }
+};
+
 onMounted(() => {
     getDataFromApi();
     getImportSettings();
@@ -1027,6 +1133,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+    listRequestId++;
     taskDisposed = true;
     clearTimeout(taskTimer);
 });
@@ -1074,6 +1181,19 @@ useHead(() => ({
 
 .imports-help {
     font-size: 0.875rem;
+}
+
+.email-review-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-block: 4px;
+}
+
+.email-attachment {
+    min-inline-size: 9rem;
+    max-inline-size: 24rem;
+    overflow-wrap: anywhere;
 }
 
 .imports-dialog-title {

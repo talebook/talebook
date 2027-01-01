@@ -100,6 +100,12 @@
 
             <template v-if="err == 'ok'">
                 <template v-if="store.user.is_login">
+                    <span
+                        class="d-sr-only"
+                        role="status"
+                    >
+                        {{ messages.length ? t('messages.unreadSiteNotifications', { count: messages.length }) : '' }}
+                    </span>
                     <v-menu
                         v-if="display.mdAndUp.value && messages.length > 0"
                         offset-y
@@ -109,6 +115,7 @@
                         <template #activator="{ props }">
                             <v-btn
                                 v-bind="props"
+                                :aria-label="t('messages.siteNotifications')"
                                 icon
                             >
                                 <v-icon>mdi-bell</v-icon>
@@ -120,7 +127,7 @@
                             width="400"
                         >
                             <v-list-item
-                                v-for="(msg, idx) in messages"
+                                v-for="msg in messages"
                                 :key="msg.id"
                             >
                                 <template #prepend>
@@ -148,13 +155,24 @@
                                 <v-list-item-subtitle>{{ msg.create_time }}</v-list-item-subtitle>
 
                                 <template #append>
-                                    <v-btn @click.prevent="hidemsg(idx, msg.id)">
+                                    <v-btn @click.prevent="store.hideMessage(msg.id)">
                                         {{ t('messages.ok') }}
                                     </v-btn>
                                 </template>
                             </v-list-item>
                         </v-list>
                     </v-menu>
+
+                    <!-- 站内 AI 助手入口（仅登录且管理员开启模块时显示） -->
+                    <v-btn
+                        v-if="store.sys.ai_assistant_enabled"
+                        :aria-label="t('aiAssistant.open')"
+                        icon
+                        data-testid="ai-assistant-entry"
+                        @click="assistantOpen = true"
+                    >
+                        <v-icon>mdi-robot-outline</v-icon>
+                    </v-btn>
 
                     <!-- 主题切换按钮 -->
                     <v-btn
@@ -185,7 +203,7 @@
                                 v-for="localeItem in allLocales"
                                 :key="localeItem.code"
                                 :active="localeItem.code === locale"
-                                @click="setLocale(localeItem.code)"
+                                @click="$selectLocale(localeItem.code)"
                             >
                                 <template #prepend>
                                     <v-icon v-if="localeItem.code === locale">
@@ -310,7 +328,7 @@
                                 v-for="localeItem in allLocales"
                                 :key="localeItem.code"
                                 :active="localeItem.code === locale"
-                                @click="setLocale(localeItem.code)"
+                                @click="$selectLocale(localeItem.code)"
                             >
                                 <template #prepend>
                                     <v-icon v-if="localeItem.code === locale">
@@ -469,6 +487,7 @@
             <HeaderDrawerControls v-if="!display.mdAndUp.value" />
             <SidebarHelpMenu />
         </v-navigation-drawer>
+        <AiAssistantDialog v-model="assistantOpen" />
     </div>
 </template>
 
@@ -481,15 +500,17 @@ import NavigationRail from '@/components/NavigationRail.vue';
 import SidebarHelpMenu from '@/components/SidebarHelpMenu.vue';
 import HeaderSearch from '@/components/HeaderSearch.vue';
 import HeaderDrawerControls from '@/components/HeaderDrawerControls.vue';
+import AiAssistantDialog from '@/components/AiAssistantDialog.vue';
 import { useI18n } from '#i18n';
 
 const store = useMainStore();
 const display = useDisplay();
 const router = useRouter();
 const route = useRoute();
-const { locale, locales, setLocale, t } = useI18n();
+const { locale, locales, t } = useI18n();
 
 const err = ref('');
+const assistantOpen = ref(false);
 const openedGroups = ref([]);
 const { sidebar, rail, toggleDrawer } = useNavigationDrawer(display.mdAndUp);
 const btn_search = ref(false);
@@ -537,10 +558,6 @@ function toggleMobileSearch(event) {
     btn_search.value = !btn_search.value;
     if (btn_search.value) nextTick(() => mobileSearch.value?.focus());
     else event.currentTarget?.focus();
-}
-
-function hidemsg(idx, msgid) {
-    store.hideMessage(idx, msgid);
 }
 
 function toggleTheme() {

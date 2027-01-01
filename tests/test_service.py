@@ -215,6 +215,32 @@ class TestExtract(TestWithUserLogin):
 class TestAsyncServiceSession(TestWithUserLogin):
     """session 重构后的回归：AsyncService.session 按线程隔离，任务结束后可关闭"""
 
+    def test_mail_arguments_stay_out_of_service_logs(self):
+        from webserver.services import AsyncService
+        from webserver.services.mail import MailService
+
+        mail = MailService()
+        body = "https://example.invalid/api/active/reader/private-token"
+        # 账号邮件直接等待 SMTP 结果。另行包装同一方法，覆盖服务队列的日志脱敏。
+        queued_send = AsyncService.register_service(MailService.send_mail)
+        queue = mock.Mock()
+        with (
+            self.assertLogs(level="INFO") as logs,
+            mock.patch.object(mail, "do_send_mail") as send,
+            mock.patch.object(mail, "start_service", return_value=queue) as start,
+            mock.patch.object(AsyncService, "async_mode", side_effect=[False, True]),
+        ):
+            mail.send_mail("from", "to", "subject", body)
+            start.assert_not_called()
+            queued_send(mail, "from", "to", "subject", body)
+            queued_send(mail, "from", "to", "subject", body=body)
+            queue.get.side_effect = [queue.put.call_args.args[0], StopIteration]
+            with self.assertRaises(StopIteration):
+                mail.loop(start.call_args.args[0], queue)
+        self.assertEqual(send.call_count, 3)
+        self.assertIn("send_mail", str(logs.output))
+        self.assertNotIn("private-token", str(logs.output))
+
     def test_session_is_thread_local(self):
         import threading
 

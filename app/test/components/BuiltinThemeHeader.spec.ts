@@ -47,12 +47,12 @@ vi.mock('@/stores/main', () => ({
     useMainStore: () => storeState,
 }));
 
-mockNuxtImport('useRouter', () => {
-    return () => ({ push: pushMock });
+mockNuxtImport('useRouter', (original) => {
+    return () => ({ ...(original() || {}), push: pushMock });
 });
 
-mockNuxtImport('useRoute', () => {
-    return () => routeState;
+mockNuxtImport('useRoute', (original) => {
+    return () => ({ ...(original() || {}), ...routeState });
 });
 
 const vuetify = createVuetify({ components, directives });

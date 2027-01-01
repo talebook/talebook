@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>批量将元数据写入文件</title>
+<style>
+  body { font: 1rem/1.65 system-ui, sans-serif; max-width: 70ch; margin: 2rem auto; padding: 0 1rem; }
+  h1, h2 { line-height: 1.25; }
+  code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+<h1>批量将元数据写入文件</h1>
+<p>2026-12-07 · webserver / app · <strong>ACTIVE</strong> · <a href="https://github.com/talebook/talebook/issues/1082">TB-596 / GitHub #1082</a></p>
+<h2>原始诉求与目标</h2>
+<p>开发者在书库更新资料后，希望直接将最新资料写入多本电子书，省去逐本点击。单本详情页已有独立写入操作。管理员在图书管理页勾选书籍后，可通过一次操作写入并看到每本的结果。</p>
+<h2>方案</h2>
+<ul>
+  <li>保留显式写入。使用现有书库元数据和单本写入路径，同步现有支持的 EPUB、AZW3、PDF。仅索引的外部文件保留只读保护。</li>
+  <li>写入同目录的临时副本，重新打开并解析内嵌书名与作者，校验通过后替换原文件。每个格式独立处理，批量结果提供逐本、逐格式的失败原因。</li>
+  <li>图书管理页显示选中数量和确认说明。请求分批串行发送，弹窗展示进度和失败明细。新接口沿用管理页权限和已选书籍 ID。</li>
+</ul>
+<h2>QA 复验修订</h2>
+<p>在同盘暂存副本完成写入和回读后复制并校验原文件的访问权限和所有者，无法保留时停止替换。单本及批量请求共用受限的 Calibre 后台工作进程，保留每个格式的独立结果。EPUB 将书库中留空且支持清除的字段写入文件并回读校验。</p>
+<p>第二轮复验补齐 Windows 强制完整性标签的复制与比较。EPUB 使用 Calibre 的常规元数据写入，并仅清除包文档中对应的四类空字段，保留书库中没有的文件标识符。</p>
+<p>Ubuntu 精简运行时缺少 Calibre 的本机工作进程启动器。在缺少该启动器的 Linux 环境，通过当前 Python 引导同一 Calibre IPC 工作入口，并传入 Calibre 安装路径。EPUB 真实写回用例使用独立临时书库，避免改变共享上传测试的书籍 ID 序列。</p>
+<h2>影响范围</h2>
+<p>单本文件写入、管理页批量操作、前后端消息及 <code>spec/元数据.md</code>。</p>
+<h2>测试结果</h2>
+<p>Ubuntu 同镜像摘要的基线 <code>0b349230</code> 作业通过了文档上传用例，旧 PR 提交 <code>573d6156</code> 作业报告 <code>items.book_id</code> 唯一约束失败和 5 项工作进程启动失败。同一旧 PR 作业的 POSIX 所有者、组和权限验证通过。首次修复后的 Ubuntu 作业通过工作进程启动、四项写回、POSIX 权限与文档上传验证。EPUB 3 剩余用例的写回前断言依赖 Calibre 8.5 未提供的裸 HTTPS 标识符映射，因此改为前后直接核对包文档中的标识符。</p>
+<p>第二轮复验使用 Windows Calibre 容器运行 <code>tests/windows/server-tests.ps1</code>，筛选 <code>SaveMeta</code>，13 项通过，1 项 POSIX 用例按平台跳过。Windows 回归比对写回前后的高完整性标签、显式 DACL、继承保护、所有者与组。真实 Calibre 书库分别写回 EPUB 2 和 EPUB 3 后，验证了清空字段与只存在于文件中的标识符，并确认 EPUB 3 的非丛书集合仍存在。</p>
+<p>QA 修复在 Windows Calibre 容器中复跑 <code>tests/windows/server-tests.ps1</code>，以 <code>(SaveMeta or TestDemoMode or TestBookDeleteFormat or TestBookSeparate) and not test_separate_success</code> 筛选，44 项通过，1 项 POSIX 权限用例因平台跳过。验证覆盖 Windows 显式 ACL、继承保护、所有者与组保持，无法保留权限时原文件保留，慢写入期间并行 API 正常响应，以及真实书库清空 EPUB 标签、出版社、简介和丛书后重新打开文件核验。Windows 的书籍分离 503 已由 QA 对照基线确认。此次补丁只调整后端实现和测试，沿用原界面交互。</p>
+<ul>
+  <li>Windows Calibre 容器运行 <code>tests/windows/server-tests.ps1</code>，筛选 <code>SaveMeta or TestDemoMode</code>，通过 30 项。用 EPUB、AZW3 和 PDF 实际文件验证书名与作者，另验证 EPUB 的出版社与标签、缺失文件、仅索引文件、权限及校验失败时保留原件。</li>
+  <li>Playwright Chromium 运行 <code>admin.spec.ts -g 'Bulk metadata write'</code>，通过 1 项。隔离测试覆盖未选书、取消、分两次提交、写入中状态、逐本失败原因，以及 320 px 宽时使用 Escape 关闭并恢复焦点。</li>
+  <li>对本分支相对 <code>master</code> 的完整变更进行 <code>interface-review full</code>。检查图书管理页工具栏、确认弹窗与结果，修正了结果与返回操作的焦点。对照截图核对了中文文案、文字层级和 Vuetify 主题，相关界面无待处理的高或中严重度问题。</li>
+  <li>Ruff、前端 ESLint 和规格检查通过，ESLint 报告仓库已有布局格式警告。扩展运行时，现有 <code>TestBookSeparate.test_separate_success</code> 的全局文件存在模拟使请求触发维护检查并返回 503。</li>
+</ul>
+</main>
+</body>
+</html>

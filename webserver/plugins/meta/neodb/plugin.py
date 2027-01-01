@@ -12,6 +12,11 @@ from webserver.plugins.runtime.domains import MetadataQuery
 from .api import KEY
 
 
+# 自动补全与搜索页都取多条候选，交由平台按书名/作者筛选。NeoDB 的候选解析自同一次
+# 搜索结果页，多取不产生额外请求，因此与搜索页上限保持一致。
+SEARCH_MAX_COUNT = 5
+
+
 class NeodbMetaPlugin:
     """NeoDB 信息源插件 —— 通过 NeoDB 聚合搜索接口查询图书元数据。"""
 
@@ -21,7 +26,7 @@ class NeodbMetaPlugin:
         query = isbn or title
         if not query:
             return []
-        items = api.search(query, max_count=1)
+        items = api.search(query, max_count=SEARCH_MAX_COUNT)
         results = []
         for item in items:
             try:

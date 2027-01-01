@@ -1,9 +1,11 @@
 import json
+import threading
 from unittest import mock
 
 from tornado import httputil, testing, web
 
 from webserver import main
+from webserver.services import email_import
 
 
 class TestTornadoStartup(testing.AsyncHTTPTestCase):
@@ -31,11 +33,16 @@ class TestTornadoStartup(testing.AsyncHTTPTestCase):
             mock.patch.object(main, "make_app", return_value=self._app),
             mock.patch.object(main.tornado.httpserver, "HTTPServer") as server,
             mock.patch.object(main.tornado.ioloop.IOLoop, "instance") as loop,
+            mock.patch.object(main.tornado.ioloop, "PeriodicCallback") as email_poll,
         ):
             main.main()
             server.assert_called_once_with(self._app, xheaders=True, max_buffer_size=main.get_upload_size())
             server.return_value.listen.assert_called_once_with(main.options.port, main.options.host)
             loop.return_value.start.assert_called_once_with()
+            # 定时收书通过 IOLoop.instance() 拿到同一个事件循环，启动回归不能被它绕开。
+            loop.return_value.add_callback.assert_called_once_with(main.pull_email_books)
+            email_poll.return_value.start.assert_called_once_with()
+            self.assertEqual(email_poll.call_args.args[1], email_import.PULL_INTERVAL_MS)
 
     def test_startup_serves_normal_http_request(self):
         response = self.fetch("/", request_timeout=2)
@@ -74,3 +81,26 @@ class TestTornadoStartup(testing.AsyncHTTPTestCase):
             with self.subTest(value=value):
                 with self.assertRaises(httputil.HTTPInputError):
                     httputil.HTTPHeaders().add("Content-Disposition", value, _chars_are_bytes=False)
+
+    def test_scheduled_email_pull_does_not_block_the_loop(self):
+        release = threading.Event()
+        started = threading.Event()
+        seen = {}
+
+        class BlockingMailboxImport:
+            def pull(self):
+                seen["thread"] = threading.current_thread()
+                started.set()
+                release.wait(5)
+
+        with mock.patch.object(email_import, "EmailImportService", BlockingMailboxImport):
+            main.pull_email_books()
+            self.assertTrue(started.wait(5))
+
+        worker = seen["thread"]
+        self.addCleanup(lambda: (release.set(), worker.join(5)))
+        # 回调已经返回而拉取还在排队，事件循环和启动流程都不会被它拖住。
+        self.assertTrue(worker.is_alive())
+        self.assertIsNot(worker, threading.current_thread())
+        # 守护线程让进程在拉取尚未结束时也能退出。
+        self.assertTrue(worker.daemon)

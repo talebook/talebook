@@ -296,6 +296,17 @@ def test_existing_connection_can_update_config_without_rotating_secret(db_sessio
     assert SecretCipher(SETTINGS).decrypt(secret.ciphertext) == {"token": "first-secret"}
 
 
+def test_explicit_install_approves_previously_unapproved_catalog_entry(db_session):
+    installation = install_builtin(
+        db_session, PLUGIN_KEY, installed_by=1, enabled=False, create_permissions=False, registry=TEST_REGISTRY
+    )
+    permissions = db_session.query(PluginPermission).filter(PluginPermission.installation_id == installation.id)
+    assert permissions.count() == 0
+    install_builtin(db_session, PLUGIN_KEY, installed_by=7, registry=TEST_REGISTRY)
+    assert permissions.count() == 2
+    assert all(item.approved_by == 7 and item.revoked_at is None for item in permissions)
+
+
 def test_reinstall_does_not_silently_reapprove_revoked_permissions(db_session):
     installation = install_builtin(db_session, PLUGIN_KEY, installed_by=7, registry=TEST_REGISTRY)
     permission = (
