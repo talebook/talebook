@@ -30,10 +30,12 @@ KOMGA_READER_VERSION = "d49a2e808601c7fc9b892a6c019a92eed017fd16"
 
 class ComicHandlerMixin:
     def _can_user_view_book(self, book_id, user):
+        if not user or not user.can_view():
+            return False
         item = self.session.get(Item, int(book_id))
         if not item or item.scope != "private":
             return True
-        return bool(user and (user.is_admin() or item.collector_id == user.id))
+        return bool(user.is_admin() or item.collector_id == user.id)
 
     def get_authorized_comic(self, book_id, authenticated_user=None):
         book_id = int(book_id)

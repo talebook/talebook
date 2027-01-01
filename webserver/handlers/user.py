@@ -419,38 +419,43 @@ class UserInfo(BaseHandler):
         last_week = datetime.datetime.now() - datetime.timedelta(days=7)
         count_all_users = self.session.query(func.count(Reader.id)).scalar()
         count_hot_users = self.session.query(func.count(Reader.id)).filter(Reader.access_time > last_week).scalar()
-        private_book_ids = self._get_private_book_ids()
-        # 使用BaseHandler的锁来保护数据库连接的访问
-        with self._db_lock:
-            books_count = len(self.cache.all_book_ids() - private_book_ids)
-            if private_book_ids:
-                # 与分类列表一致：只统计当前访问者可见书籍关联的分类与格式。
-                where = " WHERE book NOT IN (SELECT value FROM json_each(?))"
-                params = (json.dumps(sorted(private_book_ids)),)
-                counts = {}
-                for key, table, column in (
-                    ("tags", "books_tags_link", "tag"),
-                    ("authors", "books_authors_link", "author"),
-                    ("publishers", "books_publishers_link", "publisher"),
-                    ("series", "books_series_link", "series"),
-                    ("formats", "data", "format"),
-                ):
-                    sql = "SELECT COUNT(DISTINCT %s) FROM %s%s" % (column, table, where)
-                    counts[key] = self.cache.backend.conn.get(sql, params)[0][0]
-                formats_count = counts["formats"]
-                tags_count = counts["tags"]
-                authors_count = counts["authors"]
-                publishers_count = counts["publishers"]
-                series_count = counts["series"]
-            else:
-                # 获取格式数量
-                sql = "SELECT COUNT(DISTINCT format) FROM data"
-                formats_count = self.cache.backend.conn.get(sql)[0][0]
-                tags_count = len(db.all_tags())
-                authors_count = len(db.all_authors())
-                publishers_count = len(db.all_publishers())
-                series_count = len(db.all_series())
-            last_modified = db.last_modified().strftime("%Y-%m-%d")
+        if not self.can_view_books():
+            books_count = tags_count = authors_count = publishers_count = series_count = formats_count = 0
+            with self._db_lock:
+                last_modified = db.last_modified().strftime("%Y-%m-%d")
+        else:
+            private_book_ids = self._get_private_book_ids()
+            # 使用BaseHandler的锁来保护数据库连接的访问
+            with self._db_lock:
+                books_count = len(self.cache.all_book_ids() - private_book_ids)
+                if private_book_ids:
+                    # 与分类列表一致：只统计当前访问者可见书籍关联的分类与格式。
+                    where = " WHERE book NOT IN (SELECT value FROM json_each(?))"
+                    params = (json.dumps(sorted(private_book_ids)),)
+                    counts = {}
+                    for key, table, column in (
+                        ("tags", "books_tags_link", "tag"),
+                        ("authors", "books_authors_link", "author"),
+                        ("publishers", "books_publishers_link", "publisher"),
+                        ("series", "books_series_link", "series"),
+                        ("formats", "data", "format"),
+                    ):
+                        sql = "SELECT COUNT(DISTINCT %s) FROM %s%s" % (column, table, where)
+                        counts[key] = self.cache.backend.conn.get(sql, params)[0][0]
+                    formats_count = counts["formats"]
+                    tags_count = counts["tags"]
+                    authors_count = counts["authors"]
+                    publishers_count = counts["publishers"]
+                    series_count = counts["series"]
+                else:
+                    # 获取格式数量
+                    sql = "SELECT COUNT(DISTINCT format) FROM data"
+                    formats_count = self.cache.backend.conn.get(sql)[0][0]
+                    tags_count = len(db.all_tags())
+                    authors_count = len(db.all_authors())
+                    publishers_count = len(db.all_publishers())
+                    series_count = len(db.all_series())
+                last_modified = db.last_modified().strftime("%Y-%m-%d")
 
         from webserver.services.ai_assistant import ai_configured, assistant_enabled, effective_ai_settings
 

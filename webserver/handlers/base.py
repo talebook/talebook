@@ -660,12 +660,22 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
 
     def can_view_book(self, book_id):
         """返回当前访问者是否有权查看指定图书。"""
+        if not self.can_view_books():
+            return False
         from webserver.services.library_access import can_view_book
 
         return can_view_book(self.session, book_id, self.user_id(), self.is_admin())
 
+    def can_view_books(self):
+        """Return whether the current visitor may browse the library."""
+        # Guests retain the public browsing default; an explicit uppercase V
+        # disables browsing for a logged-in reader, including administrators.
+        return self.current_user is None or self.current_user.can_view()
+
     def _get_private_book_ids(self):
-        """返回当前用户无权查看的 scope=private 书籍 ID 集合"""
+        """返回当前用户无权查看的书籍 ID 集合（不含浏览权限时包含全部书籍）"""
+        if not self.can_view_books():
+            return set(self.cache.all_book_ids())
         from webserver.services.library_access import private_book_ids
 
         return private_book_ids(self.session, self.user_id(), self.is_admin())

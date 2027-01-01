@@ -1392,7 +1392,8 @@
         "permissionPush": "Push",
         "permissionRead": "Read",
         "demoAccountLocked": "Actions are locked for this account in demo mode",
-        "allowReview": "Allow writing reviews"
+        "allowReview": "Allow writing reviews",
+        "permissionView": "Browse"
       },
       "placeholder": {
         "username": "Please enter username, starting with lowercase letters",
