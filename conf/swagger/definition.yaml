@@ -286,6 +286,57 @@ paths:
       tags:
       - user - book_detail | 书籍详情与操作
 
+  /api/book/download_quota:
+    get:
+      summary: 查询当前身份今日下载配额状态
+      description: 返回当前登录读者或访客按站点自然日统计的已用次数、上限和是否仍可下载；不扣减配额。访客按 IP 归并（IPv6 按 /64），管理员账号返回 exempt=true 且不受限。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。err 为 ok 或 quota.exceeded；超额时 allowed=false，并带 used、quota、scope 与 msg。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  allowed:
+                    type: boolean
+                  used:
+                    type: integer
+                  quota:
+                    type: integer
+                  scope:
+                    type: string
+                    enum:
+                    - reader
+                    - guest
+                  exempt:
+                    type: boolean
+                  enabled:
+                    type: boolean
+                  msg:
+                    type: string
+      parameters:
+      - name: book_id
+        in: query
+        required: false
+        schema:
+          type: integer
+        description: 可选；传入今日已计数的同一本书时，同窗口重试或访客同日同书仍视为允许。
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+        description: 可选；读者同一本书同一格式在 1 小时窗口内的续传、分段和重试只计一次。
+      tags:
+      - user - book_detail | 书籍详情与操作
+
+
+
   /api/book/{book_id}.{format}:
     parameters:
     - name: book_id
@@ -356,6 +407,37 @@ paths:
           description: 书籍不可见或指定文件不存在。
         '416':
           description: 请求的字节区间无效。
+        '429':
+          description: 今日下载次数已达配额上限，未开始传输文件。响应为 JSON（err=quota.exceeded、allowed=false、used、quota、scope、msg），并带 X-Download-Quota-Used 与 X-Download-Quota-Limit 响应头。
+          headers:
+            X-Download-Quota-Used:
+              schema:
+                type: integer
+            X-Download-Quota-Limit:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: quota.exceeded
+                  allowed:
+                    type: boolean
+                    example: false
+                  used:
+                    type: integer
+                  quota:
+                    type: integer
+                  scope:
+                    type: string
+                    enum:
+                    - reader
+                    - guest
+                  msg:
+                    type: string
       parameters:
       - name: inline
         in: query
@@ -4819,6 +4901,15 @@ paths:
                               type: boolean
                             can_edit:
                               type: boolean
+                            download_quota:
+                              type: integer
+                              description: 每日配额覆盖值；-1 跟随全局，0 不限制，大于 0 为指定次数。
+                            download_quota_used:
+                              type: integer
+                              description: 今日已成功计数的下载次数。
+                            download_quota_limit:
+                              type: integer
+                              description: 当前生效的每日上限；0 表示不限制。
                       total:
                         type: integer
               example:
@@ -4873,7 +4964,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.username.invalid、params.email.invalid、params.password.invalid、params.fields.invalid、params.fields.required、params.permission.invalid、params.user.invalid、params.user.not_exist、db.error、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.username.invalid、params.email.invalid、params.password.invalid、params.fields.invalid、params.fields.required、params.permission.invalid、params.max_upload_books、params.download_quota.invalid、params.user.invalid、params.user.not_exist、db.error、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -4917,6 +5008,11 @@ paths:
                 permission:
                   type: string
                   description: 用户权限代码。
+                download_quota:
+                  type: integer
+                  minimum: -1
+                  maximum: 100000
+                  description: 读者每日配额覆盖值；-1 跟随全局，0 不限制，大于 0 为指定每日次数。管理员账号始终豁免。
         description: 新账号需要 username、name、email、password。编辑账号传 id 和变化字段。传 id 和 delete=true 删除该账号。
       tags:
       - admin - account | 账户
@@ -5025,6 +5121,26 @@ paths:
                         type: boolean
                         default: true
                         description: 允许普通登录用户为可阅读的书创建、管理和发布自己的有声书项目。关闭后仅管理员可使用工作室。
+                      ENABLE_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用登录读者每日下载配额。
+                      GLOBAL_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 0
+                        description: 读者默认每日下载上限；0 表示不限制。
+                      ENABLE_GUEST_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用未登录访客每日下载配额。
+                      GUEST_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 10
+                        description: 访客每日下载上限；0 表示不限制。
                       AUDIOBOOK_BACKUP_RETENTION:
                         type: integer
                       MAX_CHUNK_COUNT:
@@ -5046,6 +5162,10 @@ paths:
                   INVITE_CODE: 示例
                   DOWNLOAD_FILENAME_FORMAT: 示例
                   ALLOW_AUDIOBOOK_STUDIO: true
+                  ENABLE_DOWNLOAD_QUOTA: false
+                  GLOBAL_DOWNLOAD_QUOTA: 0
+                  ENABLE_GUEST_DOWNLOAD_QUOTA: false
+                  GUEST_DOWNLOAD_QUOTA: 10
                   AUDIOBOOK_BACKUP_RETENTION: 1
                   MAX_CHUNK_COUNT: 1
                   MAX_UPLOAD_SIZE: 1
@@ -5148,6 +5268,26 @@ paths:
                         type: boolean
                         default: true
                         description: 允许普通登录用户为可阅读的书创建、管理和发布自己的有声书项目。关闭后仅管理员可使用工作室。
+                      ENABLE_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用登录读者每日下载配额。
+                      GLOBAL_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 0
+                        description: 读者默认每日下载上限；0 表示不限制。
+                      ENABLE_GUEST_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用未登录访客每日下载配额。
+                      GUEST_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 10
+                        description: 访客每日下载上限；0 表示不限制。
                       AUDIOBOOK_BACKUP_RETENTION:
                         type: integer
                       MAX_CHUNK_COUNT:
@@ -5185,6 +5325,10 @@ paths:
                   INVITE_CODE: 示例
                   DOWNLOAD_FILENAME_FORMAT: 示例
                   ALLOW_AUDIOBOOK_STUDIO: true
+                  ENABLE_DOWNLOAD_QUOTA: false
+                  GLOBAL_DOWNLOAD_QUOTA: 0
+                  ENABLE_GUEST_DOWNLOAD_QUOTA: false
+                  GUEST_DOWNLOAD_QUOTA: 10
                   AUDIOBOOK_BACKUP_RETENTION: 1
                   MAX_CHUNK_COUNT: 1
                   MAX_UPLOAD_SIZE: 1
@@ -5203,7 +5347,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.download_filename_format、params.site_default_locale、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.download_filename_format、params.site_default_locale、params.enable_download_quota、params.global_download_quota、params.enable_guest_download_quota、params.guest_download_quota、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -5233,6 +5377,26 @@ paths:
                         type: boolean
                         default: true
                         description: 允许普通登录用户为可阅读的书创建、管理和发布自己的有声书项目。关闭后仅管理员可使用工作室。
+                      ENABLE_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用登录读者每日下载配额。
+                      GLOBAL_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 0
+                        description: 读者默认每日下载上限；0 表示不限制。
+                      ENABLE_GUEST_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用未登录访客每日下载配额。
+                      GUEST_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 10
+                        description: 访客每日下载上限；0 表示不限制。
                       AUDIOBOOK_BACKUP_RETENTION:
                         type: integer
                       MAX_CHUNK_COUNT:
@@ -5257,6 +5421,10 @@ paths:
                   INVITE_CODE: 示例
                   DOWNLOAD_FILENAME_FORMAT: 示例
                   ALLOW_AUDIOBOOK_STUDIO: true
+                  ENABLE_DOWNLOAD_QUOTA: false
+                  GLOBAL_DOWNLOAD_QUOTA: 0
+                  ENABLE_GUEST_DOWNLOAD_QUOTA: false
+                  GUEST_DOWNLOAD_QUOTA: 10
                   AUDIOBOOK_BACKUP_RETENTION: 1
                   MAX_CHUNK_COUNT: 1
                   MAX_UPLOAD_SIZE: 1
@@ -5288,6 +5456,26 @@ paths:
                   type: boolean
                   default: false
                   description: AI 模块总开关。关闭时 MCP 工具入口与令牌管理接口拒绝请求，用户信息中的 ai_enabled 与 mcp_enabled 为 false。
+                ENABLE_DOWNLOAD_QUOTA:
+                  type: boolean
+                  default: false
+                  description: 启用登录读者每日下载配额。
+                GLOBAL_DOWNLOAD_QUOTA:
+                  type: integer
+                  minimum: 0
+                  maximum: 100000
+                  default: 0
+                  description: 读者默认每日下载上限；0 表示不限制。
+                ENABLE_GUEST_DOWNLOAD_QUOTA:
+                  type: boolean
+                  default: false
+                  description: 启用未登录访客每日下载配额。
+                GUEST_DOWNLOAD_QUOTA:
+                  type: integer
+                  minimum: 0
+                  maximum: 100000
+                  default: 10
+                  description: 访客每日下载上限；0 表示不限制。
                 AUDIOBOOK_BACKUP_RETENTION:
                   type: integer
                 MAX_CHUNK_COUNT:
