@@ -20,21 +20,29 @@ import uuid
 from contextlib import closing
 from pathlib import Path, PurePosixPath
 
+from book2audio.cloud_tts import KEYS as SPEECH_KEYS
+from book2audio.script import (
+    ScriptSegment,
+    parse_segment_line,
+    parse_voicebook_script,
+    script_version,
+    write_voicebook_script,
+)
 from sqlalchemy import func
 from sqlalchemy.orm import object_session
 
 from webserver import loader
 from webserver.i18n import _
 from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob, studio_project_query
-from webserver.services import audiobook_studio
+from webserver.services import audiobook_studio, studio_bge
 from webserver.services.convert import ConvertService
 
 
 CONF = loader.get_settings()
 ACTIVE_JOB_STATUSES = {"queued", "inspecting", "awaiting_review", "generating", "finalizing"}
+CALL_TRACE_FILE = "calls.sqlite3"
 ROLE_COLUMNS = 9
 CHAPTER_HEADING = re.compile(r"^##\s+章节\s+(\d+)\s*\|\s*(.*?)(?:\s+#\s*(.+))?$")
-SCRIPT_LINE = re.compile(r"^\[([^\]]+)\]\s+(.+)$")
 PLAN_PHASE_KEYS = ("queue", "inspect", "review", "generate", "finalize", "complete")
 NORMALIZATION_REPORT_KEYS = (
     "version",
@@ -545,27 +553,48 @@ def save_script_chapter(path, chapter_number, text, revision):
     if not chapter:
         raise ValueError("章节不存在")
     names = {role["name"] for role in roles} | {"旁白", "?", "音"}
+    header = "\n".join(lines[: chapter["heading_index"]])
+    version = script_version(header)
     clean = []
     errors = []
     for line_number, raw in enumerate(str(text).replace("\r", "").split("\n"), start=1):
         line = raw.strip()
         if not line:
             continue
-        match = SCRIPT_LINE.fullmatch(line)
-        if not match:
-            errors.append({"line": line_number, "message": "每行必须使用 [角色] 正文"})
+        try:
+            tag, dialogue = parse_segment_line(line, 2 if line.startswith("[@") else version)
+            if not dialogue:
+                raise ValueError("台词不能为空")
+        except ValueError as exc:
+            errors.append({"line": line_number, "message": str(exc)})
             continue
-        tag = match.group(1).strip()
         if tag.split("@", 1)[0] not in names:
             errors.append({"line": line_number, "message": f"未定义角色：{tag}"})
             continue
-        clean.append(line)
+        clean.append((line, tag, dialogue))
     if errors:
         raise ScriptValidationError(errors)
     if not clean:
         raise ValueError("章节正文不能为空")
-    updated = lines[: chapter["start"]] + [""] + clean + [""] + lines[chapter["end"] :]
-    _atomic_text(Path(path), "\n".join(updated).rstrip() + "\n")
+    if version == 2 or re.search(r"^(?:格式|schema)\s*:", header, re.MULTILINE):
+        # Rewrite the whole document once so a chapter edit never leaves mixed syntaxes.
+        # Match surviving rows by content, not ordinal: a deleted line must not donate
+        # its locator or delivery prompt to the next speaker.
+        from collections import defaultdict, deque
+
+        script = parse_voicebook_script(Path(path))
+        target = next(c for c in script.chapters if c.number == chapter["number"])
+        existing = defaultdict(deque)
+        for row in target.segments:
+            existing[row.tag, row.text].append(row)
+        target.segments = [
+            existing[tag, body].popleft() if existing[tag, body] else ScriptSegment(tag, body) for _, tag, body in clean
+        ]
+        write_voicebook_script(script, Path(path))
+    else:
+        # Very old external tools own the file format and have no Voicebook schema.
+        updated = lines[: chapter["start"]] + [""] + [entry[0] for entry in clean] + [""] + lines[chapter["end"] :]
+        _atomic_text(Path(path), "\n".join(updated).rstrip() + "\n")
     return read_script_workspace(path)
 
 
@@ -657,10 +686,32 @@ class VoicebookProcess:
         command = CONF.get("VOICEBOOK_COMMAND", "voicebook-tool")
         return list(command) if isinstance(command, (list, tuple)) else shlex.split(str(command))
 
-    def generation_command(self, engine):
-        if engine == "edgetts" and self.command == ["voicebook-tool"]:
-            return [sys.executable, str(Path(__file__).with_name("audiobook_voices.py"))]
-        return self.command
+    @property
+    def builtin(self):
+        command = self.command
+        return command == ["voicebook-tool"] or (
+            sys.platform == "win32" and command == [sys.executable, "-e", str(Path("C:/talebook/voicebook.py")), "--"]
+        )
+
+    def engines(self):
+        engines = ["edgetts", "qwen3tts"]
+        if self.builtin:
+            engines.extend(engine for engine, key in SPEECH_KEYS.items() if CONF.get(key))
+        return engines
+
+    def environment(self, engine=None, *, trace_directory=None):
+        # No credentials in argv, task metadata, or other engines' subprocesses.
+        env = {k: v for k, v in os.environ.items() if k not in SPEECH_KEYS.values() and k != "VOICEBOOK_TRACE_PATH"}
+        if trace_directory is not None and self.builtin:
+            trace = trace_directory / CALL_TRACE_FILE
+            if not trace.is_symlink():
+                env["VOICEBOOK_TRACE_PATH"] = str(trace)
+        if engine in SPEECH_KEYS:
+            key = SPEECH_KEYS[engine]
+            if not self.builtin or not CONF.get(key):
+                raise ValueError("语音服务未配置，请联系管理员")
+            env[key] = CONF[key]
+        return env
 
     def health(self):
         try:
@@ -703,6 +754,8 @@ class VoicebookProcess:
 
     def generation_options(self, engine):
         """Every worker uses the same persistent Edge budget, including retries."""
+        if engine in SPEECH_KEYS:
+            return ["--concurrency", "2", "--max-retries", "0"]
         configured = str(CONF.get("VOICEBOOK_EDGE_BUDGET_PATH") or "")
         budget = Path(configured).expanduser() if configured else self.storage.root / "rate-limits/edge-budget.sqlite3"
         if not budget.is_absolute():
@@ -743,28 +796,29 @@ class VoicebookProcess:
         events_file = job_dir / "events.jsonl"
         log_file = job_dir / "stderr.log"
         command = self.command + arguments + ["--progress-format", "jsonl", "--cancel-file", str(cancel_file)]
+        engine = None
+        if arguments[0] == "generate":
+            engine = arguments[arguments.index("--engine") + 1] if "--engine" in arguments else "edgetts"
         invocation = (getattr(job, "data", None) or {}).get("voicebook_invocation") or {}
         if invocation.get("version") == 2:
             command.extend(
                 ("--progress-version", "2", "--task-id", invocation["task_id"], "--attempt-id", invocation["attempt_id"])
             )
             if arguments[0] == "generate":
-                engine = arguments[arguments.index("--engine") + 1] if "--engine" in arguments else "edgetts"
-                command[: len(self.command)] = self.generation_command(engine)
                 command.extend(self.generation_options(engine))
-            elif arguments[0] == "inspect" and (job.config or {}).get("studio") and self.command == ["voicebook-tool"]:
-                command = [
-                    sys.executable,
-                    str(Path(__file__).with_name("audiobook_inspect.py")),
-                    *arguments[1:],
-                    "--cancel-file",
-                    str(cancel_file),
-                    "--attempt",
-                    invocation["attempt_id"],
-                ]
+            elif arguments[0] == "inspect" and (job.config or {}).get("studio") and self.builtin:
+                command.append("--casting-preview")
+        trace_dir = job_dir if engine and (getattr(job, "config", None) or {}).get("studio") else None
         with log_file.open("a", encoding="utf-8") as errors, events_file.open("a", encoding="utf-8") as events:
             try:
-                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, encoding="utf-8", bufsize=1)
+                process = subprocess.Popen(
+                    command,
+                    stdout=subprocess.PIPE,
+                    stderr=errors,
+                    encoding="utf-8",
+                    bufsize=1,
+                    env=self.environment(engine, trace_directory=trace_dir),
+                )
             except FileNotFoundError as exc:
                 raise RuntimeError("有声书生成工具不可用，请联系管理员检查 Voicebook 和 FFmpeg。") from exc
             output = queue.Queue()
@@ -984,7 +1038,7 @@ class AudiobookScheduler:
                 if not directory.is_dir():
                     continue
                 for path in directory.iterdir():
-                    if path.name not in {"events.jsonl", "stderr.log"}:
+                    if path.name not in {"events.jsonl", "stderr.log", CALL_TRACE_FILE}:
                         if path.is_dir():
                             shutil.rmtree(path)
                         else:
@@ -1320,7 +1374,14 @@ class AudiobookScheduler:
                         )
                     },
                 )
+                review = (project.draft, job.book_id, job.config) if project is not None else None
                 session.commit()
+                if review and os.getenv("VOICEBOOK_BGE_MODEL"):
+                    try:
+                        draft, book_id, config = review
+                        studio_bge.start(self.storage.studio_assets(book_id, config).parent, draft)
+                    except Exception:
+                        logging.exception("Could not schedule studio suggestions")
                 if job.mode == "advanced":
                     return
 

@@ -11,6 +11,7 @@ import traceback
 import uuid
 
 import tornado
+from book2audio.cloud_tts import KEYS as SPEECH_KEYS
 from tornado.options import options as tornado_options
 
 from webserver import demo_mode, loader, utils
@@ -386,6 +387,13 @@ class AdminOwnerMode(BaseHandler):
         self.redirect("/", 302)
 
 
+def _public_settings(values):
+    result = dict(values)
+    for key in set(SPEECH_KEYS.values()):
+        result[key + "_CONFIGURED"] = bool(result.pop(key, ""))
+    return result
+
+
 class SettingsSaverLogic:
     def update_nuxtjs_env(self, settings):
         # update nuxtjs .env file
@@ -452,7 +460,7 @@ GOOGLE_ANALYTICS_ID=%(google_analytics_id)s
         # Both files are durable now; only then expose the candidate to the running process.
         if args != CONF:
             CONF.update(args)
-        return {"err": "ok", "rsp": args}
+        return {"err": "ok", "rsp": _public_settings(args)}
 
 
 class AdminSettings(BaseHandler):
@@ -507,7 +515,7 @@ class AdminSettings(BaseHandler):
         ):
             settings_dict.pop(plugin_setting, None)
 
-        return {"err": "ok", "settings": settings_dict, "sns": sns, "site_url": self.site_url}
+        return {"err": "ok", "settings": _public_settings(settings_dict), "sns": sns, "site_url": self.site_url}
 
     @js
     @auth
@@ -523,7 +531,7 @@ class AdminSettings(BaseHandler):
             # 让访客可以感受保存流程但不会影响真实运行配置。
             return {
                 "err": "ok",
-                "rsp": data,
+                "rsp": _public_settings(data),
                 "msg": _("演示模式下设置不会真正保存"),
             }
         # 验证：如果启用了私人图书馆模式，访问码不能为空
@@ -736,7 +744,19 @@ class AdminSettings(BaseHandler):
         args.update(CONF)
 
         for key, val in data.items():
-            if SOCIAL_AUTH_SETTING_RE.match(key):
+            if key in SPEECH_KEYS.values():
+                # Absent / empty inputs preserve a write-only credential. Null explicitly removes it.
+                if val is None:
+                    args[key] = ""
+                elif (
+                    not isinstance(val, str)
+                    or len(val) > 1024
+                    or (val and (not val.isascii() or not val.isprintable() or " " in val))
+                ):
+                    return {"err": "params.speech_key", "msg": _("语音密钥格式不正确，请检查空格和换行")}
+                elif val:
+                    args[key] = val
+            elif SOCIAL_AUTH_SETTING_RE.match(key):
                 args[key] = val
             elif key in KEYS:
                 args[key] = val

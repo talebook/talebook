@@ -374,7 +374,7 @@
 </template>
 
 <script setup lang="ts">
-import { editionLabel, publishedBook, studioJobPath } from '@/utils/audiobook-studio';
+import { engineLabelKey, editionLabel, publishedBook, studioJobPath } from '@/utils/audiobook-studio';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
@@ -550,7 +550,7 @@ function formatDuration(ms: number) {
 }
 
 function engineLabel(engine: string) {
-    return engine === 'qwen3tts' ? t('audiobook.qwenTts') : t('audiobook.edgeTts');
+    return t(engineLabelKey(engine));
 }
 
 function editionStatusLabel(status: string) {

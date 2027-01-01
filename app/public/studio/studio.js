@@ -1,9 +1,13 @@
+import { effects } from './effects.js';
 'use strict';
 import { api, navigate, projectId, projectKey, fromStudio, initialScreen, assetUrl, realVoices } from './api.js';
-import { toEditor, toDocument, roleProfile } from './document.js';
+import { toEditor, toDocument, roleProfile, narrationPrompt, cuePrompt } from './document.js';
+import { chapterHeader, readScriptHeader, deliveryCue, formatScriptRow, parseScriptRow, inlineTags, spokenText, voiceTag } from './script-row.js';
+import { createCallLog } from './call-log.js';
+import { showTagPicker } from './tag-picker.js';
 import { collections, paintPortrait } from './portraits.js';
 import { readSelection, restoreSelection, selectedText } from './selection.js';
-import { bookVoices, matchesVoice, voiceGroup as localeLabel, voiceTitle } from './voices.js';
+import { bookVoices, engines, modelIndex, modelOptions, matchesVoice, voiceGroup as localeLabel, voiceTitle } from './voices.js';
 import { locale, localizeShell, studioError, tr } from './i18n.js';
 
 localizeShell();
@@ -70,13 +74,13 @@ function titleLine(type, text) {
     };
 }
 let draft = [],
-    published = [];
-const models = ['Edge TTS', 'Qwen3 TTS'],
+    publishedAudio = [];
+const models = ['Edge TTS', 'Qwen3 TTS', 'GPT Realtime 2.1 mini', tr('豆包语音 2.0'), tr('豆包语音 3.0')],
     paragraphKinds = [tr('正文'), tr('标题 1'), tr('标题 2')];
-const initialSettings = { volume: 1, fadeIn: 0, fadeOut: 0, kind: 0, role: 0, model: 0 };
+const initialSettings = { volume: 1, fadeIn: 0, fadeOut: 0, kind: 0, role: 0, model: 0, prompt: '' };
 let projectSettings = { ...initialSettings };
 function paragraphDefaults() {
-    const { role, ...settings } = projectSettings;
+    const { role, prompt, ...settings } = projectSettings;
     return settings;
 }
 
@@ -171,7 +175,13 @@ function blank(seconds, channels = 1) {
     return decoder.createBuffer(channels, Math.max(1, Math.ceil(seconds * RATE)), RATE);
 }
 function lineVoice(l, vm) {
-    return l.lockedVoice ?? l.voice ?? vm[l.role];
+    const id = l.lockedVoice ?? l.voice ?? vm[l.role];
+    const model = l.model ?? projectSettings.model;
+    if (voiceOptions[id]?.[engines[model]]) return id;
+    return defaultVoice(profiles[l.role]?.gender, false, model);
+}
+function linePrompt(l) {
+    return narrationPrompt(l, profiles, projectSettings);
 }
 function signature(l, vm) {
     return JSON.stringify([
@@ -182,6 +192,7 @@ function signature(l, vm) {
         l.stability ?? 50,
         l.tagState || '',
         l.model ?? projectSettings.model,
+        ...((l.model ?? projectSettings.model) >= 2 ? [{ prompt: linePrompt(l) }] : []),
         l.recording || '',
         !!l.clean,
         l.volume ?? 1,
@@ -197,20 +208,30 @@ function regionId(c, l) {
 function isReady(c, l, vm) {
     return ready.has(regionId(c, l) + '/' + signature(l, vm));
 }
+const callLog = createCallLog({ el, button, running: (id) => isWorking(jobRuns.find((j) => j.id === id)) });
 let speechQueue = Promise.resolve();
-function sourceSpeech(text, voice, _chapter, model = projectSettings.model) {
-    const engine = model === 1 ? 'qwen3tts' : 'edgetts';
+function cloudNotice(model) {
+    if (model < 2) return '';
+    return voiceCatalog.some((v) => v.engine === engines[model])
+        ? tr('试听和生成会将朗读文本与提示词发送给服务商，费用由站点承担。')
+        : tr('此语音服务未配置，请切换模型或联系管理员。');
+}
+function sourceSpeech(text, voice, chapter, model, prompt, role) {
+    const engine = engines[model];
+    if (model >= 2 && !voiceCatalog.some((v) => v.engine === engine))
+        throw Error(tr('此语音服务未配置，请切换模型或联系管理员。'));
     const id = voiceOptions[voice]?.[engine] || '';
-    return memo(speechCache, JSON.stringify([text, engine, id]), () => {
+    const location = chapter == null ? tr('试听音色样例') : chapterNames[chapter];
+    return memo(speechCache, JSON.stringify([text, engine, id, prompt]), () => {
         const task = speechQueue.then(async () => {
             await saveTask;
             const state = remote.draft ? remote : await api(baseApi());
             const row = state.draft?.opening;
             if (!row) throw Error(tr('剧本准备好后即可试听此音色。'));
-            const res = await api('/book/' + projectId + '/audio-studio/line/' + row.id + '/takes', 'POST', {
+            const res = await callLog.preview(() => api(baseApi() + '/line/' + row.id + '/takes', 'POST', {
                 revision: state.draft === remote.draft ? revision : state.revision,
-                preview: { text, voice: id, engine },
-            });
+                preview: { text, voice: id, engine, ...(model >= 2 ? { prompt } : {}) },
+            }), role, location);
             return decodeUrl(assetUrl(projectId, res.take.asset));
         });
         speechQueue = task.catch(() => {});
@@ -254,7 +275,7 @@ function joinBuffers(parts, stereo = false) {
 const knownDurations = new Map();
 async function spoken(l, vm, c) {
     if (!l.text.trim()) throw Error(tr('请先填写空白段落。'));
-    const key = signature(l, vm);
+    const key = signature(l, vm), prompt = linePrompt(l), model = l.model ?? projectSettings.model;
     const id = regionId(c, l);
     const chosen = chosenTake.get(id);
     const cached = chosen?.sig === key ? chosen : takes.get(id)?.findLast((take) => take.sig === key);
@@ -281,19 +302,26 @@ async function spoken(l, vm, c) {
             return audio;
         }
         const chunks = [];
+        const cue = engines[model] === 'doubao3' && !l.prompt?.trim() && deliveryCue(l.tagState);
+        const speak = (text) => sourceSpeech(cue ? '[' + cue + ']' + text : text, lineVoice(l, vm), c, model, prompt, roleLabel(l.role));
         let pos = 0;
         const boundaries = [
             ...(l.breaks || []),
             ...(l.cuts || []).filter((at) => at > 0 && at < l.text.length).map((at) => ({ at, seconds: 0 })),
         ];
         for (const br of boundaries.sort((a, b) => a.at - b.at)) {
-            if (br.at > pos) chunks.push(await sourceSpeech(l.text.slice(pos, br.at), lineVoice(l, vm), c, l.model));
+            if (br.at > pos) chunks.push(await speak(l.text.slice(pos, br.at)));
             if (br.seconds) chunks.push(blank(br.seconds));
             pos = br.at;
         }
-        if (pos < l.text.length) chunks.push(await sourceSpeech(l.text.slice(pos), lineVoice(l, vm), c, l.model));
+        if (pos < l.text.length) chunks.push(await speak(l.text.slice(pos)));
         return shapeDelivery(chunks.length === 1 ? chunks[0] : joinBuffers(chunks), l.stability ?? 50);
     });
+    // Playback and selection generation use copies. Reject a late result if
+    // the user changed the original paragraph while the provider was busy.
+    const current = l.id && draft[c]?.find((row) => row.id === l.id);
+    if (signature(l, vm) !== key || (current && linePrompt(current) !== prompt))
+        throw Error(tr('朗读设置已更改，请重新生成。'));
     knownDurations.set(key, buffer.duration);
     return buffer;
 }
@@ -301,7 +329,7 @@ function estimate(l, vm, c) {
     if (l.recording && files.has(l.recording)) return files.get(l.recording).duration;
     const key = signature(l, vm);
     if (knownDurations.has(key)) return knownDurations.get(key);
-    return Math.max(0.35, l.text.length * 0.235) + (l.breaks || []).reduce((n, b) => n + b.seconds, 0);
+    return Math.max(0.35, spokenText(l.text).length * 0.235) + (l.breaks || []).reduce((n, b) => n + b.seconds, 0);
 }
 function positions(lines, vm, c) {
     let t = 0;
@@ -385,6 +413,8 @@ function snapshotTake(c, l, vm, buffer) {
         sig = signature(l, vm);
     const arr = takes.get(id) || [];
     const item = { n: (arr.at(-1)?.n || 0) + 1, when: new Date(), line: copy(l), voice: lineVoice(l, vm), sig, buffer };
+    item.line.model ??= projectSettings.model;
+    if (item.line.model >= 2) item.prompt = linePrompt(l);
     arr.push(item);
     takes.set(id, arr);
     chosenTake.set(id, item);
@@ -534,18 +564,18 @@ async function playBook(lines, vm, c, start, kind, editionMix) {
         }
     }
 }
-async function voiceSample(v) {
+async function voiceSample(v, role) {
     const option = voiceOptions[v];
-    const sample = projectSettings.model === 1 ? option?.qwenSample : option?.sample;
+    const sample = projectSettings.model === 1 ? option?.qwenSample : projectSettings.model === 0 ? option?.sample : null;
     if (sample) return decodeUrl(sample);
     const example = voiceLanguage.code === 'zh' ? '你好，欢迎收听有声书。窗外的雨终于停了。' :
         (remote.draft?.opening?.text || bookName);
-    return sourceSpeech(example, v, chapter, projectSettings.model);
+    return sourceSpeech(example, v, null, projectSettings.model, linePrompt({ role }), roleLabel(role));
 }
-function playSample(v, speed = 1) {
+function playSample(v, speed = 1, role) {
     stopAudio();
     const token = playToken;
-    voiceSample(v)
+    voiceSample(v, role)
         .then((b) => { if (playToken === token) listenBuffer(b, 1, speed); })
         .catch((e) => { if (playToken === token) sayStatus(e.message); });
 }
@@ -787,11 +817,14 @@ function sayStatus(message) {
 function dirtyChapters() {
     return chapterOrder.filter(
         (c) =>
-            JSON.stringify(draft[c].map(audioFields)) !== JSON.stringify((published[c] || []).map(audioFields)) ||
+            chapterAudioState(draft[c]) !== publishedAudio[c] ||
             JSON.stringify(mix[c]) !== JSON.stringify(releasedMix[c]),
     );
 }
-function audioFields(l) {
+function chapterAudioState(lines, castProfiles = profiles, settings = projectSettings) {
+    return JSON.stringify(lines.map((line) => audioFields(line, castProfiles, settings)));
+}
+function audioFields(l, castProfiles, settings) {
     return [
         l.role,
         l.text,
@@ -807,13 +840,15 @@ function audioFields(l) {
         l.specialTag || '',
         l.tagState || '',
         l.kind ?? 0,
-        l.model ?? 0,
+        l.model ?? settings.model ?? 0,
+        narrationPrompt(l, castProfiles, settings),
         l.recording || '',
         !!l.clean,
         l.overrides || {},
     ];
 }
 function showPanel(name) {
+    if (name !== 'tools') clearTool();
     if (name !== 'roles' && detailRole !== null) clearRoleRoute();
     panel = name;
     document.querySelectorAll('[data-panel]').forEach((b) => {
@@ -829,6 +864,7 @@ function focusLine(i, offset = 0) {
     root.children[i].scrollIntoView({ block: 'nearest' });
 }
 function goTo(c, i = 0, focus = false) {
+    clearTool();
     selectedRoleClips.clear();
     stopAudio(false);
     if (c !== chapter) {
@@ -1176,7 +1212,7 @@ function roleCounts() {
     for (const c of roleScope === 'chapter' ? [chapter] : chapterOrder) {
         for (const l of draft[c]) {
             present.add(l.role);
-            counts[l.role] += (l.text.match(/[\p{L}\p{N}]/gu) || []).length;
+            counts[l.role] += (spokenText(l.text).match(/[\p{L}\p{N}]/gu) || []).length;
         }
     }
     return { counts, present, total: counts.reduce((a, b) => a + b, 0) };
@@ -1225,13 +1261,13 @@ window.addEventListener('popstate', () => {
     if (location.hash.endsWith('/book')) return leaveProject('/book/' + projectId);
     if (!hasDraft) return;
     if (screenName !== 'studio') openStudio();
-    restoreRoleRoute();
+    if (!restoreTool()) restoreRoleRoute();
 });
 function setSpeaker(line, r) {
     line.role = r;
     delete line.defaultRole;
     delete line.specialTag;
-    delete line.tagState;
+    if (!deliveryCue(line.tagState)) delete line.tagState;
     delete line.voice;
     if (line.overrides) delete line.overrides.voice;
     Object.assign(line, deliveryFor(r));
@@ -1242,10 +1278,10 @@ function rawRoleTarget() {
         at = prefix.lastIndexOf('\n') + 1;
     const before = field.value.slice(0, at).split('\n');
     if (before.some((s) => s.trimStart().startsWith(fence))) return null;
-    const text = field.value.slice(at).split('\n')[0],
-        tag = text.match(/^\[[^\]]+\]\s+/u);
-    if (!tag || !scriptRow.test(text)) return null;
-    return { index: before.filter((s) => scriptRow.test(s)).length, bodyStart: at + tag[0].length };
+    const names = new Set(activeRoleNames());
+    const row = parseScriptRow(field.value.slice(at).split('\n')[0], names);
+    if (!row) return null;
+    return { index: before.filter((s) => parseScriptRow(s, names)).length, bodyStart: at + row.bodyStart };
 }
 function assignRole(r) {
     const raw = markdownMode ? rawRoleTarget() : null;
@@ -1267,7 +1303,7 @@ function assignRole(r) {
     const focused = document.activeElement === field;
     const selection = markdownMode ? null : readSelection(scriptBox);
     const from = field.selectionStart, to = field.selectionEnd;
-    const delta = raw ? roleNames[r].length - scriptTag(line).length : 0;
+    const oldTag = raw ? scriptTag(line) : '';
     selected = i;
     editSettings(() => {
         for (const item of changed) setSpeaker(item, r);
@@ -1276,6 +1312,7 @@ function assignRole(r) {
     if (focused && selection) {
         restoreSelection(scriptBox, selection);
     } else if (markdownMode) {
+        const delta = raw ? scriptTag(line).length - oldTag.length : 0;
         const after = byId('sourceText');
         if (focused) after.focus({ preventScroll: true });
         after.setSelectionRange(
@@ -1306,7 +1343,7 @@ function addRole() {
         tr('添加'),
         () => {
             const n = name.value.trim();
-            if (!n || activeRoleNames().includes(n) || ['?', '音'].includes(n) || /[@|\]\r\n]/.test(n)) {
+            if (!n || activeRoleNames().includes(n) || ['?', '音'].includes(n) || /[@|\[\]\r\n]/.test(n)) {
                 name.setCustomValidity(tr('请使用唯一且可写入剧本标签的角色名称'));
                 name.reportValidity();
                 return;
@@ -1578,9 +1615,10 @@ function roleDetail(box, r) {
     const desc = el('textarea');
     desc.setAttribute('aria-label', tr('描述'));
     desc.rows = 2;
-    desc.maxLength = 1000;
+    desc.maxLength = 500;
     desc.value = profileDescription(p.description);
     field(tr('描述'), desc);
+    if (projectSettings.model >= 2) desc.placeholder = tr('描述角色特点，供选角参考');
     const suggest = button('', 'suggest-voice', () => pickVoice(true), 'spark');
     suggest.type = 'button';
     suggest.title = tr('按描述推荐音色');
@@ -1616,6 +1654,7 @@ function roleDetail(box, r) {
     voiceBox.append(sampleRow, remix);
     voiceGroup.append(el('h3', null, tr('音色')), voiceBox);
     form.append(el('h2', 'role-edit-heading', tr('编辑语音')), voiceGroup);
+    if (projectSettings.model >= 2) form.append(promptField('role', { role: r }));
     const volWrap = el('div', 'role-field'),
         pair = el('div', 'range-pair'),
         volBox = el('span', 'volume-box'),
@@ -1678,34 +1717,15 @@ function roleDetail(box, r) {
         if (!number.value || !number.validity.valid) number.value = volume.value;
     };
     stability.oninput = () => paint(stability);
-    async function audition(id, control) {
-        const wasPlaying = control && playback?.sampleButton === control;
-        stopAudio();
-        if (wasPlaying) return;
-        const token = playToken;
-        playback = { kind: 'sample', sampleButton: control };
-        if (control) {
-            control.setAttribute('aria-pressed', 'true');
-            control.replaceChildren(icon('stop'), control.dataset.sample ? '' : tr('停止'));
-            control.setAttribute('aria-label', tr('停止角色试听'));
-        }
-        try {
-            await unlockAudio();
-            const b = await voiceSample(id);
-            if (playToken === token)
-                await sound(shapeDelivery(b, +stability.value), 0, null, null, token, +volume.value / 100,
-                    speechRate(speed.querySelector('select').value));
-        } catch (e) {
-            if (playToken === token) {
-                stopAudio();
-                sayStatus(e.message);
-            }
-        }
+    function audition(id, control) {
+        return auditionSample(control, tr('停止角色试听'),
+            async () => shapeDelivery(await voiceSample(id, r), +stability.value),
+            +volume.value / 100, speechRate(speed.querySelector('select').value));
     }
     function pickVoice(suggested) {
         const body = modal(suggested ? tr('按描述选择音色') : tr('选择角色音色')),
             ordered = voiceLabels().flatMap((label, i) => label ? [i] : []);
-        const edge = projectSettings.model !== 1;
+        const edge = projectSettings.model === 0;
         if (edge) {
             const summary = el('div', 'voice-language', voiceLanguage.label + ' · ' + ordered.length + tr(' 个音色'));
             summary.append(el('span', null, 'Edge TTS'));
@@ -1728,7 +1748,7 @@ function roleDetail(box, r) {
                 orb = el('span', 'voice-face');
             orb.dataset.voice = id;
             orb.style.setProperty('--voice-hue', (id * 137) % 360 + 'deg');
-            item.title = edge ? option.edgetts : option.qwen3tts;
+            item.title = option[engines[projectSettings.model]];
             const pick = button('', 'choose-voice', async () => {
                 voice = id;
                 await commit();
@@ -1753,7 +1773,7 @@ function roleDetail(box, r) {
             !n ||
             activeRoleNames().some((x, i) => i !== r && x === n) ||
             ['?', '音'].includes(n) ||
-            /[@|\]\r\n]/.test(n)
+            /[@|\[\]\r\n]/.test(n)
         ) {
             name.setCustomValidity(tr('请使用唯一且可写入剧本标签的角色名称'));
             name.reportValidity();
@@ -1810,9 +1830,17 @@ function changeProject(key, value) {
         projectSettings[key] = value;
         if (key === 'role') return;
         if (key === 'model') {
-            voices = voices.map((id, i) =>
-                voiceOptions[id] && matchesVoice(voiceOptions[id], value, voiceLanguage.code)
-                    ? id : defaultVoice(profiles[i]?.gender, i !== 0));
+            voices = voices.map((id, i) => {
+                const profile = profiles[i];
+                const prior = voiceOptions[id]?.[engines[previous]];
+                if (prior) (profile.voicesByEngine ??= {})[engines[previous]] = prior;
+                const engine = engines[value];
+                const wanted = profile.voicesByEngine?.[engine] || baseCharacters[i]?.voice_overrides?.[engine];
+                const saved = wanted ? voiceOptions.findIndex((v) => v[engine] === wanted && matchesVoice(v, value, voiceLanguage.code)) : -1;
+                if (saved >= 0) return saved;
+                return voiceOptions[id] && matchesVoice(voiceOptions[id], value, voiceLanguage.code)
+                    ? id : defaultVoice(profile.gender, i !== 0, value, i);
+            });
         }
         for (const line of draft.flat()) {
             if (line.locked || line.overrides?.[key]) continue;
@@ -1886,6 +1914,80 @@ function playbackSettings(host, settings, change) {
     }
     host.append(group);
 }
+function promptField(scope, { role, line, castChange } = {}) {
+    const field = el('div', 'prompt-field');
+    const label = tr('朗读提示词（Prompt）');
+    const input = el('textarea');
+    input.dataset.promptScope = scope;
+    input.id = 'prompt-' + scope;
+    input.setAttribute('aria-label', label);
+    input.setAttribute('aria-describedby', input.id + '-source');
+    input.rows = 3;
+    input.maxLength = 500;
+    const owner = () => line ?? (role == null ? projectSettings : profiles[role]);
+    input.value = owner().prompt || '';
+    const caption = el('label', null, label);
+    caption.htmlFor = input.id;
+    const source = el('span');
+    source.id = input.id + '-source';
+    source.setAttribute('role', 'status');
+    const count = el('span', 'prompt-count');
+    const foot = el('div', 'prompt-footer');
+    foot.append(source, count);
+    const state = deliveryCue(line?.tagState);
+    const character = line && profiles[line.role]?.prompt?.trim();
+    const project = scope !== 'project' && projectSettings.prompt?.trim();
+    const inherited = state ? tr('使用识别语气') : character ? tr('沿用角色提示词') :
+        project ? tr('沿用项目提示词') : tr('使用模型默认语气');
+    const own = line ? tr('仅此段落') : role == null ? tr('全书默认') : tr('此角色的默认语气');
+    // The generated instruction stays identical across UI languages.
+    const cueLabel = state && locale !== 'zh-CN'
+        ? (state === '低语' ? tr('请压低声音，像在耳语。') : tr('请用{0}的语气朗读。', tr(state)))
+        : cuePrompt(state);
+    input.placeholder = cueLabel || character || project || tr('例如，放慢语速，轻声讲述。');
+    field.append(caption);
+    if (state) {
+        const cue = el('div', 'prompt-emotion');
+        const remove = button(tr('移除语气'), '', () => {
+            editSettings(() => { delete line.tagState; });
+            byId(input.id)?.focus();
+        });
+        remove.type = 'button';
+        cue.append(el('span', null, tr('识别语气 · {0}', tr(state))), remove);
+        field.append(cue);
+    }
+    const update = () => {
+        const text = input.value.trim() ? own : inherited;
+        if (source.textContent !== text) source.textContent = text;
+        count.textContent = input.value.length + ' / ' + input.maxLength;
+    };
+    // Never rebuild the sidebar while typing, including during IME composition.
+    let remembered = false;
+    input.onfocus = () => { remembered = false; };
+    input.oninput = () => {
+        stopAudio(false);
+        if (castChange) castChange('prompt', input.value);
+        else {
+            if (!remembered) remember();
+            remembered = true;
+            owner().prompt = input.value;
+            byId('saveStatus').textContent = tr('未保存');
+            checkpoint();
+            renderEditorStatus();
+        }
+        update();
+    };
+    input.onchange = (e) => {
+        e.stopPropagation();
+        if (!castChange) {
+            renderChapters();
+            renderTrack();
+        }
+    };
+    update();
+    field.append(input, foot);
+    return field;
+}
 function projectPanel(box) {
     box.append(el('div', 'pane-title', tr('项目设置')));
     const body = el('div', 'inspector-body');
@@ -1894,13 +1996,19 @@ function projectPanel(box) {
     body.append(
         settingsSelect(tr('默认段落类型'), paragraphKinds, projectSettings.kind, (v) => changeProject('kind', v)),
         settingsSelect(tr('新段落默认角色'), activeRoleLabels(), projectSettings.role, (v) => changeProject('role', v)),
-        settingsSelect(tr('项目语音模型'), models, projectSettings.model, (v) => changeProject('model', v)),
+        settingsSelect(tr('项目语音模型'), modelOptions(voiceCatalog, models, projectSettings.model), projectSettings.model, (v) => {
+            changeProject('model', v);
+            renderPanel();
+            byId('projectSpeechModel')?.focus();
+        }, 'projectSpeechModel'),
+        ...(projectSettings.model >= 2 ? [promptField('project')] : []),
         el(
             'p',
             'inspector-note',
             tr('项目设置用于各章。已分配的说话人和单段覆盖优先。模型选择会记入生成历史，试听使用所选语音模型。'),
         ),
     );
+    if (projectSettings.model >= 2) body.append(el('p', 'inspector-note', cloudNotice(projectSettings.model)));
 }
 function segmentLabel(lines, index) {
     const type = lines[index].heading;
@@ -1916,6 +2024,7 @@ function paragraphPanel(box) {
     const fields = el('fieldset', 'paragraph-fields');
     fields.disabled = !!l.locked;
     body.append(fields);
+    if ((l.model ?? projectSettings.model) >= 2) fields.append(promptField('paragraph', { line: l }));
     const set = (key, value) =>
         editSettings(() => {
             (l.overrides ??= {})[key] = true;
@@ -1944,7 +2053,7 @@ function paragraphPanel(box) {
             editSettings(() => {
                 if (enabled) {
                     (l.overrides ??= {}).voice = true;
-                    l.voice = voices[l.role];
+                    l.voice = lineVoice(l, voices);
                 } else {
                     delete l.voice;
                     if (l.overrides) delete l.overrides.voice;
@@ -1952,7 +2061,7 @@ function paragraphPanel(box) {
             }),
         ),
     );
-    if (l.voice != null) fields.append(settingsSelect(tr('段落音色'), voiceLabels(l.model), l.voice, (v) => set('voice', v)));
+    if (l.voice != null) fields.append(settingsSelect(tr('段落音色'), voiceLabels(l.model), lineVoice(l, voices), (v) => set('voice', v)));
     fields.append(
         el('h3', null, tr('语音模型')),
         el('div', 'model-summary', tr('项目默认 · ') + models[projectSettings.model]),
@@ -1963,12 +2072,18 @@ function paragraphPanel(box) {
             }),
         ),
     );
-    if (l.overrides?.model) fields.append(settingsSelect(tr('段落语音模型'), models, l.model, (v) => set('model', v)));
+    if (l.overrides?.model) fields.append(settingsSelect(tr('段落语音模型'), modelOptions(voiceCatalog, models, l.model), l.model, (v) => {
+        set('model', v);
+        byId('paragraphSpeechModel')?.focus();
+    }, 'paragraphSpeechModel'));
+    if ((l.model ?? projectSettings.model) >= 2)
+        fields.append(el('p', 'inspector-note', cloudNotice(l.model ?? projectSettings.model)));
     if (Object.values(l.overrides || {}).some(Boolean))
         fields.append(
             button(tr('恢复继承设置'), 'btn', () =>
                 editSettings(() => {
                     for (const k of ['volume', 'fadeIn', 'fadeOut', 'kind', 'model']) l[k] = projectSettings[k];
+                    delete l.prompt;
                     delete l.voice;
                     delete l.overrides;
                 }),
@@ -1986,6 +2101,235 @@ function paragraphPanel(box) {
     }
     body.append(history);
 }
+const toolsButton = document.querySelector('[data-panel="tools"]');
+const seenKey = 'studio-tone' + storageSuffix;
+let toneReview, toneTimer, toneSeen, badgeTimer;
+try {
+    toneSeen = localStorage.getItem(seenKey);
+} catch {
+    // Keep read state for this tab when persistent storage is blocked.
+}
+const unreadBadge = el('span', 'tone-count');
+unreadBadge.setAttribute('aria-hidden', 'true');
+unreadBadge.hidden = true;
+toolsButton.querySelector('.glyph').append(unreadBadge);
+function toneBadge() {
+    const count = toneReview?.status === 'ready' && toneReview.run !== toneSeen ? toneMatches().length : 0;
+    unreadBadge.hidden = !count;
+    unreadBadge.textContent = count ? String(count) : '';
+    toolsButton.setAttribute('aria-label', count ? tr('工具，{0} 段对白有新建议', count) : tr('工具'));
+}
+async function checkToneReview(restart = false) {
+    clearTimeout(toneTimer);
+    const previous = toneReview;
+    try {
+        if (restart) {
+            if (rawDirty && !applySource()) { renderPanel(); return; }
+            await flushDraft();
+        }
+        toneReview = await api(baseApi() + '/tone-review', restart ? 'POST' : 'GET');
+        if (toneReview.status === 'running') toneTimer = setTimeout(checkToneReview, 2500);
+    } catch (error) {
+        if (restart) sayStatus(error.message);
+        toneReview = { status: 'error' };
+    }
+    if (!restart && previous?.status === 'running' && toneReview.status === 'running') return;
+    if (previous?.status === 'running' && toneReview.status === 'ready' && panel !== 'tools' && !dialog.open && toneMatches().length)
+        sayStatus(tr('工具，AI 语气分析已完成'));
+    toneBadge();
+    if (toolPage.dataset.tool === 'tone') renderTonePage();
+    if (panel === 'tools') {
+        const slot = document.querySelector('#panelBody .tone-slot');
+        if (slot) {
+            slot.replaceChildren();
+            toneTool(slot);
+        }
+    }
+}
+function toneMatches() {
+    const byLine = new Map(toneReview.suggestions.map((item) => [item.id, item]));
+    const matches = [];
+    for (const c of chapterOrder) {
+        for (const line of draft[c]) {
+            const item = byLine.get(line.id);
+            if (!item || line.text.length + item.tags.join('').length > 100000 || line.locked || line.heading || line.prompt || line.take || line.recording || line.cuts?.length ||
+                line.text !== item.text || scriptTag(line) !== item.tag) continue;
+            matches.push({ line, item, c });
+        }
+    }
+    return matches;
+}
+function previewTones(body, matches) {
+    const chosen = new Set(matches.map(({ line }) => line));
+    const list = el('div', 'tone-list'), controls = el('div', 'tone-controls');
+    let page = 0;
+    const size = 50;
+    const all = button('', 'btn', () => {
+        if (chosen.size) chosen.clear();
+        else for (const { line } of matches) chosen.add(line);
+        renderPage();
+    });
+    const previous = button(tr('上一页'), 'btn', () => { page--; renderPage(); });
+    const next = button(tr('下一页'), 'btn', () => { page++; renderPage(); });
+    const position = el('span');
+    position.setAttribute('aria-live', 'polite');
+    controls.append(all, el('span', 'tool-note', tr('仅应用到未修改的对白，可撤销。')));
+    if (matches.length > size) controls.append(previous, position, next);
+    const columns = el('div', 'tone-columns');
+    columns.setAttribute('aria-hidden', 'true');
+    for (const heading of ['章节', '角色', '建议标签', '书中对白']) columns.append(el('span', null, tr(heading)));
+    body.append(controls, columns, list);
+    const apply = toolAction('', () => {
+        if (conflict || generating || rawDirty) return;
+        const fresh = toneMatches().filter(({ line }) => chosen.has(line));
+        if (fresh.length) editSettings(() => {
+            for (const { line, item } of fresh) updateLineText(line, item.tags.join('') + line.text);
+        });
+        backToTools();
+    });
+    function sync() {
+        all.textContent = chosen.size ? tr('取消全选') : tr('全选');
+        apply.textContent = tr('应用到 {0} 段', chosen.size);
+        apply.disabled = !chosen.size || !!generating || conflict;
+    }
+    function renderPage() {
+        list.replaceChildren();
+        previous.disabled = page === 0;
+        next.disabled = (page + 1) * size >= matches.length;
+        position.textContent = (page + 1) + ' / ' + Math.ceil(matches.length / size);
+        for (const { line, item, c } of matches.slice(page * size, (page + 1) * size)) {
+            const label = el('label', 'tone-choice'), choice = el('input');
+            choice.type = 'checkbox';
+            choice.checked = chosen.has(line);
+            choice.onchange = () => {
+                if (choice.checked) chosen.add(line);
+                else chosen.delete(line);
+                sync();
+            };
+            label.append(choice, el('small', null, chapterNames[c]), el('span', 'tone-role', item.tag),
+                el('strong', null, item.tags.join(' ')), el('span', 'tone-words', line.text));
+            list.append(label);
+        }
+        list.scrollTop = 0;
+        sync();
+    }
+    renderPage();
+}
+function toneSummary(count) {
+    switch (toneReview?.status) {
+        case 'ready': return count ? tr('全书有 {0} 段可优化', count) : tr('分析完成，暂无可应用的建议。');
+        case 'running': return tr('正在后台分析全书，可继续编辑。');
+        case 'unavailable': return tr('服务器未配置 BGE 模型。');
+        case 'failed':
+        case 'error': return tr('分析暂不可用，原剧本不受影响。');
+        default: return tr('分析全书对白的语气');
+    }
+}
+function markToneRead() {
+    if (toneReview?.status !== 'ready' || toneSeen === toneReview.run) return;
+    toneSeen = toneReview.run;
+    try {
+        localStorage.setItem(seenKey, toneSeen);
+    } catch {
+        // The in-memory read marker remains valid.
+    }
+    toneBadge();
+}
+function renderTonePage() {
+    markToneRead();
+    const state = toneReview?.status;
+    const matches = state === 'ready' ? toneMatches() : [];
+    const body = byId('toolBody');
+    byId('toolActions').replaceChildren();
+    const summary = el('p', 'tone-summary', toneSummary(matches.length));
+    summary.setAttribute('role', 'status');
+    body.replaceChildren();
+    if (!matches.length) body.append(summary);
+    if (state && state !== 'running' && state !== 'unavailable') {
+        const start = toolAction(state === 'ready' ? tr('重新分析') : tr('开始分析'), () => {
+            start.disabled = true;
+            checkToneReview(true);
+        }, !matches.length);
+    }
+    if (matches.length) previewTones(body, matches);
+}
+function toneTool(body) {
+    markToneRead();
+    const count = toneReview?.status === 'ready' ? toneMatches().length : 0;
+    const entry = button('', 'tone-tool', () => enterTool('tone'));
+    entry.setAttribute('aria-pressed', String(toolPage.dataset.tool === 'tone'));
+    entry.append(el('strong', null, tr('AI 语气优化')), el('span', 'tool-note', toneSummary(count)), icon('right'));
+    body.append(entry);
+}
+
+const toolPage = byId('toolPage');
+const toolNames = ['text', 'denoise', 'voice', 'record'];
+function toolAction(title, callback, primary = true) {
+    const control = button(title, primary ? 'btn primary' : 'btn', callback);
+    byId('toolActions').append(control);
+    return control;
+}
+function enterTool(name) {
+    if (rawDirty && !applySource()) return;
+    const target = name === 'tone' ? name : name + '/' + currentLines()[selected].id;
+    if (toolPage.dataset.tool === name) {
+        byId('toolTitle').focus();
+        return;
+    }
+    if (toolPage.hidden) history.pushState({ fromTools: true }, '', '#studio/tools/' + target);
+    else history.replaceState(history.state, '', '#studio/tools/' + target);
+    restoreTool();
+}
+function backToTools() {
+    if (history.state?.fromTools) return history.back();
+    history.replaceState(null, '', '#studio');
+    restoreTool();
+}
+byId('toolBack').onclick = backToTools;
+function clearTool(keepRoute = false) {
+    if (toolPage.hidden) return;
+    stopAudio();
+    toolPage.dispatchEvent(new Event('leave'));
+    toolPage.hidden = true;
+    delete toolPage.dataset.tool;
+    byId('toolBody').replaceChildren();
+    byId('toolActions').replaceChildren();
+    if (!keepRoute && location.hash.startsWith('#studio/tools/')) {
+        history.replaceState(null, '', '#studio');
+        parent.postMessage({ type: 'studio-hash', hash: location.hash }, location.origin);
+    }
+}
+function restoreTool() {
+    const previous = toolPage.dataset.tool;
+    const [, name, id] = location.hash.match(/^#studio\/tools\/(tone|text|denoise|voice|record)(?:\/([a-z0-9]+))?$/) || [];
+    if (!name && !previous) return false;
+    clearTool(!!name);
+    studioView('editor');
+    const index = toolNames.indexOf(name);
+    const c = id && chapterOrder.find(k => draft[k].some(row => row.id === id));
+    const line = c != null && draft[c].find(row => row.id === id);
+    const valid = name === 'tone' || (index >= 0 && line && !line.locked);
+    if (name && !valid) history.replaceState(null, '', '#studio');
+    parent.postMessage({ type: 'studio-hash', hash: location.hash }, location.origin);
+    if (!valid) {
+        showPanel('tools');
+        const trigger = previous === 'tone' ? document.querySelector('.tone-tool') :
+            document.querySelectorAll('.tools-list .tool-row')[toolNames.indexOf(previous)];
+        (trigger || toolsButton).focus();
+        return true;
+    }
+    stopAudio();
+    if (line && line !== currentLines()[selected]) goTo(c, draft[c].indexOf(line));
+    toolPage.dataset.tool = name;
+    toolPage.hidden = false;
+    showPanel('tools');
+    byId('toolTitle').textContent = name === 'tone' ? tr('AI 语气优化') : studioTools[index][0];
+    if (name === 'tone') renderTonePage();
+    else openTool(index, line);
+    byId('toolTitle').focus();
+    return true;
+}
+
 const studioTools = [
     [tr('优化文本'), tr('整理标点与空格，校对朗读文本'), 'tools', '#e76e24'],
     [tr('去除背景音'), tr('试听并减弱录音中的低频噪声'), 'sound', '#9255d5'],
@@ -1997,15 +2341,20 @@ function toolsPanel(box) {
     const body = el('div', 'inspector-body'),
         list = el('div', 'tools-list');
     const l = currentLines()[selected];
+    const slot = el('div', 'tone-slot');
+    slot.setAttribute('aria-live', 'polite');
+    body.append(slot);
+    toneTool(slot);
     body.append(el('small', 'tool-note', segmentLabel(currentLines(), selected) + ' · ' + speakerLabel(l)), list);
     studioTools.forEach(([title, desc, symbol, color], i) => {
-        const item = button('', 'tool-row', () => openTool(i, l)),
+        const item = button('', 'tool-row', () => enterTool(toolNames[i])),
             badge = el('span', 'tool-icon'),
             label = el('span', 'tool-copy');
         badge.style.setProperty('--tool-color', color);
         badge.append(icon(symbol));
         label.append(el('strong', null, title), el('small', null, desc));
         item.append(badge, label);
+        item.setAttribute('aria-pressed', String(toolPage.dataset.tool === toolNames[i]));
         item.disabled = !!l.locked;
         if (l.locked) item.title = tr('先解锁当前段落');
         list.append(item);
@@ -2013,16 +2362,16 @@ function toolsPanel(box) {
     box.append(body);
 }
 function openTool(i, l) {
-    const body = modal(studioTools[i][0]),
+    const body = byId('toolBody'),
         c = chapter;
     const context = el('p', 'tool-note', segmentLabel(currentLines(), selected) + ' · ' + speakerLabel(l));
-    body.append(context);
+    body.append(context, el('blockquote', 'tool-original', l.text));
     function apply(label, change) {
-        return action(
+        return toolAction(
             label,
             () => {
-                closeModal();
                 editSettings(change);
+                backToTools();
             },
             true,
         );
@@ -2036,7 +2385,7 @@ function openTool(i, l) {
                 try {
                     await unlockAudio();
                     const audio = await spoken(line, voices, c);
-                    if (dialog.open && control.isConnected) listenBuffer(audio);
+                    if (control.isConnected) listenBuffer(audio);
                 } catch (error) {
                     sayStatus(error.message);
                 }
@@ -2080,7 +2429,7 @@ function openTool(i, l) {
                 try {
                     await unlockAudio();
                     const audio = await spoken({ ...l, recording: null, voice }, voices, c);
-                    if (dialog.open && preview.isConnected) listenBuffer(audio);
+                    if (preview.isConnected) listenBuffer(audio);
                 } catch (e) {
                     sayStatus(e.message);
                 }
@@ -2173,18 +2522,18 @@ function recordingTool(body, l, apply) {
         if (recorder?.state !== 'recording') input.click();
     });
     body.append(el('p', 'remain', tr('试听后可将录音用于当前段落。')), record, upload, input, status, player);
-    const save = action(
+    const save = toolAction(
         tr('使用这段录音'),
         async () => {
             save.disabled = true;
             try {
                 const { key } = await importMedia(file);
                 if (!active) return;
-                closeModal();
                 editSettings(() => {
                     l.recording = key;
                     delete l.clean;
                 });
+                backToTools();
             } catch {
                 status.textContent = tr('无法读取音频，请选择可播放的录音文件。');
                 save.disabled = false;
@@ -2194,8 +2543,8 @@ function recordingTool(body, l, apply) {
     );
     save.disabled = true;
     if (l.recording) apply(tr('恢复文字配音'), () => delete l.recording);
-    dialog.addEventListener(
-        'close',
+    toolPage.addEventListener(
+        'leave',
         () => {
             active = false;
             if (recorder?.state === 'recording') recorder.stop();
@@ -2205,6 +2554,97 @@ function recordingTool(body, l, apply) {
         },
         { once: true },
     );
+}
+async function auditionSample(control, stopLabel, load, level, speed) {
+    const wasPlaying = control && playback?.sampleButton === control;
+    stopAudio();
+    if (wasPlaying) return;
+    const token = playToken;
+    playback = { kind: 'sample', sampleButton: control };
+    if (control) {
+        control.setAttribute('aria-pressed', 'true');
+        control.replaceChildren(icon('stop'), control.dataset.sample ? '' : tr('停止'));
+        control.setAttribute('aria-label', stopLabel);
+    }
+    try {
+        await unlockAudio();
+        await sound(await load(), 0, null, null, token, level, speed);
+    } catch (e) {
+        if (playToken === token) {
+            stopAudio();
+            sayStatus(e.message);
+        }
+    }
+}
+
+let effectQuery = '', effectCategory = 0;
+function effectsPanel(box) {
+    const categories = [...new Set(effects.map((item) => item.category))];
+    const count = el('span');
+    count.setAttribute('role', 'status');
+    const title = el('div', 'pane-title', tr('音效库'));
+    title.append(count);
+    const filters = el('div', 'effect-filters');
+    const search = el('input');
+    search.type = 'search';
+    search.placeholder = tr('搜索音效');
+    search.setAttribute('aria-label', search.placeholder);
+    search.value = effectQuery;
+    const category = makeSelect(tr('分类'), [tr('全部分类'), ...categories.map((c) => tr(c))], effectCategory, (i) => {
+        effectCategory = i;
+        show();
+    }, 'effectCategory');
+    const list = el('div', 'effect-list');
+    search.oninput = () => {
+        effectQuery = search.value;
+        show();
+    };
+    filters.append(search, category);
+    box.append(title, filters, list);
+    function show() {
+        if (playback?.sampleButton) stopAudio(false);
+        list.replaceChildren();
+        const query = effectQuery.trim().toLowerCase();
+        const matches = effects.filter((item) =>
+            (!effectCategory || item.category === categories[effectCategory - 1]) &&
+            [tr(item.label), item.label, item.id].some((value) => value.toLowerCase().includes(query)));
+        count.textContent = matches.length + ' / ' + effects.length;
+        if (!matches.length) list.append(el('p', 'remain', tr('没有匹配的音效')));
+        for (const { id, label, duration } of matches) {
+            const name = tr(label);
+            const load = () => decodeUrl('./effects/' + id + '.wav');
+            const row = el('div', 'effect-row');
+            const play = button('', 'icon-btn', () =>
+                auditionSample(play, tr('停止') + ' ' + name, load, 0.45, 1), 'play');
+            play.dataset.sample = name;
+            play.setAttribute('aria-label', tr('试听') + (locale === 'zh-CN' ? '' : ' ') + name);
+            play.setAttribute('aria-pressed', 'false');
+            const add = button('', 'icon-btn', async () => {
+                if (trackLimit()) return;
+                const start = cursor;
+                add.disabled = true;
+                try {
+                    const buffer = await load();
+                    if (!add.isConnected || dialog.open) return;
+                    const key = 'effect:' + id;
+                    if (!mediaNames.has(key)) mediaNames.set(key, uniqueMediaName(id + '.wav'));
+                    appendTrack('sfx', key, buffer, name, start);
+                    byId('effect-' + id)?.focus({ preventScroll: true });
+                    sayStatus(tr('已添加音效「{0}」', name));
+                } catch {
+                    sayStatus(tr('音频无法读取'));
+                } finally {
+                    add.disabled = false;
+                }
+            }, 'plus');
+            add.id = 'effect-' + id;
+            add.title = tr('在播放头添加「{0}」', name);
+            add.setAttribute('aria-label', add.title);
+            row.append(play, el('span', null, name), el('small', null, duration.toFixed(2) + ' s'), add);
+            list.append(row);
+        }
+    }
+    show();
 }
 function renderPanel() {
     if (playback?.sampleButton) stopAudio(false);
@@ -2232,14 +2672,15 @@ function renderPanel() {
         else roleDetail(box, detailRole);
         return;
     }
-    const title = el('div', 'pane-title', panel === 'sfx' ? tr('音效库') : tr('音乐库'));
+    if (panel === 'sfx') return effectsPanel(box);
+    const title = el('div', 'pane-title', tr('音乐库'));
     title.append(el('span', null, tr('待开发')));
     const section = el('section', 'panel-section');
     section.append(
         el(
             'p',
             'remain',
-            tr('可在时间轴添加{0}，导入本地音频或使用示例素材。', panel === 'sfx' ? tr('音效轨') : tr('音乐轨')),
+            tr('可在时间轴添加{0}，导入本地音频或使用示例素材。', tr('音乐轨')),
         ),
     );
     box.append(title, section);
@@ -2252,6 +2693,7 @@ function paintSelection() {
     renderEditorStatus();
 }
 function selectLine(i, follow = true) {
+    if (toolPage.dataset.tool && toolPage.dataset.tool !== 'tone') clearTool();
     if (follow) {
         stopAudio(false);
         cursor = positions(currentLines(), voices, chapter)[i].start;
@@ -2278,10 +2720,69 @@ function updateLineText(line, newText) {
         .map((b) => ({ ...b, at: b.at <= p ? b.at : b.at + newText.length - old.length }));
     delete line.cuts;
     delete line.recording;
+    delete line.take;
     line.text = newText;
 }
 const scriptBox = byId('script');
 let typingLine = null;
+function editVoiceTag(anchor, index, target, literal = false) {
+    const line = currentLines()[index];
+    if (!line || line.locked) return;
+    if (selected !== index || selectedRoleClips.size) selectLine(index, false);
+    const start = target?.start ?? caret;
+    const rect = literal ? document.getSelection().getRangeAt(0).getBoundingClientRect() : anchor.getBoundingClientRect();
+    showTagPicker({
+        anchor, rect, current: target?.tag, literal,
+        engine: engines[line.model ?? projectSettings.model],
+        cancel: () => focusLine(index, start),
+        apply(token) {
+            if (currentLines()[index] !== line || line.locked) return;
+            let offset = start;
+            editSettings(() => {
+                if (target?.inferred) delete line.tagState;
+                if (target?.inferred && deliveryCue('@' + token.slice(1, -1))) {
+                    line.tagState = '@' + token.slice(1, -1);
+                } else {
+                    updateLineText(line, line.text.slice(0, start) + token + line.text.slice(target?.end ?? start));
+                    offset += token.length;
+                }
+                delete line.take;
+            });
+            focusLine(index, offset);
+        },
+    });
+}
+const insertTag = byId('insertTag');
+insertTag.onpointerdown = selectionChanged;
+insertTag.onclick = () => editVoiceTag(insertTag, selected);
+function voiceChip(index, item) {
+    const node = button(item.token, 'voice-tag', () => editVoiceTag(node, index, item));
+    node.contentEditable = 'false';
+    node.disabled = !!currentLines()[index].locked;
+    node.dataset.kind = item.tag.kind;
+    if (!item.inferred && !node.disabled) {
+        node.draggable = true;
+        node.dataset.start = String(item.start);
+    }
+    if ((currentLines()[index].model ?? projectSettings.model) < 2) node.classList.add('skipped');
+    node.title = tr('编辑语音标签 {0}', item.token);
+    node.setAttribute('aria-label', node.title);
+    node.setAttribute('aria-haspopup', 'dialog');
+    node.setAttribute('aria-controls', 'voiceTagMenu');
+    node.setAttribute('aria-expanded', 'false');
+    return node;
+}
+function paintVoiceText(field, index, text) {
+    field.replaceChildren();
+    let pos = 0;
+    for (const item of inlineTags(text)) {
+        if (pos < item.start) field.append(text.slice(pos, item.start));
+        field.append(voiceChip(index, item));
+        pos = item.end;
+    }
+    if (pos < text.length) field.append(text.slice(pos));
+    if (!text) field.append(el('br'));
+}
 function selectionChanged() {
     if (markdownMode || screenName !== 'studio' || document.activeElement !== scriptBox) return;
     const range = readSelection(scriptBox);
@@ -2311,8 +2812,45 @@ function selectionChanged() {
 document.addEventListener('selectionchange', selectionChanged);
 scriptBox.onblur = () => { typingLine = null; };
 scriptBox.onpointerdown = () => { typingLine = null; };
-scriptBox.ondragstart = (event) => event.preventDefault();
-scriptBox.ondrop = (event) => event.preventDefault();
+// Only an explicit speech cue can move, and only within its own paragraph.
+// Native text drags remain disabled so multi-paragraph ranges stay intact.
+let movingTag = null;
+scriptBox.ondragstart = (event) => {
+    movingTag = event.target.closest?.('.voice-tag[draggable=true]');
+    if (!movingTag) return event.preventDefault();
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', movingTag.textContent);
+};
+scriptBox.ondragend = () => { movingTag = null; };
+scriptBox.ondragover = (event) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = movingTag?.parentElement?.contains(event.target) ? 'move' : 'none';
+};
+scriptBox.ondrop = (event) => {
+    event.preventDefault();
+    const field = movingTag?.parentElement;
+    if (!field?.contains(event.target) || event.target.closest('.voice-tag')) return;
+    const point = document.caretPositionFromPoint?.(event.clientX, event.clientY);
+    const fallback = !point && document.caretRangeFromPoint?.(event.clientX, event.clientY);
+    const node = point?.offsetNode ?? fallback?.startContainer;
+    if (!node || !field.contains(node)) return;
+    const prefix = document.createRange();
+    prefix.selectNodeContents(field);
+    prefix.setEnd(node, point?.offset ?? fallback.startOffset);
+    const at = prefix.toString().length;
+    const index = Number(field.closest('.line').dataset.index);
+    const line = currentLines()[index];
+    const token = movingTag.textContent, start = Number(movingTag.dataset.start), end = start + token.length;
+    if (line.locked || (at >= start && at <= end)) return;
+    const offset = at > end ? at - token.length : at;
+    selectLine(index, false);
+    editSettings(() => {
+        updateLineText(line, line.text.slice(0, start) + line.text.slice(end));
+        updateLineText(line, line.text.slice(0, offset) + token + line.text.slice(offset));
+    });
+    movingTag = null;
+    focusLine(index, offset + token.length);
+};
 function replaceScriptRange({ start, end }, value, join = false) {
     const lines = currentLines(), first = lines[start.index], last = lines[end.index];
     const affected = lines.slice(start.index, end.index + 1);
@@ -2336,6 +2874,7 @@ function replaceScriptRange({ start, end }, value, join = false) {
         };
         if (!defaultRole && first.specialTag) row.specialTag = first.specialTag;
         if (!defaultRole && first.tagState) row.tagState = first.tagState;
+        if (!defaultRole && first.prompt) row.prompt = first.prompt;
         return row;
     });
     const offset = (parts.length === 1 ? left.length : 0) + parts.at(-1).length;
@@ -2390,6 +2929,13 @@ scriptBox.onbeforeinput = (event) => {
     const lines = currentLines(), first = lines[start.index];
     const newline = type === 'insertParagraph' || type === 'insertLineBreak';
     const deleting = type.startsWith('delete');
+    if (type === 'insertText' && event.data === '[' && !event.isComposing && !first.locked &&
+        start.index === end.index && start.offset === end.offset && first.text[start.offset - 1] !== '\\') {
+        event.preventDefault();
+        caret = start.offset;
+        editVoiceTag(insertTag, start.index, null, true);
+        return;
+    }
     // Chromium may remove the entire .line-copy when replacing its last text node.
     const wholeLine = !event.isComposing && !start.offset && end.offset && end.offset === first.text.length;
     if (first.locked || start.index !== end.index || wholeLine || newline || event.data?.includes('\n')) {
@@ -2398,6 +2944,14 @@ scriptBox.onbeforeinput = (event) => {
         return;
     }
     if (deleting && start.offset === end.offset) {
+        const tag = [...inlineTags(first.text)].find((item) =>
+            type === 'deleteContentBackward' ? item.end === start.offset :
+                type === 'deleteContentForward' && item.start === start.offset);
+        if (tag) {
+            event.preventDefault();
+            replaceScriptRange({ start: { ...start, offset: tag.start }, end: { ...end, offset: tag.end } }, '');
+            return;
+        }
         if (type.endsWith('Backward') && !start.offset) {
             event.preventDefault();
             if (start.index) replaceScriptRange({
@@ -2429,6 +2983,10 @@ scriptBox.oninput = (event) => {
         return;
     }
     updateLineText(line, field.textContent);
+    if (!event.isComposing && (line.text.includes('[') || field.querySelector('.voice-tag'))) {
+        paintVoiceText(field, index, line.text);
+        restoreSelection(scriptBox, range);
+    }
     if (line.heading) field.setAttribute('aria-label', line.text);
     caret = selectionEnd = offset;
     if (!event.isComposing) refreshDraft();
@@ -2492,9 +3050,13 @@ function renderLines() {
         role.contentEditable = gap.contentEditable = 'false';
         const textBox = el(heading ? (l.heading === 'book' ? 'h1' : 'h2') : 'div', 'line-copy');
         textBox.setAttribute('aria-label', heading ? heading + tr('朗读文本') : label + tr('对白'));
-        textBox.textContent = l.text;
-        if (!l.text) textBox.append(el('br'));
-        row.append(role, gap, textBox);
+        paintVoiceText(textBox, i, l.text);
+        row.append(role, gap);
+        const cue = deliveryCue(l.tagState);
+        if (cue) {
+            row.append(voiceChip(i, { token: '[' + cue + ']', tag: voiceTag(cue), inferred: true, start: 0, end: 0 }));
+        }
+        row.append(textBox);
         (l.breaks || []).forEach((br, k) => {
             const b = button(tr('停顿 ') + br.seconds + ' s', 'break-chip', () => {
                 selectLine(i);
@@ -2524,6 +3086,7 @@ function renderEditorStatus() {
         ? currentLines().every((line) => !selectedRoleClips.has(line.id) || line.locked)
         : !!l.locked;
     byId('insertBreak').disabled = !!l.locked || selectedRoleClips.size > 0;
+    insertTag.disabled = !!l.locked || selectedRoleClips.size > 0;
     byId('lockLine').setAttribute('aria-pressed', String(!!l.locked));
     byId('lockLine').title = l.locked ? tr('解锁段落') : tr('锁定段落');
     [...byId('script').children].forEach((r, i) => {
@@ -2692,6 +3255,7 @@ function takeDialog(c, l) {
             ),
             el('p', null, item.line.text),
         );
+        if (item.prompt) card.append(el('small', 'history-prompt', tr('朗读提示词（Prompt）') + ' · ' + item.prompt));
         buttons.append(
             button(tr('试听'), 'btn', () => listenBuffer(item.buffer), 'play'),
             button(tr('下载'), 'btn', async () => {
@@ -2706,14 +3270,15 @@ function takeDialog(c, l) {
             if (profiles[restored.role]?.removed) setSpeaker(restored, 0);
             restored.voice = item.voice;
             restored.gap = l.gap;
+            if (item.prompt && linePrompt(restored) !== item.prompt) restored.prompt = item.prompt;
             Object.keys(l).forEach((k) => delete l[k]);
             Object.assign(l, restored);
-            if (item.asset) {
+            if (item.asset && item.sig === signature(l, voices)) {
                 l.processedAsset = item.asset;
-                l.processedSignature = signature(l, voices);
+                l.processedSignature = item.sig;
             }
             chosenTake.set(regionId(c, l), item);
-            ready.add(regionId(c, l) + '/' + signature(l, voices));
+            ready.add(regionId(c, l) + '/' + item.sig);
             closeModal();
             refreshDraft();
             renderLines();
@@ -2774,6 +3339,8 @@ async function generateSelected() {
                 .sort((a, b) => a - b);
             const fragment = {
                 role: l.role,
+                prompt: l.prompt,
+                tagState: l.tagState,
                 stability: l.stability,
                 model: l.model,
                 clean: l.clean,
@@ -2985,7 +3552,7 @@ function renderTrack() {
             main,
             p.start,
             p.duration,
-            line.text,
+            spokenText(line.text) || line.text,
             (done ? '' : 'pending') + (clipSelected(i) ? ' active' : ''),
         );
         b.setAttribute('aria-disabled', String(cfg.muted));
@@ -3085,7 +3652,35 @@ async function importMedia(file) {
     files.set(key, buffer);
     return { key, buffer };
 }
+function trackLimit() {
+    if (mix[chapter].tracks.length < 32) return false;
+    sayStatus(tr('每章最多支持 32 个附加片段'));
+    return true;
+}
+function appendTrack(kind, asset, buf, label, start) {
+    if (trackLimit()) return;
+    const root = kind === 'sfx' ? '音效' : '音乐',
+        id = nextId++;
+    remember();
+    files.set(asset, buf);
+    const n = mix[chapter].tracks.filter((t) => t.type === kind).length + 1;
+    mix[chapter].tracks.push({
+        id,
+        type: kind,
+        name: root + ' ' + n,
+        asset,
+        label,
+        start,
+        offset: 0,
+        length: buf.duration,
+        volume: kind === 'music' ? 0.22 : 0.45,
+        muted: false,
+    });
+    if (dialog.open) closeModal();
+    invalidateMix();
+}
 function addTrack() {
+    if (trackLimit()) return;
     const body = modal(tr('添加音轨')),
         type = makeSelect(tr('类型'), [tr('音效轨'), tr('音乐轨')], 0, () => setDefaults(), 'trackType'),
         choice = el('div', 'chooser');
@@ -3094,26 +3689,8 @@ function addTrack() {
     input.accept = 'audio/*';
     input.hidden = true;
     function append(asset, buf, label) {
-        const kind = byId('trackType').value === '0' ? 'sfx' : 'music',
-            root = kind === 'sfx' ? '音效' : '音乐',
-            id = nextId++;
-        remember();
-        files.set(asset, buf);
-        const n = mix[chapter].tracks.filter((t) => t.type === kind).length + 1;
-        mix[chapter].tracks.push({
-            id,
-            type: kind,
-            name: root + ' ' + n,
-            asset,
-            label,
-            start: Math.round(cursor * 10) / 10,
-            offset: 0,
-            length: buf.duration,
-            volume: kind === 'music' ? 0.22 : 0.45,
-            muted: false,
-        });
-        closeModal();
-        invalidateMix();
+        const kind = byId('trackType').value === '0' ? 'sfx' : 'music';
+        appendTrack(kind, asset, buf, label, Math.round(cursor * 10) / 10);
     }
     const demo = button(
         '',
@@ -3171,6 +3748,7 @@ function editTrack(t, main) {
             invalidateMix();
         });
         action(tr('复制轨道'), () => {
+            if (trackLimit()) return;
             remember();
             mix[chapter].tracks.push({ ...t, id: nextId++, name: t.name + ' 副本', start: t.start + t.length });
             closeModal();
@@ -3382,6 +3960,7 @@ let studioTab = 'editor',
     viewedRelease = null;
 const tabs = [...document.querySelectorAll('.studio-tabs [role=tab]')];
 function studioView(tab, focus = false) {
+    if (tab !== 'editor' && !toolPage.hidden) { clearTool(); renderPanel(); }
     if (tab !== studioTab) stopAudio();
     studioTab = tab;
     for (const b of tabs) {
@@ -3464,7 +4043,9 @@ function updateJobCard(job) {
 }
 function drawJobs() {
     const desk = byId('jobsDesk');
-    desk.replaceChildren(el('h1', null, tr('执行记录')));
+    const heading = el('div', 'desk-heading calls-heading');
+    heading.append(el('h1', null, tr('执行记录')), callLog.trigger(null));
+    desk.replaceChildren(heading);
     if (!jobRuns.length) {
         const card = deskCard(desk, tr('尚无音频生成任务'));
         card.append(
@@ -3485,6 +4066,9 @@ function drawJobs() {
                 (job.targetVersion ? ' · v' + job.targetVersion : ''),
         );
         card.id = 'job-' + job.id;
+        const title = el('div', 'desk-heading');
+        title.append(card.firstChild, callLog.trigger(job));
+        card.append(title);
         const engine = el(
             'p',
             null,
@@ -3703,7 +4287,7 @@ function drawReleases() {
         const names = editionRoles(edition, c);
         for (const line of edition.lines[c])
             details.append(
-                el('p', null, '[' + (line.specialTag || names[line.role]) + (line.tagState || '') + '] ' + line.text),
+                el('p', null, formatScriptRow((line.specialTag || names[line.role]) + (line.tagState || ''), line.text)),
             );
         card.append(details);
     }
@@ -3749,7 +4333,7 @@ async function runGeneration(c, whole) {
     await flushDraft(true);
     const created = await api('/book/' + projectId + '/audio-studio/versions', 'POST', {
         revision,
-        engine: projectSettings.model === 1 ? 'qwen3tts' : 'edgetts',
+        engine: engines[projectSettings.model],
         ...(whole ? {} : { chapter_number: chapterOrder.indexOf(c) + 1 }),
     });
     revision = created.revision;
@@ -3773,7 +4357,9 @@ function generate() {
         'batchScope',
     );
     const note = el('p', 'remain');
-    body.append(scope, note);
+    const billing = el('p', 'inspector-note');
+    billing.setAttribute('role', 'status');
+    body.append(scope, note, billing);
     const go = action(
         tr('生成项目'),
         async () => {
@@ -3792,6 +4378,14 @@ function generate() {
             : releaseHistory.length
               ? tr('生成本章，其余章节沿用上一生成版本的音频。')
               : tr('首个版本将只包含当前章节。');
+        const used = new Set([projectSettings.model]);
+        for (const k of selectedScope(chapter, whole))
+            for (const line of draft[k]) if (line.model >= 2) used.add(line.model);
+        const cloud = [...used].filter((index) => index >= 2);
+        const unavailable = cloud.find((index) => !voiceCatalog.some((v) => v.engine === engines[index]));
+        billing.hidden = cloud.length === 0;
+        billing.textContent = cloud.length ? cloud.map((index) => models[index]).join(' · ') + ' — ' + cloudNotice(unavailable ?? cloud[0]) : '';
+        go.disabled = unavailable != null;
         go.textContent = whole ? tr('生成项目') : tr('生成当前章节');
     }
     update();
@@ -4004,8 +4598,8 @@ function withGap(text, seconds) {
     return seconds ? '[#空白 ' + seconds + 's]\n' + text : text;
 }
 function encodeChapter(c) {
-    const body = draft[c].map((line) => withGap('[' + scriptTag(line) + '] ' + scriptText(line), line.gap)).join('\n');
-    return [body, encodeTracks(mix[c].tracks)].filter(Boolean).join('\n\n');
+    const body = draft[c].map((line) => withGap(formatScriptRow(scriptTag(line), scriptText(line)), line.gap)).join('\n');
+    return chapterHeader + [body, encodeTracks(mix[c].tracks)].filter(Boolean).join('\n\n');
 }
 function readCues(source) {
     const body = [],
@@ -4144,44 +4738,38 @@ function previousParagraphs(rows, old) {
     }
     return matches;
 }
-const scriptRow = /^\[([^\]]+)\]\s+(.+)$/u;
 const gapTag = /^\[#空白(?:\s|\]$)/u;
 function decodeChapter(source, c) {
     const rows = [],
         missing = new Set(),
-        activeNames = activeRoleNames();
+        activeNames = activeRoleNames(),
+        knownNames = new Set(activeNames);
     let gapMs = 0,
         gapRow = 0;
-    source
-        .replace(/\r\n?/g, '\n')
-        .split('\n')
-        .forEach((raw, i) => {
-            const value = raw.trim();
-            if (!value) return;
-            if (gapTag.test(value)) {
-                const time = value.match(/^\[#空白\s+(\d+(?:\.\d{1,3})?)s\]$/u);
-                if (!time)
-                    throw Error(tr('第 ') + (i + 1) + tr(' 行的间隔应单独写成 [#空白 1.5s]，时长用非负秒数，最多三位小数。'));
-                gapMs += Math.round(Number(time[1]) * 1000);
-                gapRow = i + 1;
-                if ((gapMs * RATE) / 1000 > 0xffffffff) throw Error(tr('第 ') + gapRow + tr(' 行的间隔超出音频可表示的时长。'));
-                return;
-            }
-            const match = value.match(scriptRow);
-            if (!match) throw Error(tr('第 ') + (i + 1) + tr(' 行需要写成 [角色] 正文，标签后留一个空格。'));
-            const tag = match[1].trim(),
-                cut = tag.indexOf('@'),
-                name = cut < 0 ? tag : tag.slice(0, cut),
-                suffix = cut < 0 ? '' : tag.slice(cut);
-            if (!name || name.includes('|')) throw Error(tr('第 ') + (i + 1) + tr(' 行的角色名无效。'));
-            const special = name === '?' || name === '音';
-            if (!special && !activeNames.includes(name)) missing.add(name);
-            rows.push({ tag, name, suffix, special, text: match[2].trim(), gap: gapMs / 1000, number: i + 1 });
-            gapMs = 0;
-            gapRow = 0;
-        });
+    const { version: scriptVersion, lines: body } = readScriptHeader(source);
+    body.forEach((raw, i) => {
+        const value = raw.trim();
+        if (!value) return;
+        if (gapTag.test(value)) {
+            const time = value.match(/^\[#空白\s+(\d+(?:\.\d{1,3})?)s\]$/u);
+            if (!time)
+                throw Error(tr('第 ') + (i + 1) + tr(' 行的间隔应单独写成 [#空白 1.5s]，时长用非负秒数，最多三位小数。'));
+            gapMs += Math.round(Number(time[1]) * 1000);
+            gapRow = i + 1;
+            if ((gapMs * RATE) / 1000 > 0xffffffff) throw Error(tr('第 ') + gapRow + tr(' 行的间隔超出音频可表示的时长。'));
+            return;
+        }
+        const row = parseScriptRow(value, knownNames, scriptVersion);
+        if (!row) throw Error(tr('第 ') + (i + 1) + tr(' 行请写成 [@角色] 正文，每行只能指定一个角色。'));
+        const { name } = row;
+        const special = name === '?' || name === '音';
+        if (!special && !knownNames.has(name)) missing.add(name);
+        rows.push({ ...row, special, gap: gapMs / 1000, number: i + 1 });
+        gapMs = 0;
+        gapRow = 0;
+    });
     if (gapRow) throw Error(tr('第 ') + gapRow + tr(' 行的间隔后需要一段正文。'));
-    if (!rows.length) throw Error(tr('本章至少需要一行 [角色] 正文。'));
+    if (!rows.length) throw Error(tr('本章至少需要一行 [@角色] 正文。'));
     const names = [...activeNames, ...missing],
         old = draft[c],
         matches = previousParagraphs(rows, old);
@@ -4206,6 +4794,7 @@ function decodeChapter(source, c) {
         else delete l.specialTag;
         if (r.suffix) l.tagState = r.suffix;
         else delete l.tagState;
+        if (prev && r.tag !== scriptTag(prev)) delete l.take;
         if (prev && r.text !== scriptText(prev)) updateLineText(l, r.text);
         return l;
     });
@@ -4245,7 +4834,8 @@ function restoreRaw() {
         keepRaw({ ...rawBackup, format: 2, text: tracks ? rawBackup.text + '\n\n' + tracks : rawBackup.text });
     }
     if (rawBackup?.format === 2) {
-        const old = draft[rawBackup.chapter],
+            const old = draft[rawBackup.chapter],
+                names = new Set(activeRoleNames()),
             lines = rawBackup.text.split('\n'),
             rows = [];
         // Older drafts kept gaps only on the visual paragraphs. Preserve even unfinished source edits.
@@ -4258,9 +4848,9 @@ function restoreRaw() {
                     explicit = true;
                     continue;
                 }
-                const match = value.match(scriptRow);
+                const match = parseScriptRow(value, names);
                 if (match) {
-                    rows.push({ index, tag: match[1].trim(), text: match[2].trim(), explicit });
+                    rows.push({ index, tag: match.tag, text: match.text, explicit });
                     explicit = false;
                 }
             }
@@ -4289,11 +4879,15 @@ function setSourceDirty(changed) {
     byId('applySource').disabled = !changed;
     byId('resetSource').disabled = !changed;
 }
+function sourceError(message = '') {
+    byId('sourceError').textContent = message;
+    byId('sourceText').setAttribute('aria-invalid', String(!!message));
+}
 function syncSource() {
     if (!markdownMode || rawDirty) return;
     byId('rawChapterTitle').textContent = chapterNames[chapter];
     byId('sourceText').value = encodeChapter(chapter);
-    byId('sourceError').textContent = '';
+    sourceError();
     byId('addSourceRoles').hidden = true;
     setSourceDirty(false);
     byId('importReference').hidden = true;
@@ -4339,7 +4933,7 @@ function applySource(addMissing = false) {
         sayStatus(tr('本章剧本已应用'));
         return true;
     } catch (e) {
-        byId('sourceError').textContent = e.message;
+        sourceError(tr(e.message));
         const importer = byId('importReference');
         importer.hidden = !e.file;
         importer.dataset.file = e.file || '';
@@ -4371,10 +4965,18 @@ byId('modeMarkdown').onclick = () => setEditorMode(true);
 byId('addSourceRoles').onclick = () => applySource(true);
 byId('applySource').onclick = () => applySource();
 byId('resetSource').onclick = () => {
-    keepRaw(null);
-    setSourceDirty(false);
-    syncSource();
-    checkpoint();
+    if (!rawDirty) return;
+    const body = modal(tr('放弃本章的修改？'));
+    body.append(el('p', null, tr('将恢复到上次应用的剧本，未应用的修改会丢失。')));
+    action(tr('取消'), closeModal).focus();
+    action(tr('放弃修改'), () => {
+        closeModal();
+        keepRaw(null);
+        setSourceDirty(false);
+        syncSource();
+        checkpoint();
+        byId('sourceText').focus();
+    }, true);
 };
 byId('importReference').onclick = () => byId('referenceFile').click();
 byId('referenceFile').onchange = async (e) => {
@@ -4383,14 +4985,14 @@ byId('referenceFile').onchange = async (e) => {
     e.target.value = '';
     if (!file) return;
     if (file.name !== expected) {
-        byId('sourceError').textContent = tr('请选择引用的文件「{0}」。', expected);
+        sourceError(tr('请选择引用的文件「{0}」。', expected));
         return;
     }
     try {
         await importMedia(file);
         applySource();
     } catch {
-        byId('sourceError').textContent = tr('不能解码这个音频，请选择可播放的文件。');
+        sourceError(tr('不能解码这个音频，请选择可播放的文件。'));
     }
 };
 byId('sourceText').oninput = (e) => {
@@ -4400,7 +5002,7 @@ byId('sourceText').oninput = (e) => {
     setSourceDirty(edited);
     syncSpeakerCheck();
     keepRaw(edited ? { chapter, text: e.target.value, format: 4 } : null);
-    byId('sourceError').textContent = '';
+    sourceError();
     checkpoint();
 };
 byId('sourceText').onkeydown = (e) => {
@@ -4467,7 +5069,9 @@ try {
 }
 byId('openChapters').onclick = () => toggleChapters(true);
 byId('chapterJump').onclick = () => {
+    clearTool();
     if (studioTab !== 'editor') studioView('editor', true);
+    if (panel === 'tools') showPanel('tools');
     toggleChapters(true);
 };
 byId('closeChapters').onclick = () => toggleChapters(false);
@@ -4528,9 +5132,9 @@ document.addEventListener('keydown', (e) => {
     if (
         screenName !== 'studio' ||
         studioTab !== 'editor' ||
-        dialog.open ||
+        !toolPage.hidden || dialog.open || byId('callLog').open ||
         generating ||
-        e.target.closest('#rawEditor,.role-form,.role-search')
+        e.target.closest('#rawEditor,#voiceTagMenu,.role-form,.role-search,.prompt-field')
     )
         return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -4662,7 +5266,19 @@ function setup() {
         });
     });
     submit.id = 'createJob';
-    body.append(form, creationFooter(submit));
+    body.append(form);
+    if (voiceCatalog.some((v) => modelIndex(v.engine) >= 2)) {
+        const billing = el('p', 'inspector-note');
+        billing.setAttribute('role', 'status');
+        const select = settingsSelect(tr('项目语音模型'), modelOptions(voiceCatalog, models), projectSettings.model, (value) => {
+            projectSettings.model = value;
+            billing.textContent = cloudNotice(value);
+        });
+        select.classList.add('creation-model');
+        billing.textContent = cloudNotice(projectSettings.model);
+        body.append(select, billing);
+    }
+    body.append(creationFooter(submit));
 }
 function inspection() {
     const body = entryPage('inspection');
@@ -4690,7 +5306,7 @@ function casting(preview) {
         baseCharacters = preview.characters;
         roleNames = baseCharacters.map((r) => r.name);
         profiles = baseCharacters.map((r) => roleProfile(r));
-        projectSettings.model = engineForJob() === 'qwen3tts' ? 1 : 0;
+        projectSettings.model = modelIndex(engineForJob());
         installVoices({}, preview.language);
         cast = Math.min(1, roleNames.length - 1);
     }
@@ -4815,7 +5431,8 @@ function casting(preview) {
         );
         info.append(
             identity, delivery,
-            button(tr('试听音色样例'), 'btn', () => playSample(voices[r], speechRate(profiles[r].speed)), 'play'),
+            ...(projectSettings.model >= 2 ? [promptField('role', { role: r, castChange: change })] : []),
+            button(tr('试听音色样例'), 'btn', () => playSample(voices[r], speechRate(profiles[r].speed), r), 'play'),
             el('p', null, profiles[r].description?.startsWith('共用音色')
                 ? profileDescription(profiles[r].description) + tr('。单独更换不会影响其他角色。')
                 : tr('这个音色用于该角色在全书中的所有段落。')),
@@ -4874,7 +5491,7 @@ function casting(preview) {
     body.append(creationFooter(note, next));
 }
 function openStudio(c = chapter, i = selected) {
-    if (!/^#(?:studio|editor)(?:$|\/roles\/)/.test(location.hash))
+    if (!/^#(?:studio|editor)(?:$|\/(?:roles|tools)\/)/.test(location.hash))
         history.replaceState(null, '', '#studio');
     if (rawBackup && chapterOrder.includes(rawBackup.chapter)) c = rawBackup.chapter;
     if (!chapterOrder.includes(c)) c = chapterOrder[0];
@@ -4883,6 +5500,7 @@ function openStudio(c = chapter, i = selected) {
     screenName = 'studio';
     window.frameElement?.dispatchEvent(new CustomEvent('studio-view', { detail: 'editor' }));
     byId('entry').hidden = true;
+    byId('entryBody').replaceChildren();
     document.querySelector('.shell').hidden = false;
     studioView('editor');
     roleScope = 'chapter';
@@ -4952,12 +5570,16 @@ function serialize() {
         mediaNames,
         history: historyState(),
         savedAt,
-        engine: projectSettings.model === 1 ? 'qwen3tts' : 'edgetts',
+        engine: engines[projectSettings.model],
         phase: firstPhase,
         signature,
     });
 }
 function checkpoint() {
+    if (toneReview?.status === 'ready' && toneReview.run !== toneSeen) {
+        clearTimeout(badgeTimer);
+        badgeTimer = setTimeout(toneBadge, 250);
+    }
     if (!hasDraft || conflict) return;
     savePending = true;
     clearTimeout(saveTimer);
@@ -5033,7 +5655,9 @@ async function materialize(c, whole) {
                 node.start();
                 b = await offline.startRendering();
             }
-            row.processedAsset = await uploadBuffer(b);
+            const asset = await uploadBuffer(b);
+            if (signature(row, vm) !== sig) throw Error(tr('朗读设置已更改，请重新生成。'));
+            row.processedAsset = asset;
             row.processedSignature = sig;
         }
 }
@@ -5052,21 +5676,25 @@ function voiceLabels(model = projectSettings.model) {
     return voiceOptions.map((option, id) => {
         if (!matchesVoice(option, model, voiceLanguage.code)) return null;
         const title = voiceName(id, model);
-        return model === 1 ? title : localeLabel(option.locale) + ' · ' + title;
+        return model !== 0 ? title : localeLabel(option.locale) + ' · ' + title;
     });
 }
-function defaultVoice(gender, deep = false) {
-    const model = projectSettings.model;
+function defaultVoice(gender, deep = false, model = projectSettings.model, role = 0) {
     const candidates = voiceOptions.filter((v) => matchesVoice(v, model, voiceLanguage.code));
+    if (model >= 2) {
+        const matching = candidates.filter((v) => v.gender === gender);
+        const pool = matching.length ? matching : candidates;
+        return pool.length ? voiceOptions.indexOf(pool[role % pool.length]) : -1;
+    }
     const preferred = model === 1
         ? (gender === '女' ? 'Vivian' : deep ? 'Dylan' : 'Ryan')
         : (gender === '女' ? 'zh-CN-XiaoxiaoNeural' : deep ? 'zh-CN-YunjianNeural' : 'zh-CN-YunyangNeural');
-    const best = candidates.find((v) => v[model === 1 ? 'qwen3tts' : 'edgetts'] === preferred)
+    const best = candidates.find((v) => v[engines[model]] === preferred)
         || candidates.find((v) => v.gender === gender) || candidates[0];
     return voiceOptions.indexOf(best);
 }
 function installVoices(settings, language) {
-    const engine = projectSettings.model === 1 ? 'qwen3tts' : 'edgetts';
+    const engine = engines[projectSettings.model];
     const { items, ...info } = bookVoices(voiceCatalog, language || source?.language, settings.voiceOptions);
     voiceOptions = items;
     voiceLanguage = info;
@@ -5080,7 +5708,7 @@ function installVoices(settings, language) {
         if (voiceOptions[saved] && matchesVoice(voiceOptions[saved], projectSettings.model, info.code)) return saved;
         const id = baseCharacters[i]?.voice_overrides?.[engine];
         const match = id ? voiceOptions.findIndex((v) => v[engine] === id && matchesVoice(v, projectSettings.model, info.code)) : -1;
-        return match >= 0 ? match : defaultVoice(baseCharacters[i]?.gender, i !== 0);
+        return match >= 0 ? match : defaultVoice(baseCharacters[i]?.gender, i !== 0, projectSettings.model, i);
     });
 }
 function installDraft(doc) {
@@ -5099,11 +5727,11 @@ function installDraft(doc) {
     metadata = e.metadata;
     Object.assign(defaultMetadata, metadata);
     const engine = engineForJob();
-    projectSettings = { ...initialSettings, model: engine === 'qwen3tts' ? 1 : 0, ...e.settings.settings };
+    projectSettings = { ...initialSettings, model: modelIndex(engine), ...e.settings.settings };
     installVoices(e.settings, doc.language);
     releasedOrder = [...chapterOrder];
     releasedTitles = [...chapterNames];
-    published = copy(draft);
+    publishedAudio = draft.map((lines) => chapterAudioState(lines));
     releasedMix = copy(mix);
 
     chapter = chapterOrder[0];
@@ -5184,7 +5812,8 @@ async function syncServer(state) {
     const active = entries.find((e) => e.statusAtServer === 'published');
     version = active?.version || 0;
     if (active) {
-        published = active.lines;
+        const castProfiles = JSON.parse(active.cast)[1];
+        publishedAudio = active.lines.map((lines) => chapterAudioState(lines, castProfiles, active.settings));
         releasedMix = active.mix;
         releasedOrder = active.order;
         releasedTitles = active.titles;
@@ -5192,12 +5821,14 @@ async function syncServer(state) {
     const jobs = [...state.jobs].reverse().map((j) => {
         const v = state.versions.find((v) => v.id === j.edition_id),
             g = j.generation?.snapshot || j.data?.generation || {},
+            chapterNumber = selectedChapter(j),
             details = j.plan?.chapters || [];
         const rows =
             Array.isArray(details) && details.length
                 ? details.map((r, i) => ({
                       chapter: i,
-                      place: r.number || i + 1,
+                      // A single-chapter snapshot numbers its only chapter as 1 internally.
+                      place: (details.length === 1 && chapterNumber) || r.number || i + 1,
                       name: r.title || chapterNames[chapterOrder[i]],
                       done: r.completed_segments ?? r.completed ?? 0,
                       total: r.total_segments ?? r.total ?? 0,
@@ -5217,14 +5848,15 @@ async function syncServer(state) {
             cancelRequested: j.cancel_requested,
             version: j.status === 'completed' ? v?.revision_number : null,
             targetVersion: j.status === 'awaiting_review' ? null : v?.revision_number,
-            whole: !selectedChapter(j),
-            chapter: chapterOrder[(selectedChapter(j) || 1) - 1],
-            scope: selectedChapter(j) ? tr('单章') : tr('整本'),
+            whole: !chapterNumber,
+            chapterNumber,
+            chapter: chapterOrder[(chapterNumber || 1) - 1],
+            scope: chapterNumber ? tr('单章') : tr('整本'),
             rows,
             cached: g.cache_hits || 0,
             error: j.error_message && studioError(j.error_message, 'generation'),
             mode: j.mode === 'quick' ? tr('快速制作') : tr('高级制作'),
-            engine: j.config?.engine === 'qwen3tts' ? 'Qwen3 TTS' : 'Edge TTS',
+            engine: models[modelIndex(j.config?.engine)],
         };
     });
     jobRuns.splice(0, jobRuns.length, ...jobs);
@@ -5285,7 +5917,7 @@ async function beginCreation() {
     await api('/book/' + projectId + '/audio-jobs', 'POST', {
         mode: creationMode,
         studio: true,
-        engine: projectSettings.model === 1 ? 'qwen3tts' : 'edgetts',
+        engine: engines[projectSettings.model],
     });
     if (projectKey) sessionStorage.removeItem('studio-new-' + projectKey);
     firstPhase = 'inspecting';
@@ -5304,6 +5936,7 @@ async function showProject(state, fromPreview = false) {
     if (state.draft) {
         const e = installDraft(state.draft);
         hasDraft = true;
+        checkToneReview();
         await restoreAssets(e);
         await syncServer(state);
         restoreRaw();
@@ -5315,7 +5948,7 @@ async function showProject(state, fromPreview = false) {
             }
             for (const [name, option] of previewVoices) {
                 const r = roleNames.indexOf(name);
-                const key = projectSettings.model === 1 ? 'qwen3tts' : 'edgetts';
+                const key = engines[projectSettings.model];
                 const v = voiceOptions.findIndex((item) => item[key] === option[key]);
                 if (r >= 0 && v >= 0) voices[r] = v;
             }
@@ -5333,7 +5966,7 @@ async function showProject(state, fromPreview = false) {
         }
         if (!chapterOrder.length) throw Error(tr('没有可编辑的章节'));
         openStudio(chapter, selected);
-        restoreRoleRoute();
+        if (!restoreTool()) restoreRoleRoute();
         if (generating || (creationMode === 'quick' && !releaseHistory.length)) studioView('jobs');
     } else {
         await syncServer(state);
@@ -5397,6 +6030,8 @@ async function initStudio() {
 }
 window.addEventListener('pagehide', () => {
     clearTimeout(pollTimer);
+    clearTimeout(toneTimer);
+    toolPage.dispatchEvent(new Event('leave'));
     clearTimeout(saveTimer);
     stopAudio(false);
 });
@@ -5413,7 +6048,7 @@ document.addEventListener('keydown', (e) => {
     if (
         screenName === 'studio' &&
         studioTab === 'editor' &&
-        !dialog.open &&
+        toolPage.hidden && !dialog.open && !byId('callLog').open &&
         !generating &&
         (e.metaKey || e.ctrlKey) &&
         e.key.toLowerCase() === 's'
