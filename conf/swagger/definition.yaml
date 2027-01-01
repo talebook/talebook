@@ -183,6 +183,9 @@ paths:
                       series:
                         type: string
                         nullable: true
+                      series_index:
+                        type: number
+                        nullable: true
                       language:
                         type: string
                         nullable: true
@@ -281,6 +284,54 @@ paths:
                 conversion_options: []
       tags:
       - user - book_detail | 书籍详情与操作
+  /api/book/download_quota:
+    get:
+      summary: 查询当前身份今日下载配额状态
+      description: 返回当前登录读者或访客按站点自然日统计的已用次数、上限和是否仍可下载；不扣减配额。访客按 IP 归并（IPv6 按 /64），管理员账号返回 exempt=true 且不受限。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。err 为 ok 或 quota.exceeded；超额时 allowed=false，并带 used、quota、scope 与 msg。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  allowed:
+                    type: boolean
+                  used:
+                    type: integer
+                  quota:
+                    type: integer
+                  scope:
+                    type: string
+                    enum:
+                    - reader
+                    - guest
+                  exempt:
+                    type: boolean
+                  enabled:
+                    type: boolean
+                  msg:
+                    type: string
+      parameters:
+      - name: book_id
+        in: query
+        required: false
+        schema:
+          type: integer
+        description: 可选；传入今日已计数的同一本书时，同窗口重试或访客同日同书仍视为允许。
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+        description: 可选；读者同一本书同一格式在 1 小时窗口内的续传、分段和重试只计一次。
+      tags:
+      - user - book_detail | 书籍详情与操作
   /api/book/{book_id}.{format}:
     parameters:
     - name: book_id
@@ -351,6 +402,37 @@ paths:
           description: 书籍不可见或指定文件不存在。
         '416':
           description: 请求的字节区间无效。
+        '429':
+          description: 今日下载次数已达配额上限，未开始传输文件。响应为 JSON（err=quota.exceeded、allowed=false、used、quota、scope、msg），并带 X-Download-Quota-Used 与 X-Download-Quota-Limit 响应头。
+          headers:
+            X-Download-Quota-Used:
+              schema:
+                type: integer
+            X-Download-Quota-Limit:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: quota.exceeded
+                  allowed:
+                    type: boolean
+                    example: false
+                  used:
+                    type: integer
+                  quota:
+                    type: integer
+                  scope:
+                    type: string
+                    enum:
+                    - reader
+                    - guest
+                  msg:
+                    type: string
       parameters:
       - name: inline
         in: query
@@ -2122,6 +2204,9 @@ paths:
                           series:
                             type: string
                             nullable: true
+                          series_index:
+                            type: number
+                            nullable: true
                           language:
                             type: string
                             nullable: true
@@ -2326,6 +2411,9 @@ paths:
                         type: string
                       series:
                         type: string
+                        nullable: true
+                      series_index:
+                        type: number
                         nullable: true
                       language:
                         type: string
@@ -3124,7 +3212,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.aliases.invalid、params.pudate.invalid、permission、user.need_login。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.aliases.invalid、params.series_index.invalid、params.pudate.invalid、permission、user.need_login。
           content:
             application/json:
               schema:
@@ -3164,6 +3252,12 @@ paths:
                   type: string
                 series:
                   type: string
+                series_index:
+                  oneOf:
+                    - type: number
+                      minimum: 0
+                    - type: string
+                  description: 丛书卷序，支持整数、小数或数值字符串；空值或 __DELETE__ 恢复默认值 1。设置非空卷序前必须先有丛书。
                 rating:
                   type: number
                   minimum: 0
@@ -3260,6 +3354,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -4556,6 +4653,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -4770,6 +4870,15 @@ paths:
                               type: boolean
                             can_edit:
                               type: boolean
+                            download_quota:
+                              type: integer
+                              description: 每日配额覆盖值；-1 跟随全局，0 不限制，大于 0 为指定次数。
+                            download_quota_used:
+                              type: integer
+                              description: 今日已成功计数的下载次数。
+                            download_quota_limit:
+                              type: integer
+                              description: 当前生效的每日上限；0 表示不限制。
                       total:
                         type: integer
               example:
@@ -4824,7 +4933,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.username.invalid、params.email.invalid、params.password.invalid、params.fields.invalid、params.fields.required、params.permission.invalid、params.user.invalid、params.user.not_exist、db.error、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 params.invalid、params.username.invalid、params.email.invalid、params.password.invalid、params.fields.invalid、params.fields.required、params.permission.invalid、params.max_upload_books、params.download_quota.invalid、params.user.invalid、params.user.not_exist、db.error、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -4868,6 +4977,11 @@ paths:
                 permission:
                   type: string
                   description: 用户权限代码。
+                download_quota:
+                  type: integer
+                  minimum: -1
+                  maximum: 100000
+                  description: 读者每日配额覆盖值；-1 跟随全局，0 不限制，大于 0 为指定每日次数。管理员账号始终豁免。
         description: 新账号需要 username、name、email、password。编辑账号传 id 和变化字段。传 id 和 delete=true 删除该账号。
       tags:
       - admin - account | 账户
@@ -4974,6 +5088,26 @@ paths:
                         type: boolean
                         default: true
                         description: 允许普通登录用户为可阅读的书创建、管理和发布自己的有声书项目。关闭后仅管理员可使用工作室。
+                      ENABLE_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用登录读者每日下载配额。
+                      GLOBAL_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 0
+                        description: 读者默认每日下载上限；0 表示不限制。
+                      ENABLE_GUEST_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用未登录访客每日下载配额。
+                      GUEST_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 10
+                        description: 访客每日下载上限；0 表示不限制。
                       AUDIOBOOK_BACKUP_RETENTION:
                         type: integer
                       MAX_CHUNK_COUNT:
@@ -4995,6 +5129,10 @@ paths:
                   INVITE_CODE: 示例
                   DOWNLOAD_FILENAME_FORMAT: 示例
                   ALLOW_AUDIOBOOK_STUDIO: true
+                  ENABLE_DOWNLOAD_QUOTA: false
+                  GLOBAL_DOWNLOAD_QUOTA: 0
+                  ENABLE_GUEST_DOWNLOAD_QUOTA: false
+                  GUEST_DOWNLOAD_QUOTA: 10
                   AUDIOBOOK_BACKUP_RETENTION: 1
                   MAX_CHUNK_COUNT: 1
                   MAX_UPLOAD_SIZE: 1
@@ -5096,6 +5234,26 @@ paths:
                         type: boolean
                         default: true
                         description: 允许普通登录用户为可阅读的书创建、管理和发布自己的有声书项目。关闭后仅管理员可使用工作室。
+                      ENABLE_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用登录读者每日下载配额。
+                      GLOBAL_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 0
+                        description: 读者默认每日下载上限；0 表示不限制。
+                      ENABLE_GUEST_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用未登录访客每日下载配额。
+                      GUEST_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 10
+                        description: 访客每日下载上限；0 表示不限制。
                       AUDIOBOOK_BACKUP_RETENTION:
                         type: integer
                       MAX_CHUNK_COUNT:
@@ -5133,6 +5291,10 @@ paths:
                   INVITE_CODE: 示例
                   DOWNLOAD_FILENAME_FORMAT: 示例
                   ALLOW_AUDIOBOOK_STUDIO: true
+                  ENABLE_DOWNLOAD_QUOTA: false
+                  GLOBAL_DOWNLOAD_QUOTA: 0
+                  ENABLE_GUEST_DOWNLOAD_QUOTA: false
+                  GUEST_DOWNLOAD_QUOTA: 10
                   AUDIOBOOK_BACKUP_RETENTION: 1
                   MAX_CHUNK_COUNT: 1
                   MAX_UPLOAD_SIZE: 1
@@ -5151,7 +5313,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.download_filename_format、params.site_default_locale、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.download_filename_format、params.site_default_locale、params.enable_download_quota、params.global_download_quota、params.enable_guest_download_quota、params.guest_download_quota、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -5181,6 +5343,26 @@ paths:
                         type: boolean
                         default: true
                         description: 允许普通登录用户为可阅读的书创建、管理和发布自己的有声书项目。关闭后仅管理员可使用工作室。
+                      ENABLE_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用登录读者每日下载配额。
+                      GLOBAL_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 0
+                        description: 读者默认每日下载上限；0 表示不限制。
+                      ENABLE_GUEST_DOWNLOAD_QUOTA:
+                        type: boolean
+                        default: false
+                        description: 启用未登录访客每日下载配额。
+                      GUEST_DOWNLOAD_QUOTA:
+                        type: integer
+                        minimum: 0
+                        maximum: 100000
+                        default: 10
+                        description: 访客每日下载上限；0 表示不限制。
                       AUDIOBOOK_BACKUP_RETENTION:
                         type: integer
                       MAX_CHUNK_COUNT:
@@ -5205,6 +5387,10 @@ paths:
                   INVITE_CODE: 示例
                   DOWNLOAD_FILENAME_FORMAT: 示例
                   ALLOW_AUDIOBOOK_STUDIO: true
+                  ENABLE_DOWNLOAD_QUOTA: false
+                  GLOBAL_DOWNLOAD_QUOTA: 0
+                  ENABLE_GUEST_DOWNLOAD_QUOTA: false
+                  GUEST_DOWNLOAD_QUOTA: 10
                   AUDIOBOOK_BACKUP_RETENTION: 1
                   MAX_CHUNK_COUNT: 1
                   MAX_UPLOAD_SIZE: 1
@@ -5236,6 +5422,26 @@ paths:
                   type: boolean
                   default: false
                   description: AI 模块总开关。关闭时 MCP 工具入口与令牌管理接口拒绝请求，用户信息中的 ai_enabled 与 mcp_enabled 为 false。
+                ENABLE_DOWNLOAD_QUOTA:
+                  type: boolean
+                  default: false
+                  description: 启用登录读者每日下载配额。
+                GLOBAL_DOWNLOAD_QUOTA:
+                  type: integer
+                  minimum: 0
+                  maximum: 100000
+                  default: 0
+                  description: 读者默认每日下载上限；0 表示不限制。
+                ENABLE_GUEST_DOWNLOAD_QUOTA:
+                  type: boolean
+                  default: false
+                  description: 启用未登录访客每日下载配额。
+                GUEST_DOWNLOAD_QUOTA:
+                  type: integer
+                  minimum: 0
+                  maximum: 100000
+                  default: 10
+                  description: 访客每日下载上限；0 表示不限制。
                 AUDIOBOOK_BACKUP_RETENTION:
                   type: integer
                 MAX_CHUNK_COUNT:
@@ -5856,6 +6062,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -8832,6 +9041,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -8893,6 +9105,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -9007,6 +9222,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -9321,6 +9539,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -9429,6 +9650,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -9577,6 +9801,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -9688,6 +9915,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -10132,6 +10362,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -10227,6 +10460,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -10324,6 +10560,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -10419,6 +10658,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -10541,6 +10783,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -10602,6 +10847,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -13245,6 +13493,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -13368,6 +13619,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -13493,6 +13747,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -13616,6 +13873,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -13741,6 +14001,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -13770,6 +14033,29 @@ paths:
                     type: array
                     items:
                       type: string
+                  sort:
+                    type: string
+                    enum: [series_index, title, pubdate]
+                    description: 丛书详情实际使用的排序方式；默认按卷序升序，缺失或非法卷序置底。
+                  series_index_warnings:
+                    type: object
+                    properties:
+                      missing:
+                        type: array
+                        items:
+                          type: integer
+                        description: 缺少有效卷序的书籍 ID。
+                      duplicates:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            index:
+                              type: number
+                            book_ids:
+                              type: array
+                              items:
+                                type: integer
               example:
                 err: ok
                 msg: ''
@@ -13779,6 +14065,13 @@ paths:
                 canonical_author: 示例
                 author_aliases: []
       parameters:
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [series_index, title, pubdate]
+        description: 丛书详情排序方式；默认 series_index，非法值回退为 series_index。
       - name: start
         in: query
         required: false
@@ -13864,6 +14157,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -16401,6 +16697,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -16622,6 +16921,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -16759,6 +17061,9 @@ paths:
                         series:
                           type: string
                           nullable: true
+                        series_index:
+                          type: number
+                          nullable: true
                         language:
                           type: string
                           nullable: true
@@ -16895,6 +17200,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -17062,6 +17370,9 @@ paths:
                           type: string
                         series:
                           type: string
+                          nullable: true
+                        series_index:
+                          type: number
                           nullable: true
                         language:
                           type: string
@@ -17301,6 +17612,9 @@ paths:
                             series:
                               type: string
                               nullable: true
+                            series_index:
+                              type: number
+                              nullable: true
                             language:
                               type: string
                               nullable: true
@@ -17497,6 +17811,9 @@ paths:
                             type: string
                           series:
                             type: string
+                            nullable: true
+                          series_index:
+                            type: number
                             nullable: true
                           language:
                             type: string
@@ -17738,6 +18055,9 @@ paths:
                             type: string
                           series:
                             type: string
+                            nullable: true
+                          series_index:
+                            type: number
                             nullable: true
                           language:
                             type: string
@@ -18078,6 +18398,9 @@ paths:
                           series:
                             type: string
                             nullable: true
+                          series_index:
+                            type: number
+                            nullable: true
                           language:
                             type: string
                             nullable: true
@@ -18375,6 +18698,9 @@ paths:
                             type: string
                           series:
                             type: string
+                            nullable: true
+                          series_index:
+                            type: number
                             nullable: true
                           language:
                             type: string
@@ -24725,6 +25051,214 @@ paths:
               schema:
                 $ref: '#/components/schemas/BookListShared'
 
+  /api/admin/book/format-pruning:
+    get:
+      summary: 查看格式精简工具配置与任务状态
+      description: 需要站点管理员权限。返回可选格式组、当前或最近一次任务的统计与后台任务进度。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                          example: pdf
+                        label:
+                          type: string
+                          example: PDF
+                        formats:
+                          type: array
+                          items:
+                            type: string
+                  status:
+                    type: object
+                    properties:
+                      is_running:
+                        type: boolean
+                      task_id:
+                        type: integer
+                        nullable: true
+                      dry_run:
+                        type: boolean
+                      total:
+                        type: integer
+                      checked:
+                        type: integer
+                      cleaned:
+                        type: integer
+                      deleted_formats:
+                        type: integer
+                      protected:
+                        type: integer
+                      skipped:
+                        type: integer
+                      failed:
+                        type: integer
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            book_id:
+                              type: integer
+                            error:
+                              type: string
+                      last_message:
+                        type: string
+                      task:
+                        type: object
+                        nullable: true
+              example:
+                err: ok
+                groups:
+                - key: pdf
+                  label: PDF
+                  formats:
+                  - PDF
+                status:
+                  is_running: false
+                  task_id: 1
+                  dry_run: false
+                  total: 13
+                  checked: 13
+                  cleaned: 2
+                  deleted_formats: 2
+                  protected: 1
+                  skipped: 9
+                  failed: 0
+                  errors: []
+                  last_message: 格式精简任务已完成
+                  task:
+                    id: 1
+                    status: completed
+                    progress: 100
+      tags:
+      - admin - library | 书库管理
+    post:
+      summary: 启动格式精简检查或清理任务
+      description: 需要站点管理员权限。按格式组批量清理书库冗余格式；禁止一次选择全部格式组；只删除仍保留至少一种其他格式的书籍的目标格式。请求在后台执行，返回时任务已排入队列。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - groups
+              properties:
+                groups:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                    - pdf
+                    - epub
+                    - kindle
+                    - txt
+                    - docx
+                  description: 要清理的格式组；不能同时包含全部五个值
+                dry_run:
+                  type: boolean
+                  default: false
+                  description: 为 true 时只统计，不删除任何文件
+                idlist:
+                  type: array
+                  items:
+                    type: integer
+                  description: 可选，限定处理的书籍 ID 列表，空列表不处理任何书籍，仅省略时扫描全库
+            example:
+              groups:
+              - pdf
+              - txt
+              dry_run: false
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、params.groups.empty、params.groups.all、params.groups.invalid、params.error.idlist、plugin.disabled、task.running、task.unavailable、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+                    nullable: true
+                  status:
+                    type: object
+              example:
+                err: ok
+                msg: 格式精简清理任务已启动，右上角可以查看进度
+                task_id: 1
+                status:
+                  is_running: true
+                  checked: 0
+      tags:
+      - admin - library | 书库管理
+  /api/admin/book/format-pruning/cancel:
+    post:
+      summary: 取消运行中的格式精简任务
+      description: 需要站点管理员权限。请求体可指定 task_id；省略时取消当前正在运行的格式精简任务。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                task_id:
+                  type: integer
+            example:
+              task_id: 1
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、task.not_found、task.not_running、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  task_id:
+                    type: integer
+              example:
+                err: ok
+                msg: 已请求取消格式精简任务
+                task_id: 1
+      tags:
+      - admin - library | 书库管理
 components:
   parameters:
     AudiobookStudioProject:

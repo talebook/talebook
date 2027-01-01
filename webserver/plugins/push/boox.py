@@ -1,5 +1,3 @@
-import requests
-
 from .base import BaseUploader, DevicePushProvider, _manifest
 
 
@@ -15,8 +13,7 @@ class BooxUploader(BaseUploader):
                     "sender": (None, "web"),
                     "file": (self.filename, file, self.content_type),
                 }
-                response = requests.post(self.get_upload_url(server_url), files=files, timeout=self.timeout)
-                response.raise_for_status()
+                response = self.post(self.get_upload_url(server_url), files=files)
                 result = response.json()
                 if result.get("code") != 0 or not result.get("successful"):
                     raise Exception(f"Upload failed: {result}")

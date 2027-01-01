@@ -42,10 +42,56 @@
                 </v-alert>
             </v-col>
 
+            <v-col
+                v-if="isSeries && loaded"
+                cols="12"
+                class="d-flex flex-wrap align-center"
+            >
+                <v-btn-toggle
+                    :model-value="sortMode"
+                    density="compact"
+                    mandatory
+                    data-testid="series-sort-toggle"
+                    @update:model-value="change_sort"
+                >
+                    <v-btn value="series_index">
+                        {{ $t('book.sortBySeriesIndex') }}
+                    </v-btn>
+                    <v-btn value="title">
+                        {{ $t('book.sortByTitle') }}
+                    </v-btn>
+                    <v-btn value="pubdate">
+                        {{ $t('book.sortByPubdate') }}
+                    </v-btn>
+                </v-btn-toggle>
+            </v-col>
+
+            <v-col
+                v-if="seriesWarnings"
+                cols="12"
+            >
+                <v-alert
+                    type="warning"
+                    variant="tonal"
+                    density="compact"
+                    role="status"
+                    class="mb-4"
+                    data-testid="series-index-warnings"
+                >
+                    <div v-if="seriesWarnings.duplicates">
+                        {{ $t('book.seriesIndexDuplicateWarning', { indexes: seriesWarnings.duplicates }) }}
+                    </div>
+                    <div v-if="seriesWarnings.missingCount">
+                        {{ $t('book.seriesIndexMissingWarning', { count: seriesWarnings.missingCount }) }}
+                    </div>
+                </v-alert>
+            </v-col>
+
             <v-col cols="12">
                 <BookCards
                     :books="books"
                     :show-empty-state="loaded && books.length === 0"
+                    :show-series-index="isSeries"
                 />
             </v-col>
 
@@ -65,10 +111,11 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAsyncData, useNuxtApp } from 'nuxt/app';
 import { useMainStore } from '@/stores/main';
+import { formatSeriesIndex } from '~/utils/series-index';
 import SearchAdvancedPanel from '@/components/SearchAdvancedPanel.vue';
 
 const props = defineProps({
@@ -245,10 +292,40 @@ watch(() => listData.value, value => {
     }
 });
 
-// Calculate page from query
-if (route.query.start) {
-    page.value = 1 + Math.floor(parseInt(route.query.start) / page_size.value);
-}
+const isSeries = computed(() => route.params?.meta === 'series' || route.path?.startsWith('/series/') === true);
+const SERIES_SORT_MODES = ['series_index', 'title', 'pubdate'];
+const sortMode = computed(() => {
+    const requested = typeof route.query?.sort === 'string' ? route.query.sort : '';
+    if (SERIES_SORT_MODES.includes(requested)) {
+        return requested;
+    }
+    return SERIES_SORT_MODES.includes(listData.value?.sort) ? listData.value.sort : 'series_index';
+});
+const seriesWarnings = computed(() => {
+    const warnings = listData.value?.series_index_warnings;
+    if (!warnings) {
+        return null;
+    }
+    const duplicates = (warnings.duplicates || [])
+        .map(item => formatSeriesIndex(item.index))
+        .filter(Boolean)
+        .join(', ');
+    const missingCount = Array.isArray(warnings.missing) ? warnings.missing.length : 0;
+    if (!duplicates && !missingCount) {
+        return null;
+    }
+    return { duplicates, missingCount };
+});
+
+// Keep the selected page synchronized with the route query (sort changes remove start).
+const pageFromQuery = () => {
+    const start = parseInt(route.query.start, 10);
+    return Number.isFinite(start) && start > 0 ? 1 + Math.floor(start / page_size.value) : 1;
+};
+page.value = pageFromQuery();
+watch(() => route.query.start, () => {
+    page.value = pageFromQuery();
+});
 
 const page_cnt = computed(() => {
     return total.value > 0 ? Math.max(1, Math.ceil(total.value / page_size.value)) : 0;
@@ -260,6 +337,18 @@ const change_page = (val) => {
     r.start = (val - 1) * page_size.value;
     r.size = page_size.value;
     router.push({ query: r });
+};
+
+const change_sort = (value) => {
+    const query = { ...route.query };
+    if (value === 'series_index') {
+        delete query.sort;
+    } else {
+        query.sort = value;
+    }
+    delete query.start;
+    page.value = 1;
+    router.push({ query });
 };
 
 // 不再需要 watch，因为 useAsyncData 已经监听了路由变化

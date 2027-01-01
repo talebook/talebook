@@ -11,6 +11,7 @@ export default defineConfig(base, {
         'txt-initial-polling.spec.ts',
         'legado-selection.spec.ts',
         'search-suggestions.spec.ts',
+        'book-merge.spec.ts',
         'friend-links.spec.ts',
         'header-title.spec.ts',
         'plugins.spec.ts',

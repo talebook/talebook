@@ -362,7 +362,15 @@
     "addedAt": "上传时间",
     "adminActions": "管理员操作",
     "annotationMerge": "批注与留言合并",
-    "readingStateLoginHint": "登录后即可将书籍加入书架并设置阅读状态。"
+    "readingStateLoginHint": "登录后即可将书籍加入书架并设置阅读状态。",
+    "seriesIndex": "卷序",
+    "seriesIndexHint": "支持整数和小数（如 1、2.5）；留空恢复为 1",
+    "seriesIndexValue": "卷序 {index}",
+    "sortBySeriesIndex": "按卷序",
+    "sortByTitle": "按书名",
+    "sortByPubdate": "按出版日期",
+    "seriesIndexDuplicateWarning": "存在重复卷序：{indexes}",
+    "seriesIndexMissingWarning": "有 {count} 本书未设置有效卷序"
   },
   "authorAliases": {
     "manage": "管理作者别名",
@@ -695,7 +703,8 @@
       "invalidEmailFormat": "邮箱格式不正确",
       "passwordsNotSame": "两次输入的密码不一致",
       "activationEmailSent": "激活邮件已发出！",
-      "scopedBooks": "个人私有书籍"
+      "scopedBooks": "个人私有书籍",
+      "currentPasswordRequired": "请输入当前密码"
     },
     "basicInfo": "基本信息",
     "deviceMgt": "阅读设备",
@@ -1181,6 +1190,7 @@
       "section": {
         "basicInfo": "基础信息",
         "userSettings": "用户设置",
+        "downloadQuota": "下载配额",
         "socialLogin": "社交网络登录",
         "emailService": "邮件服务",
         "bookCategories": "书籍标签分类",
@@ -1235,6 +1245,10 @@
         "inviteCode": "访问码",
         "inviteMessage": "提示语",
         "allowAudioStudio": "允许普通用户使用有声书工作室，制作并发布有权阅读的书籍",
+        "enableDownloadQuota": "启用读者每日下载配额",
+        "globalDownloadQuota": "读者每日下载上限（0 表示不限制）",
+        "enableGuestDownloadQuota": "启用访客每日下载配额",
+        "guestDownloadQuota": "访客每日下载上限（0 表示不限制）",
         "aiAssistantEnabled": "开启站内 AI 对话助手（模型凭据沿用插件中心的 AI 配置）",
         "aiAssistantMaxToolCalls": "单轮最多工具调用次数（1-20）",
         "aiAssistantMaxSteps": "单轮最多推理步数（1-10）",
@@ -1343,6 +1357,9 @@
         "getKeysAndSetCallback": "，获取密钥后设置回调地址为：",
         "captchaInfo": "启用后，对应操作需要完成人机验证。Cloudflare Turnstile 需配置公钥、私钥与允许的域名；下载和阅读验证按本书、本次操作保留 30 分钟。",
         "captchaDownloadOpdsHint": "开启后，无法完成人机验证的 OPDS 客户端仍可浏览书库，但无法下载书籍。",
+        "downloadQuotaInfo": "按站点自然日统计成功下载次数，管理员账号不受限制。0 表示不限制；在「用户管理」中可单独设置每位读者的配额。",
+        "downloadQuotaReaderTip": "读者配额：同一读者同一本书同一格式在 1 小时内的续传、分段和重试只计一次；下载失败不扣次数。",
+        "downloadQuotaGuestTip": "访客配额：按 IP 统计，IPv6 按 /64 网段归并；同一 IP 同一本书在同一天只计一本。",
         "trashDescription": "清理 Calibre 回收站（library/.caltrash）和上传临时目录（upload/），释放磁盘空间。当总大小超过 10MB 时方可清理。",
         "trashClearConfirm": "确认清理回收站和上传临时目录？此操作不可逆！",
         "upToDate": "已是最新版本",
@@ -1417,7 +1434,12 @@
         "permissionPush": "推送",
         "permissionRead": "阅读",
         "demoAccountLocked": "演示模式下该账号操作已锁定",
-        "allowReview": "允许发表书评"
+        "allowReview": "允许发表书评",
+        "permissionView": "浏览",
+        "downloadQuota": "每日下载配额",
+        "customQuota": "每日下载次数",
+        "adminQuotaExempt": "管理员不受限",
+        "unlimited": "不限制"
       },
       "placeholder": {
         "username": "请输入用户名，小写字母开头",
@@ -1438,11 +1460,21 @@
         "batchPermissionSubtitle": "将对选中的 {count} 个用户应用以下权限设置",
         "batchPermissionSuccess": "已成功更新 {count} 个用户的权限",
         "batchPermissionAllDisabledWarning": "当前权限配置将禁用所有权限，这会导致选中用户无法登录和使用任何功能。确定要继续吗？",
-        "selectedUsers": "已选择 {count} 个用户"
+        "selectedUsers": "已选择 {count} 个用户",
+        "quotaPerDay": "每日 {count} 次",
+        "followGlobalQuota": "跟随全局（{limit}）",
+        "quotaUsageUnlimited": "今日已用 {used} 次 · 不限制",
+        "quotaUsage": "今日已用 {used} 次 · 剩余 {remaining} 次",
+        "quotaDialogTitle": "修改「{username}」的下载配额",
+        "quotaDialogHint": "跟随全局会使用系统设置中的读者每日上限；不限制为 0；自定义次数范围为 1 到 100000。",
+        "invalidQuota": "请输入 1 到 100000 之间的整数",
+        "downloadQuotaSaved": "下载配额已保存"
       },
       "user": {
         "disabled": "已禁止",
         "enable": "开启",
+        "downloadQuota": "下载配额",
+        "editDownloadQuota": "修改下载配额",
         "accountManagement": "账号管理",
         "activateAccount": "免邮箱认证，直接激活账户",
         "removeAdmin": "取消管理员",
@@ -1456,7 +1488,12 @@
         "enableReview": "允许发表书评"
       },
       "actions": {},
-      "permissions": {}
+      "permissions": {},
+      "option": {
+        "quotaFollowGlobal": "跟随全局",
+        "quotaUnlimited": "不限制",
+        "quotaCustom": "自定义次数"
+      }
     },
     "logs": {
       "title": "系统日志",
@@ -2593,6 +2630,40 @@
       "successOverwrite": "结构修复完成，已覆盖原书 #{id}（覆盖前已自动备份原文件）",
       "backupHint": "覆盖原书前会在 convert_path/texttools-backups 下自动备份原 EPUB；写回失败时自动尝试回滚，不提供成功后手动回滚。",
       "defaultSuffix": "（结构修复版）"
+    },
+    "formatPruning": {
+      "title": "格式精简",
+      "description": "按格式类型批量清理书库中多余的格式，释放存储空间。",
+      "adminOnly": "仅管理员可以使用格式精简工具。",
+      "warning": "清理会永久删除所选格式；只删除仍保留至少一种其他格式的书籍，元数据与剩余格式不受影响。",
+      "groupsLabel": "选择要清理的格式组",
+      "allSelected": "不能同时选择全部格式组，请至少保留一种格式。",
+      "groupsEmpty": "请至少选择一个格式组。",
+      "selectedCount": "已选 {count} 个格式组",
+      "checkAction": "检查（不删除）",
+      "cleanAction": "开始清理",
+      "running": "任务运行中，请稍候…",
+      "cancel": "取消任务",
+      "cancelRequested": "已请求取消任务",
+      "refresh": "刷新状态",
+      "checkConfirm": "将扫描书库并统计可清理的格式，不会删除任何文件。继续吗？",
+      "cleanConfirm": "将永久删除所选格式组中的冗余格式，且无法撤销。确认继续吗？",
+      "startCheckSuccess": "检查任务已启动，可在右上角查看进度。",
+      "startCleanSuccess": "清理任务已启动，可在右上角查看进度。",
+      "statsTitle": "任务统计",
+      "statChecked": "已检查",
+      "statCleaned": "已清理书籍",
+      "statDeleted": "已删除格式",
+      "statProtected": "保留（仅有目标格式）",
+      "statSkipped": "跳过",
+      "statFailed": "失败",
+      "progress": "进度：{progress}%",
+      "resultCheck": "检查完成：{cleaned} 本书可清理，共 {deleted} 个格式；{protected} 本仅含目标格式被保留。",
+      "resultClean": "清理完成：处理 {cleaned} 本书，删除 {deleted} 个格式；{protected} 本仅含目标格式被保留。",
+      "errorsTitle": "失败明细",
+      "errorItem": "书籍 #{id}：{error}",
+      "taskCancelled": "任务已取消，已检查 {checked} 本书。",
+      "taskFailed": "任务失败：{error}"
     }
   },
   "upgrade": {
@@ -3103,5 +3174,23 @@
       "deleteFailed": "删除书评失败，请稍后重试。",
       "deleted": "书评已删除。"
     }
+  },
+  "bookMerge": {
+    "ineligibleSelection": "取消选择已保存的网络书或仅索引图书后再合并。",
+    "cleanupPending": "回收站或暂存文件待整理，可在此重试。",
+    "retryCleanup": "重试收尾",
+    "cleanupRetryFailed": "暂时无法完成收尾，请重试。",
+    "selectBooks": "选择图书",
+    "selectBook": "选择《{title}》（编号 {id}）",
+    "selected": "已选 {count} 项",
+    "action": "合并图书",
+    "chooseMetadata": "选择要保留元数据和封面的条目。",
+    "resultNote": "其他条目会从列表中移除，各格式可在保留的条目中分别下载。",
+    "confirm": "合并所选图书",
+    "formatConflict": "以下格式重复，所有条目均已保留。请关闭窗口并调整所选条目（{formats}）。",
+    "failed": "合并图书失败，请重试。",
+    "success": "在保留的图书中可分别下载各格式。",
+    "complete": "图书已合并",
+    "viewBook": "查看保留的图书"
   }
 }
