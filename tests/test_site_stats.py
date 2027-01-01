@@ -135,3 +135,98 @@ def test_parse_rejects_bad_code_when_disabled_but_structure_still_validated():
     # 关闭时 code 会被清空，但代码结构仍必须合法。
     with pytest.raises(SiteStatsError):
         site_stats.normalize_site_stats(False, '<script>var x</div></script>')
+
+
+# ---------- QA findings regression: src whitespace bypass ----------
+
+def test_parse_strips_src_before_scheme_check():
+    """前导空白包裹的 javascript: src 必须被拒绝。
+
+    修复前：_SCHEME_RE 只匹配开头，`` javascript:`` 不匹配而被当作相对路径放行；
+    浏览器会忽略前导空白并按 javascript: 解析。
+    """
+    for src in (
+        " javascript:alert(1)",
+        "\tjavascript:alert(1)",
+        "\n javascript:alert(1)",
+        "   data:text/javascript,alert(1)",
+        "  vbscript:msgbox",
+    ):
+        with pytest.raises(SiteStatsError):
+            site_stats.parse_site_stats_code('<script src="%s"></script>' % src)
+
+
+def test_parse_strips_src_and_rejects_whitespace_only():
+    """strip 后为空的 src 必须被拒绝。"""
+    for src in (" ", "   ", "\t", "  \n", "\r\n\t "):
+        with pytest.raises(SiteStatsError):
+            site_stats.parse_site_stats_code('<script src="%s"></script>' % src)
+
+
+def test_parse_stores_stripped_src_value():
+    """合法 src 的前导/尾部空白在校验后被归一化掉。"""
+    for raw, expected in (
+        ("  https://example.com/stats.js", "https://example.com/stats.js"),
+        ("\thttp://example.com/stats.js\n", "http://example.com/stats.js"),
+        ("  //example.com/stats.js  ", "//example.com/stats.js"),
+        ("  /stats.js ", "/stats.js"),
+    ):
+        (script,) = site_stats.parse_site_stats_code('<script src="%s"></script>' % raw)
+        assert script["attrs"]["src"] == expected
+
+
+# ---------- QA findings regression: attribute name case normalization ----------
+
+def test_parse_normalizes_attribute_names_to_lowercase():
+    """HTML 属性名不区分大小写：大写/混合大小写应被接受并归一化。"""
+    (script,) = site_stats.parse_site_stats_code('<script ASYNC DEFER DATA-X="1">x</script>')
+    assert "async" in script["attrs"]
+    assert "defer" in script["attrs"]
+    assert script["attrs"]["data-x"] == "1"
+    assert "ASYNC" not in script["attrs"]
+
+    (script,) = site_stats.parse_site_stats_code('<script TYPE="text/javascript">x</script>')
+    assert script["attrs"]["type"] == "text/javascript"
+
+    (script,) = site_stats.parse_site_stats_code('<script SRC="https://example.com/a.js"></script>')
+    assert script["attrs"]["src"] == "https://example.com/a.js"
+
+
+def test_parse_rejects_event_handlers_regardless_of_case():
+    """事件处理器属性名大小写不影响拒绝。"""
+    for attr in ("ONCLICK", "OnLoad", "onError"):
+        with pytest.raises(SiteStatsError):
+            site_stats.parse_site_stats_code('<script %s="x">y</script>' % attr)
+
+
+def test_parse_rejects_duplicate_attributes_case_insensitively():
+    """同名属性仅大小写不同仍视为重复。"""
+    with pytest.raises(SiteStatsError):
+        site_stats.parse_site_stats_code('<script src="a" SRC="b"></script>')
+    with pytest.raises(SiteStatsError):
+        site_stats.parse_site_stats_code('<script TYPE="text/javascript" type="text/javascript">y</script>')
+
+
+# ---------- QA findings regression: CSP allows injected scripts on main site ----------
+
+def _read_repo_file(relative_path):
+    from pathlib import Path
+    return (Path(__file__).resolve().parents[1] / relative_path).read_text(encoding="utf-8")
+
+
+def test_main_site_csp_allows_site_stats_scripts():
+    """主站页面 CSP 必须放行 inline（textContent）与 http:/https: 脚本来源。"""
+    nuxt = _read_repo_file("app/nuxt.config.ts")
+    nginx = _read_repo_file("conf/nginx/talebook.conf")
+    for text in (nuxt, nginx):
+        assert "script-src 'self' 'unsafe-inline' http: https:" in text
+
+
+def test_reader_csp_stays_strict():
+    """阅读器页面渲染不可信 EPUB 内容，CSP 不应被统计脚本需求放宽。"""
+    nuxt = _read_repo_file("app/nuxt.config.ts")
+    nginx = _read_repo_file("conf/nginx/talebook.conf")
+    strict = "script-src 'self' 'wasm-unsafe-eval';"
+    assert strict in nuxt
+    assert strict in nginx
+    assert "script-src 'self' 'unsafe-inline' http: https:" not in nuxt.split("/readest/**", 1)[1]

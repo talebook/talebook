@@ -36,12 +36,17 @@ class SiteStatsError(ValueError):
 
 
 def _parse_attributes(text):
-    """解析 ``text`` 中的标签属性；重复属性与非法属性名抛 SiteStatsError。"""
+    """解析 ``text`` 中的标签属性；重复属性与非法属性名抛 SiteStatsError。
+
+    属性名不区分大小写，按小写化后再做白名单判断。
+    """
     attrs = {}
     for match in _ATTR_TOKEN_RE.finditer(text):
         name = match.group(1)
         if not name:
             continue
+        # HTML 属性名不区分大小写，归一化为小写
+        name = name.lower()
         if name in attrs:
             raise SiteStatsError("duplicate attribute: %s" % name)
         if match.group(2) is not None:
@@ -71,9 +76,10 @@ def _parse_script(code, start, end):
     if script_type is not None and script_type not in ALLOWED_SCRIPT_TYPES:
         raise SiteStatsError("unsupported script type: %s" % script_type)
     if "src" in attrs:
-        src = attrs["src"]
+        src = attrs["src"].strip()
         if not src:
             raise SiteStatsError("empty src")
+        attrs["src"] = src
         scheme_match = _SCHEME_RE.match(src)
         if scheme_match is not None and "%s:" % scheme_match.group(1) not in ALLOWED_SRC_SCHEMES:
             raise SiteStatsError("unsupported src: %s" % src)

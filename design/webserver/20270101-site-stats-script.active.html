@@ -214,7 +214,7 @@
             <h2>2. 目标与边界</h2>
             <div class="grid">
               <article class="choice recommended"><h3>目标</h3><ul><li>新增站点统计配置（<code>enabled</code> 开关 + <code>code</code> 代码片段），默认关闭、默认空，沿用现有管理员设置的保存与运行时配置机制。</li><li>服务端白名单校验：最长 10000 字符、最多 10 个 <code>&lt;script&gt;</code> 片段、脚本 <code>type</code> 白名单、<code>src</code> 只允许 <code>http:</code>/<code>https:</code>/相对路径/协议相对路径、只保留安全属性（<code>async</code>/<code>defer</code>/<code>crossorigin</code>/<code>integrity</code>/<code>referrerpolicy</code>/<code>data-*</code>），拒绝事件处理器、非白名单标签与任意 HTML/CSS。</li><li>公开配置接口只返回 <code>{enabled, code}</code>；<code>enabled=false</code> 时 <code>code</code> 恒为空字符串，且不向前台暴露任何其他设置。</li><li>Nuxt 客户端按配置在 <code>body</code> 中创建脚本：配置变更或关闭时清理旧脚本，路由切换不重复注入，仅浏览器端执行。</li><li>管理后台设置项带开关、代码输入框、字符与脚本数量提示、隐私提示、保存成功/错误反馈，三语文案同步，窄屏可用。</li><li>默认关闭状态下前台网络请求与现有行为完全一致；不引入新的第三方运行时依赖。</li></ul></article>
-              <article class="choice"><h3>非目标</h3><ul><li>不删除或改变遗留的 <code>google_analytics_id</code> 配置项（它不参与前台渲染，清理属于独立工作）。</li><li>不做统计服务集成测试：不实际请求外部统计端点，也不引入统计 SDK 或 npm 依赖。</li><li>不改变 <code>FOOTER_EXTRA_HTML</code> / <code>SIDEBAR_EXTRA_HTML</code> 的现有语义与渲染方式。</li><li>不提供 SSR 注入：统计脚本只在浏览器端注入，SSR 响应与构建产物不携带脚本内容。</li><li>不调整 Nginx / Nuxt 现有的 CSP 策略（当前站点页面无全局 CSP，仅阅读器页面有），若部署侧自行收紧 CSP，需在部署文档中自行放行统计域名。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不删除或改变遗留的 <code>google_analytics_id</code> 配置项（它不参与前台渲染，清理属于独立工作）。</li><li>不做统计服务集成测试：不实际请求外部统计端点，也不引入统计 SDK 或 npm 依赖。</li><li>不改变 <code>FOOTER_EXTRA_HTML</code> / <code>SIDEBAR_EXTRA_HTML</code> 的现有语义与渲染方式。</li><li>不提供 SSR 注入：统计脚本只在浏览器端注入，SSR 响应与构建产物不携带脚本内容。</li><li>阅读器页面（<code>/readest/**</code>）的 CSP 保持收紧（不放行 http:/https: 外部脚本）；主站页面新增 CSP，放行 textContent 内联片段（<code>'unsafe-inline'</code>）以及后端白名单允许的 <code>http:</code>/<code>https:</code> 来源。</li></ul></article>
             </div>
           </section>
 
@@ -276,7 +276,7 @@
                 <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
                 <tbody>
                   <tr><td>站点只有一个遗留的 GA 配置，前台没有任何统计脚本注入实现</td><td><code>webserver/settings.py:51</code> 的 <code>google_analytics_id</code>，仅被写入 Nuxt 的 .env（<code>webserver/handlers/admin.py:372</code>）；全仓 <code>app/</code> 中检索不到 <code>google_analytics</code> / <code>GOOGLE_ANALYTICS</code> 的消费点</td><td>已证实：配置存在但从未进入页面，自托管部署者无法在界面上接入统计服务。</td></tr>
-                  <tr><td>站点页面没有全局 CSP，仅阅读器页面下发 CSP</td><td><code>conf/nginx/talebook.conf</code> 只有 <code>/readest/*</code> 两处 <code>Content-Security-Policy</code>；阅读器 CSP 在 <code>webserver/handlers/book.py</code> 的 <code>READER_CSP</code></td><td>已证实：统计脚本注入不会被现有 CSP 拦截；但部署侧自行收紧 CSP 时需自行放行统计域名，写入方案风险项。</td></tr>
+                  <tr><td>原站点主页面没有全局 CSP，仅阅读器页面下发 CSP</td><td><code>conf/nginx/talebook.conf</code> 原有 <code>/readest/*</code> 两处 <code>Content-Security-Policy</code>；阅读器 CSP 在 <code>webserver/handlers/book.py</code> 的 <code>READER_CSP</code></td><td>已证实：本方案为主站页面新增 CSP（<code>script-src 'self' 'unsafe-inline' http: https:</code>）以显式允许白名单统计脚本；阅读器页面 CSP 保持收紧。部署侧自行收紧 CSP 时需同步放行，写入方案风险项。</td></tr>
                   <tr><td>管理后台已有可写 HTML 的配置项，但缺少「仅脚本」的受限入口</td><td><code>app/components/admin/GeneralSettingsContent.vue</code> 的 <code>FOOTER_EXTRA_HTML</code> / <code>SIDEBAR_EXTRA_HTML</code></td><td>推断：若统计脚本沿用通用 HTML 通道，等于给前台增加不受白名单约束的脚本入口；因此单独建配置项并做白名单校验。</td></tr>
                   <tr><td>公开配置接口的既有形态是 <code>web.RequestHandler</code> + <code>@js</code> + <code>Cache-Control: no-store</code></td><td><code>webserver/handlers/user.py</code> 的 <code>SiteLocale</code>（<code>/api/site/locale</code>）</td><td>已证实：新接口沿用同一形态，不引入新的鉴权与错误信封。</td></tr>
                 </tbody>
@@ -319,7 +319,7 @@
                   <tr><td>总长度</td><td>≤ 10000 字符</td><td>超长代码</td></tr>
                   <tr><td>脚本数量</td><td>≤ 10 个 <code>&lt;script&gt;</code> 片段（片段间只允许空白）</td><td>超过 10 个；片段外出现任意文本/标签</td></tr>
                   <tr><td><code>type</code></td><td>空、<code>text/javascript</code>、<code>application/javascript</code>、<code>application/ecmascript</code>、<code>text/ecmascript</code>、<code>module</code></td><td>其他 type（如 <code>text/html</code>）</td></tr>
-                  <tr><td><code>src</code></td><td><code>http:</code>、<code>https:</code>、站内相对路径、协议相对路径 <code>//</code></td><td><code>javascript:</code>、<code>data:</code>、<code>file:</code> 等</td></tr>
+                  <tr><td><code>src</code></td><td><code>http:</code>、<code>https:</code>、站内相对路径、协议相对路径 <code>//</code>（先 strip 去空白，strip 后为空拒绝）</td><td><code>javascript:</code>、<code>data:</code>、<code>file:</code> 等（strip 后判空为空则拒绝）</td></tr>
                   <tr><td>属性</td><td><code>async</code>、<code>defer</code>、<code>crossorigin</code>、<code>integrity</code>、<code>referrerpolicy</code>、<code>data-*</code></td><td>事件处理器（<code>onclick</code> 等）、非白名单属性、重复属性</td></tr>
                   <tr><td>脚本内容</td><td>普通 JS 文本</td><td>任何 HTML/CSS 标记（<code>&lt;div&gt;</code>、<code>&lt;script&gt;</code>、注释、<code>&lt;style&gt;</code> 等）</td></tr>
                 </tbody>
@@ -342,10 +342,10 @@ GET /api/site_stats
           <section id="impact" class="card">
             <h2>6. 影响范围、风险与回滚</h2>
             <div class="grid">
-              <article class="choice recommended"><h3>影响范围</h3><p>后端：<code>webserver/services/site_stats.py</code>（新增校验/解析/公开配置）、<code>webserver/handlers/admin.py</code>（保存校验 + <code>KEYS</code> 白名单）、<code>webserver/handlers/user.py</code>（新增 <code>GET /api/site_stats</code> 公开接口）、<code>webserver/settings.py</code>（新增默认配置）。前端：<code>app/utils/site-stats.ts</code>、<code>app/plugins/site-stats.client.ts</code>、<code>app/components/admin/GeneralSettingsContent.vue</code>、<code>app/i18n/locales/*.json</code>（三语）。文档：<code>conf/swagger/definition.yaml</code>、<code>spec/系统设置.md</code>（新增统计脚本能力与公开配置接口）。产品行为改变：新增管理员可配置的统计脚本入口，默认关闭。</p></article>
-              <article class="choice"><h3>保持不变</h3><p>默认关闭时前台网络请求与现有行为完全一致，不下发任何脚本；不改变 <code>FOOTER_EXTRA_HTML</code> / <code>SIDEBAR_EXTRA_HTML</code> 语义；不改变遗留 <code>google_analytics_id</code> 的写入（仅写入 Nuxt .env，不消费）；不引入新第三方运行时依赖；不改变 SSR 渲染与构建产物；不改变现有 CSP 策略。</p></article>
+              <article class="choice recommended"><h3>影响范围</h3><p>后端：<code>webserver/services/site_stats.py</code>（新增校验/解析/公开配置）、<code>webserver/handlers/admin.py</code>（保存校验 + <code>KEYS</code> 白名单）、<code>webserver/handlers/user.py</code>（新增 <code>GET /api/site_stats</code> 公开接口）、<code>webserver/settings.py</code>（新增默认配置）。前端：<code>app/utils/site-stats.ts</code>、<code>app/plugins/site-stats.client.ts</code>、<code>app/components/admin/GeneralSettingsContent.vue</code>、<code>app/i18n/locales/*.json</code>（三语）。CSP：<code>app/nuxt.config.ts</code> 的 <code>/**</code> routeRules 与 <code>conf/nginx/talebook.conf</code> 的主站页面放行 <code>script-src 'self' 'unsafe-inline' http: https:</code>，阅读器页面 CSP 保持收紧。文档：<code>conf/swagger/definition.yaml</code>、<code>spec/系统设置.md</code>（新增统计脚本能力、公开配置接口与 CSP 约束）。产品行为改变：新增管理员可配置的统计脚本入口，默认关闭。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>默认关闭时前台网络请求与现有行为完全一致，不下发任何脚本；不改变 <code>FOOTER_EXTRA_HTML</code> / <code>SIDEBAR_EXTRA_HTML</code> 语义；不改变遗留 <code>google_analytics_id</code> 的写入（仅写入 Nuxt .env，不消费）；不引入新第三方运行时依赖；不改变 SSR 渲染与构建产物；阅读器页面 CSP 保持收紧，主站页面新增 CSP 放行白名单统计脚本来源。</p></article>
             </div>
-            <div class="callout danger"><strong>主要风险：</strong>① 管理员误配统计脚本导致前台行为异常 → 触发条件：保存了合法但语义错误的脚本 → 监控：设置页字符/脚本数量提示 + 保存校验 → 缓解：白名单只允许 script 片段，非法输入保存被拒绝。② 配置被手改（直接编辑 <code>auto.py</code>）注入任意内容 → 触发条件：绕过界面直接改运行时配置 → 监控：公开接口对存储代码二次校验 → 缓解：不合法时 <code>code</code> 置空，前台不执行。③ 部署侧自行收紧 CSP 导致统计脚本被拦截 → 触发条件：反向代理/CDN 下发严格 <code>script-src</code> → 监控：部署文档说明 → 缓解：文档注明需放行统计域名，本方案不改动现有 CSP。④ 统计脚本访问页面数据与用户信息的隐私顾虑 → 触发条件：管理员启用第三方统计 → 监控：设置页隐私提示 → 缓解：仅管理员可配置，且设置页明确提示。</div>
+            <div class="callout danger"><strong>主要风险：</strong>① 管理员误配统计脚本导致前台行为异常 → 触发条件：保存了合法但语义错误的脚本 → 监控：设置页字符/脚本数量提示 + 保存校验 → 缓解：白名单只允许 script 片段，非法输入保存被拒绝。② 配置被手改（直接编辑 <code>auto.py</code>）注入任意内容 → 触发条件：绕过界面直接改运行时配置 → 监控：公开接口对存储代码二次校验 → 缓解：不合法时 <code>code</code> 置空，前台不执行。③ 部署侧自行收紧 CSP 导致统计脚本被拦截 → 触发条件：反向代理/CDN 下发严格 <code>script-src</code> → 监控：部署文档说明 → 缓解：主站页面已在 Nuxt/Nginx 配置中显式放行 'unsafe-inline' 与 http:/https:，文档注明部署侧需同步放行。④ 统计脚本访问页面数据与用户信息的隐私顾虑 → 触发条件：管理员启用第三方统计 → 监控：设置页隐私提示 → 缓解：仅管理员可配置，且设置页明确提示。</div>
             <div class="callout"><strong>回滚：</strong>纯代码 + 配置回滚，无数据库迁移。回滚代码即移除注入与接口；已保存的 <code>SITE_STATS_ENABLED</code> / <code>SITE_STATS_CODE</code> 留在 <code>auto.py</code> 中但不再被消费，必要时删除这两项配置即可完全恢复原状。</div>
           </section>
 
@@ -356,7 +356,7 @@ GET /api/site_stats
               <table>
                 <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
                 <tbody>
-                  <tr><td>后端单元</td><td><code>pytest tests/test_site_stats.py</code></td><td>白名单校验、公开配置、非法输入拒绝、关闭时 code 为空</td><td class="verified">20 passed</td></tr>
+                  <tr><td>后端单元</td><td><code>pytest tests/test_site_stats.py</code></td><td>白名单校验、公开配置、非法输入拒绝、src 空白/大小写回归、CSP 放行断言</td><td class="verified">28 passed</td></tr>
                   <tr><td>后端集成（设置保存/权限）</td><td><code>pytest tests/test_admin.py tests/test_settings_persistence.py</code></td><td>管理员可保存合法脚本、非管理员被拒绝、非法输入返回结构化错误</td><td class="verified">通过（本地无 calibre，见下方说明）</td></tr>
                   <tr><td>前端单元（注入/清理/幂等）</td><td><code>npx vitest run test/utils/site-stats.spec.ts</code></td><td>解析、创建脚本元素、启用注入一次、配置变更替换、关闭清理</td><td class="verified">9 passed</td></tr>
                   <tr><td>前端单元（客户端插件）</td><td><code>npx vitest run test/plugins/site-stats.spec.ts</code></td><td>加载公开配置注入、刷新替换、关闭移除、请求失败不注入</td><td class="verified">3 passed</td></tr>
@@ -377,6 +377,7 @@ GET /api/site_stats
             <ol>
               <li><strong>2027-01-01：</strong>统计脚本收敛为独立配置项 + 服务端白名单校验，不复用通用 HTML 配置项，避免扩大前台任意 HTML/CSS 风险面。</li>
               <li><strong>2027-01-01：</strong>公开接口对存储代码二次校验，配置被手改且不合法时 <code>code</code> 置空，宁可无统计也不执行任意内容。</li>
+              <li><strong>2027-01-01：</strong>主站页面 CSP 放行 <code>script-src 'self' 'unsafe-inline' http: https:</code> 以匹配后端白名单；阅读器页面 CSP 保持收紧。src 校验先 strip 再判空与 scheme，属性名统一小写归一化。</li>
             </ol>
           </section>
         </main>

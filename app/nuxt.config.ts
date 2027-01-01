@@ -51,6 +51,15 @@ export default defineNuxtConfig({
         }
     },
     routeRules: {
+        // Main site pages (SSR/dev) must allow the admin-configured site stats
+        // scripts: inline snippets injected via textContent and http(s) external
+        // scripts allowed by the backend whitelist. Reader pages keep their
+        // strict CSP below because they render untrusted EPUB content.
+        '/**': {
+            headers: {
+                'Content-Security-Policy': "script-src 'self' 'unsafe-inline' http: https:; object-src 'none'; base-uri 'self'",
+            },
+        },
         '/readest/legacy-worker-cleanup.js': {
             headers: {
                 'Cache-Control': 'no-cache, no-store, must-revalidate',
