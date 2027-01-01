@@ -701,7 +701,8 @@
       "invalidEmailFormat": "Неверный формат электронной почты",
       "passwordsNotSame": "Пароли не совпадают",
       "activationEmailSent": "Письмо активации отправлено!",
-      "scopedBooks": "Мои личные книги"
+      "scopedBooks": "Мои личные книги",
+      "currentPasswordRequired": "Введите текущий пароль"
     },
     "basicInfo": "Основные сведения",
     "deviceMgt": "Устройства для чтения",
