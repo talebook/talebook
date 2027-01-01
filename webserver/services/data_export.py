@@ -26,7 +26,7 @@ import zipfile
 from datetime import date, datetime
 
 from webserver.models import Annotation, Item, PersonalBookList, PersonalBookListEntry, Reader, ReadingState
-from webserver.services.reading_stats import site_timezone_name
+from webserver.services.reading_stats import site_now, site_timezone_name
 
 
 EXPORT_FORMATS = ("xlsx", "csv")
@@ -502,7 +502,12 @@ def _format_datetime(value):
     if isinstance(value, datetime):
         if value.tzinfo is None:
             return value.strftime("%Y-%m-%d %H:%M:%S")
-        return value.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+        # 用站点当前的固定偏移时区换算：Windows 上 datetime.astimezone()
+        # 对 1970 年前的日期（Calibre 未知出版日期为公元 101 年）会抛 OSError。
+        try:
+            return value.astimezone(site_now().tzinfo).strftime("%Y-%m-%d %H:%M:%S")
+        except (OSError, OverflowError, ValueError):
+            return value.strftime("%Y-%m-%d %H:%M:%S")
     if isinstance(value, date):
         return value.strftime("%Y-%m-%d")
     return _text_value(value)

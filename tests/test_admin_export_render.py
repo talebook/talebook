@@ -175,6 +175,17 @@ class TestExportRender(unittest.TestCase):
             self.assertFalse(any(column.startswith("#") for column in columns[table_name]))
 
 
+class TestFormatDatetime(unittest.TestCase):
+    def test_aware_pre_1970_datetime_is_converted_without_os_localtime(self):
+        # Calibre 未知出版日期为公元 101 年；Windows 上 astimezone() 对 1970 年前日期抛 OSError。
+        value = datetime.datetime(101, 1, 1, 0, 0, tzinfo=datetime.timezone.utc)
+        text = data_export._format_datetime(value)
+        self.assertRegex(text, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+
+    def test_naive_datetime_is_formatted_as_is(self):
+        self.assertEqual(data_export._format_datetime(datetime.datetime(2008, 1, 1, 8, 30)), "2008-01-01 08:30:00")
+
+
 class TestSensitiveColumns(unittest.TestCase):
     def test_no_exported_column_matches_sensitive_markers(self):
         for table_name, columns in export_columns(["#genre"]):

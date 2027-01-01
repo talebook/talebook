@@ -94,9 +94,9 @@ describe('DataExportCard.vue', () => {
     });
 
     it('downloads xlsx blob without navigating away and resets loading state', async () => {
-        fetchMock.mockResolvedValue(response({
-            contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            disposition: 'attachment; filename="talebook-export-20260101-010203.xlsx"',
+        let resolveFetch: (value: unknown) => void = () => {};
+        fetchMock.mockReturnValue(new Promise(resolve => {
+            resolveFetch = resolve;
         }));
         const wrapper = render();
         const button = wrapper.get('button');
@@ -104,6 +104,10 @@ describe('DataExportCard.vue', () => {
         expect(button.attributes('disabled')).toBeDefined();
         expect(wrapper.text()).toContain('正在导出，请稍候…');
 
+        resolveFetch(response({
+            contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            disposition: 'attachment; filename="talebook-export-20260101-010203.xlsx"',
+        }));
         await flushPromises();
 
         expect(fetchMock).toHaveBeenCalledTimes(1);
