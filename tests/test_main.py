@@ -342,7 +342,15 @@ class TestAppWithoutLogin(TestApp):
 
     def test_search_prioritizes_title_matches(self):
         # 书籍 3《安徒生童话》标题命中关键字；书籍 5、13 仅标签命中关键字（标题不含关键字）。
-        d = self.json("/api/search?name=" + Q("童话"))
+        db = self._app.settings["legacy"]
+        get_data = db.get_data_as_dict
+
+        def get_data_in_legacy_order(*args, **kwargs):
+            return sorted(get_data(*args, **kwargs), key=lambda book: book["id"], reverse=True)
+
+        # 管理页可以改变共享的 Calibre 视图排序。
+        with mock.patch.object(db, "get_data_as_dict", side_effect=get_data_in_legacy_order):
+            d = self.json("/api/search?name=" + Q("童话"))
         self.assertEqual(d["err"], "ok")
         ids = [book["id"] for book in d["books"]]
         self.assertIn(3, ids)
@@ -1171,6 +1179,48 @@ class TestBook(TestWithUserLogin):
                 d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
                 self.assertEqual(d["err"], "ok")
                 MockBoox.assert_called_once()
+
+    def test_send_to_device_rejects_internal_targets(self):
+        """SSRF：回环、云元数据与非 http(s) 目标必须在发请求前被拒绝。"""
+        from webserver.plugins.register import PUSH_PROVIDERS_BY_DEVICE
+
+        provider = PUSH_PROVIDERS_BY_DEVICE["boox"]
+        targets = (
+            "http://127.0.0.1:8085",
+            "127.0.0.1:8085",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]:8085",
+            "http://0.0.0.0:8085",
+            "http://user:pass@192.168.1.7:8085",
+            "ftp://192.168.1.7:21",
+        )
+        with enabled_builtin_plugin(provider.manifest["id"]):
+            with mock.patch.object(provider, "uploader_class") as MockBoox:
+                for target in targets:
+                    with self.subTest(target=target):
+                        data = {"device_type": "boox", "device_url": target}
+                        d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
+                        self.assertEqual(d["err"], "device.address_blocked")
+        MockBoox.assert_not_called()
+
+    def test_send_to_device_wifi_requires_push_permission(self):
+        """登录用户也必须具备推送权限，不能因为开启游客推送就绕过权限位。"""
+        from webserver.plugins.register import PUSH_PROVIDERS_BY_DEVICE
+
+        provider = PUSH_PROVIDERS_BY_DEVICE["boox"]
+        with enabled_builtin_plugin(provider.manifest["id"]):
+            with mock.patch.object(provider, "uploader_class") as MockBoox:
+                with mock_permission() as user:
+                    user.set_permission("P")
+                    data = {"device_type": "boox", "device_url": "192.168.1.1:8080"}
+                    d = self.json("/api/book/1/send_to_device", method="POST", body=json.dumps(data))
+        self.assertEqual(d["err"], "permission")
+        MockBoox.assert_not_called()
+
+    def test_guest_push_is_disabled_by_default(self):
+        from webserver import settings as web_settings
+
+        self.assertFalse(web_settings.settings["ALLOW_GUEST_PUSH"])
 
     def test_send_to_device_discovers_manifest_declared_device_type(self):
         """handler 不维护设备白名单，新 provider 只需声明 ui.device_type。"""

@@ -22,7 +22,7 @@ def routes():
         comic,
         epub_repair,
         files,
-        kobo,
+        format_pruning,
         koreader,
         kosync,
         mcp,
@@ -52,7 +52,6 @@ def routes():
     routes += reading_progress.routes()
     routes += annotations.routes()
     routes += book_review.routes()
-    routes += kobo.routes()
     routes += annotation_merge.routes()
     routes += book_versions.routes()
     routes += kosync.routes()
@@ -69,6 +68,7 @@ def routes():
     routes += audiobook_studio.routes()
     routes += plugins.routes()
     routes += plugin_exec.routes()
+    routes += format_pruning.routes()
     routes += assistant.routes()
     captcha_routes = captcha.routes()
     routes += captcha_routes

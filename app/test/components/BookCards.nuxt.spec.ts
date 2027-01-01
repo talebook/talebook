@@ -113,6 +113,37 @@ describe('BookCards.vue', () => {
         );
     });
 
+    it('shows series index only when requested and hides missing values', () => {
+        const books = [
+            { id: 1, title: 'Book 1', img: 'img1.jpg', comments: 'comment 1', series: 'S', series_index: 1 },
+            { id: 2, title: 'Book 2', img: 'img2.jpg', comments: 'comment 2', series: 'S', series_index: 2.5 },
+            { id: 3, title: 'Book 3', img: 'img3.jpg', comments: 'comment 3', series: 'S', series_index: null },
+        ];
+        const translation = (key: string, params?: Record<string, unknown>) => (
+            key === 'book.seriesIndexValue' ? `Series index ${params?.index}` : key
+        );
+        const wrapper = mount(BookCards, {
+            global: {
+                plugins: [vuetify],
+                mocks: { $t: translation },
+            },
+            props: { books },
+        });
+        expect(wrapper.findAll('[data-testid="series-index-chip"]')).toHaveLength(0);
+
+        const shown = mount(BookCards, {
+            global: {
+                plugins: [vuetify],
+                mocks: { $t: translation },
+            },
+            props: { books, showSeriesIndex: true },
+        });
+        const chips = shown.findAll('[data-testid="series-index-chip"]');
+        expect(chips).toHaveLength(2);
+        expect(shown.text()).toContain('Series index 1');
+        expect(shown.text()).toContain('Series index 2.5');
+    });
+
     it('marks read-done books with a badge and chip, leaves others untouched (User Experience: Read Status Badge)', () => {
         const books = [
             { id: 1, title: 'Book 1', img: 'img1.jpg', comments: 'comment 1', state: { read_state: 2 } },
