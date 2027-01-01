@@ -32,6 +32,7 @@ jobs:
       pull-requests: read
     outputs:
       docker: ${{ steps.decide.outputs.docker }}
+      cross_platform: ${{ steps.filter.outputs.cross_platform }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -43,6 +44,9 @@ jobs:
         with:
           base: ${{ github.event_name == 'push' && github.event.before || '' }}
           filters: |
+            cross_platform:
+              - 'Dockerfile'
+              - '.github/workflows/build.yml'
             docker:
               - 'app/**'
               - 'webserver/**'
@@ -76,7 +80,7 @@ jobs:
 
   # ----------------------------------------
   # 计算构建矩阵与公共构建参数。
-  # PR 只构 linux/amd64；push/tag 构建全部架构，每个架构一个独立 job。
+  # PR 默认构建 AMD64，构建规则变化时加测 ARMv7；push/tag 构建全部架构，每个架构一个独立 job。
   prepare:
     needs: changes
     if: ${{ needs.changes.outputs.docker == 'true' }}
@@ -112,7 +116,9 @@ jobs:
       - name: Set build matrix
         id: matrix
         run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+          if [[ "${{ github.event_name }}" == "pull_request" && "${{ needs.changes.outputs.cross_platform }}" == "true" ]]; then
+            echo 'matrix={"platform":["linux/amd64","linux/arm/v7"]}' >> $GITHUB_OUTPUT
+          elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
             echo 'matrix={"platform":["linux/amd64"]}' >> $GITHUB_OUTPUT
           else
             echo 'matrix={"platform":["linux/amd64","linux/arm64","linux/arm/v7"]}' >> $GITHUB_OUTPUT
@@ -197,6 +203,7 @@ jobs:
 
       - name: Build SSR
         id: ssr
+        if: matrix.platform != 'linux/arm/v7'
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -229,7 +236,9 @@ jobs:
         run: |
           mkdir -p /tmp/digests/spa /tmp/digests/ssr
           echo "${{ steps.spa.outputs.digest }}" > "/tmp/digests/spa/${{ steps.pname.outputs.name }}"
-          echo "${{ steps.ssr.outputs.digest }}" > "/tmp/digests/ssr/${{ steps.pname.outputs.name }}"
+          if [[ "${{ steps.ssr.outcome }}" == "success" ]]; then
+            echo "${{ steps.ssr.outputs.digest }}" > "/tmp/digests/ssr/${{ steps.pname.outputs.name }}"
+          fi
 
       - name: Upload digests
         if: github.event_name != 'pull_request'
