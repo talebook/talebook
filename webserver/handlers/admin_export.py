@@ -6,19 +6,18 @@ import logging
 
 from tornado.ioloop import IOLoop
 
-from webserver.handlers.base import BaseHandler, auth, js
+from webserver.handlers.base import BaseHandler, is_admin, js
 from webserver.i18n import _
 from webserver.services.data_export import collect_export_data, render_export
+
 
 EXPORT_FORMATS = ("xlsx", "csv")
 
 
 class AdminExport(BaseHandler):
     @js
-    @auth
+    @is_admin
     async def get(self):
-        if not self.admin_user:
-            return {"err": "permission.not_admin", "msg": _("当前用户非管理员")}
         fmt = self.get_argument("format", None)
         if fmt is None or fmt not in EXPORT_FORMATS:
             return {"err": "params.invalid", "msg": _("导出格式无效")}

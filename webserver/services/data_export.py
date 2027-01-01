@@ -20,7 +20,8 @@ import json
 import zipfile
 from datetime import date, datetime
 
-from webserver.models import Annotation, Item, PersonalBookList, PersonalBookListEntry, ReadingState, Reader
+from webserver.models import Annotation, Item, PersonalBookList, PersonalBookListEntry, Reader, ReadingState
+
 
 # 表名 -> 列名。列顺序即表头；工作簿/CSV 表的表头使用中文（即表名）。
 EXPORT_COLUMNS = [

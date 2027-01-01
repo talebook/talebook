@@ -6,7 +6,9 @@ import unittest
 import zipfile
 from unittest import mock
 
-from tests.test_main import TestWithAdminUser, TestWithUserLogin, setUpModule as init
+from tests.test_main import TestWithAdminUser, TestWithUserLogin
+from tests.test_main import setUpModule as init
+
 
 def setUpModule():
     init()
@@ -36,8 +38,14 @@ class TestExportParamValidation(TestWithAdminUser):
 
 class TestExportPermission(TestWithUserLogin):
     def test_regular_user_cannot_export(self):
-        d = self.json("/api/admin/export?format=xlsx")
+        # TestWithUserLogin 默认以 1 号管理员登录，这里切换到普通读者 2 号。
+        with mock.patch.object(BaseHandler, "user_id", return_value=2), mock.patch(
+            "webserver.handlers.admin_export.collect_export_data"
+        ) as collect:
+            d = self.json("/api/admin/export?format=xlsx")
         self.assertEqual(d["err"], "permission.not_admin")
+        # 非管理员不应进入导出流程。
+        collect.assert_not_called()
 
     def test_visitor_cannot_export(self):
         with mock.patch.object(BaseHandler, "user_id", return_value=None):
