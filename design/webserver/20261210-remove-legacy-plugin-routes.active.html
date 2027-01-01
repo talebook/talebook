@@ -3,9 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Talebook 内部方案模板：用于记录原始诉求、目标边界、实现方案、风险与测试结果。" />
+    <meta name="description" content="Talebook 内部方案：删除插件能力调用中保留一个发布周期的旧路由适配层，只保留 exec 统一入口。" />
     <link rel="icon" href="data:," />
-    <title>需要登录时就地弹出登录浮窗 · ACTIVE</title>
+    <title>移除插件旧能力路由 · ACTIVE</title>
     <style>
       :root {
         color-scheme: light;
@@ -156,8 +156,20 @@
     </style>
   </head>
   <body>
+    <!--
+      使用步骤：
+      1. cp design/TEMPLATE.html design/<module>/yyyymmdd-<feature>.wip.html
+      2. 同一个工作只维护这一份方案；grill、反馈、候选比较、实现偏离和测试结果都更新同一份 WIP，不创建或保留中间废弃文档。
+      3. 替换所有“〔……〕”占位内容，并让 title、h1、状态和文件名保持一致；迭代期间保持首次创建日期和 feature 不变。
+      4. 保留标注 REQUIRED 的内容；按需删除标注 OPTIONAL 的组件、tags 与目录项。
+      5. meta tags 只是备选呈现组件，不要求固定数量；但标题、日期、模块、状态及存在时的需求来源仍须在顶部清楚展示。
+      6. 可按主题修改 :root token、标题处理与专用图表，但保留响应式、focus、reduced-motion、打印和表格滚动基线。
+      7. 创建时测试结果写“待验证”；完成后回写实际命令、页面、结果、失败项与未执行原因，再把唯一 WIP 转为 ACTIVE。
+      8. SUPERSEDED 只用于已独立生效的旧 ACTIVE 被另一个后续工作替代，不用于保存本工作的设计过程。
+    -->
     <a class="skip-link" href="#main-content">跳到正文</a>
 
+    <!-- OPTIONAL：宽屏页边轨道。删减章节时同步维护轨道、浮动目录与正文 section。 -->
     <nav class="toc-edge" aria-label="章节目录">
       <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
       <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
@@ -168,6 +180,7 @@
       <a href="#decisions"><span class="rail-index">07</span><span class="rail-title">决策记录</span></a>
     </nav>
 
+    <!-- OPTIONAL：视口没有足够页边余白时自动使用，不压缩正文。details 提供无脚本可用的开合能力。 -->
     <details class="toc-fab">
       <summary>目录</summary>
       <nav aria-label="章节目录">
@@ -183,130 +196,139 @@
     </details>
 
     <div class="page">
+      <!-- REQUIRED：标题、摘要和顶部元信息。tags 可增删，不固定字段数量。 -->
       <header class="hero">
-        <h1>需要登录时就地弹出登录浮窗</h1>
-        <p class="sub">游客访问需要登录的页面或操作时，不再跳转到登录页，而是在当前页面上叠加全页蒙版和登录浮窗；登录成功后当前页面原地重新加载内容。</p>
+        <h1>移除插件旧能力路由，只保留 exec 统一入口</h1>
+        <p class="sub">插件能力调用已在 20261008 统一为 <code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code>，旧路由的兼容窗口是一个发布周期。本方案删除兼容适配层与对应测试，让接口面只剩一套入口。</p>
         <div class="chips" aria-label="方案元信息">
           <span class="chip active">状态：ACTIVE</span>
-          <span class="chip">创建日期：2026-10-18</span>
-          <span class="chip">所属模块：app</span>
-          <span class="chip">影响范围：app/ 登录入口、路由中间件、backend() 错误信封；spec/用户.md</span>
-          <span class="chip">需求来源：Rex 在项目中的原话</span>
+          <span class="chip">创建日期：2026-12-10</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：webserver/handlers、tests、app/test/e2e、spec/插件、document/PluginGuide.md</span>
+          <span class="chip">需求来源：用户要求“提个PR，删掉plugins相关的废弃api接口”</span>
         </div>
       </header>
 
       <div class="content-grid">
         <main id="main-content" class="main-column">
+          <!-- REQUIRED：保留用户原话或可追溯的原始需求，不要只写二次概括。 -->
           <section id="request" class="card">
             <h2>1. 原始诉求</h2>
-            <div class="callout warn">“优化登录窗口的体验：任何页面需要登录时，应该是整个页面蒙版+弹出登录浮窗，登录完毕后当前页面直接加载内容或者刷新。”</div>
-            <p>现状是任何需要登录的场景都跳转到独立的 <code>/login</code> 页面，读者离开了正在看的页面，登录后再靠 <code>next</code> 参数跳回（部分入口甚至没有带 <code>next</code>，登录后回到首页）。</p>
+            <div class="callout warn">“提个PR，删掉plugins相关的废弃api接口”</div>
+            <p>20261008 的方案把插件能力调用统一到 <code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code>，为了让已发布的客户端平滑迁移，同时保留了八个书籍工具入口、三个管理端能力测试入口、一个 <code>features/&lt;action&gt;</code> 路由和一个 EPUB 预设 GET，并约定兼容窗口为一个发布周期。兼容窗口结束后这些路径成为纯维护负担：每条路径都要单独维护请求适配、响应改形和测试。本次删除它们。</p>
+            <p><code>/api/plugins/tools/books</code> 与 <code>/api/plugins/tools/book-actions</code> 仍被前端使用，不属于废弃接口，本次保留。</p>
           </section>
 
+          <!-- REQUIRED：目标与非目标一起写，防止范围在实现期漂移。 -->
           <section id="goals" class="card">
             <h2>2. 目标与边界</h2>
             <div class="grid">
-              <article class="choice recommended"><h3>目标</h3><ul>
-                <li>需要登录的路由（如「我的」下各页面）在原地址显示全页蒙版和登录浮窗，登录前不渲染页面内容。</li>
-                <li>任意接口返回 <code>user.need_login</code> 时，在当前页面弹出登录浮窗，页面保持在原地址。</li>
-                <li>头部「请登录」、书籍详情阅读状态、TXT 阅读页、应用接入页的登录入口都改为打开浮窗。</li>
-                <li>登录成功后不跳转、不整页刷新：当前页面重新挂载并以登录身份重新加载数据。</li>
-                <li>取消登录：非必须登录的页面仅关闭浮窗；必须登录的页面返回上一页（没有上一页时回到首页）。</li>
-              </ul></article>
-              <article class="choice"><h3>非目标</h3><ul>
-                <li>保留 <code>/login</code> 独立登录页及其 <code>next</code> 参数，供直接访问、书签与外部链接使用。</li>
-                <li>不改变后端接口与登录协议。</li>
-                <li>社交账号登录仍是整页跳转到第三方授权，回调行为不变。</li>
-                <li>由后端直接提供的阅读器页面（candle-reader 内的「登录后查看评论」）不在本次范围，仍走登录页。</li>
-              </ul></article>
+              <article class="choice recommended"><h3>目标</h3><ul><li>删除 <code>plugin_exec.py</code> 中全部兼容用 Handler 与适配表，路由只剩一条 exec 入口。</li><li>旧路径不再命中 API handler：POST 落到静态文件兜底返回 405，GET 返回 404，都不再返回 <code>err: ok</code> 的成功响应。</li><li>exec 入口的请求校验、权限与响应形状保持不变。</li><li>测试、spec 和开发文档同步到“只有统一入口”的事实。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不改资源接口：插件目录、连接、五种动作、运行记录、全局偏好。</li><li>不改 <code>/api/plugins/tools/books</code> 和 <code>book-actions</code>；前端仍在用。</li><li>不改网络书库、Legado 书源与验证码接口。</li><li>不新增任何替代路径或重定向。</li></ul>
             </div>
           </section>
 
+          <!-- OPTIONAL：复杂缺陷、兼容性或架构改动建议保留证据表；简单改动可以删除。 -->
           <section id="evidence" class="card">
             <h2>3. 现状、根因与证据</h2>
             <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
               <table>
-                <thead><tr><th>登录入口</th><th>位置</th><th>现状</th></tr></thead>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
                 <tbody>
-                  <tr><td>需要登录的路由</td><td><code>app/middleware/auth.ts</code></td><td><code>navigateTo('/login?next=...')</code></td></tr>
-                  <tr><td>接口返回未登录</td><td><code>app/plugins/talebook.js</code> <code>handleErrorEnvelope</code></td><td><code>redirectOnce('/login')</code>，未带 next，登录后回首页</td></tr>
-                  <tr><td>头部「请登录」</td><td><code>AppHeader.vue</code>、<code>BuiltinThemeHeader.vue</code></td><td>链接到 <code>/login</code>，未带 next</td></tr>
-                  <tr><td>游客设置阅读状态</td><td><code>pages/book/[bid]/index.vue</code></td><td>先弹提示框，再点「登录」跳转登录页</td></tr>
-                  <tr><td>TXT 阅读页、应用接入页</td><td><code>readtxt.vue</code>、<code>library/apps.vue</code></td><td>链接到 <code>/login</code></td></tr>
+                  <tr><td>旧路径与新入口并存</td><td><code>webserver/handlers/plugin_exec.py</code> 的 <code>LegacyPluginProbe</code>、<code>LegacyPluginFeature</code>、<code>LegacyBookTool</code>、<code>LegacyEpubPresets</code> 与 <code>LEGACY_TOOLS</code>、<code>LEGACY_PROBES</code></td><td>兼容层只是一层请求/响应适配，全部复用到 exec 动作，删除不影响能力实现</td></tr>
+                  <tr><td>兼容窗口已约定为一个发布周期</td><td><code>design/webserver/20261008-unified-plugin-tool-api.active.html</code> 第 2 节非目标与第 6 节风险表</td><td>删除属于计划内收尾，不是未预告的破坏性变更</td></tr>
+                  <tr><td>前端与内置调用已全部走 exec</td><td><code>app/utils/book-tools.ts</code>、<code>app/pages/plugins/*</code>、<code>app/pages/book/[bid]/index.vue</code> 只用 <code>exec</code> 或两个 tools 辅助接口</td><td>没有产品路径依赖旧接口，删除只影响外部旧客户端</td></tr>
                 </tbody>
               </table>
             </div>
+            <div class="callout"><strong>事实与推断：</strong>无法确认是否有第三方脚本仍调用旧接口；这是本次唯一的兼容性风险，按“兼容窗口已结束”的约定接受。集成测试通过断言旧路径的 405/404 固化删除结果。</div>
           </section>
 
+          <!-- REQUIRED：先给核心方案，再按内容选用流程、决策表、代码或 SVG。 -->
           <section id="design" class="card">
             <h2>4. 方案</h2>
-            <div class="callout good"><strong>方案结论：</strong>登录状态由 <code>useMainStore</code> 的 <code>loginPrompt</code>（show / requiredPath / hint）统一承载；所有登录入口只调用 <code>openLoginPrompt()</code>，布局中唯一的 <code>LoginPrompt</code> 浮窗负责展示。登录表单抽成 <code>LoginForm</code> 组件，由独立登录页与浮窗共用。</div>
+            <div class="callout good"><strong>方案结论：</strong><code>plugin_exec.py</code> 只保留动作表 <code>EXEC_ACTIONS</code>、请求校验与 <code>PluginExec</code>，路由只剩 <code>/api/plugins/([a-z0-9.-]+)/exec/([a-z0-9_.]+)</code>。旧的 12 条路径整体删除，不做重定向，旧客户端不再得到成功响应。能力实现仍在 <code>plugin_booktools</code>、<code>plugins.py</code> 的原有函数里，删除只发生在 HTTP 适配层。
+
+            <!-- OPTIONAL：有顺序依赖时使用流程；没有真实顺序时不要为了装饰编号。 -->
             <div class="flow" aria-label="核心处理流程">
-              <article class="step"><span class="label">Trigger</span><b>需要登录</b><p>auth 中间件（required）、接口 need_login、登录按钮</p></article>
-              <article class="step"><span class="label">Prompt</span><b>全页蒙版 + 浮窗</b><p>required 时页面不渲染；地址栏不变</p></article>
-              <article class="step"><span class="label">Login</span><b>LoginForm 登录</b><p>沿用验证码、找回密码、注册入口</p></article>
-              <article class="step"><span class="label">Reload</span><b>页面原地重载</b><p>clearNuxtData + authEpoch 递增使页面重新挂载</p></article>
+              <article class="step"><span class="label">Input</span><b>POST exec</b><p>客户端只使用 <code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code></p></article>
+              <article class="step"><span class="label">Guard</span><b>动作与权限</b><p>未知动作拒绝；写操作与检索动作要求管理员</p></article>
+              <article class="step"><span class="label">Core</span><b>动作表分发</b><p><code>EXEC_ACTIONS</code> 调用书籍工具或插件能力</p></article>
+              <article class="step"><span class="label">Output</span><b>统一响应</b><p>成功返回原动作结果；旧路径不再命中 API 路由</p></article>
             </div>
+
+            <!-- OPTIONAL：存在多个候选方案或跨模块契约时保留。 -->
             <h3>关键决策</h3>
             <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
               <table>
                 <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
                 <tbody>
-                  <tr><td>登录后如何加载内容</td><td>给 <code>NuxtPage</code> 加 <code>authEpoch</code> key，登录后递增并清空 asyncData 缓存</td><td>页面所有数据请求（onMounted、useAsyncData）自动以登录身份重跑，头部布局不闪烁</td><td><code>location.reload()</code>：最稳但整页白屏重载；逐页监听登录事件：改动面太大</td></tr>
-                  <tr><td>必须登录的页面登录前显示什么</td><td>页面不渲染，只显示布局、蒙版与浮窗</td><td>避免页面以游客身份发出必然失败的请求与错误提示</td><td>渲染页面再盖蒙版：会触发一串 need_login 请求与报错</td></tr>
-                  <tr><td>浮窗与全局错误提示</td><td>浮窗打开时收起并抑制全局 alert</td><td>页面因未登录产生的错误提示没有意义，登录错误由表单内联展示</td><td>两个模态叠加</td></tr>
-                  <tr><td>浮窗生命周期</td><td>路由 path 变化时由全局中间件关闭浮窗，导航完成后再解除旧页面的 requiredPath</td><td>浮窗只属于触发它的页面；新页面需要登录时再由 auth 中间件打开</td><td>跨页面保留浮窗</td></tr>
-                  <tr><td>SSR</td><td>服务端中间件与 backend() 只写 store 状态，随 Pinia 注水到客户端</td><td>直接打开需要登录的地址时首屏即为蒙版状态，无跳转</td><td>服务端 302 到登录页</td></tr>
+                  <tr><td>旧路径的处置</td><td>直接删除，不重定向</td><td>兼容窗口已结束，保留适配层会让“新增插件不改路由”的约束继续被 12 条历史路由稀释</td><td>返回 410、重定向到 exec、按动作表自动生成别名</td></tr>
+                  <tr><td>兼容适配代码</td><td>连同 <code>_dispatch(adapt=...)</code> 分支一起删除</td><td>删除后没有调用方，留着是死代码；请求校验与 <code>tool.run</code> 的路径裁剪仍在 exec 内完成</td><td>保留适配参数以免未来复用（YAGNI）</td></tr>
+                  <tr><td>测试策略</td><td>删除旧路由对比用例，新增“旧路径不再成功”与“路由表不含旧模式”断言</td><td>接口消失本身就是要固化的行为，避免以后被误加回</td><td>仅删除用例、不增加断言</td></tr>
                 </tbody>
               </table>
             </div>
+
+            <!-- OPTIONAL：展示命令、契约或伪代码。 -->
+            <pre aria-label="删除后的路由表"><code># 保留
+POST /api/plugins/&lt;plugin_key&gt;/exec/&lt;action&gt;
+GET  /api/plugins/tools/books
+GET|POST /api/plugins/tools/book-actions
+
+# 删除（POST 405、GET 404）
+POST /api/plugins/tools/text-replace/(preview|run)
+POST /api/plugins/tools/txt-fixer/(analyze|run)
+POST /api/plugins/tools/zh-converter/run
+POST /api/plugins/tools/epub-beautify/(preview|run)
+GET  /api/plugins/tools/epub-beautify/presets
+POST /api/plugins/&lt;plugin_key&gt;/features/&lt;action&gt;
+POST /api/admin/plugins/&lt;plugin_key&gt;/(metadata/search|source/search|reviews/lookup)</code></pre>
           </section>
 
+          <!-- REQUIRED FOR MATERIAL CHANGES：简单且无风险的改动可合并为一段，但不能隐去风险。 -->
           <section id="impact" class="card">
             <h2>5. 影响范围、风险与回滚</h2>
             <div class="grid">
-              <article class="choice recommended"><h3>影响范围</h3><p>前端：<code>stores/main.ts</code>、<code>app.vue</code>、两个布局、<code>middleware/auth.ts</code>、新增 <code>middleware/login-prompt.global.ts</code>、<code>plugins/talebook.js</code>、新增 <code>components/LoginForm.vue</code> 与 <code>components/LoginPrompt.vue</code>、<code>pages/login.vue</code>、两个头部、书籍详情、TXT 阅读页、应用接入页。产品行为：<code>spec/用户.md</code> 的「登录 / 退出」入口描述。</p></article>
-              <article class="choice"><h3>保持不变</h3><p>后端接口、<code>/login</code> 与 <code>/signup</code> 页面地址、登录页的 <code>next</code> 回跳、社交登录、验证码流程。</p></article>
+              <article class="choice recommended"><h3>影响范围</h3><p>后端：<code>webserver/handlers/plugin_exec.py</code>。测试：<code>tests/test_texttools.py</code>、<code>tests/test_plugins_api.py</code>、<code>app/test/e2e/plugins-api.integration.spec.ts</code>。领域规格：<code>spec/插件/插件平台.md</code> 的 5.8 统一接口；7.2 路由表本就只列统一入口，无需改动。开发文档：<code>document/PluginGuide.md</code> 的 7.3。前端产品代码无改动，界面与交互不变。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>资源接口、五种动作、运行记录、插件目录与偏好；<code>tools/books</code> 与 <code>book-actions</code>；exec 的请求校验、权限分级、错误码与响应字段（含 <code>tool.run</code> 隐藏 <code>path</code>、<code>backup_path</code>）。</p></article>
             </div>
-            <div class="callout danger"><strong>主要风险：</strong>登录后页面重新挂载，页面内未保存的本地状态（例如表单输入）会丢失 → 只在登录成功时触发，且未登录时这类写操作本就失败。浮窗期间全局 alert 被抑制 → 登录接口自身的网络错误由表单内联提示兜底。</div>
-            <div class="callout"><strong>回滚：</strong>纯前端改动，回滚提交即可，无数据迁移。</div>
+            <div class="callout danger"><strong>主要风险：</strong>仍在使用旧接口的外部客户端升级后不会再收到成功响应，而是 405 或 404。触发条件：升级即生效。缓解：兼容窗口已在 20261008 方案中声明；<code>document/PluginGuide.md</code> 明确写出旧路径已移除与 exec 的等价写法；集成测试覆盖旧路径失败与 exec 成功路径。</div>
+            <div class="callout"><strong>回滚：</strong>单文件删除，回滚只需还原本次提交；无数据库结构与数据迁移，无配置项变化。</div>
           </section>
 
+          <!-- REQUIRED：WIP 阶段写计划与待验证；完成后必须替换为真实执行记录。 -->
           <section id="tests" class="card">
             <h2>6. 测试计划与结果</h2>
             <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
               <table>
                 <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
                 <tbody>
-                  <tr><td>单元</td><td><code>npx vitest run test/stores/main.nuxt.spec.ts</code></td><td>openLoginPrompt / requiredPath 保留与释放 / completeLogin / alert 抑制</td><td>7 通过</td></tr>
-                  <tr><td>组件</td><td><code>npx vitest run test/components test/stores test/utils test/composables test/plugins</code></td><td>头部等既有组件不回归</td><td>264 通过、2 失败：<code>test/utils/russian-locale.spec.ts</code> 俄语词条缺键，master 上同样失败（另一条为偶发），与本次无关</td></tr>
-                  <tr><td>E2E（新增）</td><td><code>npx playwright test login-prompt</code></td><td>/me/shelf 原地蒙版、登录后原地加载；取消返回首页；头部按钮打开浮窗；接口 need_login 弹窗且不弹错误提示；独立登录页回跳 next</td><td>5 通过</td></tr>
-                  <tr><td>E2E（受影响）</td><td><code>book-detail</code>、<code>auth-themes</code>、<code>navigation-consolidation</code>、<code>txt-initial-polling</code></td><td>阅读状态改为浮窗提示；游客访问 /me/shelf 停留原地；TXT 阅读页经浮窗「注册」链接离开</td><td>全部通过，除 navigation-consolidation 的 2 条（master 构建上同样失败）</td></tr>
-                  <tr><td>E2E 全量对比</td><td>默认配置全量：本分支 vs master 构建，同一 mock</td><td>不新增失败</td><td>修正 txt-initial-polling 后，本分支失败集合与 master 一致（24 条既有失败，均为环境或既有问题）</td></tr>
-                  <tr><td>实际渲染</td><td>Chromium 生产构建 + mock：/me/shelf 桌面、手机 390px、暗色；/book/1 阅读状态提示；登录后书架</td><td>全页蒙版、浮窗居中、提示文案、登录后内容出现</td><td>通过，截图见 PR</td></tr>
-                  <tr><td>界面审查</td><td><code>interface-review</code> full：本分支相对 master 的全部变更（16 个前端文件、spec、测试）；消费者展开 5 个：默认布局、空白布局、头部两种主题、书籍详情</td><td>无 HIGH / MEDIUM</td><td>首轮发现 3 个 LOW：浮窗未自动聚焦用户名、缺 autocomplete、重置密码视图无关闭按钮，均已修复并复查；无 HIGH / MEDIUM。移除的阅读状态提示框由浮窗内提示等价替代，非回归</td></tr>
-                  <tr><td>质量门禁</td><td><code>npm run lint</code>、<code>make check-design</code>、<code>make check-spec</code></td><td>通过</td><td>lint 0 error；check-design、check-spec 通过</td></tr>
+                  <tr><td>单元 / 组件</td><td><code>docker run --rm -v "$PWD":"$PWD" -w "$PWD" talebook/test pytest -q tests/test_texttools.py tests/test_plugins_api.py</code></td><td>exec 动作、权限、请求校验不变；旧路径 405；路由表不含旧模式</td><td class="verified">100 passed</td></tr>
+                  <tr><td>集成 / E2E</td><td><code>app/test/e2e/plugins-api.integration.spec.ts</code>（Tornado 夹具 + Playwright）</td><td>旧路径 405/404，exec 各动作正常</td><td class="pending">未执行：本机无 calibre 运行环境与 Chromium 完整浏览器（仅 headless shell），该用例需在 CI 或完整测试镜像中运行</td></tr>
+                  <tr><td>后端全量回归</td><td><code>docker run --rm -v "$PWD":"$PWD" -w "$PWD" talebook/test pytest -q tests --ignore=tests/test_audiobook_edge_sdk.py</code></td><td>无新增失败</td><td class="verified">2327 passed, 46 skipped, 19 failed；失败全部在未触及的 static/upgrade/kosync/tornado 用例，其中 <code>tests/test_tornado_static_files.py</code> 与 <code>tests/test_upgrade_release.py</code> 已在未改动的主干上复现同样 9 项失败，属测试镜像环境差异；<code>tests/test_audiobook_edge_sdk.py</code> 因镜像缺少可选依赖 <code>book2audio</code> 被排除</td></tr>
+                  <tr><td>实际渲染 / 运行</td><td>无界面改动</td><td>前端产品代码未修改</td><td class="verified">不适用：按仓库规则「纯后端改动且不影响用户界面」豁免 interface-review，剩余风险为未在真实浏览器验证旧路径 405/404 的具体页面表现</td></tr>
+                  <tr><td>质量门禁</td><td><code>ruff check</code>、<code>ruff format --diff</code>、<code>make check-spec</code>、<code>make check-design</code>、<code>cd app &amp;&amp; npm run lint</code></td><td>全部通过</td><td class="verified">ruff 通过；check-spec 25 篇通过；check-design 通过；eslint 0 error（573 warning 为既有样式告警）</td></tr>
                 </tbody>
               </table>
             </div>
-            <div class="callout"><strong>未执行：</strong>未用 Docker 真实后端做体验验证（本次在云端容器内用 mock 后端与生产构建验证），风险是真实后端个别接口的未登录响应与 mock 不同；后端协议未变，<code>user.need_login</code> 信封与此前一致。</div>
+            <div class="callout warn"><strong>未执行项：</strong>Playwright 集成用例依赖完整测试镜像与浏览器，本机无法运行；未验证项没有写成已通过，需在 CI 中补跑。</div>
           </section>
 
+          <!-- OPTIONAL：grill 结论、实现偏离或后续修订需要可追溯时保留。 -->
           <section id="decisions" class="card">
             <h2>7. 决策记录</h2>
             <ol>
-              <li><strong>2026-10-18：</strong>保留 <code>/login</code> 独立页供直接访问；站内所有登录入口改为浮窗。</li>
-              <li><strong>2026-10-18：</strong>登录成功采用页面原地重新挂载而非整页刷新。</li>
-              <li><strong>2026-10-18：</strong>实现偏离：最初用布尔 required 标记页面需要登录，取消时导航途中页面会先渲染并再次触发未登录。改为记录 requiredPath，导航完成后（router.afterEach）才解除，页面在离开前始终不渲染。</li>
-              <li><strong>2026-10-18：</strong>登录成功后用 authEpoch 重新挂载浮窗里的表单，避免下次打开时残留已填写的密码。</li>
-              <li><strong>2026-10-19：</strong>按 Rex 反馈把蒙版改为页面背景色（亮色主题为白色）、不透明度 0.94 加模糊，基本看不到背景内容；暗色主题跟随深色背景，避免整屏刺眼的白。</li>
-              <li><strong>2026-10-20：</strong>处理 Codex 评审：独立登录页不叠加浮窗；关闭浮窗后焦点还给打开它的控件；页面首次加载期间（导航开始到 page:finish）发出的请求返回未登录时，按「必须登录」处理，覆盖未挂 auth 中间件的管理页等。新增 2 条 E2E，login-prompt 共 7 条通过。</li>
+              <li><strong>2026-12-10：</strong>确认“废弃接口”指 20261008 方案留下的 12 条兼容路由；<code>tools/books</code>、<code>book-actions</code> 仍被前端使用，保留。</li>
+              <li><strong>2026-12-10：</strong>删除不加重定向；旧路径落到静态文件兜底，POST 为 405、GET 为 404。测试固化为“旧路径不再成功”与“路由表不含旧模式”。</li>
             </ol>
           </section>
         </main>
+
       </div>
 
-      <footer>Talebook internal design · app · ACTIVE · 2026-10-18</footer>
+      <!-- REQUIRED：转 ACTIVE 时同步更新这里、title、顶部状态和文件名。 -->
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-10</footer>
     </div>
     <script>
       (() => {
@@ -318,6 +340,7 @@
         let ticking = false;
         const syncCurrentSection = () => {
           ticking = false;
+          // 保留第一节作为页首默认项，遇到还未进入阅读区的章节就停止查找。
           let currentSection = sections[0];
           for (const section of sections) {
             if (section.getBoundingClientRect().top <= 84) currentSection = section;
@@ -332,6 +355,7 @@
         const scheduleCurrentSectionSync = () => {
           if (ticking) return;
           ticking = true;
+          // 一帧内只测量一次章节位置，合并滚动和窗口尺寸变化。
           requestAnimationFrame(syncCurrentSection);
         };
 

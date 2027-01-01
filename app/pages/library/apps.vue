@@ -13,7 +13,7 @@
                     <v-btn
                         size="small"
                         variant="text"
-                        @click="store.openLoginPrompt()"
+                        :to="loginLocation(route.fullPath)"
                     >
                         {{ t('messages.pleaseLogin') }}
                     </v-btn>
@@ -213,12 +213,14 @@
 
 <script setup>
 import { withBasePath } from '@/utils/base-path';
+import { loginLocation } from '@/utils/login-redirect';
 import { computed } from 'vue';
 import RoutePageToolbar from '@/components/RoutePageToolbar.vue';
 import { useMainStore } from '@/stores/main';
 import { useI18n } from 'vue-i18n';
 
 const store = useMainStore();
+const route = useRoute();
 const { t } = useI18n();
 const requestUrl = useRequestURL();
 const origin = `${requestUrl.protocol}//${requestUrl.host}`;

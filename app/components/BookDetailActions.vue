@@ -77,6 +77,7 @@
                     </v-icon>
                     {{ t('audiobook.title') }}
                 </v-btn>
+                <slot name="reader-actions" />
                 <v-btn
                     v-if="book.can_create_audiobook"
                     :to="`/audio-studio/${book.id}?create=1`"
@@ -281,6 +282,27 @@
                     </v-menu>
                 </div>
             </div>
+
+            <div
+                v-if="isAdmin"
+                class="book-actions__owner book-actions__admin"
+                data-testid="book-admin-actions"
+            >
+                <h3 class="book-actions__subtitle">
+                    {{ t('book.adminActions') }}
+                </h3>
+                <div class="book-actions__grid book-actions__grid--owner">
+                    <v-btn
+                        color="primary"
+                        variant="outlined"
+                        prepend-icon="mdi-comment-text-multiple-outline"
+                        data-testid="book-action-annotation-merge"
+                        @click="emit('annotation-merge')"
+                    >
+                        {{ t('book.annotationMerge') }}
+                    </v-btn>
+                </div>
+            </div>
         </div>
     </section>
 </template>
@@ -299,6 +321,7 @@ defineProps({
     bookToolActions: { type: Array, default: () => [] },
     settingMediaType: { type: Boolean, default: false },
     canShare: { type: Boolean, default: false },
+    isAdmin: { type: Boolean, default: false },
 });
 
 const emit = defineEmits([
@@ -314,6 +337,7 @@ const emit = defineEmits([
     'set-scope',
     'share',
     'delete-book',
+    'annotation-merge',
 ]);
 
 const { t } = useI18n();

@@ -136,6 +136,30 @@ describe('BookDetailActions.vue', () => {
         expect(hint?.textContent).toContain('share.privateBookHint');
     });
 
+    it('shows the annotation merge entry only for administrators and emits it', async () => {
+        const regular = mountActions({ isAdmin: false });
+        expect(regular.find('[data-testid="book-admin-actions"]').exists()).toBe(false);
+        expect(regular.find('[data-testid="book-action-annotation-merge"]').exists()).toBe(false);
+
+        const admin = mountActions({ isAdmin: true });
+        const button = admin.get('[data-testid="book-action-annotation-merge"]');
+        expect(button.text()).toContain('book.annotationMerge');
+        await button.trigger('click');
+        expect(admin.emitted('annotation-merge')).toHaveLength(1);
+    });
+
+    it('lets an administrator open annotation merging even when they do not own the book', () => {
+        const wrapper = mountActions({
+            book: { ...ownerBook, is_owner: false },
+            isAdmin: true,
+        });
+
+        expect(wrapper.find('[data-testid="book-action-process"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="book-action-manage"]').exists()).toBe(false);
+        expect(wrapper.get('[data-testid="book-admin-actions"]').exists()).toBe(true);
+        expect(wrapper.get('[data-testid="book-action-annotation-merge"]').exists()).toBe(true);
+    });
+
     it('shows the unsupported state without exposing ebook-only actions for an unreadable comic', () => {
         const wrapper = mountActions({
             book: { ...ownerBook, media_type: 'comic' },
