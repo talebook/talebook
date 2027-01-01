@@ -1,21 +1,35 @@
 {
-  "bookMerge": {
-    "ineligibleSelection": "Deselect saved online books and index-only books to merge the rest.",
-    "cleanupPending": "The trash or temporary files still need cleanup. You can retry here.",
-    "retryCleanup": "Retry cleanup",
-    "cleanupRetryFailed": "Cleanup could not finish. Please try again.",
-    "selectBooks": "Select books",
-    "selectBook": "Select {title} (#{id})",
-    "selected": "{count} selected",
-    "action": "Merge books",
-    "chooseMetadata": "Choose the entry whose metadata and cover to keep.",
-    "resultNote": "The other entries will leave the list. Their formats will be available on the entry you keep.",
-    "confirm": "Merge selected books",
-    "formatConflict": "These formats occur more than once: {formats}. Close this dialog and adjust your selection to try again.",
-    "failed": "Couldn't merge books. Try again.",
-    "success": "You can download each format from the entry you kept.",
-    "complete": "Books merged",
-    "viewBook": "Open the book"
+  "bookLists": {
+    "title": "My book lists",
+    "sharedTitle": "Shared book list",
+    "name": "List name",
+    "create": "New list",
+    "createFirst": "Create a book list first",
+    "rename": "Rename",
+    "delete": "Delete list",
+    "deleteConfirm": "Delete “{name}”? Its share link will expire. The books will remain in the library.",
+    "save": "Save",
+    "addBook": "Add to a book list",
+    "bookUnavailable": "The book is gone or you no longer have permission to view it.",
+    "add": "Add",
+    "added": "Added to the book list",
+    "selectList": "Choose a book list",
+    "loading": "Loading book list",
+    "emptyLists": "You have no book lists yet.",
+    "emptyOwnedBooks": "Use “Add to a book list” on a book’s details page.",
+    "emptySharedBooks": "There are no books you can view in this list.",
+    "remove": "Remove {title} from the list",
+    "share": "Enable sharing",
+    "revoke": "Revoke sharing",
+    "shareLink": "Read-only share link",
+    "shareHint": "Signed-in readers with this link can see the books they have permission to view.",
+    "copy": "Copy link",
+    "copied": "Link copied",
+    "copyError": "Select the link above and copy it manually.",
+    "unavailable": "This share link is invalid or has been revoked.",
+    "loadError": "Could not load the book list. Try again.",
+    "saveError": "Could not save the change. Try again.",
+    "refresh": "Reload"
   },
   "studio": {
     "newProject": "Create new project",
@@ -343,7 +357,8 @@
     "addedBy": "Added by",
     "addedAt": "Added at",
     "adminActions": "Administrator controls",
-    "annotationMerge": "Merge annotations and messages"
+    "annotationMerge": "Merge annotations and messages",
+    "readingStateLoginHint": "Sign in to add this book to your shelf and set its reading status."
   },
   "authorAliases": {
     "manage": "Manage author aliases",
@@ -869,6 +884,14 @@
         "refresh": "Refresh",
         "autoUpdateBookInfo": "Auto Update Book Info...",
         "bulkDelete": "Delete Selected"
+      },
+      "writeMeta": {
+        "action": "Write metadata in bulk",
+        "confirm": "Write the current library metadata to the EPUB, AZW3, and PDF files of the {count} selected books. This overwrites the metadata already in those files.",
+        "submit": "Write to files",
+        "progress": "Writing metadata. Processed {done} of {total} books.",
+        "summary": "Succeeded {succeeded}, partially succeeded {partial}, failed {failed}, unconfirmed {unconfirmed}.",
+        "unconfirmed": "No result was received from the server. The write could not be confirmed."
       },
       "label": {
         "search": "Search",
@@ -3069,5 +3092,23 @@
       "deleteFailed": "Failed to delete review. Please try again later.",
       "deleted": "Review deleted."
     }
+  },
+  "bookMerge": {
+    "ineligibleSelection": "Deselect saved online books and index-only books to merge the rest.",
+    "cleanupPending": "The trash or temporary files still need cleanup. You can retry here.",
+    "retryCleanup": "Retry cleanup",
+    "cleanupRetryFailed": "Cleanup could not finish. Please try again.",
+    "selectBooks": "Select books",
+    "selectBook": "Select {title} (#{id})",
+    "selected": "{count} selected",
+    "action": "Merge books",
+    "chooseMetadata": "Choose the entry whose metadata and cover to keep.",
+    "resultNote": "The other entries will leave the list. Their formats will be available on the entry you keep.",
+    "confirm": "Merge selected books",
+    "formatConflict": "These formats occur more than once: {formats}. Close this dialog and adjust your selection to try again.",
+    "failed": "Couldn't merge books. Try again.",
+    "success": "You can download each format from the entry you kept.",
+    "complete": "Books merged",
+    "viewBook": "Open the book"
   }
 }
