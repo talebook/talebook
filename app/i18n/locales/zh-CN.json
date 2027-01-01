@@ -1185,6 +1185,7 @@
       "section": {
         "basicInfo": "基础信息",
         "userSettings": "用户设置",
+        "downloadQuota": "下载配额",
         "socialLogin": "社交网络登录",
         "emailService": "邮件服务",
         "bookCategories": "书籍标签分类",
@@ -1239,6 +1240,10 @@
         "inviteCode": "访问码",
         "inviteMessage": "提示语",
         "allowAudioStudio": "允许普通用户使用有声书工作室，制作并发布有权阅读的书籍",
+        "enableDownloadQuota": "启用读者每日下载配额",
+        "globalDownloadQuota": "读者每日下载上限（0 表示不限制）",
+        "enableGuestDownloadQuota": "启用访客每日下载配额",
+        "guestDownloadQuota": "访客每日下载上限（0 表示不限制）",
         "aiAssistantEnabled": "开启站内 AI 对话助手（模型凭据沿用插件中心的 AI 配置）",
         "aiAssistantMaxToolCalls": "单轮最多工具调用次数（1-20）",
         "aiAssistantMaxSteps": "单轮最多推理步数（1-10）",
@@ -1347,6 +1352,9 @@
         "getKeysAndSetCallback": "，获取密钥后设置回调地址为：",
         "captchaInfo": "启用后，对应操作需要完成人机验证。Cloudflare Turnstile 需配置公钥、私钥与允许的域名；下载和阅读验证按本书、本次操作保留 30 分钟。",
         "captchaDownloadOpdsHint": "开启后，无法完成人机验证的 OPDS 客户端仍可浏览书库，但无法下载书籍。",
+        "downloadQuotaInfo": "按站点自然日统计成功下载次数，管理员账号不受限制。0 表示不限制；在「用户管理」中可单独设置每位读者的配额。",
+        "downloadQuotaReaderTip": "读者配额：同一读者同一本书同一格式在 1 小时内的续传、分段和重试只计一次；下载失败不扣次数。",
+        "downloadQuotaGuestTip": "访客配额：按 IP 统计，IPv6 按 /64 网段归并；同一 IP 同一本书在同一天只计一本。",
         "trashDescription": "清理 Calibre 回收站（library/.caltrash）和上传临时目录（upload/），释放磁盘空间。当总大小超过 10MB 时方可清理。",
         "trashClearConfirm": "确认清理回收站和上传临时目录？此操作不可逆！",
         "upToDate": "已是最新版本",
@@ -1422,7 +1430,11 @@
         "permissionRead": "阅读",
         "demoAccountLocked": "演示模式下该账号操作已锁定",
         "allowReview": "允许发表书评",
-        "permissionView": "浏览"
+        "permissionView": "浏览",
+        "downloadQuota": "每日下载配额",
+        "customQuota": "每日下载次数",
+        "adminQuotaExempt": "管理员不受限",
+        "unlimited": "不限制"
       },
       "placeholder": {
         "username": "请输入用户名，小写字母开头",
@@ -1443,11 +1455,21 @@
         "batchPermissionSubtitle": "将对选中的 {count} 个用户应用以下权限设置",
         "batchPermissionSuccess": "已成功更新 {count} 个用户的权限",
         "batchPermissionAllDisabledWarning": "当前权限配置将禁用所有权限，这会导致选中用户无法登录和使用任何功能。确定要继续吗？",
-        "selectedUsers": "已选择 {count} 个用户"
+        "selectedUsers": "已选择 {count} 个用户",
+        "quotaPerDay": "每日 {count} 次",
+        "followGlobalQuota": "跟随全局（{limit}）",
+        "quotaUsageUnlimited": "今日已用 {used} 次 · 不限制",
+        "quotaUsage": "今日已用 {used} 次 · 剩余 {remaining} 次",
+        "quotaDialogTitle": "修改「{username}」的下载配额",
+        "quotaDialogHint": "跟随全局会使用系统设置中的读者每日上限；不限制为 0；自定义次数范围为 1 到 100000。",
+        "invalidQuota": "请输入 1 到 100000 之间的整数",
+        "downloadQuotaSaved": "下载配额已保存"
       },
       "user": {
         "disabled": "已禁止",
         "enable": "开启",
+        "downloadQuota": "下载配额",
+        "editDownloadQuota": "修改下载配额",
         "accountManagement": "账号管理",
         "activateAccount": "免邮箱认证，直接激活账户",
         "removeAdmin": "取消管理员",
@@ -1461,7 +1483,12 @@
         "enableReview": "允许发表书评"
       },
       "actions": {},
-      "permissions": {}
+      "permissions": {},
+      "option": {
+        "quotaFollowGlobal": "跟随全局",
+        "quotaUnlimited": "不限制",
+        "quotaCustom": "自定义次数"
+      }
     },
     "logs": {
       "title": "系统日志",

@@ -1775,6 +1775,63 @@ class McpToken(Base, SQLAlchemyMixin):
     last_used_at = Column(DateTime)
 
 
+class DownloadQuotaUsage(Base, SQLAlchemyMixin):
+    """Per-reader successful download count for one site natural day."""
+
+    __tablename__ = "download_quota_usage"
+    __table_args__ = (UniqueConstraint("reader_id", "day", name="uq_download_quota_usage_reader_day"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id"), nullable=False, index=True)
+    day = Column(Date, nullable=False, index=True)
+    used = Column(Integer, default=0, nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class DownloadQuotaCharge(Base, SQLAlchemyMixin):
+    """Window record that makes resume/segment/retry downloads count only once."""
+
+    __tablename__ = "download_quota_charges"
+    __table_args__ = (UniqueConstraint("reader_id", "book_id", "book_format", name="uq_download_quota_charge_key"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id"), nullable=False, index=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    book_format = Column(String(32), nullable=False)
+    charged_at = Column(DateTime, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    pending = Column(Integer, default=1, nullable=False)
+    committed = Column(Boolean, default=False, nullable=False)
+
+
+class GuestDownloadQuotaUsage(Base, SQLAlchemyMixin):
+    """Per-IP successful guest download count for one site natural day."""
+
+    __tablename__ = "guest_download_quota_usage"
+    __table_args__ = (UniqueConstraint("ip", "day", name="uq_guest_download_quota_usage_ip_day"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    ip = Column(String(64), nullable=False, index=True)
+    day = Column(Date, nullable=False, index=True)
+    used = Column(Integer, default=0, nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class GuestDownloadDaily(Base, SQLAlchemyMixin):
+    """One guest-downloaded book for an IP (IPv6 grouped by /64) and site day."""
+
+    __tablename__ = "guest_download_daily"
+    __table_args__ = (UniqueConstraint("ip", "day", "book_id", name="uq_guest_download_daily_ip_day_book"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    ip = Column(String(64), nullable=False, index=True)
+    day = Column(Date, nullable=False, index=True)
+    book_id = Column(Integer, nullable=False)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    pending = Column(Integer, default=1, nullable=False)
+    committed = Column(Boolean, default=False, nullable=False)
+
+
 def user_syncdb(engine):
     from webserver.migrate_db import (
         ensure_book_review_columns,

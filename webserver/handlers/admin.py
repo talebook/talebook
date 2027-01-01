@@ -24,6 +24,12 @@ from webserver.services.aliases import AliasService
 from webserver.services.autofill import AutoFillService
 from webserver.services.batch_convert import BatchConvertService
 from webserver.services.book_share_service import BookShareService
+from webserver.services.download_quota import (
+    DownloadQuotaService,
+    parse_reader_quota,
+    reader_daily_quota,
+    set_reader_quota,
+)
 from webserver.services.external_index import delete_external_index_book_record, is_external_index_book
 from webserver.services.mail import MailService
 from webserver.services.opds_import import OPDSImportService
@@ -146,6 +152,10 @@ class AdminUsers(BaseHandler):
             for attr in dir(user):
                 if attr.startswith("can_"):
                     d[attr] = getattr(user, attr)()
+            usage = DownloadQuotaService.get_usage(self.session, user)
+            d["download_quota"] = reader_daily_quota(user)
+            d["download_quota_used"] = usage.used
+            d["download_quota_limit"] = usage.quota
             items.append(d)
         return {"err": "ok", "users": {"items": items, "total": total}}
 
@@ -212,6 +222,10 @@ class AdminUsers(BaseHandler):
             user.update_time = datetime.datetime.now()
             user.access_time = datetime.datetime.now()
             user.extra = {"kindle_email": ""}
+            if data.get("download_quota") is not None:
+                if parse_reader_quota(data["download_quota"]) is None:
+                    return {"err": "params.download_quota.invalid", "msg": _("下载配额设置无效")}
+                set_reader_quota(user, data["download_quota"])
             user.set_secure_password(password)
 
             # 设置权限：若未显式指定，则应用系统默认权限
@@ -263,16 +277,26 @@ class AdminUsers(BaseHandler):
             if self.user_id() == user.id:
                 return {"err": "params.user.invalid", "msg": _("不允许删除自己")}
 
+            deleted_id = user.id
+            # Quota cleanup opens a short transaction and rolls back any outer work,
+            # so it must happen before deleting personal lists. Otherwise the quota
+            # helper would silently roll back the list deletions on SQLite/MySQL.
+            DownloadQuotaService.delete_reader(self.session, deleted_id)
             # SQLite 默认不启用外键级联；显式清理个人书单与条目，避免 reader ID 复用后旧书单泄露。
-            list_ids = [row[0] for row in self.session.query(PersonalBookList.id).filter_by(reader_id=user.id)]
+            list_ids = [row[0] for row in self.session.query(PersonalBookList.id).filter_by(reader_id=deleted_id)]
             if list_ids:
                 self.session.query(PersonalBookListEntry).filter(PersonalBookListEntry.list_id.in_(list_ids)).delete(
                     synchronize_session=False
                 )
-            self.session.query(PersonalBookList).filter_by(reader_id=user.id).delete(synchronize_session=False)
-            self.session.query(Reader).filter(Reader.id == user.id).delete()
+            self.session.query(PersonalBookList).filter_by(reader_id=deleted_id).delete(synchronize_session=False)
+            self.session.query(Reader).filter(Reader.id == deleted_id).delete()
             self.session.commit()
             return {"err": "ok", "msg": _("删除成功")}
+
+        if "download_quota" in data:
+            if parse_reader_quota(data["download_quota"]) is None:
+                return {"err": "params.download_quota.invalid", "msg": _("下载配额设置无效")}
+            set_reader_quota(user, data["download_quota"])
 
         p = data.get("permission", "")
         if not isinstance(p, str):
@@ -523,6 +547,22 @@ class AdminSettings(BaseHandler):
                 return {"err": "params.max_upload_books", "msg": _("单次上传书籍上限必须是正整数")}
             data["MAX_UPLOAD_BOOKS"] = count
 
+        for quota_flag in ("ENABLE_DOWNLOAD_QUOTA", "ENABLE_GUEST_DOWNLOAD_QUOTA"):
+            if quota_flag in data and type(data[quota_flag]) is not bool:
+                return {"err": "params.%s" % quota_flag.lower(), "msg": _("下载配额开关需要布尔值")}
+        for quota_key in ("GLOBAL_DOWNLOAD_QUOTA", "GUEST_DOWNLOAD_QUOTA"):
+            if quota_key in data:
+                raw_quota = data[quota_key]
+                if isinstance(raw_quota, bool) or (isinstance(raw_quota, float) and not raw_quota.is_integer()):
+                    return {"err": "params.%s" % quota_key.lower(), "msg": _("每日下载配额必须是非负整数")}
+                try:
+                    quota_value = int(raw_quota)
+                except (TypeError, ValueError):
+                    return {"err": "params.%s" % quota_key.lower(), "msg": _("每日下载配额必须是非负整数")}
+                if quota_value < 0 or quota_value > 100000:
+                    return {"err": "params.%s" % quota_key.lower(), "msg": _("每日下载配额必须是非负整数")}
+                data[quota_key] = quota_value
+
         # 验证：上传相关的大小类配置必须是合法的大小字符串（如 4MB），
         # 否则会导致 /api/user/info 或 Tornado max_buffer_size 在解析时抛异常
         for size_key in ("MAX_UPLOAD_SIZE", "UPLOAD_CHUNK_THRESHOLD", "UPLOAD_CHUNK_SIZE"):
@@ -603,6 +643,10 @@ class AdminSettings(BaseHandler):
             "ALLOW_GUEST_PUSH",
             "ALLOW_GUEST_READ",
             "ALLOW_GUEST_UPLOAD",
+            "ENABLE_DOWNLOAD_QUOTA",
+            "GLOBAL_DOWNLOAD_QUOTA",
+            "ENABLE_GUEST_DOWNLOAD_QUOTA",
+            "GUEST_DOWNLOAD_QUOTA",
             "ALLOW_REGISTER",
             "DEFAULT_USER_PERMISSION",
             "ALLOW_FEEDBACK",

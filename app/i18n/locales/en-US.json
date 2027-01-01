@@ -1165,6 +1165,7 @@
       "section": {
         "basicInfo": "Basic Info",
         "userSettings": "User Settings",
+        "downloadQuota": "Download Quota",
         "socialLogin": "Social Login",
         "emailService": "Email Service",
         "bookCategories": "Book Categories",
@@ -1219,6 +1220,10 @@
         "inviteCode": "Access code",
         "inviteMessage": "Invitation message",
         "allowAudioStudio": "Allow readers to create and publish audiobooks for books they can read",
+        "enableDownloadQuota": "Enable daily download quota for readers",
+        "globalDownloadQuota": "Default daily download limit for readers (0 = unlimited)",
+        "enableGuestDownloadQuota": "Enable daily download quota for guests",
+        "guestDownloadQuota": "Daily download limit for guests (0 = unlimited)",
         "aiAssistantEnabled": "Enable the in-site AI chat assistant (model credentials use the AI configuration in Plugin Center)",
         "aiAssistantMaxToolCalls": "Maximum tool calls per turn (1-20)",
         "aiAssistantMaxSteps": "Maximum reasoning steps per turn (1-10)",
@@ -1327,6 +1332,9 @@
         "getKeysAndSetCallback": ", get the keys and set the callback address to:",
         "captchaInfo": "Enabled actions require verification. Cloudflare Turnstile needs a Site Key, Secret Key and allowed hostnames. Book access grants last 30 minutes per book and action.",
         "captchaDownloadOpdsHint": "When enabled, OPDS clients that cannot complete verification can still browse the library, but cannot download books.",
+        "downloadQuotaInfo": "Counts successful downloads per site calendar day. Admin accounts are exempt. 0 means unlimited; each reader's quota can be overridden in User Management.",
+        "downloadQuotaReaderTip": "Reader quota: resume, range requests and retries of the same book and format within 1 hour count once; failed downloads are not charged.",
+        "downloadQuotaGuestTip": "Guest quota: counted by IP, with IPv6 grouped by /64 network; the same book from the same IP counts once per day.",
         "trashDescription": "Clear Calibre trash (library/.caltrash) and upload temporary directory (upload/), free up disk space. Can only clear when total size exceeds 10MB.",
         "trashClearConfirm": "Confirm clearing trash and upload temporary directory? This action cannot be undone!",
         "upToDate": "Already up to date",
@@ -1402,7 +1410,11 @@
         "permissionRead": "Read",
         "demoAccountLocked": "Actions are locked for this account in demo mode",
         "allowReview": "Allow writing reviews",
-        "permissionView": "Browse"
+        "permissionView": "Browse",
+        "downloadQuota": "Daily download quota",
+        "customQuota": "Daily download limit",
+        "adminQuotaExempt": "Admins are exempt",
+        "unlimited": "Unlimited"
       },
       "placeholder": {
         "username": "Please enter username, starting with lowercase letters",
@@ -1423,7 +1435,9 @@
         "disabled": "Disabled",
         "enable": "Enable",
         "disableReview": "Disallow reviews",
-        "enableReview": "Allow reviews"
+        "enableReview": "Allow reviews",
+        "downloadQuota": "Download quota",
+        "editDownloadQuota": "Edit download quota"
       },
       "message": {
         "guestPermissionSaved": "Guest permissions saved successfully!",
@@ -1437,7 +1451,20 @@
         "invalidNickname": "Nickname must be at least 2 characters",
         "invalidPassword": "Password must be between 8-20 characters",
         "invalidUsername": "Username must start with a lowercase letter, contain only letters, numbers, and underscores, and be between 2-20 characters",
-        "required": "This field is required"
+        "required": "This field is required",
+        "quotaPerDay": "{count} per day",
+        "followGlobalQuota": "Follow global ({limit})",
+        "quotaUsageUnlimited": "Used {used} today · Unlimited",
+        "quotaUsage": "Used {used} today · {remaining} left",
+        "quotaDialogTitle": "Edit download quota for {username}",
+        "quotaDialogHint": "Follow global uses the reader daily limit from system settings; Unlimited is 0; custom limits range from 1 to 100000.",
+        "invalidQuota": "Enter an integer between 1 and 100000",
+        "downloadQuotaSaved": "Download quota saved"
+      },
+      "option": {
+        "quotaFollowGlobal": "Follow global",
+        "quotaUnlimited": "Unlimited",
+        "quotaCustom": "Custom limit"
       }
     },
     "button": {
