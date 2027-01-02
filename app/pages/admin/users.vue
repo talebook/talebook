@@ -74,9 +74,12 @@
         <v-dialog
             v-model="showAddDialog"
             max-width="500px"
+            aria-labelledby="add-user-dialog-title"
         >
             <v-card>
-                <v-card-title> {{ t('admin.users.button.addUser') }} </v-card-title>
+                <v-card-title id="add-user-dialog-title">
+                    {{ t('admin.users.button.addUser') }}
+                </v-card-title>
                 <v-card-text>
                     <v-form
                         ref="addUserForm"
@@ -135,6 +138,37 @@
                             :label="t('admin.users.label.adminPermission')"
                             color="primary"
                             hide-details
+                        />
+
+                        <v-checkbox
+                            v-model="newUser.allow_review"
+                            :label="t('admin.users.label.allowReview')"
+                            color="primary"
+                            hide-details
+                            data-testid="new-user-allow-review"
+                        />
+
+                        <v-select
+                            v-model="newUser.quotaMode"
+                            :items="quotaModeOptions"
+                            item-title="text"
+                            item-value="value"
+                            :label="t('admin.users.label.downloadQuota')"
+                            density="compact"
+                            variant="outlined"
+                            class="mt-3"
+                        />
+                        <v-text-field
+                            v-if="newUser.quotaMode === 'custom'"
+                            v-model.number="newUser.downloadQuotaCustom"
+                            type="number"
+                            min="1"
+                            max="100000"
+                            step="1"
+                            :label="t('admin.users.label.customQuota')"
+                            :rules="[quotaNumberRule]"
+                            density="compact"
+                            variant="outlined"
                         />
 
                         <!-- 权限设置 -->
@@ -278,6 +312,64 @@
             </v-card>
         </v-dialog>
 
+        <!-- 下载配额设置对话框 -->
+        <v-dialog
+            v-model="showQuotaDialog"
+            max-width="460px"
+            aria-labelledby="download-quota-dialog-title"
+        >
+            <v-card>
+                <v-card-title
+                    id="download-quota-dialog-title"
+                    class="text-wrap"
+                >
+                    {{ t('admin.users.message.quotaDialogTitle', { username: quotaForm.username }) }}
+                </v-card-title>
+                <v-card-text>
+                    <p class="text-body-2 text-medium-emphasis mb-4">
+                        {{ t('admin.users.message.quotaDialogHint') }}
+                    </p>
+                    <v-select
+                        v-model="quotaForm.mode"
+                        :items="quotaModeOptions"
+                        item-title="text"
+                        item-value="value"
+                        :label="t('admin.users.label.downloadQuota')"
+                        density="compact"
+                        variant="outlined"
+                    />
+                    <v-text-field
+                        v-if="quotaForm.mode === 'custom'"
+                        v-model.number="quotaForm.custom"
+                        type="number"
+                        min="1"
+                        max="100000"
+                        step="1"
+                        :label="t('admin.users.label.customQuota')"
+                        :rules="[quotaNumberRule]"
+                        density="compact"
+                        variant="outlined"
+                    />
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer />
+                    <v-btn
+                        text
+                        @click="showQuotaDialog = false"
+                    >
+                        {{ t('common.cancel') }}
+                    </v-btn>
+                    <v-btn
+                        color="primary"
+                        :loading="quotaSaving"
+                        @click="saveQuotaDialog"
+                    >
+                        {{ t('common.save') }}
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+
         <!-- 批量设置权限对话框 -->
         <v-dialog
             v-model="showBatchPermissionDialog"
@@ -351,6 +443,14 @@
                 <br v-if="item.extra.download_history">
                 <span v-if="item.extra.upload_history"> {{ t('admin.users.label.uploaded') }}{{ item.extra.upload_history.length }}{{ t('admin.users.label.books') }} </span>
             </template>
+            <template #item.download_quota="{ item }">
+                <span v-if="item.is_admin">{{ t('admin.users.label.adminQuotaExempt') }}</span>
+                <template v-else>
+                    <span>{{ quotaSettingText(item) }}</span>
+                    <br>
+                    <span class="text-medium-emphasis">{{ quotaUsageText(item) }}</span>
+                </template>
+            </template>
             <template #item.actions="{ item }">
                 <span
                     v-if="store.sys.demo_mode && item.is_demo"
@@ -423,6 +523,19 @@
                             </v-list-item>
                         </template>
 
+                        <template v-if="!item.is_admin">
+                            <v-divider />
+                            <v-list-subheader>{{ t('admin.users.user.downloadQuota') }}</v-list-subheader>
+                            <v-list-item @click="openQuotaDialog(item)">
+                                <template #prepend>
+                                    <v-icon color="primary">
+                                        mdi-counter
+                                    </v-icon>
+                                </template>
+                                <v-list-item-title> {{ t('admin.users.user.editDownloadQuota') }} </v-list-item-title>
+                            </v-list-item>
+                        </template>
+
                         <v-divider />
                         <v-list-subheader>{{ t('admin.users.user.accountManagement') }}</v-list-subheader>
                         <v-list-item
@@ -433,6 +546,24 @@
                             "
                         >
                             <v-list-item-title> {{ t('admin.users.user.activateAccount') }} </v-list-item-title>
+                        </v-list-item>
+                        <v-list-item
+                            v-if="item.allow_review !== false"
+                            @click="
+                                setuser(item.id, { allow_review: false });
+                                item.allow_review = false;
+                            "
+                        >
+                            <v-list-item-title> {{ t('admin.users.user.disableReview') }} </v-list-item-title>
+                        </v-list-item>
+                        <v-list-item
+                            v-else
+                            @click="
+                                setuser(item.id, { allow_review: true });
+                                item.allow_review = true;
+                            "
+                        >
+                            <v-list-item-title> {{ t('admin.users.user.enableReview') }} </v-list-item-title>
                         </v-list-item>
                         <v-list-item
                             v-if="item.is_admin"
@@ -469,6 +600,7 @@
 
 <script setup>
 import { ref, onMounted, computed } from 'vue';
+import { useHead, useNuxtApp } from 'nuxt/app';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
 
@@ -501,6 +633,48 @@ const showDefaultPermissionDialog = ref(false);
 const showBatchPermissionDialog = ref(false);
 const batchLoading = ref(false);
 
+// Download quota dialog state
+const showQuotaDialog = ref(false);
+const quotaSaving = ref(false);
+const quotaForm = ref({ userId: null, username: '', mode: 'follow', custom: 10 });
+
+const quotaModeOptions = computed(() => [
+    { text: t('admin.users.option.quotaFollowGlobal'), value: 'follow' },
+    { text: t('admin.users.option.quotaUnlimited'), value: 'unlimited' },
+    { text: t('admin.users.option.quotaCustom'), value: 'custom' },
+]);
+
+const quotaNumberRule = (value) => {
+    const quota = Number(value);
+    return (Number.isInteger(quota) && quota >= 1 && quota <= 100000) || t('admin.users.message.invalidQuota');
+};
+
+const formatQuotaLimit = (limit) => {
+    const quota = Number(limit);
+    return quota > 0 ? t('admin.users.message.quotaPerDay', { count: quota }) : t('admin.users.label.unlimited');
+};
+
+const quotaSettingText = (item) => {
+    const quota = Number(item.download_quota ?? -1);
+    if (quota < 0) {
+        return t('admin.users.message.followGlobalQuota', { limit: formatQuotaLimit(item.download_quota_limit) });
+    }
+    if (quota === 0) {
+        return t('admin.users.label.unlimited');
+    }
+    return formatQuotaLimit(quota);
+};
+
+const quotaUsageText = (item) => {
+    const used = Number(item.download_quota_used || 0);
+    const limit = Number(item.download_quota_limit || 0);
+    if (limit <= 0) {
+        return t('admin.users.message.quotaUsageUnlimited', { used });
+    }
+    const remaining = Math.max(limit - used, 0);
+    return t('admin.users.message.quotaUsage', { used, remaining });
+};
+
 // Form rules
 const requiredRule = v => !!v || t('admin.users.message.required');
 const emailRule = (email) => {
@@ -520,6 +694,9 @@ const newUser = ref({
     email: '',
     admin: false,
     active: true,
+    allow_review: true,
+    quotaMode: 'follow',
+    downloadQuotaCustom: 10,
     permissions: {
         can_login: true,
         can_upload: false,
@@ -527,7 +704,8 @@ const newUser = ref({
         can_edit: false,
         can_delete: false,
         can_push: false,
-        can_read: true
+        can_read: true,
+        can_view: true
     }
 });
 
@@ -535,7 +713,7 @@ const newUser = ref({
 const guestPermissions = ref({
     ALLOW_GUEST_READ: true,
     ALLOW_GUEST_DOWNLOAD: true,
-    ALLOW_GUEST_PUSH: true,
+    ALLOW_GUEST_PUSH: false,
     ALLOW_GUEST_UPLOAD: false,
 });
 
@@ -548,6 +726,7 @@ const defaultUserPermissions = ref({
     can_delete: false,
     can_push: false,
     can_read: true,
+    can_view: true,
 });
 
 // Batch permissions state
@@ -559,6 +738,7 @@ const batchPermissions = ref({
     can_delete: false,
     can_push: false,
     can_read: true,
+    can_view: true,
 });
 
 const guestPermissionList = computed(() => [
@@ -577,6 +757,7 @@ const headers = computed(() => [
     { title: t('admin.users.label.registrationTime'), key: 'create_time', sortable: true, width: 175, nowrap: true },
     { title: t('admin.users.label.loginTime'), key: 'access_time', sortable: true, width: 175, nowrap: true },
     { title: t('admin.users.label.loginIp'), key: 'login_ip', sortable: false, width: 130, nowrap: true },
+    { title: t('admin.users.label.downloadQuota'), key: 'download_quota', sortable: false, width: 180 },
     { title: t('admin.users.label.detail'), key: 'detail', sortable: false, width: 260 },
     { title: t('admin.users.label.action'), key: 'actions', sortable: false, width: 110, nowrap: true },
 ]);
@@ -589,6 +770,7 @@ const permissions = computed(() => [
     { code: 'd', name: 'can_delete', text: t('admin.users.label.permissionDelete') },
     { code: 'p', name: 'can_push', text: t('admin.users.label.permissionPush') },
     { code: 'r', name: 'can_read', text: t('admin.users.label.permissionRead') },
+    { code: 'v', name: 'can_view', text: t('admin.users.label.permissionView') },
 ]);
 
 // Convert permission object to permission string
@@ -614,6 +796,7 @@ const permissionStringToObject = (permStr) => {
         can_delete: true,
         can_push: true,
         can_read: true,
+        can_view: true,
     };
     if (!permStr) return obj;
     for (let perm of permissions.value) {
@@ -676,6 +859,50 @@ const setuser = (uid, action) => {
     });
 };
 
+const openQuotaDialog = (item) => {
+    const quota = Number(item.download_quota ?? -1);
+    let mode = 'follow';
+    let custom = 10;
+    if (quota === 0) {
+        mode = 'unlimited';
+    } else if (quota > 0) {
+        mode = 'custom';
+        custom = quota;
+    }
+    quotaForm.value = { userId: item.id, username: item.username, mode, custom };
+    showQuotaDialog.value = true;
+};
+
+const saveQuotaDialog = () => {
+    if (quotaForm.value.mode === 'custom') {
+        const custom = Number(quotaForm.value.custom);
+        if (!Number.isInteger(custom) || custom < 1 || custom > 100000) {
+            if ($alert) $alert('error', t('admin.users.message.invalidQuota'));
+            return;
+        }
+    }
+    const downloadQuota = quotaForm.value.mode === 'follow'
+        ? -1
+        : quotaForm.value.mode === 'unlimited'
+            ? 0
+            : Number(quotaForm.value.custom);
+    quotaSaving.value = true;
+    $backend('/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({ id: quotaForm.value.userId, download_quota: downloadQuota }),
+    }).then((rsp) => {
+        if (rsp.err != 'ok') {
+            if ($alert) $alert('error', rsp.msg);
+        } else {
+            if ($alert) $alert('success', t('admin.users.message.downloadQuotaSaved'));
+            showQuotaDialog.value = false;
+            getDataFromApi();
+        }
+    }).finally(() => {
+        quotaSaving.value = false;
+    });
+};
+
 const resetForm = () => {
     if (addUserForm.value) addUserForm.value.reset();
     newUser.value = {
@@ -685,6 +912,9 @@ const resetForm = () => {
         email: '',
         admin: false,
         active: true,
+        allow_review: true,
+        quotaMode: 'follow',
+        downloadQuotaCustom: 10,
         permissions: {
             can_login: true,
             can_upload: false,
@@ -692,7 +922,8 @@ const resetForm = () => {
             can_edit: false,
             can_delete: false,
             can_push: false,
-            can_read: true
+            can_read: true,
+            can_view: true
         }
     };
 };
@@ -700,6 +931,17 @@ const resetForm = () => {
 const addUser = async () => {
     const { valid } = await addUserForm.value.validate();
     if (!valid) return;
+
+    let downloadQuota = -1;
+    if (newUser.value.quotaMode === 'unlimited') {
+        downloadQuota = 0;
+    } else if (newUser.value.quotaMode === 'custom') {
+        downloadQuota = Number(newUser.value.downloadQuotaCustom);
+        if (!Number.isInteger(downloadQuota) || downloadQuota < 1 || downloadQuota > 100000) {
+            if ($alert) $alert('error', t('admin.users.message.invalidQuota'));
+            return;
+        }
+    }
 
     loading.value = true;
 
@@ -710,7 +952,9 @@ const addUser = async () => {
         email: newUser.value.email,
         admin: newUser.value.admin,
         active: newUser.value.active,
+        allow_review: newUser.value.allow_review,
         permission: permissionsToString(newUser.value.permissions),
+        download_quota: downloadQuota,
     };
 
     $backend('/admin/users', {

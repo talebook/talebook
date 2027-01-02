@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import secrets
+import time
 
 import bcrypt
 from social_sqlalchemy.storage import JSONType, SQLAlchemyMixin
@@ -24,6 +25,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.mutable import Mutable
 from sqlalchemy.orm import declarative_base, object_session, relationship
@@ -32,6 +34,7 @@ from webserver.constants import BOOK_TYPE_EBOOK, MEDIA_TYPE_UNKNOWN
 from webserver.i18n import _
 
 
+BOOK_LIST_NAME_MAX_LENGTH = 100
 READ_STATE_UNREAD = 0
 READ_STATE_READING = 1
 READ_STATE_FINISHED = 2
@@ -121,6 +124,23 @@ class MutableDict(Mutable, dict):
         return dict.__getitem__(self, key)
 
 
+class PersonalBookList(Base):
+    __tablename__ = "personal_book_lists"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(BOOK_LIST_NAME_MAX_LENGTH), nullable=False)
+    share_token = Column(String(64), unique=True)
+
+
+class PersonalBookListEntry(Base):
+    __tablename__ = "personal_book_list_entries"
+
+    list_id = Column(Integer, ForeignKey("personal_book_lists.id", ondelete="CASCADE"), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
+
+
 class Reader(Base, SQLAlchemyMixin):
     # 权限位
     SPECIAL = 0b00000001  # 未开启说明是默认权限
@@ -149,9 +169,11 @@ class Reader(Base, SQLAlchemyMixin):
     admin = Column(Boolean, default=False)
     active = Column(Boolean, default=True)
     permission = Column(String(100), default="")
+    allow_review = Column(Boolean, default=True, nullable=False)
     create_time = Column(DateTime)
     update_time = Column(DateTime)
     access_time = Column(DateTime)
+    session_version = Column(Integer, default=0, nullable=False)
     extra = Column(MutableDict.as_mutable(JSONType), default={})
 
     @staticmethod
@@ -212,6 +234,7 @@ class Reader(Base, SQLAlchemyMixin):
         # 96 bits of entropy; preserve the existing 16-character password length.
         p = secrets.token_urlsafe(12)
         self.set_secure_password(p)
+        self.invalidate_sessions()
         return p
 
     def get_secure_password(self, raw_password):
@@ -234,6 +257,9 @@ class Reader(Base, SQLAlchemyMixin):
         self.salt = "__bcrypt__"
         hashed = bcrypt.hashpw(raw_password.encode("UTF-8"), bcrypt.gensalt())
         self.password = hashed.decode("UTF-8")
+
+    def invalidate_sessions(self):
+        self.session_version = int(self.session_version or 0) + 1
 
     def migrate_password(self, raw_password):
         """
@@ -261,14 +287,51 @@ class Reader(Base, SQLAlchemyMixin):
         if social_user.provider == "github":
             self.avatar = "https://avatars.githubusercontent.com/u/%s" % social_user.extra_data["id"]
 
-    def get_active_code(self):
-        # 激活码始终使用原有的SHA256方法，与密码哈希方法无关
-        # 这样可以确保激活码功能在任何情况下都能正常工作
-        p1 = hashlib.sha256(self.create_time.strftime("%Y-%m-%d %H:%M:%S").encode("UTF-8")).hexdigest()
-        # 如果有salt，使用原有的salt，如果没有（bcrypt情况），还是用一个固定的或者空字符串
-        salt_to_use = self.salt if self.salt != "__bcrypt__" else ""
-        p2 = hashlib.sha256((salt_to_use + p1).encode("UTF-8")).hexdigest()
-        return p2
+    def public_extra(self):
+        return {k: v for k, v in (self.extra or {}).items() if k != "email_activation"}
+
+    def editable_extra(self):
+        # Serialize pending account edits so a stale profile cannot restore a superseded code.
+        if not self.active:
+            session = object_session(self)
+            if session.get_bind().dialect.name == "sqlite":
+                session.query(Reader).filter_by(id=self.id).update({"active": Reader.active}, synchronize_session=False)
+            session.refresh(self, ["extra", "active", "email"], with_for_update=True)
+        if self.extra is None:
+            self.extra = {}
+        return self.extra
+
+    def activation_digest(self, code):
+        return hashlib.sha256(f"{self.id}\0{self.email}\0{code}".encode()).hexdigest()
+
+    def issue_activation_code(self):
+        extra = self.editable_extra()
+        if self.active:
+            return None
+        code = secrets.token_hex(32)
+        extra["email_activation"] = {"digest": self.activation_digest(code), "expires_at": int(time.time()) + 86400}
+        self.shrink_column_extra()
+        return code
+
+    @classmethod
+    def activate(cls, session, username, code):
+        user = session.query(cls).filter_by(username=username, active=False).first()
+        if not user or not user.email:
+            return False
+        token = (user.extra or {}).get("email_activation")
+        if not isinstance(token, dict) or not isinstance(token.get("expires_at"), int) or token["expires_at"] <= time.time():
+            return False
+        digest = token.get("digest")
+        if not isinstance(digest, str) or not secrets.compare_digest(digest.encode(), user.activation_digest(code).encode()):
+            return False
+        # Invalid guesses never acquire a write lock. Recheck after any concurrent resend.
+        email = user.email
+        extra = user.editable_extra()
+        if user.active or user.email != email or extra.get("email_activation") != token or token["expires_at"] <= time.time():
+            return False
+        del extra["email_activation"]
+        user.active = True
+        return True
 
     def get_social_username(self, si):
         for k in ["username", "login"]:
@@ -396,6 +459,16 @@ class Item(Base, SQLAlchemyMixin):
         self.src_path = ""
 
 
+class BookVersionMember(Base):
+    __tablename__ = "book_version_members"
+
+    # Calibre owns book IDs and may restore or switch libraries independently.
+    book_uuid = Column(String(36), primary_key=True)
+    book_id = Column(Integer, nullable=False)
+    work_id = Column(String(32), nullable=False, index=True)
+    version_type = Column(String(16), nullable=False)
+
+
 class BookAlias(Base, SQLAlchemyMixin):
     """Talebook-owned alternate titles for a Calibre book."""
 
@@ -419,10 +492,18 @@ class AuthorAlias(Base, SQLAlchemyMixin):
     canonical_normalized_name = Column(String(500), nullable=False, index=True)
 
 
+class EmailImportMailbox(Base, SQLAlchemyMixin):
+    __tablename__ = "email_import_mailbox"
+
+    id = Column(Integer, primary_key=True)
+    data = Column(MutableDict.as_mutable(JSONType), nullable=False)
+
+
 class ScanFile(Base, SQLAlchemyMixin):
     __tablename__ = "scanfiles"
     __table_args__ = (
         Index("ix_scanfiles_path", "path", mysql_length=191),
+        Index("ix_scanfiles_book_id", "book_id"),
         Index("ix_scanfiles_scan_id_status", "scan_id", "status"),
         Index("ix_scanfiles_import_id_status", "import_id", "status"),
         Index("ix_scanfiles_status_id", "status", "id"),
@@ -458,6 +539,9 @@ class ScanFile(Base, SQLAlchemyMixin):
     DELETE_FAILED = "delete_failed"
     DOWNLOADING = "downloading"
     FAILED = "failed"
+    EMAIL_PENDING = "email_pending"
+    EMAIL_REJECTED = "email_rejected"
+    EMAIL_HASH_PREFIX = "email:sha256:"
 
     def __init__(self, path, hash_value, scan_id):
         super(ScanFile, self).__init__()
@@ -668,6 +752,11 @@ class Annotation(Base, SQLAlchemyMixin):
     root_id = Column(Integer, nullable=True, index=True)
     reply_to_id = Column(Integer, nullable=True)
     thread_id = Column(Integer, nullable=True, index=True)
+    # 书评扩展字段：rating 非空即表示该行是书评，仅书评接口读写。
+    rating = Column(Integer, nullable=True)
+    review_status = Column(String(16), nullable=True)
+    review_prev_status = Column(String(16), nullable=True)
+    deleted_at = Column(DateTime, nullable=True)
     user_modified_at = Column(DateTime, nullable=True)
     create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
     update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
@@ -768,6 +857,60 @@ class AnnotationSource(Base, SQLAlchemyMixin):
             "source_synced_at": self.source_synced_at.isoformat() if self.source_synced_at else None,
             "source_sync_error": self.source_sync_error,
         }
+
+
+class KoboToken(Base, SQLAlchemyMixin):
+    """每个读者唯一的 Kobo 同步凭证，用于设备 URL 认证。"""
+
+    __tablename__ = "kobo_tokens"
+
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), primary_key=True)
+    token = Column(String(64), unique=True, nullable=False, index=True)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class KoboDevice(Base, SQLAlchemyMixin):
+    """Kobo 设备记录：设备通过带同步凭证的请求登记；device_id 只作为数据分区键，不单独用于认证。"""
+
+    __tablename__ = "kobo_devices"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    device_id = Column(String(128), unique=True, nullable=False, index=True)
+    model = Column(String(128), default="", nullable=False)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    last_seen_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class KoboSyncedBook(Base, SQLAlchemyMixin):
+    """按读者与设备记录已经推送给某台 Kobo 的书籍快照，用于增量同步与移除。"""
+
+    __tablename__ = "kobo_synced_books"
+    __table_args__ = (UniqueConstraint("reader_id", "device_key", "book_id", name="uq_kobo_synced_book"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    device_key = Column(String(128), default="", nullable=False, index=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    book_uuid = Column(String(64), default="", nullable=False)
+    title = Column(String(500), default="", nullable=False)
+    last_modified = Column(DateTime)
+    state_sent_time = Column(DateTime)
+    sent_time = Column(DateTime)
+    removed_at = Column(DateTime)
+    dismissed = Column(Boolean, default=False, nullable=False)
+
+
+class KoboReadingState(Base, SQLAlchemyMixin):
+    """设备上报或同步给设备的 Kobo ReadingState 原始结构，与本站阅读状态互补。"""
+
+    __tablename__ = "kobo_reading_state"
+
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
+    state = Column(MutableDict.as_mutable(JSONType), default={})
+    update_time = Column(DateTime)
 
 
 class BookSourceModel(Base, SQLAlchemyMixin):
@@ -884,6 +1027,30 @@ class OnlineBookMeta(Base, SQLAlchemyMixin):
         }
 
 
+class StudioDraftFields:
+    revision = Column(Integer, nullable=False, default=0)
+    draft = Column(JSONType(impl=Text().with_variant(LONGTEXT(), "mysql", "mariadb")))
+    latest_job_id = Column(Integer, nullable=False)
+    title = Column(String(512), nullable=False)
+
+
+class AudiobookStudio(StudioDraftFields, Base, SQLAlchemyMixin):
+    __tablename__ = "audiobook_studios"
+    book_id = Column(Integer, primary_key=True, autoincrement=False)
+
+
+class AudiobookStudioProject(StudioDraftFields, Base, SQLAlchemyMixin):
+    __tablename__ = "audiobook_studio_projects"
+    project_key = Column(String(32), primary_key=True)
+    book_id = Column(Integer, nullable=False, index=True)
+
+
+def studio_project_query(session, book_id, project_key=None):
+    if project_key:
+        return session.query(AudiobookStudioProject).filter_by(book_id=int(book_id), project_key=project_key)
+    return session.query(AudiobookStudio).filter_by(book_id=int(book_id))
+
+
 class AudiobookEdition(Base, SQLAlchemyMixin):
     __tablename__ = "audiobook_editions"
 
@@ -981,6 +1148,18 @@ class AudiobookBookmark(Base, SQLAlchemyMixin):
     segment_id = Column(String(64), default="")
     note = Column(String(1000), default="")
     create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "reader_id": self.reader_id,
+            "edition_id": self.edition_id,
+            "chapter_id": self.chapter_id,
+            "position_ms": self.position_ms,
+            "segment_id": self.segment_id or "",
+            "note": self.note or "",
+            "create_time": self.create_time.isoformat() if self.create_time else None,
+        }
 
 
 class AudiobookPlaybackSession(Base, SQLAlchemyMixin):
@@ -1389,5 +1568,332 @@ class PluginPermission(Base, SQLAlchemyMixin):
     revoked_at = Column(DateTime)
 
 
+class BookShare(Base, SQLAlchemyMixin):
+    """管理员创建的匿名分享链接，每本书至多一条。取消为 status=0，删除为物理删除。"""
+
+    __tablename__ = "book_shares"
+
+    STATUS_ACTIVE = 1
+    STATUS_CANCELLED = 0
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    book_id = Column(Integer, nullable=False, unique=True)
+    token = Column(String(64), nullable=False, unique=True)
+    password = Column(String(32), nullable=False, default="")
+    grant_nonce = Column(String(32), nullable=False, default="")
+    allow_read = Column(Boolean, nullable=False, default=True)
+    allow_download = Column(Boolean, nullable=False, default=False)
+    expire_time = Column(DateTime, nullable=True)
+    max_views = Column(Integer, nullable=False, default=0)
+    view_count = Column(Integer, nullable=False, default=0)
+    status = Column(Integer, nullable=False, default=STATUS_ACTIVE)
+    creator_id = Column(Integer, ForeignKey("readers.id"), nullable=False)
+    create_time = Column(DateTime, nullable=False)
+    update_time = Column(DateTime, nullable=False)
+
+    __table_args__ = (Index("ix_book_shares_status", "status", "update_time"),)
+
+    def __init__(
+        self,
+        book_id,
+        token,
+        creator_id,
+        password="",
+        allow_read=True,
+        allow_download=False,
+        expire_time=None,
+        max_views=0,
+    ):
+        super(BookShare, self).__init__()
+        self.book_id = book_id
+        self.token = token
+        self.creator_id = creator_id
+        self.password = password or ""
+        self.grant_nonce = secrets.token_hex(16)
+        self.allow_read = allow_read
+        self.allow_download = allow_download
+        self.expire_time = expire_time
+        self.max_views = max_views or 0
+        self.view_count = 0
+        self.status = self.STATUS_ACTIVE
+        now = datetime.datetime.now()
+        self.create_time = now
+        self.update_time = now
+
+    def is_expired(self, now=None):
+        return self.expire_time is not None and self.expire_time <= (now or datetime.datetime.now())
+
+    def is_exhausted(self):
+        return self.max_views > 0 and self.view_count >= self.max_views
+
+    def is_valid(self, now=None):
+        return self.status == self.STATUS_ACTIVE and not self.is_expired(now) and not self.is_exhausted()
+
+    def allows_grants(self, now=None):
+        return self.status == self.STATUS_ACTIVE and not self.is_expired(now)
+
+
+class BookBottle(Base, SQLAlchemyMixin):
+    """管理员为某本书维护的短留言，可被选中写入 EPUB 读者附页。"""
+
+    __tablename__ = "book_bottles"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    message = Column(Text, nullable=False, default="")
+    nickname = Column(String(100), nullable=False, default="")
+    address = Column(String(200), nullable=False, default="")
+    created_by = Column(Integer, ForeignKey("readers.id"), nullable=True)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+    def to_api_dict(self):
+        return {
+            "id": self.id,
+            "book_id": self.book_id,
+            "message": self.message or "",
+            "nickname": self.nickname or "",
+            "address": self.address or "",
+            "created_by": self.created_by,
+            "created_at": self.create_time.isoformat() if self.create_time else None,
+            "updated_at": self.update_time.isoformat() if self.update_time else None,
+        }
+
+
+class AnnotationMergeRun(Base, SQLAlchemyMixin):
+    """一次把批注/短留言合并进 EPUB 派生书的任务记录与审计主表。"""
+
+    __tablename__ = "annotation_merge_runs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    output_book_id = Column(Integer, nullable=True, index=True)
+    requested_by = Column(Integer, ForeignKey("readers.id"), nullable=True)
+    status = Column(String(32), default="queued", nullable=False, index=True)
+    scope = Column(String(16), default="self", nullable=False)
+    mode = Column(String(16), default="overwrite", nullable=False)
+    write_profiles = Column(Boolean, default=True, nullable=False)
+    bottle_mode = Column(String(16), default="keep", nullable=False)
+    params = Column(MutableDict.as_mutable(JSONType), default={})
+    stats = Column(MutableDict.as_mutable(JSONType), default={})
+    report = Column(MutableDict.as_mutable(JSONType), default={})
+    progress_stage = Column(String(32), default="queued", nullable=False)
+    progress_percent = Column(Integer, default=0, nullable=False)
+    error_code = Column(String(128), default="")
+    error_message = Column(Text, default="")
+    source_sha256 = Column(String(64), default="")
+    output_sha256 = Column(String(64), default="")
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False, index=True)
+    started_at = Column(DateTime)
+    finished_at = Column(DateTime)
+    cancelled_at = Column(DateTime)
+    rolled_back_at = Column(DateTime)
+
+    def to_api_dict(self, include_report=True, include_params=False):
+        value = {
+            "id": self.id,
+            "book_id": self.book_id,
+            "output_book_id": self.output_book_id,
+            "requested_by": self.requested_by,
+            "status": self.status,
+            "scope": self.scope,
+            "mode": self.mode,
+            "write_profiles": bool(self.write_profiles),
+            "bottle_mode": self.bottle_mode,
+            "stats": dict(self.stats or {}),
+            "progress": {
+                "stage": self.progress_stage or self.status,
+                "percent": int(self.progress_percent or 0),
+            },
+            "error_code": self.error_code or "",
+            "error_message": self.error_message or "",
+            "source_sha256": self.source_sha256 or "",
+            "output_sha256": self.output_sha256 or "",
+            "created_at": self.create_time.isoformat() if self.create_time else None,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "finished_at": self.finished_at.isoformat() if self.finished_at else None,
+            "cancelled_at": self.cancelled_at.isoformat() if self.cancelled_at else None,
+            "rolled_back_at": self.rolled_back_at.isoformat() if self.rolled_back_at else None,
+            "can_cancel": self.status in ("queued", "running"),
+            "can_rollback": self.status in ("succeeded", "failed") and bool(self.output_book_id),
+        }
+        if include_report:
+            value["report"] = dict(self.report or {})
+        if include_params:
+            value["params"] = dict(self.params or {})
+        return value
+
+
+class AnnotationMergeEvent(Base, SQLAlchemyMixin):
+    """合并任务审计日志：创建、进度、成功、失败、取消、回滚。"""
+
+    __tablename__ = "annotation_merge_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(Integer, ForeignKey("annotation_merge_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    event = Column(String(32), nullable=False)
+    actor_id = Column(Integer, ForeignKey("readers.id"), nullable=True)
+    message = Column(String(500), default="")
+    data = Column(MutableDict.as_mutable(JSONType), default={})
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+    def to_api_dict(self):
+        return {
+            "id": self.id,
+            "run_id": self.run_id,
+            "book_id": self.book_id,
+            "event": self.event,
+            "actor_id": self.actor_id,
+            "message": self.message or "",
+            "data": dict(self.data or {}),
+            "created_at": self.create_time.isoformat() if self.create_time else None,
+        }
+
+
+class ReadingDurationEntry(Base, SQLAlchemyMixin):
+    """按站点自然日记录读者在书籍上的有效阅读时长，用于幂等上报与统计。"""
+
+    __tablename__ = "reading_duration_entries"
+    __table_args__ = (
+        Index("ix_reading_duration_reader_day", "reader_id", "day"),
+        Index("ix_reading_duration_reader_book", "reader_id", "book_id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    format = Column(String(16), default="epub", nullable=False)
+    day = Column(Date, nullable=False, index=True)
+    seconds = Column(Integer, default=0, nullable=False)
+    fingerprint = Column(String(64), nullable=False, unique=True, index=True)
+    source = Column(String(32), default="koreader", nullable=False)
+    seq = Column(String(128), nullable=True)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class KoreaderNoteTombstone(Base, SQLAlchemyMixin):
+    """KOReader 批注删除墓碑，保证删除在重启与多端之间可同步。"""
+
+    __tablename__ = "koreader_note_tombstones"
+    __table_args__ = (UniqueConstraint("reader_id", "book_id", "format", "note_id", name="uq_koreader_tombstone_note"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    format = Column(String(16), default="epub", nullable=False)
+    note_id = Column(String(128), nullable=False)
+    deleted_at = Column(BigInteger, nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class KoreaderPosition(Base, SQLAlchemyMixin):
+    """KOReader 按书与格式保存的最新阅读位置，保留 xpointer 供设备恢复。"""
+
+    __tablename__ = "koreader_positions"
+
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
+    format = Column(String(16), primary_key=True)
+    xpointer = Column(Text, nullable=True)
+    percent = Column(Float, nullable=True)
+    client_updated_at = Column(BigInteger, nullable=True)
+    device_id = Column(String(128), default="")
+    device_name = Column(String(128), default="")
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+    def format_dict(self):
+        return {
+            "xpointer": self.xpointer,
+            "percent": self.percent,
+            "client_updated_at": self.client_updated_at,
+            "device_id": self.device_id or "",
+            "device_name": self.device_name or "",
+        }
+
+
+class McpToken(Base, SQLAlchemyMixin):
+    """Account-bound bearer credential for the MCP tool interface."""
+
+    __tablename__ = "mcp_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(100), default="", nullable=False)
+    kind = Column(String(16), default="session", nullable=False)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    token_prefix = Column(String(16), default="", nullable=False)
+    expires_at = Column(DateTime)
+    revoked_at = Column(DateTime)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    last_used_at = Column(DateTime)
+
+
+class DownloadQuotaUsage(Base, SQLAlchemyMixin):
+    """Per-reader successful download count for one site natural day."""
+
+    __tablename__ = "download_quota_usage"
+    __table_args__ = (UniqueConstraint("reader_id", "day", name="uq_download_quota_usage_reader_day"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id"), nullable=False, index=True)
+    day = Column(Date, nullable=False, index=True)
+    used = Column(Integer, default=0, nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class DownloadQuotaCharge(Base, SQLAlchemyMixin):
+    """Window record that makes resume/segment/retry downloads count only once."""
+
+    __tablename__ = "download_quota_charges"
+    __table_args__ = (UniqueConstraint("reader_id", "book_id", "book_format", name="uq_download_quota_charge_key"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id"), nullable=False, index=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    book_format = Column(String(32), nullable=False)
+    charged_at = Column(DateTime, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    pending = Column(Integer, default=1, nullable=False)
+    committed = Column(Boolean, default=False, nullable=False)
+
+
+class GuestDownloadQuotaUsage(Base, SQLAlchemyMixin):
+    """Per-IP successful guest download count for one site natural day."""
+
+    __tablename__ = "guest_download_quota_usage"
+    __table_args__ = (UniqueConstraint("ip", "day", name="uq_guest_download_quota_usage_ip_day"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    ip = Column(String(64), nullable=False, index=True)
+    day = Column(Date, nullable=False, index=True)
+    used = Column(Integer, default=0, nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class GuestDownloadDaily(Base, SQLAlchemyMixin):
+    """One guest-downloaded book for an IP (IPv6 grouped by /64) and site day."""
+
+    __tablename__ = "guest_download_daily"
+    __table_args__ = (UniqueConstraint("ip", "day", "book_id", name="uq_guest_download_daily_ip_day_book"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    ip = Column(String(64), nullable=False, index=True)
+    day = Column(Date, nullable=False, index=True)
+    book_id = Column(Integer, nullable=False)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    pending = Column(Integer, default=1, nullable=False)
+    committed = Column(Boolean, default=False, nullable=False)
+
+
 def user_syncdb(engine):
+    from webserver.migrate_db import (
+        ensure_book_review_columns,
+        ensure_reader_session_version,
+        ensure_studio_draft_capacity,
+    )
+
     Base.metadata.create_all(engine)
+    ensure_reader_session_version(engine)
+    ensure_book_review_columns(engine)
+    ensure_studio_draft_capacity(engine)

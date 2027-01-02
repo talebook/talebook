@@ -132,6 +132,9 @@
                                     :label="f.label"
                                     density="compact"
                                     type="number"
+                                    :min="f.min"
+                                    :max="f.max"
+                                    :step="f.step"
                                 />
                                 <v-text-field
                                     v-else
@@ -143,6 +146,41 @@
                                 />
                             </template>
                         </template>
+
+                        <div v-if="card.key === 'audiobookSettings'">
+                            <h3 class="text-subtitle-1 font-weight-medium mb-1">
+                                {{ t('admin.settings.label.cloudNarration') }}
+                            </h3>
+                            <p class="text-body-2 text-medium-emphasis mb-4">
+                                {{ t('admin.settings.label.cloudBilling') }}
+                            </p>
+                            <div
+                                v-for="provider in speechProviders"
+                                :key="provider.key"
+                                class="d-flex align-start ga-2 mb-3"
+                            >
+                                <v-text-field
+                                    v-model="speechInput[provider.key]"
+                                    type="password"
+                                    autocomplete="new-password"
+                                    density="compact"
+                                    variant="outlined"
+                                    maxlength="1024"
+                                    :disabled="!!removeSpeech[provider.key]"
+                                    :label="t(provider.label)"
+                                    :hint="t(removeSpeech[provider.key] ? 'admin.settings.label.removePending' : settings[provider.key + '_CONFIGURED'] ? 'admin.settings.label.keepKey' : 'admin.settings.label.noKey')"
+                                    persistent-hint
+                                />
+                                <v-btn
+                                    v-if="settings[provider.key + '_CONFIGURED']"
+                                    variant="text"
+                                    :aria-label="t(removeSpeech[provider.key] ? 'admin.settings.label.undoRemove' : 'admin.settings.label.removeKey') + ' · ' + t(provider.label)"
+                                    @click="removeSpeech[provider.key] = !removeSpeech[provider.key]"
+                                >
+                                    {{ t(removeSpeech[provider.key] ? 'admin.settings.label.undoRemove' : 'admin.settings.label.removeKey') }}
+                                </v-btn>
+                            </div>
+                        </div>
 
                         <div
                             v-if="card.buttons && card.buttons.length"
@@ -234,12 +272,17 @@
                         <template v-if="card.show_friends">
                             <v-row
                                 v-for="(friend, idx) in settings.FRIENDS"
-                                :key="'friend-'+idx"
+                                :key="friendKey(friend)"
+                                :aria-label="friend.text || t('admin.settings.label.link')"
                                 align="center"
+                                class="friend-link-row"
+                                role="group"
+                                dense
                             >
                                 <v-col
                                     class="py-1"
-                                    cols="3"
+                                    cols="12"
+                                    sm="3"
                                 >
                                     <v-text-field
                                         v-model="friend.text"
@@ -252,7 +295,8 @@
                                 </v-col>
                                 <v-col
                                     class="py-1"
-                                    cols="9"
+                                    cols="12"
+                                    sm
                                 >
                                     <v-text-field
                                         v-model="friend.href"
@@ -261,21 +305,48 @@
                                         variant="underlined"
                                         :label="t('admin.settings.label.link')"
                                         type="text"
-                                    >
-                                        <template #append>
-                                            <v-icon
-                                                color="error"
-                                                @click="settings.FRIENDS.splice(idx, 1)"
-                                            >
-                                                mdi-delete
-                                            </v-icon>
-                                        </template>
-                                    </v-text-field>
+                                    />
+                                </v-col>
+                                <v-col
+                                    class="d-flex ga-1 ml-auto py-1"
+                                    cols="auto"
+                                >
+                                    <v-btn
+                                        :aria-label="t('admin.settings.button.moveFriendUp')"
+                                        :title="t('admin.settings.button.moveFriendUp')"
+                                        :aria-disabled="idx === 0"
+                                        class="friend-link-move"
+                                        icon="mdi-chevron-up"
+                                        variant="text"
+                                        :size="44"
+                                        @click="moveFriend(idx, -1, $event)"
+                                    />
+                                    <v-btn
+                                        :aria-label="t('admin.settings.button.moveFriendDown')"
+                                        :title="t('admin.settings.button.moveFriendDown')"
+                                        :aria-disabled="idx === settings.FRIENDS.length - 1"
+                                        class="friend-link-move"
+                                        icon="mdi-chevron-down"
+                                        variant="text"
+                                        :size="44"
+                                        @click="moveFriend(idx, 1, $event)"
+                                    />
+                                    <v-btn
+                                        :ref="button => friendDeleteButtons.set(friend, button?.$el)"
+                                        :aria-label="t('admin.settings.button.deleteFriend')"
+                                        :title="t('admin.settings.button.deleteFriend')"
+                                        color="error"
+                                        icon="mdi-delete"
+                                        variant="text"
+                                        :size="44"
+                                        @click="removeFriend(idx)"
+                                    />
                                 </v-col>
                             </v-row>
                             <v-row>
                                 <v-col align="center">
                                     <v-btn
+                                        :ref="button => { addFriendButton = button?.$el; }"
                                         color="primary"
                                         @click="settings.FRIENDS.push({text:'', href: ''})"
                                     >
@@ -285,6 +356,11 @@
                                     </v-btn>
                                 </v-col>
                             </v-row>
+                            <span
+                                class="d-sr-only"
+                                role="status"
+                                aria-atomic="true"
+                            >{{ friendOrderStatus }}</span>
                         </template>
 
                         <template v-if="card.show_socials">
@@ -553,12 +629,54 @@ import { useMainStore } from '@/stores/main';
 const store = useMainStore();
 const { $backend, $alert } = useNuxtApp();
 const { t } = useI18n();
+const siteLocaleOptions = useSiteLocaleOptions();
 const display = useDisplay();
 
 store.setNavbar(true);
 
 const sns_items = ref([]);
 const settings = ref({ FRIENDS: [], SOCIALS: [] }); // Init with defaults to avoid v-if errors
+const friendKeys = new WeakMap();
+const friendDeleteButtons = new WeakMap();
+const friendOrderStatus = ref('');
+let addFriendButton;
+
+const friendKey = (friend) => {
+    if (!friendKeys.has(friend)) {
+        friendKeys.set(friend, Symbol());
+    }
+    return friendKeys.get(friend);
+};
+
+const moveFriend = async (index, offset, event) => {
+    const friends = settings.value.FRIENDS;
+    const nextIndex = index + offset;
+    if (nextIndex < 0 || nextIndex >= friends.length) return;
+
+    const button = event.currentTarget;
+    const [friend] = friends.splice(index, 1);
+    friends.splice(nextIndex, 0, friend);
+    friendOrderStatus.value = '';
+    await nextTick();
+    button.focus();
+    friendOrderStatus.value = t('admin.settings.message.friendMoved', {
+        name: friend.text?.trim() || t('admin.settings.label.link'),
+        position: nextIndex + 1,
+        total: friends.length,
+    });
+};
+
+const removeFriend = async (index) => {
+    const friends = settings.value.FRIENDS;
+    friends.splice(index, 1);
+    friendOrderStatus.value = '';
+    await nextTick();
+
+    const nextFriend = friends[index] ?? friends[index - 1];
+    const focusTarget = nextFriend ? friendDeleteButtons.get(nextFriend) : addFriendButton;
+    focusTarget?.focus();
+};
+
 const site_url = ref('');
 const trashSizes = ref({ trash: 0, upload: 0 });
 const trashSizeTexts = ref({ trash: '', upload: '' });
@@ -615,6 +733,9 @@ const cards = computed(() => [
         title: t('admin.settings.section.basicInfo'),
         fields: [
             { icon: 'mdi-home', key: 'site_title', label: t('admin.settings.label.siteTitle'), },
+            { icon: 'mdi-translate', key: 'site_default_locale', label: t('common.siteDefaultLanguage'), type: 'select',
+                items: siteLocaleOptions.value
+            },
             { icon: 'mdi-copyright', key: 'HEADER', label: t('admin.settings.label.siteAnnouncement'), type: 'textarea' },
             { icon: 'mdi-copyright', key: 'FOOTER', label: t('admin.settings.label.siteFooter'), type: 'textarea' },
             { icon: 'mdi-code-tags', key: 'FOOTER_EXTRA_HTML', label: t('admin.settings.label.footerExtraHtml'), type: 'textarea' },
@@ -654,6 +775,7 @@ const cards = computed(() => [
         key: 'userSettings',
         title: t('admin.settings.section.userSettings'),
         groups: [
+            { key: 'ALLOW_AUDIOBOOK_STUDIO', label: t('admin.settings.label.allowAudioStudio') },
             {
                 key: 'ALLOW_REGISTER',
                 label: t('admin.settings.label.allowRegister'),
@@ -664,6 +786,47 @@ const cards = computed(() => [
                     { icon: 'mdi-information', key: 'RESET_MAIL_CONTENT', label: t('admin.settings.label.resetPasswordEmailContent'), type: 'textarea' },
                 ],
             },
+        ],
+    },
+    {
+        key: 'downloadQuota',
+        title: t('admin.settings.section.downloadQuota'),
+        subtitle: t('admin.settings.message.downloadQuotaInfo'),
+        fields: [
+            {
+                icon: 'mdi-account-arrow-down',
+                key: 'ENABLE_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.enableDownloadQuota'),
+                type: 'checkbox',
+            },
+            {
+                icon: 'mdi-counter',
+                key: 'GLOBAL_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.globalDownloadQuota'),
+                type: 'number',
+                min: 0,
+                max: 100000,
+                step: 1,
+            },
+            {
+                icon: 'mdi-account-group',
+                key: 'ENABLE_GUEST_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.enableGuestDownloadQuota'),
+                type: 'checkbox',
+            },
+            {
+                icon: 'mdi-counter',
+                key: 'GUEST_DOWNLOAD_QUOTA',
+                label: t('admin.settings.label.guestDownloadQuota'),
+                type: 'number',
+                min: 0,
+                max: 100000,
+                step: 1,
+            },
+        ],
+        tips: [
+            { text: t('admin.settings.message.downloadQuotaReaderTip') },
+            { text: t('admin.settings.message.downloadQuotaGuestTip') },
         ],
     },
 
@@ -728,6 +891,30 @@ const cards = computed(() => [
         tips: [
             {
                 text: t('admin.settings.message.webdavInfo'),
+            }
+        ],
+    },
+    {
+        key: 'koboSettings',
+        title: t('admin.settings.section.koboSettings'),
+        fields: [
+            { icon: 'mdi-cloud-sync', key: 'KOBO_SYNC_ENABLED', label: t('admin.settings.label.koboEnabled'), type: 'checkbox' },
+        ],
+        tips: [
+            {
+                text: t('admin.settings.message.koboInfo'),
+            }
+        ],
+    },
+    {
+        key: 'koreaderSettings',
+        title: t('admin.settings.section.koreaderSettings'),
+        fields: [
+            { icon: 'mdi-cloud-sync', key: 'ENABLE_KOREADER_SERVICE', label: t('admin.settings.label.koreaderEnabled'), type: 'checkbox' },
+        ],
+        tips: [
+            {
+                text: t('admin.settings.message.koreaderInfo'),
             }
         ],
     },
@@ -808,6 +995,7 @@ const cards = computed(() => [
             },
             { icon: 'mdi-information', key: 'avatar_service', label: t('admin.settings.label.avatarService') },
             { icon: 'mdi-information', key: 'MAX_UPLOAD_SIZE', label: t('admin.settings.label.maxUploadSize') },
+            { icon: 'mdi-file-document-outline', key: 'MAX_UPLOAD_BOOKS', label: t('admin.settings.label.maxUploadBooks'), type: 'number' },
             { icon: '', key: 'UPLOAD_CHUNK_ENABLED', label: t('admin.settings.label.uploadChunkEnabled'), type: 'checkbox' },
             { icon: 'mdi-information', key: 'UPLOAD_CHUNK_THRESHOLD', label: t('admin.settings.label.uploadChunkThreshold'), show_when: () => settings.value.UPLOAD_CHUNK_ENABLED },
             { icon: 'mdi-information', key: 'UPLOAD_CHUNK_SIZE', label: t('admin.settings.label.uploadChunkSize'), show_when: () => settings.value.UPLOAD_CHUNK_ENABLED },
@@ -861,8 +1049,8 @@ const cards = computed(() => [
 // 左侧导航分组：定义分组内包含的分类 key 及其顺序
 const navGroupDefs = [
     { key: 'site', titleKey: 'admin.settings.group.site', keys: ['basicInfo', 'bookCategories', 'friendshipLinks'] },
-    { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'socialLogin', 'captchaSettings'] },
-    { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings'] },
+    { key: 'access', titleKey: 'admin.settings.group.access', keys: ['userSettings', 'downloadQuota', 'socialLogin', 'captchaSettings'] },
+    { key: 'services', titleKey: 'admin.settings.group.services', keys: ['emailService', 'audiobookSettings', 'webdavSettings', 'koboSettings', 'koreaderSettings'] },
     { key: 'system', titleKey: 'admin.settings.group.system', keys: ['advancedSettings', 'calibreLibrary', 'databaseManagement', 'sslManagement', 'trashManagement', 'updateCheck'] },
 ];
 
@@ -963,6 +1151,16 @@ onMounted(() => {
     $backend('/admin/settings').then(rsp => {
         sns_items.value = rsp.sns;
         settings.value = rsp.settings;
+        for (const [key, fallback] of Object.entries({
+            ENABLE_DOWNLOAD_QUOTA: false,
+            GLOBAL_DOWNLOAD_QUOTA: 0,
+            ENABLE_GUEST_DOWNLOAD_QUOTA: false,
+            GUEST_DOWNLOAD_QUOTA: 10,
+        })) {
+            if (settings.value[key] === undefined || settings.value[key] === null) {
+                settings.value[key] = fallback;
+            }
+        }
         site_url.value = rsp.site_url;
 
         var m = {};
@@ -999,23 +1197,44 @@ onBeforeUnmount(() => {
     if (scrollRaf) cancelAnimationFrame(scrollRaf);
 });
 
+const speechProviders = [
+    { key: 'VOICEBOOK_OPENAI_API_KEY', label: 'admin.settings.label.openaiSpeechKey' },
+    { key: 'VOICEBOOK_DOUBAO_API_KEY', label: 'admin.settings.label.doubaoSpeechKey' },
+];
+const speechInput = ref({});
+const removeSpeech = ref({});
+
 const save_settings = () => {
+    const updates = { ...settings.value };
+    for (const { key } of speechProviders) {
+        delete updates[key + '_CONFIGURED'];
+        if (removeSpeech.value[key]) updates[key] = null;
+        else if (speechInput.value[key]?.trim()) updates[key] = speechInput.value[key].trim();
+    }
     $backend('/admin/settings', {
         method: 'POST',
-        body: JSON.stringify(settings.value),
+        body: JSON.stringify(updates),
     })
         .then( rsp => {
             if ( rsp.err != 'ok' ) {
                 if ($alert) $alert('error', rsp.msg);
             } else {
+                for (const { key } of speechProviders) {
+                    if (key in updates) settings.value[key + '_CONFIGURED'] = !!rsp.rsp?.[key + '_CONFIGURED'];
+                }
+                speechInput.value = {};
+                removeSpeech.value = {};
+                if (!store.sys.demo_mode && Number.isSafeInteger(rsp.rsp?.MAX_UPLOAD_BOOKS) && store.sys.upload) {
+                    store.sys.upload.max_books = rsp.rsp.MAX_UPLOAD_BOOKS;
+                }
                 if ($alert) $alert('success', t('admin.settings.message.saveSuccess'));
             }
         });
 };
 
 const show_sns_config = (s) => {
-    var msg = `${t('admin.settings.message.goTo')}${s.text}${t('admin.settings.message.configurationPage')} <a href="${s.link}" target="_blank">${t('common.link')}</a> ${t('admin.settings.message.getKeysAndSetCallback')}<br/>
-    <code>${site_url.value}/auth/complete/${s.value}.do</code>`;
+    // 告警弹窗按纯文本渲染，链接与回调地址也以纯文本展示，避免出现原始 HTML 标签。
+    var msg = `${t('admin.settings.message.goTo')}${s.text}${t('admin.settings.message.configurationPage')} ${s.link} ${t('admin.settings.message.getKeysAndSetCallback')}\n${site_url.value}/auth/complete/${s.value}.do`;
     if ($alert) $alert('success', msg);
 };
 
@@ -1176,6 +1395,7 @@ useHead(() => ({
     position: sticky;
     top: 96px;
     z-index: 4;
+    background: rgb(var(--v-theme-background));
     border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
 }
 .settings-body {
@@ -1263,6 +1483,16 @@ useHead(() => ({
     padding-bottom: 6px;
     border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
 }
+
+.friend-link-row + .friend-link-row {
+    border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
+
+.friend-link-move[aria-disabled="true"] {
+    opacity: var(--v-disabled-opacity);
+    cursor: default;
+}
+
 /* 紧凑表单：缩小各控件之间的垂直间距 */
 .settings-section-body :deep(.v-input) {
     margin-bottom: 2px;

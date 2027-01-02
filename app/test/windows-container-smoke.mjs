@@ -132,20 +132,26 @@ try {
         expect(preview.headers()['content-type']).toContain('audio/mpeg');
         expect((await preview.body()).length).toBeGreaterThan(100);
 
-        await page.goto('/audios/create?book=1');
+        await page.goto('/audio-studio?create=1');
+        await page.getByTestId('select-audiobook-book-1').click();
         await expect(page.getByTestId('selected-book-panel')).toContainText('TXT');
-        const engine = page.getByRole('combobox', { name: /语音引擎|Speech engine/i });
-        await engine.focus();
-        await page.keyboard.press('ArrowDown');
-        await page.getByRole('option', { name: 'Qwen3 TTS', exact: true }).click();
-        await expect(page.getByText(/需要服务器连接 Qwen|server needs access to the Qwen/i)).toBeVisible();
+        await page.locator('.studio-create button[type=submit]').click();
+        const studio = page.frameLocator('iframe.studio-document');
+        await studio.getByRole('radio', { name: /高级制作|Advanced production/ }).check();
+        await studio.locator('#createJob').click();
+        await studio.getByRole('button', { name: /继续校对剧本|Review script/ }).click({ timeout: 45000 });
+        await studio.locator('[data-panel="project"]').click();
+        await studio.getByLabel(/项目语音模型|Project speech model/).selectOption({ label: 'Qwen3 TTS' });
+        await studio.locator('#generate').click();
+        await expect(studio.locator('#batchScope')).toHaveValue('0');
         const [accepted] = await Promise.all([
-            page.waitForResponse(response => new URL(response.url()).pathname === '/api/book/1/audio-jobs' &&
+            page.waitForResponse(response => new URL(response.url()).pathname === '/api/book/1/audio-studio/versions' &&
                 response.request().method() === 'POST'),
-            page.getByTestId('submit-create-wizard').click(),
+            studio.getByRole('button', { name: /生成项目|Generate project/ }).click(),
         ]);
         const created = await accepted.json();
         expect(created.err, created.msg).toBe('ok');
+        expect(created.job.config.engine).toBe('qwen3tts');
         const jobID = created.job.id;
         await expect.poll(async () => {
             const response = await context.request.get('/api/audio-jobs');
@@ -155,6 +161,14 @@ try {
             return job?.status;
         }, { timeout: 90_000 }).toBe('completed');
 
+        await studio.locator('#tab-releases').click();
+        await studio.getByRole('button', { name: /设为已发布|Publish version/ }).click({ timeout: 15000 });
+        const [publication] = await Promise.all([
+            page.waitForResponse(response => new URL(response.url()).pathname === `/api/audio/${created.job.edition_id}` &&
+                response.request().method() === 'PATCH'),
+            studio.getByRole('button', { name: /确认发布|Confirm publication/ }).click(),
+        ]);
+        expect(await publication.json()).toMatchObject({ err: 'ok' });
         await page.goto(`/audio/${created.job.edition_id}`);
         const media = page.waitForResponse(response => response.url().includes('/media/audio/') &&
             [200, 206].includes(response.status()));

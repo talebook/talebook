@@ -1,18 +1,27 @@
 <template>
     <v-app :theme="store.theme">
         <Loading />
-        <template v-if="store.nav && themeRuntimeReady">
+        <template v-if="showNavigation && themeRuntimeReady">
             <ClientOnly>
                 <component :is="dynamicHeader" />
                 <AppPress />
             </ClientOnly>
         </template>
         <v-main v-show="themeRuntimeReady">
-            <v-container fluid>
+            <v-container
+                fluid
+                :class="{ 'pa-0': fullscreen, 'has-library-footer': showNavigation }"
+            >
                 <slot />
-                <template v-if="store.nav && themeRuntimeReady">
+                <template v-if="showNavigation && themeRuntimeReady">
                     <ClientOnly>
                         <component :is="dynamicFooter" />
+                        <footer
+                            v-if="externalFooter"
+                            class="text-center pb-4"
+                        >
+                            <WapModeLink />
+                        </footer>
                     </ClientOnly>
                 </template>
             </v-container>
@@ -34,8 +43,20 @@
                             outlined
                             :model-value="store.alert.show"
                             :type="store.alert.type"
-                            v-html="store.alert.msg"
-                        />
+                        >
+                            <span
+                                class="alert-message"
+                                style="white-space: pre-wrap"
+                            >{{ store.alert.msg }}</span>
+                            <a
+                                v-if="store.alert.link"
+                                class="alert-link"
+                                :href="store.alert.link.href"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style="display: inline-block; margin-top: 8px"
+                            >{{ store.alert.link.label }}</a>
+                        </v-alert>
                     </v-card-text>
                     <v-card-actions v-if="store.alert.type!=='success' || store.alert.to">
                         <v-spacer />
@@ -59,27 +80,35 @@
             </v-dialog>
             <LoginPrompt />
         </v-main>
-        <Upload v-if="store.nav" />
-        <AudiobookPlayer />
+        <Upload v-if="showNavigation && !route.meta.hideUpload" />
+        <AudiobookPlayer v-if="!fullscreen" />
     </v-app>
 </template>
 
 <script setup>
-import { computed, onMounted, watch } from 'vue';
-import { useRouter, useHead } from 'nuxt/app';
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
+import { useRouter, useRoute, useHead, useNuxtApp } from 'nuxt/app';
 import { useThemeRuntime } from '@/composables/useThemeRuntime';
 import { useMainStore } from '@/stores/main';
 import { useDisplay } from 'vuetify';
 import Loading from '@/components/Loading.vue';
 import AudiobookPlayer from '@/components/AudiobookPlayer.vue';
 import LoginPrompt from '@/components/LoginPrompt.vue';
+import WapModeLink from '@/components/WapModeLink.vue';
 
+const MESSAGE_REFRESH_INTERVAL = 10_000;
+
+const props = defineProps({ fullscreen: Boolean });
 const store = useMainStore();
+const showNavigation = computed(() => store.nav && !props.fullscreen);
+const nuxtApp = useNuxtApp();
 const display = useDisplay();
 const router = useRouter();
+const route = useRoute();
 const {
     dynamicFooter,
     dynamicHeader,
+    externalFooter,
     ready: themeRuntimeReady,
 } = useThemeRuntime();
 
@@ -88,9 +117,48 @@ useHead({
     titleTemplate: computed(() => store.site_title_template),
 });
 
+let messageTimer;
+let messageRequest;
+
+async function refreshMessages() {
+    if (!store.user.is_login || !store.nav || document.hidden || messageRequest) return;
+
+    const request = new AbortController();
+    messageRequest = request;
+    const timeout = window.setTimeout(() => request.abort(), MESSAGE_REFRESH_INTERVAL);
+    try {
+        await nuxtApp.runWithContext(() => store.loadMessages({ silent: true, signal: request.signal }));
+    } catch {
+        // 保留当前消息，等下次刷新。
+    } finally {
+        window.clearTimeout(timeout);
+        messageRequest = null;
+    }
+}
+
 onMounted(() => {
     store.bootstrap();
+    messageTimer = window.setInterval(refreshMessages, MESSAGE_REFRESH_INTERVAL);
+    document.addEventListener('visibilitychange', refreshMessages);
 });
 
+onBeforeUnmount(() => {
+    window.clearInterval(messageTimer);
+    document.removeEventListener('visibilitychange', refreshMessages);
+    messageRequest?.abort();
+});
+
+watch(() => store.authEpoch, refreshMessages);
 watch(themeRuntimeReady, value => store.setLoading(!value), { immediate: true });
 </script>
+
+<style scoped>
+@media (max-width: 400px) {
+    .has-library-footer::after {
+        /* Keep the footer links clear of the fixed upload button. */
+        content: '';
+        display: block;
+        height: 64px;
+    }
+}
+</style>

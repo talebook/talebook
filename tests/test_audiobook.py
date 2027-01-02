@@ -31,6 +31,8 @@ class AudiobookFixture:
             models.AudiobookProgress,
             models.AudiobookDailyStat,
             models.AudiobookChapter,
+            models.AudiobookStudioProject,
+            models.AudiobookStudio,
             models.AudiobookJob,
             models.AudiobookEdition,
         ):
@@ -401,6 +403,50 @@ class TestAudiobookAPI(AudiobookFixture, test_main.TestWithAdminUser):
         self.assertIn("audiobook_callbacks: audiobookCallbacks", page)
         self.assertIn("`${API}/audio/${AUDIOBOOK_EDITION_ID}`", page)
         self.assertIn("`${API}/audio-session/${session_id}`", page)
+
+    def test_cloud_catalog_requires_configuration_and_never_returns_keys(self):
+        result = mock.Mock(stdout=json.dumps({"voices": []}))
+        with mock.patch("webserver.handlers.audiobook.subprocess.run", return_value=result), mock.patch.dict(
+            "webserver.services.audiobook.CONF",
+            {"VOICEBOOK_COMMAND": "voicebook-tool", "VOICEBOOK_OPENAI_API_KEY": "test-openai-credential",
+             "VOICEBOOK_DOUBAO_API_KEY": ""},
+        ):
+            reply = self.json("/api/audio-voices?all_languages=1")
+            self.assertEqual(reply["err"], "ok")
+            self.assertNotIn("test-openai-credential", json.dumps(reply))
+            voices = reply["catalog"]["voices"]
+            self.assertEqual(10, sum(v["engine"] == "openai" for v in voices))
+            self.assertFalse(any(v["engine"] in {"doubao", "doubao3"} for v in voices))
+        with mock.patch("webserver.handlers.audiobook.subprocess.run", return_value=result), mock.patch.dict(
+            "webserver.services.audiobook.CONF",
+            {"VOICEBOOK_COMMAND": "voicebook-tool", "VOICEBOOK_DOUBAO_API_KEY": "test-shared-doubao"},
+        ):
+            reply = self.json("/api/audio-voices?all_languages=1")
+            self.assertNotIn("test-shared-doubao", json.dumps(reply))
+            voices = reply["catalog"]["voices"]
+            v2 = {v["voice_id"] for v in voices if v["engine"] == "doubao"}
+            v3 = {v["voice_id"] for v in voices if v["engine"] == "doubao3"}
+            self.assertTrue(v2 and v3 and v2.isdisjoint(v3))
+            self.assertIn("multi_female_tuanzi_v3_uranus_bigtts", v3)
+
+    def test_complete_edge_catalog_preserves_samples_and_legacy_view(self):
+        voices = [
+            {"engine": "edgetts", "voice_id": "zh-CN-YunxiNeural", "preview_path": "sample.mp3"},
+            {"engine": "qwen3tts", "voice_id": "Ryan"},
+        ]
+        result = mock.Mock(stdout=json.dumps({"voices": voices}))
+        with mock.patch("webserver.handlers.audiobook.subprocess.run", return_value=result), mock.patch.dict(
+            "webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "voicebook-tool"}
+        ):
+            self.assertEqual(len(self.json("/api/audio-voices")["catalog"]["voices"]), 2)
+            items = self.json("/api/audio-voices?all_languages=1")["catalog"]["voices"]
+        edge = [v for v in items if v["engine"] == "edgetts"]
+        self.assertEqual(len(edge), 315)
+        self.assertEqual(len({v["voice_id"] for v in edge}), len(edge))
+        self.assertEqual(len({v["locale"].split("-")[0] for v in edge}), 75)
+        self.assertEqual(sum(v["locale"].startswith("zh-") for v in edge), 14)
+        self.assertTrue(items[0]["preview_url"].endswith("/zh-CN-YunxiNeural.mp3"))
+        self.assertEqual(items[1], voices[1])
 
     def test_voice_preview_accepts_qwen_voice_id_with_spaces(self):
         preview = AudiobookStorage().root / "qwen-preview.mp3"
@@ -918,6 +964,21 @@ description: 高级模式测试
         )
         self.assertEqual(hidden["hidden_book_ids"], [test_main.BID_EPUB])
         self.assertEqual(len(ET.fromstring(self.fetch(hidden_feed).body).findall("./channel/item")), 0)
+
+    def test_podcast_token_rejected_when_view_permission_disabled(self):
+        self.seed_published_edition()
+        created = self.json("/api/me/podcast-subscription", method="POST", body="{}")
+        feed_path = urllib.parse.urlsplit(created["feed_url"]).path
+        feed = self.fetch(feed_path)
+        self.assertEqual(feed.code, 200)
+        root = ET.fromstring(feed.body)
+        enclosure = root.findall("./channel/item")[0].find("enclosure")
+        audio_path = urllib.parse.urlsplit(enclosure.attrib["url"]).path
+
+        with test_main.mock_permission() as user:
+            user.set_permission("V")
+            self.assertEqual(self.fetch(feed_path).code, 404)
+            self.assertEqual(self.fetch(audio_path).code, 404)
 
     def test_podcast_rate_limit_freezes_and_admin_can_unfreeze(self):
         self.seed_published_edition()

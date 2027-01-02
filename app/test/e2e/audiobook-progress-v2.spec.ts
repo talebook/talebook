@@ -60,7 +60,7 @@ async function capture(page: Page, name: string) {
 
 test('polls real unit counts, restores on refresh and resets on a new attempt', async ({ page }) => {
     const job = makeJob();
-    await page.route('**/api/audio-jobs', route => route.fulfill({ json: { err: 'ok', jobs: [job] } }));
+    await page.route('**/api/audio-jobs*', route => route.fulfill({ json: { err: 'ok', jobs: [job] } }));
     await page.goto('/audio-job/234');
     await expect(page.getByTestId('generation-count')).toHaveText('已生成 3/12 个语音片段', { timeout: 45000 });
     await capture(page, 'desktop-generating');
@@ -75,7 +75,7 @@ test('polls real unit counts, restores on refresh and resets on a new attempt', 
     await expect(page.getByTestId('generation-count')).toContainText('0/12');
     await expect(page.getByTestId('generation-progress')).toContainText('e5f6a7b8');
     expect(await page.locator('[data-job-id="234"]').textContent()).not.toContain('100%');
-    await page.goto('/audio-jobs');
+    await page.goto('/audio-studio/legacy/1');
     await expect(page.getByTestId('generation-count')).toContainText('0/12');
     await expect(page.getByTestId('generation-progress')).toContainText('e5f6a7b8');
 });
@@ -87,7 +87,7 @@ test('shows rate limit, cooldown, cancellation and failed/retry states', async (
         waiting: { reason: 'rate_limited', retry_count: 1, next_request_at: new Date(Date.now() + 60000).toISOString() },
     });
     await context.addCookies([{ name: 'theme', value: 'dark', url: 'http://127.0.0.1:3009' }]);
-    await page.route('**/api/audio-jobs', route => route.fulfill({ json: { err: 'ok', jobs: [job] } }));
+    await page.route('**/api/audio-jobs*', route => route.fulfill({ json: { err: 'ok', jobs: [job] } }));
     await page.goto('/audio-job/234');
     await expect(page.getByTestId('generation-state')).toContainText('供应商限流', { timeout: 45000 });
     await expect(page.getByTestId('generation-wait')).toContainText('不是整书完成倒计时');
@@ -112,7 +112,7 @@ test('shows rate limit, cooldown, cancellation and failed/retry states', async (
 test('does not complete until host publication and exposes stalled updates', async ({ page }) => {
     const job = makeJob();
     let disconnected = false;
-    await page.route('**/api/audio-jobs', route => route.fulfill({ json: disconnected
+    await page.route('**/api/audio-jobs*', route => route.fulfill({ json: disconnected
         ? { err: 'unavailable', msg: '模拟连接中断' }
         : { err: 'ok', jobs: [job] } }));
     await page.goto('/audio-job/234');
@@ -146,7 +146,7 @@ test('SSR confirmed counts survive the first browser poll failing and recover', 
     await request.post('http://127.0.0.1:8089/_test/audiobook-jobs', { data: { jobs: [job] } });
     let browserPolls = 0;
     let disconnected = true;
-    await page.route('**/api/audio-jobs', async route => {
+    await page.route('**/api/audio-jobs*', async route => {
         browserPolls += 1;
         await route.fulfill({ json: disconnected
             ? { err: 'unavailable', msg: '模拟 SSR 首次客户端轮询断连' }
@@ -167,4 +167,102 @@ test('SSR confirmed counts survive the first browser poll failing and recover', 
     job.generation.snapshot.pending = 4;
     await expect(page.getByTestId('generation-api-error')).toHaveCount(0);
     await expect(page.getByTestId('generation-count')).toContainText('5/12');
+});
+
+test('updates a task in place while a slow background request leaves the list interactive', async ({ page, request }, testInfo) => {
+    const job = makeJob();
+    const jobs = [
+        ...Array.from({ length: 5 }, (_, index) => ({
+            ...job, id: index + 1, status: 'completed', phase: 'COMPLETED',
+            generation: { ...job.generation, available: false },
+        })),
+        job,
+    ];
+    await request.post('http://127.0.0.1:8089/_test/reset', { data: { installed: true, loggedIn: true } });
+    await request.post('http://127.0.0.1:8089/_test/audiobook-jobs', { data: { jobs } });
+    let polls = 0;
+    let releasePoll = () => {};
+    const slowPoll = new Promise<void>(resolve => { releasePoll = resolve; });
+    await page.route('**/api/audio-jobs', async route => {
+        polls += 1;
+        if (polls === 1) await slowPoll;
+        await route.fulfill({ json: { err: 'ok', jobs } });
+    });
+
+    await page.clock.install();
+    await page.goto('/audio-jobs');
+    const card = page.locator('[data-job-id="234"]');
+    const planToggle = page.getByTestId('job-plan-toggle-234');
+    const refresh = page.getByRole('button', { name: '刷新', exact: true });
+    await expect(card.getByTestId('generation-count')).toContainText('3/12', { timeout: 45_000 });
+    let scroll = 0;
+    try {
+        await expect.poll(() => polls).toBe(1);
+        await expect(refresh).not.toHaveClass(/v-btn--loading/);
+        const filters = page.locator('.filter-row');
+        await filters.getByText('失败', { exact: true }).click();
+        await expect(page.getByTestId('audio-job-empty-state')).toBeVisible();
+        await filters.getByText('全部', { exact: true }).click();
+        await planToggle.click();
+        scroll = await page.evaluate(() => window.scrollY);
+        expect(scroll).toBeGreaterThan(0);
+        await expect(planToggle).toBeFocused();
+        await page.clock.runFor(3100);
+        expect(polls).toBe(1);
+        job.generation.snapshot.completed = 5;
+        job.generation.snapshot.pending = 4;
+    } finally {
+        releasePoll();
+    }
+
+    await expect(card.getByTestId('generation-count')).toContainText('5/12');
+    await expect(page.getByTestId('job-plan-234')).toBeVisible();
+    await expect(planToggle).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+    await card.screenshot({ path: testInfo.outputPath('jobs-background-refresh.png') });
+
+    job.status = 'completed';
+    job.phase = 'COMPLETED';
+    await expect(card.getByRole('link', { name: '查看有声书' })).toBeVisible({ timeout: 6_000 });
+    await expect(card).toContainText('100%');
+    await expect(planToggle).toBeFocused();
+});
+
+test('keeps unsaved chapter text and respects dismissing the automatic review workspace', async ({ page, request }, testInfo) => {
+    const job = makeJob();
+    await request.post('http://127.0.0.1:8089/_test/reset', { data: { installed: true, loggedIn: true } });
+    await request.post('http://127.0.0.1:8089/_test/audiobook-jobs', { data: { jobs: [job] } });
+    await page.route('**/api/audio-jobs', route => route.fulfill({ json: { err: 'ok', jobs: [job] } }));
+    let workspaceRequests = 0;
+    await page.route('**/api/audio-job/234/workspace', async route => {
+        workspaceRequests += 1;
+        await route.continue();
+    });
+    const nextPoll = () => page.waitForResponse(response => new URL(response.url()).pathname === '/api/audio-jobs');
+
+    await page.goto('/audio-job/234');
+    await expect(page.getByTestId('generation-count')).toContainText('3/12', { timeout: 45_000 });
+    job.status = 'awaiting_review';
+    job.phase = 'AWAITING_REVIEW';
+    await request.post('http://127.0.0.1:8089/_test/audiobook-jobs', { data: { jobs: [job] } });
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('tab', { name: '单章对白' }).click();
+    const editor = dialog.locator('textarea');
+    await editor.fill('[旁白] 尚未保存的段落。');
+    await nextPoll();
+    await expect(editor).toHaveValue('[旁白] 尚未保存的段落。');
+    await expect(editor).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath('review-draft-preserved.png') });
+
+    await dialog.getByRole('button', { name: '关闭' }).click();
+    await expect(dialog).toBeHidden();
+    await nextPoll();
+    await nextPoll();
+    await expect(dialog).toBeHidden();
+    expect(workspaceRequests).toBe(1);
+
+    await page.getByTestId('edit-workspace').click();
+    await expect(dialog).toBeVisible();
+    expect(workspaceRequests).toBe(2);
 });

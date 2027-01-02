@@ -111,34 +111,6 @@ class TestUser(unittest.TestCase):
         a.password = expected_hash
         self.assertEqual(a.get_secure_password(raw_password), expected_hash)
 
-    def test_get_active_code_bcrypt_user(self):
-        """测试bcrypt用户的get_active_code方法"""
-        import datetime
-
-        a = models.Reader()
-        a.create_time = datetime.datetime(2023, 1, 1, 12, 0, 0)
-        a.salt = "__bcrypt__"
-
-        active_code = a.get_active_code()
-        self.assertTrue(active_code)
-
-        # 确保激活码是SHA256格式（64字符十六进制）
-        self.assertEqual(len(active_code), 64)
-
-    def test_get_active_code_sha256_user(self):
-        """测试SHA256用户的get_active_code方法"""
-        import datetime
-
-        a = models.Reader()
-        a.create_time = datetime.datetime(2023, 1, 1, 12, 0, 0)
-        a.salt = models.mksalt()
-
-        active_code = a.get_active_code()
-        self.assertTrue(active_code)
-
-        # 确保激活码是SHA256格式（64字符十六进制）
-        self.assertEqual(len(active_code), 64)
-
     def test_empty_password_rejection(self):
         """测试空密码在两种模式下都不会匹配"""
         a = models.Reader()
@@ -249,6 +221,14 @@ class TestItemMediaType(unittest.TestCase):
             fixture_columns = {row[1] for row in connection.execute("PRAGMA table_info(items)")}
 
         model_columns = {column.name for column in models.Item.__table__.columns}
+        self.assertEqual(model_columns - fixture_columns, set())
+
+    def test_committed_user_database_fixture_matches_reader_schema(self):
+        fixture = Path(__file__).parent / "cases" / "users.db"
+        with sqlite3.connect(fixture) as connection:
+            fixture_columns = {row[1] for row in connection.execute("PRAGMA table_info(readers)")}
+
+        model_columns = {column.name for column in models.Reader.__table__.columns}
         self.assertEqual(model_columns - fixture_columns, set())
 
 

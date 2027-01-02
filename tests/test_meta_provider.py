@@ -8,6 +8,7 @@
 import json
 from unittest import TestCase, mock
 
+from webserver.plugins.meta.douban_v2 import plugin as douban_v2_plugin
 from webserver.plugins.meta.douban_v2.plugin import DoubanV2MetaPlugin, DoubanV2Provider
 from webserver.plugins.meta.neodb.plugin import NeodbMetaPlugin
 
@@ -21,6 +22,19 @@ class FakeMi:
 
 
 class TestNeodbProvider(TestCase):
+    def test_search_returns_multiple_candidates(self):
+        # 自动补全需要在同一来源的多条候选里按书名/作者筛选
+        items = [{"url": "https://neodb.social/book/%d" % index, "title": "同名书"} for index in range(5)]
+        with (
+            mock.patch("webserver.plugins.meta.neodb.plugin.api.search", return_value=items) as m_search,
+            mock.patch("webserver.plugins.meta.neodb.plugin.api.build_metadata", return_value=FakeMi(title="同名书")) as m_build,
+        ):
+            results = NeodbMetaPlugin().search(title="同名书")
+
+        m_search.assert_called_once_with("同名书", max_count=5)
+        self.assertEqual(m_build.call_count, 5)
+        self.assertEqual(len(results), 5)
+
     @mock.patch("webserver.plugins.meta.neodb.plugin.api.build_metadata")
     @mock.patch("webserver.plugins.meta.neodb.plugin.api.search")
     def test_matches_provider_value(self, m_search, m_build):
@@ -57,6 +71,25 @@ class TestNeodbProvider(TestCase):
 
 
 class TestDoubanV2Provider(TestCase):
+    def test_search_returns_multiple_candidates(self):
+        # 豆瓣搜索页本身返回多条，插件按 SEARCH_MAX_COUNT 多取几条供平台筛选
+        items = [{"id": index, "title": "同名书"} for index in range(3)]
+        with (
+            mock.patch(
+                "webserver.plugins.meta.douban_v2.plugin.api.search",
+                return_value=(items, "http://search"),
+            ) as m_search,
+            mock.patch(
+                "webserver.plugins.meta.douban_v2.plugin.api.build_metadata",
+                return_value=FakeMi(title="同名书"),
+            ) as m_build,
+        ):
+            results = DoubanV2MetaPlugin().search(title="同名书")
+
+        m_search.assert_called_once_with("同名书", max_count=douban_v2_plugin.SEARCH_MAX_COUNT)
+        self.assertEqual(m_build.call_count, len(items))
+        self.assertEqual(len(results), len(items))
+
     @mock.patch("webserver.plugins.meta.douban_v2.plugin.api.build_metadata")
     @mock.patch("webserver.plugins.meta.douban_v2.plugin.api.search")
     def test_matches_by_id_via_isbn_search(self, m_search, m_build):

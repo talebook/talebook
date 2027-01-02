@@ -2,7 +2,6 @@
 # -*- coding: UTF-8 -*-
 import logging
 from functools import cmp_to_key
-from urllib.parse import quote
 
 import tornado.escape
 
@@ -18,6 +17,11 @@ from webserver.services.aliases import (
 )
 from webserver.services.external_index import rename_items_preserving_external_paths
 from webserver.services.metadata_search import simplified_search_key
+from webserver.services.series_index import (
+    SERIES_SORT_MODES,
+    series_index_warnings,
+    sort_series_books,
+)
 
 
 def get_author_book_ids(handler, names):
@@ -32,31 +36,6 @@ def get_author_book_ids(handler, names):
 def get_visible_author_book_count(handler, names):
     book_ids = get_author_book_ids(handler, names)
     return len(book_ids - handler._get_private_book_ids())
-
-
-class AuthorBooksUpdate(ListHandler):
-    def post(self, name):
-        category = "authors"
-        author_id = self.cache.get_item_id(category, name)
-        ids = self.db.get_books_for_category(category, author_id)
-        for book_id in list(ids)[:40]:
-            self.do_book_update(book_id)
-        self.redirect("/author/" + quote(name, safe=""), status=302)
-
-
-class PubBooksUpdate(ListHandler):
-    def post(self, name):
-        category = "publisher"
-        publisher_id = self.cache.get_item_id(category, name)
-        if publisher_id:
-            ids = self.db.get_books_for_category(category, publisher_id)
-        else:
-            ids = self.cache.search_for_books("")
-            books = self.db.get_data_as_dict(ids=ids)
-            ids = [b["id"] for b in books if not b["publisher"]]
-        for book_id in list(ids)[:40]:
-            self.do_book_update(book_id)
-        self.redirect("/publisher/" + quote(name, safe=""), status=302)
 
 
 class MetaList(ListHandler):
@@ -81,15 +60,19 @@ class MetaList(ListHandler):
             "format": _("全部格式"),
         }
         title = titles.get(meta, _("未知")) % vars()
-        if meta == "format":
+        if not self.can_view_books():
+            items = []
+        elif meta == "format":
             # 直接聚合 data 表：data 每行 = 一本书的一个格式。
             # 原实现遍历全库、逐本调用 new_api.formats()，20 万册规模下单次请求可达数分钟，
             # 并因 Tornado 单线程阻塞整个站点。
             from collections import defaultdict
 
             format_count = defaultdict(int)
+            where, params = self._sql_exclude_private_books("book")
+            sql = "SELECT format, count(*) FROM data%s GROUP BY format" % where
             with self._db_lock:
-                rows = self.cache.backend.conn.get("SELECT format, count(*) FROM data GROUP BY format")
+                rows = self.cache.backend.conn.get(sql, params) if params else self.cache.backend.conn.get(sql)
             for fmt, count in rows:
                 format_count[fmt] = count
             items = [{"id": fmt, "name": fmt, "count": count} for fmt, count in format_count.items()]
@@ -108,7 +91,7 @@ class MetaList(ListHandler):
                     grouped[key]["members"].append(item["name"])
                 for item in grouped.values():
                     if len(item["members"]) > 1:
-                        item["count"] = len(get_author_book_ids(self, item["members"]))
+                        item["count"] = get_visible_author_book_count(self, item["members"])
                     item.pop("members")
                 items = list(grouped.values())
         unfiltered_total = len(items)
@@ -165,6 +148,9 @@ class MetaBooks(ListHandler):
         }
         title = titles.get(meta, _("未知")) % vars()  # noqa: F841
 
+        if not self.can_view_books():
+            return self.render_book_list([], title=title)
+
         if meta == "format":
             # 同样改为一次查询（原实现逐本 formats()，大库下极慢）。
             with self._db_lock:
@@ -180,8 +166,12 @@ class MetaBooks(ListHandler):
                 ids = get_author_book_ids(self, author_group["names"])
                 books = self.db.get_data_as_dict(ids=ids)
             elif meta in ["rating"]:
-                # rating 字段需要使用 rating 值查找对应的 item_id
-                rating_value = int(name)
+                # rating 字段需要使用 rating 值查找对应的 item_id，非法名称直接返回参数错误，
+                # 避免把 ValueError 抛给前端告警弹窗。
+                try:
+                    rating_value = int(name)
+                except (TypeError, ValueError):
+                    return {"err": "params.invalid", "msg": _("参数无效")}
                 # 使用 get_item_name_map 获取 rating 映射，如果方法不存在则使用替代方案
                 try:
                     rating_map = self.cache.get_item_name_map("rating")
@@ -199,8 +189,20 @@ class MetaBooks(ListHandler):
             else:
                 books = self.get_item_books(category, name)
 
-        books.sort(key=cmp_to_key(utils.compare_books_by_rating_or_id), reverse=True)
+        if meta == "series":
+            sort_mode = self.get_argument("sort", "series_index")
+            if sort_mode not in SERIES_SORT_MODES:
+                sort_mode = "series_index"
+            books = sort_series_books(books, sort_mode)
+            private_book_ids = self._get_private_book_ids()
+            visible_books = [book for book in books if book["id"] not in private_book_ids]
+        else:
+            sort_mode = None
+            books.sort(key=cmp_to_key(utils.compare_books_by_rating_or_id), reverse=True)
         response = self.render_book_list(books, title=title)
+        if meta == "series":
+            response["sort"] = sort_mode
+            response["series_index_warnings"] = series_index_warnings(visible_books)
         if meta == "author":
             response["canonical_author"] = author_group["canonical"]
             response["author_aliases"] = author_group["aliases"]
@@ -210,6 +212,8 @@ class MetaBooks(ListHandler):
 class AuthorAliases(ListHandler):
     @js
     def get(self, name):
+        if not self.can_view_books():
+            return {"err": "permission", "msg": _("无权操作")}
         alias_service = AliasService(self.session)
         group = alias_service.get_author_group(name)
         group["book_count"] = get_visible_author_book_count(self, group["names"])
@@ -219,7 +223,7 @@ class AuthorAliases(ListHandler):
     @js
     @auth
     def post(self, name):
-        if not self.current_user.can_edit() or not self.is_admin():
+        if not self.can_view_books() or not self.current_user.can_edit() or not self.is_admin():
             return {"err": "permission", "msg": _("无权操作")}
 
         try:
@@ -270,6 +274,4 @@ def routes():
         (r"/api/author/(.*)/alias", AuthorAliases),
         (r"/api/(author|publisher|tag|rating|series|format)", MetaList),
         (r"/api/(author|publisher|tag|rating|series|format)/(.*)", MetaBooks),
-        (r"/api/author/(.*)/update", AuthorBooksUpdate),
-        (r"/api/publisher/(.*)/update", PubBooksUpdate),
     ]

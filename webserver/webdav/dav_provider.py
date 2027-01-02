@@ -40,11 +40,52 @@ def safe_xml(text):
     return "".join(c for c in str(text) if ord(c) >= 32)
 
 
+class _QuotaTrackedFile:
+    """File wrapper that commits or releases a download quota charge on close."""
+
+    def __init__(self, fileobj, resource, ticket):
+        self._file = fileobj
+        self._resource = resource
+        self._ticket = ticket
+        self._read_any = False
+        self._closed = False
+
+    def read(self, *args, **kwargs):
+        try:
+            data = self._file.read(*args, **kwargs)
+        except Exception:
+            self._resource._settle_quota(self._ticket, success=False)
+            raise
+        if data:
+            self._read_any = True
+        return data
+
+    def seek(self, *args, **kwargs):
+        try:
+            return self._file.seek(*args, **kwargs)
+        except Exception:
+            self._resource._settle_quota(self._ticket, success=False)
+            raise
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._file.close()
+        finally:
+            self._resource._settle_quota(self._ticket, success=self._read_any)
+
+    def __getattr__(self, name):
+        return getattr(self._file, name)
+
+
 class WebDavResource(DAVNonCollection):
-    def __init__(self, path, environ, book, cache):
+    def __init__(self, path, environ, book, cache, provider=None):
         super(WebDavResource, self).__init__(path, environ)
         self.book = book
         self.cache = cache
+        self.provider = provider
         self.formats = SUPPORTED_FORMATS
         self.fmt = None
         self.file_path = None
@@ -80,10 +121,92 @@ class WebDavResource(DAVNonCollection):
         }
         return types.get(self.fmt, "application/octet-stream")
 
+    def _quota_subject(self):
+        provider = self.provider
+        if provider is None or not getattr(provider, "get_session_func", None):
+            return None, None, None
+        user = self.environ.get("webdav.user")
+        user_id = getattr(user, "id", None) if user is not None else None
+        if not user_id:
+            user_id = provider._get_user_id_from_environ(self.environ)
+        if not user_id:
+            return None, None, None
+        from webserver.models import Reader
+
+        session = provider.get_session_func()
+        try:
+            reader = session.get(Reader, user_id)
+        except Exception:
+            session.close()
+            raise
+        return session, reader, user_id
+
+    def _charge_quota(self):
+        from webserver.services.download_quota import DownloadQuotaService
+
+        session, reader, user_id = self._quota_subject()
+        if session is None or reader is None:
+            if session is not None:
+                session.close()
+            return None
+        try:
+            result = DownloadQuotaService.charge(session, reader, self.id, self.fmt)
+        finally:
+            session.close()
+        if not result.allowed:
+            from webserver.i18n import _
+
+            message = _("今日下载次数已达上限(%d/%d)，请明天再试") % (result.used, result.quota)
+            raise DAVError(429, message)
+        if result.charge_id is None:
+            return None
+        return {"user_id": user_id, "result": result, "settled": False}
+
+    def _settle_quota(self, ticket, success):
+        if not ticket or ticket.get("settled"):
+            return
+        ticket["settled"] = True
+        from webserver.services.download_quota import DownloadQuotaService
+
+        result = ticket["result"]
+        if result.charge_id is None:
+            return
+        session = self.provider.get_session_func()
+        try:
+            if success:
+                DownloadQuotaService.commit(
+                    session,
+                    ticket["user_id"],
+                    self.id,
+                    self.fmt,
+                    charge_id=result.charge_id,
+                )
+            else:
+                DownloadQuotaService.release(
+                    session,
+                    ticket["user_id"],
+                    self.id,
+                    self.fmt,
+                    result.day,
+                    charge_id=result.charge_id,
+                )
+        except Exception:
+            logging.warning("[download_quota] failed to settle WebDAV download", exc_info=True)
+        finally:
+            session.close()
+
     def get_content(self):
         logging.info(f"****** Getting content for book ID {self.id}, path: {self.file_path}")
         if self.file_path and os.path.exists(self.file_path):
-            return open(self.file_path, "rb")
+            ticket = self._charge_quota()
+            try:
+                fileobj = open(self.file_path, "rb")
+            except Exception:
+                self._settle_quota(ticket, success=False)
+                raise
+            if ticket is not None:
+                return _QuotaTrackedFile(fileobj, self, ticket)
+            return fileobj
         return BytesIO(b"")
 
     def support_etag(self):
@@ -228,7 +351,7 @@ class BooksCollection(VirtualCollection):
                 base = self.path if self.path.endswith("/") else self.path + "/"
                 book_name = f"{item['id']}.{safe_filename(item['title'])}.{selected_fmt}"
                 book_name = safe_xml(book_name)
-                books.append(WebDavResource(base + book_name, self.environ, item, self.provider.cache))
+                books.append(WebDavResource(base + book_name, self.environ, item, self.provider.cache, self.provider))
             except Exception as e:
                 logging.error(f"Error fetching book {book_id}: {e}")
                 continue
@@ -332,7 +455,7 @@ class MyBooksDavProvider(DAVProvider):
             return None
 
         item = self._build_book_item(book_id, mi)
-        return WebDavResource(path, environ, item, self.cache)
+        return WebDavResource(path, environ, item, self.cache, self)
 
     def get_resource_inst(self, path, environ):
         original_path = path
@@ -369,6 +492,11 @@ class MyBooksDavProvider(DAVProvider):
         parts = path.lstrip("/").split("/")
         section = parts[0]
         logging.debug(f"Processing path: {path}, section: {section}, parts: {parts}")
+
+        if section != self.sync_folder_name:
+            user_id = self._get_user_id_from_environ(environ)
+            if not self._user_can_view_books(user_id):
+                return None
 
         # Sync directory: the only writable section, isolated per-user.
         if section == self.sync_folder_name and self.enable_sync_folder:
@@ -425,6 +553,25 @@ class MyBooksDavProvider(DAVProvider):
                         logging.error(f"Failed to handle as filesystem path: {e}")
             return None
 
+    def _get_visible_book_ids(self, environ):
+        """Return book ids visible to the current WebDAV user."""
+        user_id = self._get_user_id_from_environ(environ)
+        private_ids = self._get_other_private_book_ids(user_id)
+        if not private_ids:
+            return None
+        return set(self.cache.all_book_ids()) - private_ids
+
+    def _get_visible_field_names(self, field, environ):
+        """Return field values attached to at least one visible book, or None if unfiltered."""
+        visible_ids = self._get_visible_book_ids(environ)
+        if visible_ids is None:
+            return None
+        names = set()
+        for values in self.cache.all_field_for(field, visible_ids).values():
+            if values:
+                names.update(values)
+        return names
+
     def handle_category(self, path, environ, parts):
         if len(parts) == 1:
             children = []
@@ -432,7 +579,11 @@ class MyBooksDavProvider(DAVProvider):
                 # Talebook has no custom '#category' column by default, so the
                 # 分类 section is empty unless that column has been created.
                 if "#category" in self.cache.field_metadata:
-                    all_cats = self.cache.get_categories()
+                    visible_ids = self._get_visible_book_ids(environ)
+                    if visible_ids is None:
+                        all_cats = self.cache.get_categories()
+                    else:
+                        all_cats = self.cache.get_categories(book_ids=visible_ids)
                     if "#category" in all_cats:
                         for cat in all_cats["#category"]:
                             name = cat.name if hasattr(cat, "name") else str(cat)
@@ -470,7 +621,10 @@ class MyBooksDavProvider(DAVProvider):
         if len(parts) == 1:
             children = []
             try:
+                visible_names = self._get_visible_field_names("tags", environ)
                 for tag in self.cache.all_field_names("tags"):
+                    if visible_names is not None and tag not in visible_names:
+                        continue
                     if tag is None or len(tag) < 2 or tag[0] in INVALID_TAG_CHARS:
                         continue
                     tag_str = safe_xml(str(tag))
@@ -501,7 +655,10 @@ class MyBooksDavProvider(DAVProvider):
         if len(parts) == 1:
             children = []
             try:
+                visible_names = self._get_visible_field_names("authors", environ)
                 for author in self.cache.all_field_names("authors"):
+                    if visible_names is not None and author not in visible_names:
+                        continue
                     author_str = safe_xml(str(author))
                     child_path = path if path.endswith("/") else path + "/"
                     child_path = child_path + author_str
@@ -543,6 +700,18 @@ class MyBooksDavProvider(DAVProvider):
             logging.error(f"Error getting user ID: {e}")
             return None
 
+    def _user_can_view_books(self, user_id):
+        if not user_id or not self.get_session_func:
+            return True
+        from webserver.models import Reader
+
+        session = self.get_session_func()
+        try:
+            user = session.get(Reader, user_id)
+            return user is None or user.can_view()
+        finally:
+            session.close()
+
     def _get_other_private_book_ids(self, user_id):
         """Return private book ids invisible to the current WebDAV user."""
         if not self.get_session_func:
@@ -553,6 +722,8 @@ class MyBooksDavProvider(DAVProvider):
         try:
             if user_id:
                 user = session.get(Reader, user_id)
+                if user and not user.can_view():
+                    return set(self.cache.all_book_ids())
                 if user and user.is_admin():
                     return set()
                 items = session.query(Item).filter(Item.scope == "private", Item.collector_id != user_id).all()
@@ -597,15 +768,7 @@ class MyBooksDavProvider(DAVProvider):
             return BooksCollection(path, environ, "最新", self, book_ids)
         elif len(parts) == 2:
             try:
-                filename = unquote(parts[1])
-                book_id = self._parse_book_id_from_filename(filename)
-                if book_id is None:
-                    return None
-                mi = self.cache.get_metadata(book_id, get_cover=False)
-                if not mi:
-                    return None
-                item = self._build_book_item(book_id, mi)
-                return WebDavResource(path, environ, item, self.cache)
+                return self._resolve_book(unquote(parts[1]), path, environ)
             except Exception as e:
                 logging.error(f"Error getting book {parts[1]}: {e}")
                 return None
@@ -618,16 +781,7 @@ class MyBooksDavProvider(DAVProvider):
             return BooksCollection(path, environ, "我的收藏", self, book_ids)
         elif len(parts) == 2:
             try:
-                filename = unquote(parts[1])
-                book_id = self._parse_book_id_from_filename(filename)
-                if book_id is None:
-                    return None
-                mi = self.cache.get_metadata(book_id, get_cover=False)
-                if not mi:
-                    return None
-
-                item = self._build_book_item(book_id, mi)
-                return WebDavResource(path, environ, item, self.cache)
+                return self._resolve_book(unquote(parts[1]), path, environ)
             except Exception as e:
                 logging.error(f"Error getting book {parts[1]}: {e}")
                 return None
@@ -640,16 +794,7 @@ class MyBooksDavProvider(DAVProvider):
             return BooksCollection(path, environ, "我的待读", self, book_ids)
         elif len(parts) == 2:
             try:
-                filename = unquote(parts[1])
-                book_id = self._parse_book_id_from_filename(filename)
-                if book_id is None:
-                    return None
-                mi = self.cache.get_metadata(book_id, get_cover=False)
-                if not mi:
-                    return None
-
-                item = self._build_book_item(book_id, mi)
-                return WebDavResource(path, environ, item, self.cache)
+                return self._resolve_book(unquote(parts[1]), path, environ)
             except Exception as e:
                 logging.error(f"Error getting book {parts[1]}: {e}")
                 return None
@@ -663,16 +808,7 @@ class MyBooksDavProvider(DAVProvider):
             return BooksCollection(path, environ, "我的在读", self, book_ids)
         elif len(parts) == 2:
             try:
-                filename = unquote(parts[1])
-                book_id = self._parse_book_id_from_filename(filename)
-                if book_id is None:
-                    return None
-                mi = self.cache.get_metadata(book_id, get_cover=False)
-                if not mi:
-                    return None
-
-                item = self._build_book_item(book_id, mi)
-                return WebDavResource(path, environ, item, self.cache)
+                return self._resolve_book(unquote(parts[1]), path, environ)
             except Exception as e:
                 logging.error(f"Error getting book {parts[1]}: {e}")
                 return None
@@ -685,16 +821,7 @@ class MyBooksDavProvider(DAVProvider):
             return BooksCollection(path, environ, "我的已读", self, book_ids)
         elif len(parts) == 2:
             try:
-                filename = unquote(parts[1])
-                book_id = self._parse_book_id_from_filename(filename)
-                if book_id is None:
-                    return None
-                mi = self.cache.get_metadata(book_id, get_cover=False)
-                if not mi:
-                    return None
-
-                item = self._build_book_item(book_id, mi)
-                return WebDavResource(path, environ, item, self.cache)
+                return self._resolve_book(unquote(parts[1]), path, environ)
             except Exception as e:
                 logging.error(f"Error getting book {parts[1]}: {e}")
                 return None

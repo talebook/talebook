@@ -10,6 +10,10 @@
                 md="4"
                 class="book-list-card"
             >
+                <slot
+                    name="selection"
+                    :book="book"
+                />
                 <v-card
                     :to="book.href"
                     class="book-card-shell"
@@ -40,6 +44,16 @@
                             >
                                 <div class="book-title">
                                     {{ book.title }}
+                                    <v-chip
+                                        v-if="showSeriesIndex && hasSeriesIndex(book.series_index)"
+                                        size="x-small"
+                                        color="secondary"
+                                        variant="tonal"
+                                        class="series-index-chip"
+                                        data-testid="series-index-chip"
+                                    >
+                                        {{ $t('book.seriesIndexValue', { index: formatSeriesIndex(book.series_index) }) }}
+                                    </v-chip>
                                     <v-chip
                                         v-if="book.state?.read_state === 2"
                                         size="x-small"
@@ -108,6 +122,8 @@
 <script setup>
 import { computed } from 'vue';
 import BookReadBadge from '@/components/BookReadBadge.vue';
+import { formatSeriesIndex, hasSeriesIndex } from '@/utils/series-index';
+import { sanitizeBookComments } from '@/utils/safe-html';
 
 const props = defineProps({
     books: {
@@ -118,12 +134,17 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    showSeriesIndex: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const render_books = computed(() => {
     return props.books.map( b => {
         return {
             ...b,
+            comments: sanitizeBookComments(b.comments),
             href: b.href ?? '/book/' + b.id,
         };
     });
@@ -143,6 +164,10 @@ const render_books = computed(() => {
     font-weight: bold;
 }
 .read-chip {
+    margin-left: 6px;
+    vertical-align: middle;
+}
+.series-index-chip {
     margin-left: 6px;
     vertical-align: middle;
 }

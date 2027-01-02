@@ -280,6 +280,59 @@ def ensure_reader_identity_indexes(engine):
     return False
 
 
+def ensure_studio_draft_capacity(engine):
+    if engine.dialect.name not in ("mysql", "mariadb"):
+        return
+    with engine.begin() as connection:
+        current = connection.execute(
+            text(
+                "SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'audiobook_studios' AND COLUMN_NAME = 'draft'"
+            )
+        ).scalar()
+        if current in {"tinytext", "text", "mediumtext"}:
+            connection.exec_driver_sql("ALTER TABLE audiobook_studios MODIFY COLUMN draft LONGTEXT NULL")
+
+
+def ensure_reader_session_version(engine):
+    """Add readers.session_version for upgrades whose startup only runs syncdb."""
+    inspector = inspect(engine)
+    if "readers" not in inspector.get_table_names():
+        return
+    if any(column["name"] == "session_version" for column in inspector.get_columns("readers")):
+        return
+    logger.info("Adding readers.session_version column")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE readers ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
+
+
+def ensure_book_review_columns(engine):
+    """Add book review columns for upgrades whose startup only runs syncdb."""
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    additions = []
+    if "readers" in tables:
+        reader_columns = {column["name"] for column in inspector.get_columns("readers")}
+        if "allow_review" not in reader_columns:
+            additions.append(("readers", "allow_review", "BOOLEAN NOT NULL DEFAULT 1"))
+    if "annotations" in tables:
+        annotation_columns = {column["name"] for column in inspector.get_columns("annotations")}
+        for name, definition in (
+            ("rating", "INTEGER"),
+            ("review_status", "VARCHAR(16)"),
+            ("review_prev_status", "VARCHAR(16)"),
+            ("deleted_at", "DATETIME"),
+        ):
+            if name not in annotation_columns:
+                additions.append(("annotations", name, definition))
+    if not additions:
+        return
+    with engine.begin() as connection:
+        for table, name, definition in additions:
+            logger.info("Adding %s.%s column", table, name)
+            connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+
 def compare_and_migrate(engine):
     """Compare model definitions with database schema and perform migration"""
     logger.info("=" * 60)
@@ -328,6 +381,7 @@ def compare_and_migrate(engine):
         migrate_plugin_connection_unique_constraint(engine)
         ensure_scanfile_indexes(engine)
         ensure_model_indexes(engine)
+        ensure_studio_draft_capacity(engine)
         return True
 
     logger.info(f"Found {len(migrations_needed)} columns to migrate:")
@@ -364,6 +418,7 @@ def compare_and_migrate(engine):
         migrate_plugin_connection_unique_constraint(engine)
         ensure_scanfile_indexes(engine)
         ensure_model_indexes(engine)
+        ensure_studio_draft_capacity(engine)
 
     return error_count == 0
 
@@ -656,6 +711,7 @@ def migrate_data(source_url, target_url, force=False):
             target_engine.dispose()
             raise TargetNotEmptyError(total_existing)
 
+    ensure_studio_draft_capacity(target_engine)
     with source_engine.connect() as src:
         with target_engine.connect() as tgt:
             if is_mysql_target:

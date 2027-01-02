@@ -11,26 +11,38 @@ import queue
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
+import sys
 import threading
 import time
 import uuid
+from contextlib import closing
 from pathlib import Path, PurePosixPath
 
+from book2audio.cloud_tts import KEYS as SPEECH_KEYS
+from book2audio.script import (
+    ScriptSegment,
+    parse_segment_line,
+    parse_voicebook_script,
+    script_version,
+    write_voicebook_script,
+)
 from sqlalchemy import func
 from sqlalchemy.orm import object_session
 
 from webserver import loader
 from webserver.i18n import _
-from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob
+from webserver.models import AudiobookChapter, AudiobookEdition, AudiobookJob, studio_project_query
+from webserver.services import audiobook_studio, studio_bge
 from webserver.services.convert import ConvertService
 
 
 CONF = loader.get_settings()
 ACTIVE_JOB_STATUSES = {"queued", "inspecting", "awaiting_review", "generating", "finalizing"}
+CALL_TRACE_FILE = "calls.sqlite3"
 ROLE_COLUMNS = 9
 CHAPTER_HEADING = re.compile(r"^##\s+章节\s+(\d+)\s*\|\s*(.*?)(?:\s+#\s*(.+))?$")
-SCRIPT_LINE = re.compile(r"^\[([^\]]+)\]\s+(.+)$")
 PLAN_PHASE_KEYS = ("queue", "inspect", "review", "generate", "finalize", "complete")
 NORMALIZATION_REPORT_KEYS = (
     "version",
@@ -231,6 +243,13 @@ def _bounded_normalization_report(value):
 class AudiobookStorage:
     def __init__(self, root=None):
         self.root = Path(root or CONF["AUDIOBOOK_PATH"]).expanduser().resolve()
+
+    def studio_assets(self, book_id, config):
+        # Existing projects keep their book-scoped files. New projects have a private directory.
+        path = f"studios/{int(book_id)}"
+        if config.get("studio_owner"):
+            path += "/projects/" + (config.get("studio_project") or "default")
+        return self.resolve(path + "/assets")
 
     def ensure(self):
         for relative in ("editions", "jobs", "cache/segments", "cache/dynamic-previews", "audit"):
@@ -534,27 +553,48 @@ def save_script_chapter(path, chapter_number, text, revision):
     if not chapter:
         raise ValueError("章节不存在")
     names = {role["name"] for role in roles} | {"旁白", "?", "音"}
+    header = "\n".join(lines[: chapter["heading_index"]])
+    version = script_version(header)
     clean = []
     errors = []
     for line_number, raw in enumerate(str(text).replace("\r", "").split("\n"), start=1):
         line = raw.strip()
         if not line:
             continue
-        match = SCRIPT_LINE.fullmatch(line)
-        if not match:
-            errors.append({"line": line_number, "message": "每行必须使用 [角色] 正文"})
+        try:
+            tag, dialogue = parse_segment_line(line, 2 if line.startswith("[@") else version)
+            if not dialogue:
+                raise ValueError("台词不能为空")
+        except ValueError as exc:
+            errors.append({"line": line_number, "message": str(exc)})
             continue
-        tag = match.group(1).strip()
         if tag.split("@", 1)[0] not in names:
             errors.append({"line": line_number, "message": f"未定义角色：{tag}"})
             continue
-        clean.append(line)
+        clean.append((line, tag, dialogue))
     if errors:
         raise ScriptValidationError(errors)
     if not clean:
         raise ValueError("章节正文不能为空")
-    updated = lines[: chapter["start"]] + [""] + clean + [""] + lines[chapter["end"] :]
-    _atomic_text(Path(path), "\n".join(updated).rstrip() + "\n")
+    if version == 2 or re.search(r"^(?:格式|schema)\s*:", header, re.MULTILINE):
+        # Rewrite the whole document once so a chapter edit never leaves mixed syntaxes.
+        # Match surviving rows by content, not ordinal: a deleted line must not donate
+        # its locator or delivery prompt to the next speaker.
+        from collections import defaultdict, deque
+
+        script = parse_voicebook_script(Path(path))
+        target = next(c for c in script.chapters if c.number == chapter["number"])
+        existing = defaultdict(deque)
+        for row in target.segments:
+            existing[row.tag, row.text].append(row)
+        target.segments = [
+            existing[tag, body].popleft() if existing[tag, body] else ScriptSegment(tag, body) for _, tag, body in clean
+        ]
+        write_voicebook_script(script, Path(path))
+    else:
+        # Very old external tools own the file format and have no Voicebook schema.
+        updated = lines[: chapter["start"]] + [""] + [entry[0] for entry in clean] + [""] + lines[chapter["end"] :]
+        _atomic_text(Path(path), "\n".join(updated).rstrip() + "\n")
     return read_script_workspace(path)
 
 
@@ -646,6 +686,33 @@ class VoicebookProcess:
         command = CONF.get("VOICEBOOK_COMMAND", "voicebook-tool")
         return list(command) if isinstance(command, (list, tuple)) else shlex.split(str(command))
 
+    @property
+    def builtin(self):
+        command = self.command
+        return command == ["voicebook-tool"] or (
+            sys.platform == "win32" and command == [sys.executable, "-e", str(Path("C:/talebook/voicebook.py")), "--"]
+        )
+
+    def engines(self):
+        engines = ["edgetts", "qwen3tts"]
+        if self.builtin:
+            engines.extend(engine for engine, key in SPEECH_KEYS.items() if CONF.get(key))
+        return engines
+
+    def environment(self, engine=None, *, trace_directory=None):
+        # No credentials in argv, task metadata, or other engines' subprocesses.
+        env = {k: v for k, v in os.environ.items() if k not in SPEECH_KEYS.values() and k != "VOICEBOOK_TRACE_PATH"}
+        if trace_directory is not None and self.builtin:
+            trace = trace_directory / CALL_TRACE_FILE
+            if not trace.is_symlink():
+                env["VOICEBOOK_TRACE_PATH"] = str(trace)
+        if engine in SPEECH_KEYS:
+            key = SPEECH_KEYS[engine]
+            if not self.builtin or not CONF.get(key):
+                raise ValueError("语音服务未配置，请联系管理员")
+            env[key] = CONF[key]
+        return env
+
     def health(self):
         try:
             result = subprocess.run(
@@ -664,17 +731,40 @@ class VoicebookProcess:
         match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", health.get("version", ""))
         return 2 if health.get("ok") and match and tuple(map(int, match.groups())) >= (0, 8, 0) else 1
 
+    @staticmethod
+    def _upgrade_default_edge_budget(path):
+        """Voicebook 0.8 pins the configuration in SQLite. Keep leases and usage intact."""
+        if not path.is_file() or path.is_symlink():
+            return
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db, db:
+            # A concurrent first launch may still be creating the tables.
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {"state", "active", "queue"} <= tables:
+                return
+            if db.execute("SELECT interval,capacity FROM state WHERE id=1").fetchone() != (5, 1):
+                return
+            db.execute(
+                """UPDATE state SET interval=0, capacity=10
+                   WHERE id=1 AND interval=5 AND capacity=1 AND request_limit=0
+                     AND window_seconds=3600 AND failure_threshold=3 AND cooldown_seconds=30
+                     AND NOT EXISTS (SELECT 1 FROM active WHERE expires > :now)
+                     AND NOT EXISTS (SELECT 1 FROM queue WHERE expires > :now)""",
+                {"now": time.time()},
+            )
+
     def generation_options(self, engine):
         """Every worker uses the same persistent Edge budget, including retries."""
+        if engine in SPEECH_KEYS:
+            return ["--concurrency", "2", "--max-retries", "0"]
         configured = str(CONF.get("VOICEBOOK_EDGE_BUDGET_PATH") or "")
         budget = Path(configured).expanduser() if configured else self.storage.root / "rate-limits/edge-budget.sqlite3"
         if not budget.is_absolute():
             raise ValueError("VOICEBOOK_EDGE_BUDGET_PATH 必须是绝对路径")
         options = ["--edge-budget-path", str(budget.resolve())]
         settings = {
-            "--concurrency": ("VOICEBOOK_EDGE_CONCURRENCY", 1) if engine == "edgetts" else ("VOICEBOOK_QWEN_CONCURRENCY", 2),
-            "--edge-max-concurrency": ("VOICEBOOK_EDGE_MAX_CONCURRENCY", 1),
-            "--edge-interval": ("VOICEBOOK_EDGE_INTERVAL", 5),
+            "--concurrency": ("VOICEBOOK_EDGE_CONCURRENCY", 10) if engine == "edgetts" else ("VOICEBOOK_QWEN_CONCURRENCY", 2),
+            "--edge-max-concurrency": ("VOICEBOOK_EDGE_MAX_CONCURRENCY", 10),
+            "--edge-interval": ("VOICEBOOK_EDGE_INTERVAL", 0),
             "--max-retries": ("VOICEBOOK_MAX_RETRIES", 2),
             "--retry-backoff": ("VOICEBOOK_RETRY_BACKOFF", 1),
             "--max-wait-seconds": ("VOICEBOOK_MAX_WAIT_SECONDS", 300),
@@ -682,6 +772,19 @@ class VoicebookProcess:
             "--edge-request-limit": ("VOICEBOOK_EDGE_REQUEST_LIMIT", 0),
             "--edge-window-seconds": ("VOICEBOOK_EDGE_WINDOW_SECONDS", 3600),
         }
+        if (
+            engine == "edgetts"
+            and not configured
+            and all(
+                CONF.get(key, default) == default
+                for option, (key, default) in settings.items()
+                if option.startswith("--edge-")
+            )
+        ):
+            try:
+                self._upgrade_default_edge_budget(budget)
+            except sqlite3.Error as exc:
+                raise ValueError("无法访问 Edge 共享预算，请检查服务用户的目录权限和数据库锁定状态") from exc
         for option, (key, default) in settings.items():
             options.extend((option, str(CONF.get(key, default))))
         return options
@@ -693,17 +796,29 @@ class VoicebookProcess:
         events_file = job_dir / "events.jsonl"
         log_file = job_dir / "stderr.log"
         command = self.command + arguments + ["--progress-format", "jsonl", "--cancel-file", str(cancel_file)]
+        engine = None
+        if arguments[0] == "generate":
+            engine = arguments[arguments.index("--engine") + 1] if "--engine" in arguments else "edgetts"
         invocation = (getattr(job, "data", None) or {}).get("voicebook_invocation") or {}
         if invocation.get("version") == 2:
             command.extend(
                 ("--progress-version", "2", "--task-id", invocation["task_id"], "--attempt-id", invocation["attempt_id"])
             )
             if arguments[0] == "generate":
-                engine = arguments[arguments.index("--engine") + 1] if "--engine" in arguments else "edgetts"
                 command.extend(self.generation_options(engine))
+            elif arguments[0] == "inspect" and (job.config or {}).get("studio") and self.builtin:
+                command.append("--casting-preview")
+        trace_dir = job_dir if engine and (getattr(job, "config", None) or {}).get("studio") else None
         with log_file.open("a", encoding="utf-8") as errors, events_file.open("a", encoding="utf-8") as events:
             try:
-                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, encoding="utf-8", bufsize=1)
+                process = subprocess.Popen(
+                    command,
+                    stdout=subprocess.PIPE,
+                    stderr=errors,
+                    encoding="utf-8",
+                    bufsize=1,
+                    env=self.environment(engine, trace_directory=trace_dir),
+                )
             except FileNotFoundError as exc:
                 raise RuntimeError("有声书生成工具不可用，请联系管理员检查 Voicebook 和 FFmpeg。") from exc
             output = queue.Queue()
@@ -923,7 +1038,7 @@ class AudiobookScheduler:
                 if not directory.is_dir():
                     continue
                 for path in directory.iterdir():
-                    if path.name not in {"events.jsonl", "stderr.log"}:
+                    if path.name not in {"events.jsonl", "stderr.log", CALL_TRACE_FILE}:
                         if path.is_dir():
                             shutil.rmtree(path)
                         else:
@@ -1192,7 +1307,6 @@ class AudiobookScheduler:
             job_dir.mkdir(parents=True, exist_ok=True)
             edition_dir.mkdir(parents=True, exist_ok=True)
             script = edition_dir / "book.script"
-            source = self._source_path(job, job_dir)
             process = VoicebookProcess(self.storage)
             version = process.progress_version()
 
@@ -1205,6 +1319,7 @@ class AudiobookScheduler:
             if not job.data.get("inspected"):
                 identity = self._begin_invocation(job_id, version, "INSPECTING", identity)
                 session.expire_all()
+                source = self._source_path(job, job_dir)
                 args = ["inspect", str(source), "-o", str(script)]
                 if job.chapter_selection:
                     args.extend(("--chapters", job.chapter_selection))
@@ -1216,9 +1331,23 @@ class AudiobookScheduler:
                 job = self._owned_job(session, job_id, identity)
                 conditions = self._worker_write_conditions(session, job)
                 edition = session.get(AudiobookEdition, job.edition_id)
+                project = (
+                    studio_project_query(session, job.book_id, job.config.get("studio_project")).first()
+                    if (job.config or {}).get("studio")
+                    else None
+                )
                 job.data = {**job.data, "inspected": True}
                 edition.script_path = self.storage.relative(script)
                 self._apply_generation_defaults(script, job, edition)
+                if project is not None:
+                    project.draft = audiobook_studio.import_script(script, self.book_db.cover(job.book_id, index_is_id=True))
+                    if job.config.get("studio_title"):
+                        project.draft["title"] = job.config["studio_title"]
+                    project.revision += 1
+                    project.title = project.draft["title"]
+                    if job.mode == "quick":
+                        script = audiobook_studio.write_snapshot(project.draft, edition_dir)
+                        edition.script_path = self.storage.relative(script)
                 workspace = read_script_workspace(script)
                 initialize_audiobook_job_plan(job, workspace)
                 job.progress = 0.0
@@ -1245,7 +1374,14 @@ class AudiobookScheduler:
                         )
                     },
                 )
+                review = (project.draft, job.book_id, job.config) if project is not None else None
                 session.commit()
+                if review and os.getenv("VOICEBOOK_BGE_MODEL"):
+                    try:
+                        draft, book_id, config = review
+                        studio_bge.start(self.storage.studio_assets(book_id, config).parent, draft)
+                    except Exception:
+                        logging.exception("Could not schedule studio suggestions")
                 if job.mode == "advanced":
                     return
 
@@ -1254,6 +1390,8 @@ class AudiobookScheduler:
             revision = (job.data or {}).get("revision") or {}
             output_dir = job_dir / "revision-output" if revision else edition_dir
             output_dir.mkdir(parents=True, exist_ok=True)
+            if (job.config or {}).get("studio"):
+                script = self.storage.resolve(edition.script_path, must_exist=True)
             args = ["generate", str(script), "-o", str(output_dir), "--engine", edition.engine]
             if revision:
                 if revision.get("scope") == "chapter":
@@ -1267,6 +1405,15 @@ class AudiobookScheduler:
                 return
             session.expire_all()
             job = self._owned_job(session, job_id, identity)
+            if (job.config or {}).get("studio"):
+                draft = json.loads((script.parent / "studio.json").read_text(encoding="utf-8"))
+
+                def check_mix():
+                    state = on_control()
+                    if not state["lease_owned"] or state["cancel_requested"]:
+                        raise AudiobookLeaseLost("混音已取消或租约已转移")
+
+                audiobook_studio.render_mix(draft, output_dir, self.storage.studio_assets(job.book_id, job.config), check_mix)
             if revision:
                 self._commit_revision_output(job, edition, output_dir)
             session.expire_all()
@@ -1705,7 +1852,7 @@ class AudiobookScheduler:
                 .first()
             )
             complete = bool(revision) or not bool(job.chapter_selection)
-            if complete and not existing:
+            if complete and not existing and not (job.config or {}).get("studio"):
                 edition.status = "published"
                 edition.published_at = utcnow()
             else:

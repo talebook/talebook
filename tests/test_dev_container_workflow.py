@@ -1,5 +1,8 @@
+import json
 import re
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -19,6 +22,42 @@ def workflow_step(job, name):
         if step.get("name") == name:
             return step
     raise AssertionError(f"workflow step not found: {name}")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux build job runs Bash scripts")
+@pytest.mark.parametrize(
+    "event,changed,platforms",
+    [
+        ("pull_request", "false", ["linux/amd64"]),
+        ("pull_request", "true", ["linux/amd64", "linux/arm/v7"]),
+        ("push", "true", ["linux/amd64", "linux/arm64", "linux/arm/v7"]),
+    ],
+)
+def test_build_matrix(event, changed, platforms, tmp_path):
+    jobs = workflow("build.yml")["jobs"]
+    script = workflow_step(jobs["prepare"], "Set build matrix")["run"]
+    script = script.replace("${{ github.event_name }}", event)
+    script = script.replace("${{ needs.changes.outputs.cross_platform }}", changed)
+    output = tmp_path / "output"
+    subprocess.run(["bash", "-ec", script], env={"GITHUB_OUTPUT": str(output)}, check=True)
+    assert json.loads(output.read_text().removeprefix("matrix="))["platform"] == platforms
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux build job runs Bash scripts")
+@pytest.mark.parametrize("platform", ["linux/arm/v7", "linux/amd64", "linux/arm64"])
+def test_armv7_only_exports_spa(platform, tmp_path):
+    job = workflow("build.yml")["jobs"]["build"]
+    assert "if" not in workflow_step(job, "Build SPA")
+    assert workflow_step(job, "Build SSR")["if"] == "matrix.platform != 'linux/arm/v7'"
+    script = workflow_step(job, "Export digests")["run"].replace("/tmp/digests", str(tmp_path))
+    name = platform.replace("/", "-")
+    ssr = platform != "linux/arm/v7"
+    script = script.replace("${{ steps.pname.outputs.name }}", name).replace("${{ steps.spa.outputs.digest }}", "spa")
+    script = script.replace("${{ steps.ssr.outcome }}", "success" if ssr else "skipped")
+    script = script.replace("${{ steps.ssr.outputs.digest }}", "ssr" if ssr else "")
+    subprocess.run(["bash", "-ec", script], check=True)
+    assert (tmp_path / "spa" / name).read_text().strip() == "spa"
+    assert (tmp_path / "ssr" / name).exists() == ssr
 
 
 def test_build_workflow_only_publishes_the_validated_dev_image_from_master():
@@ -76,6 +115,18 @@ def test_build_workflow_publishes_docker_hub_and_ghcr_from_the_same_build():
         assert manifest["env"]["GHCR_REGISTRY"] == "${{ env.GHCR_REGISTRY }}"
 
 
+def test_windows_image_publish_retries_transient_ghcr_unknown_blob():
+    job = workflow("build.yml")["jobs"]["build-windows"]
+    run = workflow_step(job, "Publish Windows image")["run"]
+
+    assert "$maxAttempts = 6" in run
+    assert "for ($attempt = 1; $attempt -le $maxAttempts; $attempt++)" in run
+    assert "Select-String -SimpleMatch -Quiet 'unknown blob'" in run
+    assert "Retrying the same image push" in run
+    assert "Start-Sleep -Seconds $delay" in run
+    assert "$retryDelays = @(5, 15, 30, 60, 60)" in run
+
+
 def test_build_workflow_filters_docker_jobs_to_image_inputs():
     jobs = workflow("build.yml")["jobs"]
     changes = jobs["changes"]
@@ -93,9 +144,11 @@ def test_build_workflow_filters_docker_jobs_to_image_inputs():
 
     filters = yaml.safe_load(filter_step["with"]["filters"])
     assert filters == {
+        "cross_platform": ["Dockerfile", ".github/workflows/build.yml"],
         "docker": [
             "app/**",
             "webserver/**",
+            "voicebook/**",
             "conf/nginx/**",
             "conf/supervisor/**",
             "docker/**",

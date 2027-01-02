@@ -13,12 +13,26 @@ const MOCK_DIR = path.join(__dirname, 'e2e/mocks');
 // State
 let isInstalled = true;
 let isLoggedIn = true;
+let unreadMessages = [];
+let nextMessageId = 1;
 let isAdmin = true;
+let allowAudioStudio = true;
+let KOBO_SYNC_ENABLED = true;
+const canUseAudioStudio = () => isLoggedIn && (isAdmin || allowAudioStudio);
 let inviteMode = false;
 let isInvited = true;
 let demoMode = false;
 let showNetworkLibrary = true;
+let friendLinks = [];
 let mainPageRequireLogin = false;
+let downloadQuotaSettings = {
+  ENABLE_DOWNLOAD_QUOTA: false,
+  GLOBAL_DOWNLOAD_QUOTA: 0,
+  ENABLE_GUEST_DOWNLOAD_QUOTA: false,
+  GUEST_DOWNLOAD_QUOTA: 10,
+};
+let userDownloadQuotas = { 1: -1, 2: -1 };
+let userDownloadUsed = { 1: 0, 2: 2 };
 let networkSourceState = 'ready';
 let indexOverride = null;
 let readingBooksOverride = null;
@@ -51,11 +65,13 @@ let audiobookManagedEditions = [];
 let audiobookCapacityOk = true;
 let audiobookWorkspace = null;
 let podcastTokenHint = '';
+let koboToken = null;
 let trashBooks = [];
 let importSettings = {
   scan_upload_path: '/mock/scan/dir',
   import_mode: 'copy',
   auto_watch_enabled: false,
+  series_from_folder: false,
   directory_check: {
     status: 'ok',
     path: '/mock/scan/dir',
@@ -147,6 +163,8 @@ const listThemes = () => builtinThemes.map(theme => ({
   active: activeThemeName === theme.name,
 }));
 
+let siteDefaultLocale = '';
+
 const accessControlEnvelope = () => {
   if (!isInstalled) return { err: 'not_installed', msg: 'System not installed' };
   if (inviteMode && !isInvited) return { err: 'not_invited' };
@@ -174,12 +192,25 @@ router.post('/_test/reset', eventHandler(async (event) => {
     isInstalled = true;
   }
   isLoggedIn = body?.loggedIn !== false;
+  unreadMessages = [];
+  nextMessageId = 1;
   isAdmin = body?.admin !== false;
+  allowAudioStudio = body?.allowAudioStudio !== false;
   inviteMode = !!body?.inviteMode;
   isInvited = body?.invited !== false;
+  siteDefaultLocale = '';
   demoMode = !!(body && body.demoMode);
   showNetworkLibrary = body?.showNetworkLibrary !== false;
+  friendLinks = body?.friendLinks ?? [];
   mainPageRequireLogin = body?.mainPageRequireLogin === true;
+  downloadQuotaSettings = {
+    ENABLE_DOWNLOAD_QUOTA: false,
+    GLOBAL_DOWNLOAD_QUOTA: 0,
+    ENABLE_GUEST_DOWNLOAD_QUOTA: false,
+    GUEST_DOWNLOAD_QUOTA: 10,
+  };
+  userDownloadQuotas = { 1: -1, 2: -1 };
+  userDownloadUsed = { 1: 0, 2: 2 };
   networkSourceState = body?.networkSourceState || 'ready';
   indexOverride = body?.indexData || null;
   readingBooksOverride = body?.readingBooks ?? null;
@@ -222,6 +253,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
     scan_upload_path: '/mock/scan/dir',
     import_mode: 'copy',
     auto_watch_enabled: false,
+    series_from_folder: false,
     directory_check: {
       status: 'ok',
       path: '/mock/scan/dir',
@@ -254,9 +286,17 @@ router.post('/_test/reset', eventHandler(async (event) => {
       ]
     : [];
   if (body?.audiobookVersions || body?.audiobookPublished) audiobookPublishedEdition = audiobookEdition();
+  if (body?.secondPerformance) {
+    audiobookManagedEditions.push({
+      ...audiobookEdition(), id: 989, config: { studio: true, studio_title: '第二种演绎' },
+      metadata: { title: '百年孤独 · 多人版' },
+      chapters: [{ ...audiobookChapters[0], title: '多人版开篇' }],
+    });
+  }
   audiobookWorkspace = workspacePayload();
   audiobookCapacityOk = body?.audiobookCapacityOk !== false;
   podcastTokenHint = '';
+  koboToken = null;
   trashBooks = [
     {
       id: 91,
@@ -559,9 +599,9 @@ router.get('/api/book/:bookId/audios', eventHandler((event) => {
     generation: {
       enabled: true,
       compatible,
-      permitted: true,
-      can_generate: audiobookCapacityOk && compatible,
-      can_manage: true,
+      permitted: canUseAudioStudio(),
+      can_generate: canUseAudioStudio() && audiobookCapacityOk && compatible,
+      can_manage: isLoggedIn && isAdmin,
       reason: compatible ? (audiobookCapacityOk ? '' : 'disk.low') : 'format.not_supported',
       health: compatible ? { ok: true, version: 'voicebook-tool 0.4.0', reason: '' } : null,
       capacity: { ok: audiobookCapacityOk, free_bytes: audiobookCapacityOk ? 10737418240 : 1073741824, minimum_bytes: 5368709120 },
@@ -642,7 +682,24 @@ router.post('/_test/audiobook-jobs', eventHandler(async (event) => {
   return { err: 'ok' };
 }));
 
-router.get('/api/audio-jobs', eventHandler(() => {
+router.get('/api/audio-studios', eventHandler((event) => {
+  const ids = getQuery(event).include_legacy === '1'
+    ? new Set(audiobookJobs.filter(job => !job.config?.studio).map(job => job.book_id))
+    : new Set();
+  const projects = [...ids].map(id => {
+    const book = audiobookBook(id);
+    const published = audiobookPublishedEdition?.book_id === id;
+    return {
+      book_id: id, title: book.title, book_title: book.title, author: book.author,
+      legacy: true, cover: book.img, saved_at: 0, published, versions: published ? 1 : 0, published_version: published ? 1 : 0,
+    };
+  });
+  return { err: 'ok', projects };
+}));
+
+router.get('/api/book/:bookId/audio-studio', eventHandler(() => ({ err: 'not_found' })));
+
+router.get('/api/audio-jobs', eventHandler((event) => {
   if (audiobookJobs.length && !audiobookJobs[0].generation) {
     audiobookJobPolls += 1;
     const job = audiobookJobs[0];
@@ -667,7 +724,10 @@ router.get('/api/audio-jobs', eventHandler(() => {
       job.progress = 0.35;
     }
   }
-  return { err: 'ok', jobs: audiobookJobs.map(audiobookJobPayload) };
+  const { job_id, legacy_book_id } = getQuery(event);
+  const jobs = audiobookJobs.filter(job => (!job_id || String(job.id) === job_id)
+    && (!legacy_book_id || (String(job.book_id) === legacy_book_id && !job.config?.studio)));
+  return { err: 'ok', jobs: jobs.map(audiobookJobPayload) };
 }));
 
 router.patch('/api/audio-job/:jobId', eventHandler(async (event) => {
@@ -887,7 +947,7 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
     formats: 3,
     version: '1.0.0',
     users: 5,
-    friends: [],
+    friends: friendLinks,
     show_network_library: showNetworkLibrary,
     main_page_require_login: mainPageRequireLogin,
     opds_enabled: true,
@@ -900,7 +960,10 @@ router.get('/api/user/info', eventHandler(() => accessControlEnvelope() || ({
   },
   user: {
     is_login: isLoggedIn,
+    id: isLoggedIn ? (isAdmin ? 'admin' : 'reader') : '',
     is_admin: isLoggedIn && isAdmin,
+    can_merge_books: isLoggedIn && !demoMode,
+    can_use_audio_studio: canUseAudioStudio(),
     nickname: isLoggedIn ? 'Admin' : '',
     avatar: '',
     extra: historyOverride || {},
@@ -927,11 +990,31 @@ router.get('/api/captcha/config', eventHandler(() => ({
   config: { enabled: false, scenes: {} },
 })));
 
+router.post('/api/user/update', eventHandler(() => {
+  const denied = accessControlEnvelope() || (!isLoggedIn && { err: 'user.need_login', msg: '请先登录' });
+  if (denied) return denied;
+  unreadMessages.push({
+    id: nextMessageId++,
+    title: '',
+    status: 'success',
+    create_time: '2026-12-11 12:00:00',
+    data: { message: 'Settings saved.' },
+  });
+  return { err: 'ok' };
+}));
+
 router.get('/api/user/messages', eventHandler(() => accessControlEnvelope() || ({
   err: 'ok',
-  total: 0,
-  messages: []
+  messages: isLoggedIn ? unreadMessages : [],
 })));
+
+router.post('/api/user/messages', eventHandler(async (event) => {
+  const denied = accessControlEnvelope() || (!isLoggedIn && { err: 'user.need_login', msg: '请先登录' });
+  if (denied) return denied;
+  const { id } = await readBody(event);
+  unreadMessages = unreadMessages.filter(message => message.id !== id);
+  return { err: 'ok' };
+}));
 
 const mockBookCover = `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="240" viewBox="0 0 180 240">
   <defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#23384a"/><stop offset="1" stop-color="#bd752e"/></linearGradient></defs>
@@ -955,6 +1038,8 @@ router.get('/api/index', eventHandler(() => {
   return indexOverride || readJson('api_index.json') || { err: 'error', msg: 'mock not found' };
 }));
 
+router.get('/api/site/locale', eventHandler(() => ({ err: 'ok', site_default_locale: siteDefaultLocale })));
+
 router.get('/api/welcome', eventHandler(() => {
   if (!inviteMode || isInvited) return { err: 'free', msg: 'No invitation required' };
   return { err: 'ok', msg: '', welcome: '请输入访问码' };
@@ -964,6 +1049,7 @@ router.post('/api/admin/install', eventHandler(async (event) => {
   const body = await readBody(event); // or parse multipart/form-data if needed
   // Simple mock
   isInstalled = true;
+  siteDefaultLocale = body?.site_default_locale ?? '';
   return { err: 'ok', msg: 'Install success' };
 }));
 
@@ -979,27 +1065,56 @@ router.get('/api/admin/settings', eventHandler(() => ({
   ],
   settings: {
     site_title: 'Talebook Mock',
+    site_default_locale: siteDefaultLocale,
     ALLOW_REGISTER: true,
     SHOW_NETWORK_LIBRARY: showNetworkLibrary,
     MAIN_PAGE_REQUIRE_LOGIN: mainPageRequireLogin,
     SOCIALS: [],
-    FRIENDS: [],
+    FRIENDS: friendLinks,
     smtp_server: 'smtp.example.com',
     smtp_username: 'user',
     smtp_password: 'password',
     smtp_encryption: 'SSL',
+    ALLOW_AUDIOBOOK_STUDIO: allowAudioStudio,
     AUDIOBOOK_BACKUP_RETENTION: 3,
     DOWNLOAD_FILENAME_FORMAT: 'id-title',
+    ENABLE_KOREADER_SERVICE: true,
+
+    KOBO_SYNC_ENABLED,
+
+    ...downloadQuotaSettings,
+
   }
 })));
 
 router.post('/api/admin/settings', eventHandler(async (event) => {
   const body = await readBody(event);
+  if (body?.site_default_locale !== undefined) {
+    siteDefaultLocale = body.site_default_locale;
+  }
+  if (body?.ALLOW_AUDIOBOOK_STUDIO !== undefined) allowAudioStudio = body.ALLOW_AUDIOBOOK_STUDIO;
   if (body?.SHOW_NETWORK_LIBRARY !== undefined) {
     showNetworkLibrary = body.SHOW_NETWORK_LIBRARY !== false;
   }
+  if (Array.isArray(body?.FRIENDS)) {
+    friendLinks = body.FRIENDS;
+  }
   if (body?.MAIN_PAGE_REQUIRE_LOGIN !== undefined) {
     mainPageRequireLogin = body.MAIN_PAGE_REQUIRE_LOGIN === true;
+  }
+
+  if (body?.KOBO_SYNC_ENABLED !== undefined) {
+    KOBO_SYNC_ENABLED = body.KOBO_SYNC_ENABLED === true;
+  }
+
+  for (const key of ['ENABLE_DOWNLOAD_QUOTA', 'ENABLE_GUEST_DOWNLOAD_QUOTA']) {
+    if (typeof body?.[key] === 'boolean') downloadQuotaSettings[key] = body[key];
+  }
+  for (const key of ['GLOBAL_DOWNLOAD_QUOTA', 'GUEST_DOWNLOAD_QUOTA']) {
+    if (body?.[key] !== undefined && body[key] !== '' && !Number.isNaN(Number(body[key]))) {
+      downloadQuotaSettings[key] = Number(body[key]);
+    }
+
   }
   return { err: 'ok', msg: 'Settings saved' };
 }));
@@ -1069,52 +1184,67 @@ router.get('/api/admin/update', eventHandler(() => ({
 })));
 
 // Admin Users - Use app.use to handle query params
-app.use('/api/admin/users', eventHandler((event) => {
+app.use('/api/admin/users', eventHandler(async (event) => {
   if (event.method === 'GET') {
+    const items = [
+      {
+        id: 1,
+        username: 'admin',
+        email: 'admin@example.com',
+        is_admin: true,
+        is_active: true,
+        is_demo: false,
+        access_time: '2023-01-01 12:00:00',
+        create_time: '2023-01-01 12:00:00',
+        extra: {
+          login_ip: '127.0.0.1',
+          visit_history: Array(10).fill('mock-book-id'),
+          read_history: Array(1).fill('mock-book-id'),
+          download_history: Array(3).fill('mock-book-id'),
+          upload_history: Array(24).fill('mock-book-id')
+        },
+        can_login: true,
+        can_upload: true,
+        can_read: true,
+        can_view: true
+      },
+      {
+        id: 2,
+        username: 'demo',
+        email: 'demo@example.com',
+        is_admin: false,
+        is_active: true,
+        is_demo: true,
+        access_time: '2023-01-01 12:00:00',
+        create_time: '2023-01-01 12:00:00',
+        extra: {},
+        can_login: true,
+        can_upload: false,
+        can_read: true,
+        can_view: true
+      }
+    ];
+    for (const item of items) {
+      const quota = userDownloadQuotas[item.id] ?? -1;
+      item.download_quota = quota;
+      item.download_quota_used = userDownloadUsed[item.id] ?? 0;
+      item.download_quota_limit = quota < 0
+        ? Number(downloadQuotaSettings.GLOBAL_DOWNLOAD_QUOTA)
+        : quota;
+    }
     return {
       err: 'ok',
       users: {
-        total: 2,
-        items: [
-          {
-            id: 1,
-            username: 'admin',
-            email: 'admin@example.com',
-            is_admin: true,
-            is_active: true,
-            is_demo: false,
-            access_time: '2023-01-01 12:00:00',
-            create_time: '2023-01-01 12:00:00',
-            extra: {
-              login_ip: '127.0.0.1',
-              visit_history: Array(10).fill('mock-book-id'),
-              read_history: Array(1).fill('mock-book-id'),
-              download_history: Array(3).fill('mock-book-id'),
-              upload_history: Array(24).fill('mock-book-id')
-            },
-            can_login: true,
-            can_upload: true,
-            can_read: true
-          },
-          {
-            id: 2,
-            username: 'demo',
-            email: 'demo@example.com',
-            is_admin: false,
-            is_active: true,
-            is_demo: true,
-            access_time: '2023-01-01 12:00:00',
-            create_time: '2023-01-01 12:00:00',
-            extra: {},
-            can_login: true,
-            can_upload: false,
-            can_read: true
-          }
-        ]
+        total: items.length,
+        items,
       }
     };
   }
   if (event.method === 'POST') {
+    const body = await readBody(event);
+    if (body?.id && body.download_quota !== undefined) {
+      userDownloadQuotas[body.id] = Number(body.download_quota);
+    }
     return { err: 'ok', msg: 'User updated' };
   }
 }));
@@ -1125,7 +1255,7 @@ app.use('/api/admin/book/list', eventHandler(() => {
   return {
     err: 'ok',
     total: books.length,
-    items: books
+    items: books.map(book => ({ ...book, can_merge: isLoggedIn && !demoMode }))
   };
 }));
 
@@ -1207,6 +1337,16 @@ app.use('/api/admin/scan/list', eventHandler(() => ({
   ]
 })));
 
+router.get('/api/admin/import/email/settings', eventHandler(() => ({
+    err: 'ok',
+    settings: { enabled: false, host: '', port: 993, username: '', has_password: false, pulling: false, queue_revision: 0 },
+})));
+
+router.get('/api/admin/import/task', eventHandler(() => ({
+    err: 'ok',
+    task: { active: false, cancelled: false, kind: '', processed: 0, failed: 0 },
+})));
+
 router.get('/api/admin/import/settings', eventHandler(() => ({
   err: 'ok',
   settings: importSettings
@@ -1219,6 +1359,7 @@ router.post('/api/admin/import/settings', eventHandler(async (event) => {
     scan_upload_path: body.scan_upload_path,
     import_mode: body.import_mode,
     auto_watch_enabled: !!body.auto_watch_enabled,
+    series_from_folder: body.series_from_folder ?? importSettings.series_from_folder,
     directory_check: {
       status: 'ok',
       path: body.scan_upload_path,
@@ -1294,6 +1435,11 @@ router.get('/api/admin/import/watch/status', eventHandler(() => ({
   watch_status: importSettings.watch_status
 })));
 
+router.get('/api/admin/import/task', eventHandler(() => ({
+  err: 'ok',
+  task: { active: false, kind: null, cancelled: false, processed: 0, failed: 0 }
+})));
+
 router.post('/api/admin/scan/run', eventHandler(() => ({
   err: 'ok',
   msg: 'Scan started'
@@ -1325,15 +1471,34 @@ router.get('/api/recent', eventHandler(() => {
   return readJson('api_recent.json') || { err: 'error', msg: 'mock not found' };
 }));
 
-router.get('/api/library', eventHandler(() => {
+router.get('/api/library', eventHandler((event) => {
+  const params = getQuery(event);
+  const query = String(params.query || '').trim().toLowerCase();
+  const title = String(params.title || '').trim().toLowerCase();
+  const formats = [params.format ?? ''].flat().flatMap(value => value.split(','))
+    .map(value => value.trim().toUpperCase()).filter(value => value && value !== '全部');
   const data = readJson('api_recent.json') || { title: '本地书库', total: 0, books: [] };
   const books = (data.books || []).map((book, index) => ({
     ...book,
+    can_merge: isLoggedIn && !demoMode,
+    available_formats: (book.available_formats || []).map(value => value.toUpperCase()),
     state: { read_state: index === 0 ? 2 : 0 },
-  }));
+  })).filter(book => {
+    const bookTitle = book.title.toLowerCase();
+    const matchesQuery = `${book.title} ${book.authors.join(' ')}`.toLowerCase().includes(query);
+    return matchesQuery && bookTitle.includes(title)
+      && (!formats.length || formats.some(format => book.available_formats.includes(format)));
+  });
+  const start = Math.max(0, Number.parseInt(params.start, 10) || 0);
+  const size = Number.parseInt(params.size, 10);
+  const stream = params.stream === '1';
+  const pageSize = stream || Number.isNaN(size) ? 60 : Math.min(60, Math.max(1, size));
+  const meta = { err: 'ok', title: '本地书库', total: books.length };
+  const page = books.slice(start, start + pageSize);
+  if (!stream) return { ...meta, books: page };
   const lines = [
-    JSON.stringify({ err: 'ok', title: '本地书库', total: books.length }),
-    ...books.map(book => JSON.stringify(book)),
+    JSON.stringify(meta),
+    ...page.map(book => JSON.stringify(book)),
   ];
   return new Response(`${lines.join('\n')}\n`, {
     headers: { 'Content-Type': 'application/x-ndjson' },
@@ -1396,16 +1561,265 @@ router.get('/api/reading', eventHandler(() => ({
 })));
 
 // Search
+const mockSearchFields = [
+  { name: 'title', type: 'text', ops: ['contains', 'exact'], negate: true, label: '书名' },
+  { name: 'author', type: 'text', ops: ['contains', 'exact'], negate: true, label: '作者' },
+  { name: 'tag', type: 'text', ops: ['contains', 'exact'], negate: true, label: '标签' },
+  { name: 'publisher', type: 'text', ops: ['contains', 'exact'], negate: true, label: '出版社' },
+  { name: 'series', type: 'text', ops: ['contains', 'exact'], negate: true, label: '丛书' },
+  { name: 'format', type: 'text', ops: ['contains', 'exact'], negate: true, label: '格式' },
+  { name: 'rating', type: 'rating', ops: ['range'], negate: true, min: 0, max: 5, label: '评分' },
+  { name: 'pubdate', type: 'date', ops: ['range'], negate: true, label: '出版日期' },
+];
+
+router.get('/api/search/fields', eventHandler(() => ({
+  err: 'ok',
+  schema_version: 1,
+  fields: mockSearchFields,
+  text_ops: ['contains', 'exact'],
+  range_ops: ['range'],
+  sort: {
+    fields: [
+      { name: 'title', label: '书名' },
+      { name: 'author', label: '作者' },
+      { name: 'tag', label: '标签' },
+      { name: 'publisher', label: '出版社' },
+      { name: 'series', label: '丛书' },
+      { name: 'format', label: '格式' },
+      { name: 'rating', label: '评分' },
+      { name: 'pubdate', label: '出版日期' },
+      { name: 'timestamp', label: '入库时间' },
+      { name: 'id', label: '编号' },
+    ],
+    orders: ['asc', 'desc'],
+    default: 'relevance',
+  },
+  limits: { max_clauses: 20, max_text_length: 200, max_raw_length: 500, max_raw_depth: 8, max_rating: 5 },
+  raw: { enabled: true, max_length: 500, max_depth: 8, fields: ['title', 'authors', 'author', 'tags', 'tag', 'publisher', 'series', 'formats', 'format', 'rating', 'pubdate'] },
+})));
+
+const mockFieldValues = (book, field) => {
+  if (field === 'title') return [book.title || ''];
+  if (field === 'author') return book.authors || [book.author || ''];
+  if (field === 'tag') return book.tags || [];
+  if (field === 'publisher') return [book.publisher || ''];
+  if (field === 'series') return [book.series || ''];
+  if (field === 'format') return book.available_formats || [];
+  return [];
+};
+
+const mockClauseExpression = (clause) => {
+  const calibre = { author: 'authors', tag: 'tags', format: 'formats' }[clause.field] || clause.field;
+  if (clause.field === 'rating' || clause.field === 'pubdate') {
+    const parts = [];
+    if (clause.min !== null && clause.min !== undefined && clause.min !== '') parts.push(`${calibre}:>=${clause.min}`);
+    if (clause.max !== null && clause.max !== undefined && clause.max !== '') parts.push(`${calibre}:<=${clause.max}`);
+    let expression = parts.join(' and ');
+    if (parts.length > 1) expression = `(${expression})`;
+    return clause.negate ? `not (${expression})` : expression;
+  }
+  const escapeQuoted = value => String(value || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  let expression = clause.op === 'exact'
+    ? `${calibre}:"=${escapeQuoted(clause.value)}`
+    : `${calibre}:"${escapeQuoted('\\' + String(clause.value || ''))}"`;
+  return clause.negate ? `not (${expression})` : expression;
+};
+
+const mockClauseText = (clause) => {
+  const labels = { title: '书名', author: '作者', tag: '标签', publisher: '出版社', series: '丛书', format: '格式', rating: '评分', pubdate: '出版日期' };
+  const label = labels[clause.field] || clause.field;
+  let text;
+  if (clause.field === 'rating' || clause.field === 'pubdate') {
+    if (clause.min !== null && clause.min !== undefined && clause.min !== '' && clause.max !== null && clause.max !== undefined && clause.max !== '') {
+      text = `${label}在 ${clause.min} 至 ${clause.max} 之间`;
+    } else if (clause.min !== null && clause.min !== undefined && clause.min !== '') {
+      text = `${label}不低于 ${clause.min}`;
+    } else {
+      text = `${label}不高于 ${clause.max}`;
+    }
+  } else if (clause.op === 'exact') {
+    text = `${label}等于“${clause.value}”`;
+  } else {
+    text = `${label}包含“${clause.value}”`;
+  }
+  return clause.negate ? `排除：${text}` : text;
+};
+
+const mockClauseMatches = (book, clause) => {
+  let matched = false;
+  if (clause.field === 'rating') {
+    const rating = Math.floor(Number(book.rating || 0) / 2);
+    const min = clause.min === null || clause.min === undefined || clause.min === '' ? null : Number(clause.min);
+    const max = clause.max === null || clause.max === undefined || clause.max === '' ? null : Number(clause.max);
+    matched = (min === null || rating >= min) && (max === null || rating <= max);
+  } else if (clause.field === 'pubdate') {
+    const value = String(book.pubdate || '').slice(0, 10);
+    const min = clause.min ? (String(clause.min).length === 4 ? `${clause.min}-01-01` : String(clause.min)) : null;
+    const max = clause.max ? (String(clause.max).length === 4 ? `${clause.max}-12-31` : String(clause.max)) : null;
+    matched = (!min || value >= min) && (!max || value <= max);
+  } else {
+    const values = mockFieldValues(book, clause.field).map(item => String(item).toLowerCase());
+    const needle = String(clause.value || '').toLowerCase();
+    matched = clause.op === 'exact' ? values.includes(needle) : values.some(item => item.includes(needle));
+  }
+  return clause.negate ? !matched : matched;
+};
+
+const parseMockFilters = (raw) => {
+  if (!raw) return { filters: null, error: null };
+  try {
+    const payload = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!payload || typeof payload !== 'object' || !Array.isArray(payload.clauses) || !payload.clauses.length) {
+      return { filters: null, error: { path: 'filters.clauses', code: 'clauses.empty', message: '请至少添加一个筛选条件' } };
+    }
+    if (payload.match && !['all', 'any'].includes(payload.match)) {
+      return { filters: null, error: { path: 'filters.match', code: 'match.invalid', message: '顶层组合只能是全部满足或任一满足' } };
+    }
+    for (const [index, clause] of payload.clauses.entries()) {
+      if (!clause || !mockSearchFields.some(field => field.name === clause.field)) {
+        return { filters: null, error: { path: `filters.clauses[${index}].field`, code: 'field.unsupported', message: '不支持的筛选字段' } };
+      }
+      if (clause.field === 'rating' || clause.field === 'pubdate') {
+        if ((clause.min === undefined || clause.min === null || clause.min === '') && (clause.max === undefined || clause.max === null || clause.max === '')) {
+          return { filters: null, error: { path: `filters.clauses[${index}].min`, code: 'range.required', message: '请至少填写范围的一个端点' } };
+        }
+      } else if (!String(clause.value ?? '').trim()) {
+        return { filters: null, error: { path: `filters.clauses[${index}].value`, code: 'value.required', message: '请输入筛选值' } };
+      }
+    }
+    return { filters: payload, error: null };
+  } catch {
+    return { filters: null, error: { path: 'filters', code: 'filters.invalid_json', message: '筛选条件不是有效的 JSON' } };
+  }
+};
+
 router.get('/api/search', eventHandler((event) => {
   const query = getQuery(event);
-  const name = query.name || '';
-  const books = readJson('books.json') || [];
-  const filtered = books.filter(b => b.title.includes(name));
+  const name = String(query.name || '').trim();
+  const { filters, error } = parseMockFilters(query.filters);
+  if (error) {
+    return { err: 'params.search.invalid', msg: '搜索条件有误', errors: [error] };
+  }
+  if (!name && !filters) {
+    return { err: 'params.invalid', msg: '请输入搜索关键字' };
+  }
+  let books = readJson('books.json') || [];
+  const clauses = [];
+  if (filters) {
+    const match = filters.match === 'any' ? 'any' : 'all';
+    const normalizedClauses = [];
+    let canonical;
+    if (name) {
+      const escaped = name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      clauses.push({ index: 0, kind: 'keyword', op: 'contains', value: name, text: `关键词“${name}”`, canonical: `"${escaped}"` });
+      books = books.filter(book => (`${book.title || ''} ${(book.authors || []).join(' ')}`).includes(name));
+    }
+    for (const [index, clause] of filters.clauses.entries()) {
+      clauses.push({
+        index,
+        kind: 'filter',
+        field: clause.field,
+        op: clause.field === 'rating' || clause.field === 'pubdate' ? 'range' : (clause.op || 'contains'),
+        negate: Boolean(clause.negate),
+        text: mockClauseText(clause),
+        canonical: mockClauseExpression(clause),
+        ...(clause.field === 'rating' || clause.field === 'pubdate' ? { min: clause.min ?? null, max: clause.max ?? null } : { value: clause.value }),
+      });
+      normalizedClauses.push(clause.field === 'rating' || clause.field === 'pubdate'
+        ? { field: clause.field, op: 'range', min: clause.min ?? null, max: clause.max ?? null, negate: Boolean(clause.negate) }
+        : { field: clause.field, op: clause.op || 'contains', value: String(clause.value || '').trim(), negate: Boolean(clause.negate) });
+    }
+    const connector = match === 'any' ? ' or ' : ' and ';
+    const filterExpression = filters.clauses.map(mockClauseExpression).join(connector);
+    const keywordClause = name ? clauses[0] : null;
+    const filterText = (match === 'any' ? '任一满足：' : '全部满足：') + filters.clauses.map(mockClauseText).join(match === 'any' ? ' 或 ' : ' 且 ');
+    canonical = keywordClause ? `(${keywordClause.canonical}) and (${filterExpression})` : filterExpression;
+    const humanReadable = keywordClause ? `${keywordClause.text}；${filterText}` : filterText;
+    books = books.filter(book => {
+      const matched = filters.clauses.map(clause => mockClauseMatches(book, clause));
+      return match === 'any' ? matched.some(Boolean) : matched.every(Boolean);
+    });
+    const sortField = query.sort ? String(query.sort) : '';
+    const sortOrder = query.order === 'desc' ? 'desc' : 'asc';
+    if (sortField) {
+      const sortValue = book => {
+        if (sortField === 'author') return (book.authors || []).join(' ').toLowerCase();
+        if (sortField === 'rating') return Number(book.rating || 0);
+        if (sortField === 'pubdate' || sortField === 'timestamp') return String(book[sortField] || '');
+        return String(book[sortField] || '').toLowerCase();
+      };
+      books = books.slice().sort((a, b) => {
+        const av = sortValue(a);
+        const bv = sortValue(b);
+        const result = av < bv ? -1 : av > bv ? 1 : 0;
+        return sortOrder === 'desc' ? -result : result;
+      });
+    }
+    const total = books.length;
+    const start = Number(query.start) || 0;
+    const size = Number(query.size) || 60;
+    return {
+      err: 'ok',
+      title: `搜索：${name || humanReadable}`,
+      total,
+      hit_count: total,
+      canonical_query: canonical,
+      human_readable: humanReadable,
+      clauses,
+      books: books.slice(start, start + size),
+      search: {
+        mode: 'structured',
+        schema_version: 1,
+        canonical_query: canonical,
+        human_readable: humanReadable,
+        match,
+        keyword: name,
+        clauses,
+        filters: { schema_version: 1, match, clauses: normalizedClauses },
+        sort: sortField || null,
+        order: sortField ? sortOrder : null,
+        hit_count: total,
+      },
+    };
+  }
+  books = books.filter(b => b.title.includes(name));
+  if (query.sort) {
+    const sortField = String(query.sort);
+    const sortOrder = query.order === 'desc' ? 'desc' : 'asc';
+    books = books.slice().sort((a, b) => {
+      let av = sortField === 'rating' ? Number(a.rating || 0) : String(a[sortField] || '').toLowerCase();
+      let bv = sortField === 'rating' ? Number(b.rating || 0) : String(b[sortField] || '').toLowerCase();
+      const result = av < bv ? -1 : av > bv ? 1 : 0;
+      return sortOrder === 'desc' ? -result : result;
+    });
+  }
+  const total = books.length;
+  const start = Number(query.start) || 0;
+  const size = Number(query.size) || 60;
+  const rawClauses = [{ index: 0, kind: 'raw', text: `原始查询：${name}`, canonical: name }];
   return {
     err: 'ok',
     title: `搜索：${name}`,
-    total: filtered.length,
-    books: filtered
+    total,
+    hit_count: total,
+    canonical_query: name,
+    human_readable: `原始查询：${name}`,
+    clauses: rawClauses,
+    books: books.slice(start, start + size),
+    search: {
+      mode: 'raw',
+      schema_version: 1,
+      canonical_query: name,
+      human_readable: `原始查询：${name}`,
+      match: null,
+      keyword: '',
+      raw_query: name,
+      clauses: rawClauses,
+      filters: null,
+      sort: query.sort ? String(query.sort) : null,
+      order: query.sort ? (query.order === 'desc' ? 'desc' : 'asc') : null,
+      hit_count: total,
+    },
   };
 }));
 
@@ -1484,6 +1898,55 @@ router.post('/api/book/:id/readstate', eventHandler(async (event) => {
     err: 'ok',
     msg: 'Reading state updated',
   };
+}));
+
+// Book detail pages load the public review summary/list for every visitor and
+// the current reader's review for signed-in users. Keep these endpoints
+// successful in the shared browser mock so unrelated detail-page tests do not
+// open the global HTTP error dialog on an unhandled 404.
+router.get('/api/book/:id/social-stats', eventHandler(() => ({
+  err: 'ok',
+  rating_average: null,
+  rating_count: 0,
+  reading_count: 0,
+  finished_count: 0,
+  favorite_count: 0,
+  recommend_count: 0,
+})));
+
+router.get('/api/book/:id/reviews', eventHandler(() => ({
+  err: 'ok',
+  reviews: [],
+  total: 0,
+})));
+
+router.get('/api/book/:id/review', eventHandler(() => {
+  if (!isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
+  return { err: 'ok', review: null };
+}));
+
+router.get('/api/user/kobo', eventHandler(() => ({
+  err: 'ok',
+  enabled: true,
+  token: koboToken,
+  endpoint_path: koboToken ? `/kobo/${koboToken}` : null,
+  device_count: koboToken ? 1 : 0,
+})));
+
+router.post('/api/user/kobo', eventHandler(() => {
+  koboToken = 'mock-kobo-token';
+  return {
+    err: 'ok',
+    enabled: true,
+    token: koboToken,
+    endpoint_path: `/kobo/${koboToken}`,
+    device_count: 1,
+  };
+}));
+
+router.delete('/api/user/kobo', eventHandler(() => {
+  koboToken = null;
+  return { err: 'ok', msg: 'Kobo 同步地址已重置' };
 }));
 
 router.get('/api/user/devices', eventHandler(() => {
@@ -1722,20 +2185,6 @@ router.get('/api/plugins/tools/books', eventHandler(() => ({
   books: [{ id: 1, title: '测试书', authors: ['测试作者'], formats: ['EPUB', 'TXT'] }],
 })));
 
-router.get('/api/plugins/tools/book-actions', eventHandler((event) => {
-  const bookId = Number(getQuery(event).book_id || 0);
-  const installation = pluginInstallations.find(item => item.plugin_key === 'talebook.tool.txt-fixer');
-  const actions = installation?.enabled && installation.status === 'active' && bookId === 1
-    ? [{
-        plugin_key: 'talebook.tool.txt-fixer',
-        name: 'TXT 编码修复',
-        icon: 'mdi-file-restore-outline',
-        route: '/plugins/txt-fixer',
-      }]
-    : [];
-  return { err: 'ok', actions };
-}));
-
 async function mockWereadFeature(pluginKey, action, body) {
   if (pluginKey !== 'talebook.combo.weread') return { err: 'plugin.feature_not_supported', msg: 'Plugin feature is not supported' };
   if (body?.credentials?.api_key) wereadConfigured = true;
@@ -1834,6 +2283,10 @@ router.post('/api/book/:id/media_type', eventHandler(async (event) => {
     media_type_locked: true,
   };
 }));
+
+router.get('/api/book/:id/versions', eventHandler(() => ({
+  err: 'ok', can_edit: false, version_type: null, versions: [],
+})));
 
 router.get('/api/book/:id', eventHandler((event) => {
   const id = getRouterParam(event, 'id');
@@ -2113,6 +2566,45 @@ let pluginConnections = pluginInstallations
 let opdsServiceEnabled = true;
 let pluginMetadataPreferences = { auto_fill_meta: false, auto_fill_keep_cover: false };
 let globalPluginDevices = [];
+
+const toolInputFormats = { 'talebook.tool.txt-fixer': ['TXT'] };
+
+function findCatalogPlugins({ capability, book_id: bookId }, requiresBook = false) {
+  if (!isLoggedIn) return { err: 'user.need_login' };
+  if (!isAdmin) return { err: 'permission.not_admin' };
+
+  let bookFormats;
+  if (bookId !== undefined || requiresBook) {
+    if (!/^\d+$/.test(bookId) || Number(bookId) <= 0) return { err: 'params.invalid' };
+    const data = readJson(`api_book_${Number(bookId)}.json`);
+    if (!data?.book) return { err: 'book.not_found' };
+    bookFormats = new Set((data.book.files || []).map(file => file.format.toUpperCase()));
+  }
+
+  const plugins = pluginInstallations
+    .filter(installation => installation.enabled && installation.status === 'active')
+    .map(installation => installation.definition)
+    .filter(definition => !capability || definition.capabilities.includes(capability))
+    .filter(definition => !bookFormats || toolInputFormats[definition.plugin_key]?.some(format => bookFormats.has(format)))
+    .map(definition => ({
+      plugin_key: definition.plugin_key,
+      name: definition.name,
+      capabilities: definition.capabilities,
+      icon: definition.ui?.icon || 'mdi-puzzle-outline',
+      route: definition.ui?.manage_route || null,
+    }));
+  return { err: 'ok', plugins };
+}
+
+router.get('/api/plugins/list', eventHandler(event => findCatalogPlugins(getQuery(event))));
+
+router.get('/api/plugins/tools/book-actions', eventHandler((event) => {
+  const result = findCatalogPlugins({ capability: 'integrations.tool', book_id: getQuery(event).book_id }, true);
+  if (['params.invalid', 'book.not_found'].includes(result.err)) return { err: 'booktools.failed' };
+  if (result.err !== 'ok') return result;
+  const actions = result.plugins.filter(plugin => plugin.route).map(({ plugin_key, name, icon, route }) => ({ plugin_key, name, icon, route }));
+  return { err: 'ok', actions };
+}));
 
 router.get('/api/admin/plugins', eventHandler(() => ({
   err: 'ok',

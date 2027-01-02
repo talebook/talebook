@@ -457,16 +457,19 @@ class OpdsHandler(BaseHandler):
             return self.send_opds_disabled()
 
     def prepare(self):
-        self.set_hosts()
-        self.set_i18n()
-        self.process_auth_header()
-        self.should_be_installed()
-        # 跳过私人图书馆模式检查，让OPDS服务不受限制
-        self.should_be_invited()
-        # 检查 OPDS 是否启用，统一放到基类中
-        # self.should_enable_opds()
+        # Share the common request gates with all other handlers:
+        # maintenance mode, upgrade request counting, version header, auth,
+        # installed/invite checks and demo policy.
+        super().prepare()
+        # 检查 OPDS 是否启用，统一放到基类中；v1 重定向提示，v2 返回 404
+        self.should_enable_opds()
 
     def categories(self):
+        if not self.can_view_books():
+            return {}
+        private_ids = self._get_private_book_ids()
+        if private_ids:
+            return self.cache.get_categories(book_ids=set(self.cache.all_book_ids()) - private_ids)
         return self.db.get_categories()
 
     def render_navigation(self, feed, updated):
@@ -812,16 +815,19 @@ class OpdsSearch(OpdsHandler):
 class Opds2Handler(OpdsHandler):
     allow_empty_acquisition = True
 
+    def send_opds_disabled(self):
+        raise web.HTTPError(404)
+
     def prepare(self):
         super().prepare()
-        if not CONF.get("OPDS_ENABLED", False):
-            raise web.HTTPError(404)
         # OPDS 客户端使用公开 URL。先去掉站点路径，再接代理配置的 OPDS 前缀，避免重复拼接。
         public_origin = self.site_url.removesuffix(BASE_PATH)
         self.public_prefix = urljoin(public_origin, CONF["opds_url_prefix"] or BASE_PATH).rstrip("/")
         self.catalog_url = self.public_prefix + "/opds/v2"
 
     def categories(self):
+        if not self.can_view_books():
+            return {}
         private_ids = self._get_private_book_ids()
         if private_ids:
             return self.cache.get_categories(book_ids=set(self.cache.all_book_ids()) - private_ids)

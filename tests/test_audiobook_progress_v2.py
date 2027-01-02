@@ -21,6 +21,7 @@ from tests.test_audiobook_reliability import (
 from webserver import models
 from webserver.handlers.audiobook import _job_dict
 from webserver.services.audiobook import (
+    CALL_TRACE_FILE,
     PROGRESS_SCHEMA,
     AudiobookStorage,
     VoicebookProcess,
@@ -311,8 +312,88 @@ def test_cancel_at_publication_boundary_does_not_complete(running_job):
     assert f.job.progress == 0
 
 
+def test_extended_edge_catalog_is_manual_only(tmp_path):
+    from book2audio.edge_voices import edge_voices
+    from book2audio.script import ScriptCharacter
+    from book2audio.tool_pipeline import speakable_pattern
+    from book2audio.voice_casting import EDGE_VOICES, assign_cast
+
+    role = ScriptCharacter(name="旁白")
+    assert assign_cast([role], [], "edgetts")["旁白"].voice in {v.voice_id for v in EDGE_VOICES}
+    pattern = speakable_pattern("edgetts")
+    assert pattern.search("Добрый день") and pattern.search("مرحبًا")
+    assert not pattern.search("……？！ — _")
+    for item in edge_voices():
+        role.voice_overrides = {"edgetts": item["voice_id"]}
+        assert assign_cast([role], [], "edgetts")["旁白"].voice == item["voice_id"]
+    role.voice_overrides = {"edgetts": "unknown"}
+    with pytest.raises(ValueError):
+        assign_cast([role], [], "edgetts")
+    process = VoicebookProcess(AudiobookStorage(tmp_path))
+    with mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "voicebook-tool"}):
+        assert process.builtin
+    with mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": ["external", "tool"]}):
+        assert not process.builtin
+
+
+def test_edge_default_admits_ten_simultaneous_segments_and_preserves_budget(tmp_path):
+    from book2audio.edge_budget import EdgeBudget
+
+    worker = VoicebookProcess(AudiobookStorage(tmp_path))
+    args = worker.generation_options("edgetts")
+    assert args[args.index("--concurrency") + 1] == args[args.index("--edge-max-concurrency") + 1] == "10"
+    assert args[args.index("--edge-interval") + 1] == "0"
+    path = args[args.index("--edge-budget-path") + 1]
+    old = EdgeBudget(path)
+    assert old.poll("legacy").admitted
+    old.start("legacy")
+    assert not old.poll("waiting").admitted
+    worker.generation_options("edgetts")
+    EdgeBudget(path)
+    old.finish("legacy")
+    worker.generation_options("edgetts")
+    EdgeBudget(path)
+    old.abandon("waiting")
+    with old.connect() as db:
+        db.execute("UPDATE state SET cooldown_until=123, rate_limits=2")
+        before = db.execute("SELECT next_start FROM state").fetchone()[0]
+    worker.generation_options("edgetts")
+    budget = EdgeBudget(path, interval=0, concurrency=10)
+    with budget.connect() as db:
+        row = db.execute("SELECT next_start,requests,window_requests,cooldown_until,rate_limits FROM state").fetchone()
+        assert tuple(row) == (before, 1, 1, 123, 2)
+        db.execute("UPDATE state SET next_start=0")
+    for index in range(10):
+        assert budget.poll(str(index)).admitted
+        budget.start(str(index))
+    assert budget.poll("extra").reason == "global_concurrency"
+
+
+def test_does_not_modify_other_edge_budgets(tmp_path):
+    from book2audio.edge_budget import EdgeBudget
+
+    worker = VoicebookProcess(AudiobookStorage(tmp_path))
+    path = tmp_path / "rate-limits/edge-budget.sqlite3"
+    EdgeBudget(path)
+    worker.generation_options("qwen3tts")
+    for config in ({"VOICEBOOK_EDGE_BUDGET_PATH": str(path)}, {"VOICEBOOK_EDGE_REQUEST_LIMIT": 100}):
+        with mock.patch.dict("webserver.services.audiobook.CONF", config):
+            worker.generation_options("edgetts")
+        EdgeBudget(path)
+
+
+def test_invalid_edge_budget_reports_an_actionable_error(tmp_path):
+    worker = VoicebookProcess(AudiobookStorage(tmp_path))
+    path = tmp_path / "rate-limits/edge-budget.sqlite3"
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(b"invalid database" * 64)
+    with pytest.raises(ValueError, match="Edge 共享预算"):
+        worker.generation_options("edgetts")
+
+
 def test_all_workers_books_engines_use_same_budget_and_configuration(tmp_path):
-    config = {"VOICEBOOK_EDGE_BUDGET_PATH": "", "VOICEBOOK_EDGE_INTERVAL": 7, "VOICEBOOK_EDGE_MAX_CONCURRENCY": 2}
+    config = {"VOICEBOOK_EDGE_BUDGET_PATH": "", "VOICEBOOK_EDGE_INTERVAL": 7, "VOICEBOOK_EDGE_MAX_CONCURRENCY": 2,
+              "VOICEBOOK_EDGE_CONCURRENCY": 1}
     with mock.patch.dict("webserver.services.audiobook.CONF", config):
         options = [
             VoicebookProcess(AudiobookStorage(tmp_path)).generation_options(engine)
@@ -350,6 +431,43 @@ def test_subprocess_receives_registered_identity_and_shared_options(running_job)
     assert args[args.index("--task-id") + 1] == f"talebook-job-{f.job.id}"
     assert args[args.index("--edge-budget-path") + 1] == str(f.storage.root / "rate-limits/edge-budget.sqlite3")
     assert not json.loads((f.storage.job_dir(f.job.id) / "events.jsonl").read_text()).get("snapshot")
+
+
+def test_trace_path_is_private_to_studio_generation_and_survives_temporary_cleanup(running_job):
+    f = running_job
+    process = VoicebookProcess(f.storage)
+    job_dir = f.storage.job_dir(f.job.id)
+    with (
+        mock.patch.dict(os.environ, {"VOICEBOOK_TRACE_PATH": "shared.sqlite3"}),
+        mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "voicebook-tool"}),
+        mock.patch("webserver.services.audiobook.subprocess.Popen") as popen,
+    ):
+        popen.return_value.poll.return_value = popen.return_value.wait.return_value = 0
+        for studio, action in [(False, "generate"), (True, "inspect"), (True, "generate")]:
+            f.job.config = {"studio": studio}
+            process.run(f.job, [action, "book.script"], lambda _event: None)
+            path = popen.call_args.kwargs["env"].get("VOICEBOOK_TRACE_PATH")
+            expected = str(job_dir / CALL_TRACE_FILE) if studio and action == "generate" else None
+            assert path == expected
+
+    f.job.status = "failed"
+    f.job.update_time = datetime.datetime.now() - datetime.timedelta(days=30)
+    f.session.commit()
+    (job_dir / CALL_TRACE_FILE).touch()
+    (job_dir / "temporary").touch()
+    # A fresh runner's monotonic clock may still be inside the maintenance interval.
+    with (
+        mock.patch.dict("webserver.services.audiobook.CONF", {"AUDIOBOOK_MAINTENANCE_SECONDS": 3600}),
+        mock.patch("webserver.services.audiobook.time", wraps=time) as clock,
+    ):
+        f.scheduler._last_maintenance = 5
+        clock.monotonic.return_value = 10
+        f.scheduler._run_maintenance()
+        assert (job_dir / "temporary").is_file()
+        clock.monotonic.return_value = 3605
+        f.scheduler._run_maintenance()
+    assert (job_dir / CALL_TRACE_FILE).is_file()
+    assert not (job_dir / "temporary").exists()
 
 
 def test_pinned_voicebook_generates_real_audio_and_host_publishes(running_job):
@@ -439,3 +557,43 @@ else:
     assert not admission["admitted"]
     assert admission["reason"] in {"request_interval", "global_concurrency"}
     assert "configuration-rejected" in result.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows packages the Calibre wrapper instead of the console script")
+def test_studio_inspect_uses_same_script_and_cast_as_cli(tmp_path):
+    book = tmp_path / "dialogue.txt"
+    book.write_text("第一章 来客\n杨间说道：“屋里有人吗？”\n老妇人回答：“在这里。”\n杨间道：“谢谢。”", encoding="utf-8")
+    storage = AudiobookStorage(tmp_path)
+    job = SimpleNamespace(
+        id=74,
+        config={"studio": True},
+        data={"voicebook_invocation": {"version": 2, "task_id": "review", "attempt_id": "test-74"}},
+    )
+    events = []
+    cli, studio = tmp_path / "cli/book.script", tmp_path / "studio/book.script"
+    subprocess.run(["voicebook-tool", "inspect", str(book), "-o", str(cli)], check=True)
+    with mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "voicebook-tool"}):
+        VoicebookProcess(storage).run(job, ["inspect", str(book), "-o", str(studio)], events.append)
+    assert cli.read_bytes() == studio.read_bytes()
+    preview = json.loads((storage.job_dir(74) / "casting.json").read_bytes())
+    assert preview["attempt_id"] == "test-74"
+    assert {row["name"] for row in preview["characters"]} >= {"杨间", "旁白", "老妇人"}
+    assert events[-1]["event"] == "completed"
+
+
+def test_only_selected_builtin_provider_receives_credential(tmp_path):
+    process = VoicebookProcess(AudiobookStorage(tmp_path))
+    openai, doubao = "VOICEBOOK_OPENAI_API_KEY", "VOICEBOOK_DOUBAO_API_KEY"
+    with mock.patch.dict("webserver.services.audiobook.CONF", {
+        "VOICEBOOK_COMMAND": "voicebook-tool", openai: "openai-secret", doubao: "doubao-secret",
+    }), mock.patch.dict(os.environ, {openai: "env-secret", doubao: "env-secret"}):
+        assert set(process.engines()) == {"edgetts", "qwen3tts", "openai", "doubao", "doubao3"}
+        for engine, sent, omitted in [("openai", openai, doubao), ("doubao", doubao, openai), ("doubao3", doubao, openai)]:
+            env = process.environment(engine)
+            assert env[sent] == ("openai-secret" if sent == openai else "doubao-secret") and omitted not in env
+            assert env[sent] not in str(process.generation_options(engine))
+        assert not {openai, doubao}.intersection(process.environment("edgetts"))
+        with mock.patch.dict("webserver.services.audiobook.CONF", {"VOICEBOOK_COMMAND": "custom"}):
+            assert "openai" not in process.engines()
+            with pytest.raises(ValueError):
+                process.environment("openai")

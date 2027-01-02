@@ -128,6 +128,32 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
         finally:
             conf["SHOW_NETWORK_LIBRARY"] = previous_show_network_library
 
+    def test_cloud_speech_credentials_are_write_only_and_removed_explicitly(self):
+        conf = loader.get_settings()
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value=tmpdir),
+            mock.patch.dict(conf, nuxt_env_path=os.path.join(tmpdir, ".env")),
+        ):
+            for key in ("VOICEBOOK_OPENAI_API_KEY", "VOICEBOOK_DOUBAO_API_KEY"):
+                def submit(value):
+                    return self.json("/api/admin/settings", method="POST", body=json.dumps({key: value}))
+
+                self.assertEqual(submit("invalid key")["err"], "params.speech_key")
+                self.assertEqual(submit(123)["err"], "params.speech_key")
+                result = submit("private-voice-test-value")
+                self.assertEqual(result["err"], "ok")
+                self.assertNotIn("private-voice-test-value", json.dumps(result))
+                self.assertTrue(result["rsp"][key + "_CONFIGURED"])
+                self.assertEqual(submit("")["err"], "ok")
+                self.assertEqual(conf[key], "private-voice-test-value")
+                settings = self.json("/api/admin/settings")["settings"]
+                self.assertNotIn(key, settings)
+                self.assertTrue(settings[key + "_CONFIGURED"])
+                self.assertNotIn("private-voice-test-value", json.dumps(settings))
+                self.assertFalse(submit(None)["rsp"][key + "_CONFIGURED"])
+                self.assertEqual(conf[key], "")
+
     def test_settings_save_homepage_login_requirement(self):
         conf = loader.get_settings()
         key = "MAIN_PAGE_REQUIRE_LOGIN"
@@ -138,6 +164,42 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
             mock.patch.dict(conf, nuxt_env_path=os.path.join(tmpdir, ".env")),
         ):
             for enabled in (True, False):
+                response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: enabled}))
+                self.assertEqual(response["err"], "ok")
+                self.assertIs(self.json("/api/admin/settings")["settings"][key], enabled)
+                saved = {}
+                with open(os.path.join(tmpdir, "auto.py"), encoding="utf-8") as file:
+                    exec(compile(file.read(), file.name, "exec"), saved)
+                self.assertIs(saved["settings"][key], enabled)
+
+    def test_settings_save_kobo_service(self):
+        conf = loader.get_settings()
+        key = "KOBO_SYNC_ENABLED"
+        self.assertTrue(self.json("/api/admin/settings")["settings"][key])
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value=tmpdir),
+            mock.patch.dict(conf, nuxt_env_path=os.path.join(tmpdir, ".env")),
+        ):
+            for enabled in (False, True):
+                response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: enabled}))
+                self.assertEqual(response["err"], "ok")
+                self.assertIs(self.json("/api/admin/settings")["settings"][key], enabled)
+                saved = {}
+                with open(os.path.join(tmpdir, "auto.py"), encoding="utf-8") as file:
+                    exec(compile(file.read(), file.name, "exec"), saved)
+                self.assertIs(saved["settings"][key], enabled)
+
+    def test_settings_save_koreader_service(self):
+        conf = loader.get_settings()
+        key = "ENABLE_KOREADER_SERVICE"
+        self.assertTrue(self.json("/api/admin/settings")["settings"][key])
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value=tmpdir),
+            mock.patch.dict(conf, nuxt_env_path=os.path.join(tmpdir, ".env")),
+        ):
+            for enabled in (False, True):
                 response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: enabled}))
                 self.assertEqual(response["err"], "ok")
                 self.assertIs(self.json("/api/admin/settings")["settings"][key], enabled)
@@ -243,6 +305,18 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
             conf["UPLOAD_CHUNK_THRESHOLD"] = prev_threshold
             conf["UPLOAD_CHUNK_SIZE"] = prev_size
 
+    def test_settings_studio_access_is_boolean_and_can_be_revoked(self):
+        conf = loader.get_settings()
+        key = "ALLOW_AUDIOBOOK_STUDIO"
+        with mock.patch.dict(conf), mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value="/tmp/"):
+            assert self.json("/api/admin/settings")["settings"][key] is True
+            for value in (False, True):
+                result = self.json("/api/admin/settings", method="POST", body=json.dumps({key: value}))
+                assert result["err"] == "ok" and result["rsp"][key] is value
+                assert self.json("/api/admin/settings")["settings"][key] is value
+            invalid = self.json("/api/admin/settings", method="POST", body=json.dumps({key: "false"}))
+            assert invalid["err"] == "params.audio_studio"
+
     def test_settings_update_validates_audiobook_backup_retention(self):
         """有声书备份数只能保存 0 到 20 的整数。"""
         conf = loader.get_settings()
@@ -344,6 +418,80 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
             exec(compile(code, path, "exec"), namespace)
 
         self.assertEqual(namespace["settings"][key], "value")
+
+
+class TestAdminTestMail(TestWithAdminUser):
+    """AdminTestMail 权限与错误处理测试"""
+
+    endpoint = "/api/admin/testmail"
+
+    def _body(self, **overrides):
+        data = {
+            "smtp_server": "smtp.example.com",
+            "smtp_username": "sender@example.com",
+            "smtp_password": "secret",
+            "smtp_encryption": "SSL",
+        }
+        data.update(overrides)
+        return urllib.parse.urlencode(data)
+
+    def test_admin_can_send_test_mail(self):
+        """管理员可以调用发信测试并传递 SMTP 参数"""
+        with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+            body = self._body(smtp_server="smtp.example.com:2525")
+            d = self.json(self.endpoint, method="POST", body=body)
+        self.assertEqual(d["err"], "ok")
+        send.assert_called_once()
+        args, kwargs = send.call_args
+        self.assertEqual(args[:2], ("sender@example.com", "sender@example.com"))
+        self.assertEqual(kwargs["relay"], "smtp.example.com:2525")
+        self.assertEqual(kwargs["username"], "sender@example.com")
+        self.assertEqual(kwargs["password"], "secret")
+        self.assertEqual(kwargs["encryption"], "SSL")
+
+    def test_regular_user_cannot_send_test_mail(self):
+        """普通登录用户调用返回管理员权限错误且不触发 SMTP 连接"""
+        from webserver import models
+
+        session = get_db()
+        user = session.query(models.Reader).filter(models.Reader.id == 1).first()
+        original_admin = user.admin
+        user.admin = False
+        session.commit()
+        try:
+            with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+                d = self.json(self.endpoint, method="POST", body=self._body())
+            self.assertEqual(d["err"], "permission.not_admin")
+            send.assert_not_called()
+        finally:
+            user.admin = original_admin
+            session.commit()
+
+    def test_visitor_cannot_send_test_mail(self):
+        """匿名用户被拒绝且不触发 SMTP 连接"""
+        with mock.patch.object(BaseHandler, "user_id", return_value=None):
+            with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+                d = self.json(self.endpoint, method="POST", body=self._body())
+        self.assertEqual(d["err"], "user.need_login")
+        send.assert_not_called()
+
+    def test_missing_params_rejected(self):
+        """缺少 SMTP 服务器或发件邮箱时返回参数错误且不触发 SMTP 连接"""
+        with mock.patch("webserver.handlers.admin.MailService.do_send_mail") as send:
+            d = self.json(self.endpoint, method="POST", body=urllib.parse.urlencode({"smtp_server": "smtp.example.com"}))
+        self.assertEqual(d["err"], "params.invalid")
+        send.assert_not_called()
+
+    def test_send_failure_does_not_leak_internal_details(self):
+        """发信异常只返回通用提示，不泄露主机、端口或异常堆栈"""
+        failure = OSError("connect to 127.0.0.1:25 refused: internal-token")
+        with mock.patch("webserver.handlers.admin.MailService.do_send_mail", side_effect=failure):
+            d = self.json(self.endpoint, method="POST", body=self._body())
+        self.assertEqual(d["err"], "email.server_error")
+        self.assertTrue(d["msg"])
+        self.assertNotIn("127.0.0.1", d["msg"])
+        self.assertNotIn("internal-token", d["msg"])
+        self.assertNotIn("Traceback", d["msg"])
 
 
 class TestAdminTestDB(TestWithAdminUser):
@@ -609,6 +757,49 @@ class TestAdminSystemLog(TestWithAdminUser):
         finally:
             user.admin = original_admin
             session.commit()
+
+
+class TestAdminDeleteUserBookLists(TestWithAdminUser):
+    def test_deleting_reader_removes_personal_lists_and_entries(self):
+        from webserver.models import PersonalBookList, PersonalBookListEntry
+
+        username = "listcleanup"
+        session = get_db()
+        session.query(Reader).filter(Reader.username == username).delete(synchronize_session=False)
+        session.commit()
+        created = self.json(
+            "/api/admin/users",
+            method="POST",
+            body=json.dumps(
+                {
+                    "username": username,
+                    "password": "Passw0rd!",
+                    "name": "List Cleanup",
+                    "email": "listcleanup@example.com",
+                    "permission": "lrs",
+                }
+            ),
+        )
+        self.assertEqual(created["err"], "ok")
+        user = session.query(Reader).filter(Reader.username == username).one()
+        book_list = PersonalBookList(reader_id=user.id, name="Private list", share_token="a" * 64)
+        session.add(book_list)
+        session.flush()
+        session.add(PersonalBookListEntry(list_id=book_list.id, book_id=BID_EPUB))
+        session.commit()
+        user_id = user.id
+        list_id = book_list.id
+
+        deleted = self.json(
+            "/api/admin/users",
+            method="POST",
+            body=json.dumps({"id": user_id, "delete": username}),
+        )
+        self.assertEqual(deleted["err"], "ok")
+        session.expire_all()
+        self.assertIsNone(session.get(Reader, user_id))
+        self.assertEqual(session.query(PersonalBookList).filter_by(reader_id=user_id).count(), 0)
+        self.assertEqual(session.query(PersonalBookListEntry).filter_by(list_id=list_id).count(), 0)
 
 
 class TestAdminUsersBatch(TestWithAdminUser):
@@ -884,6 +1075,85 @@ class TestAdminDefaultUserPermission(TestWithAdminUser):
         finally:
             self._delete_user(username)
             main.CONF["DEFAULT_USER_PERMISSION"] = original
+
+
+class TestAdminUserCreateValidation(TestWithAdminUser):
+    """管理员开户接口的用户名/密码/邮箱格式与字段类型校验测试"""
+
+    def _delete_user(self, username):
+        from webserver import models
+
+        session = get_db()
+        session.query(models.Reader).filter(models.Reader.username == username).delete(synchronize_session=False)
+        session.commit()
+
+    def _post_create(self, **overrides):
+        payload = {
+            "username": "admincreatevalid",
+            "password": "Passw0rd!",
+            "name": "Admin Created",
+            "email": "admincreatevalid@example.com",
+        }
+        payload.update(overrides)
+        return self.json("/api/admin/users", method="POST", body=json.dumps(payload))
+
+    def _assert_user_not_created(self, username):
+        from webserver import models
+
+        session = get_db()
+        user = session.query(models.Reader).filter(models.Reader.username == username).first()
+        self.assertIsNone(user)
+
+    def test_rejects_invalid_fields_without_creating_user(self):
+        invalid_cases = [
+            ("invalid_email", {"username": "adminbademail", "email": "not-an-email"}, "params.email.invalid"),
+            ("short_username", {"username": "a"}, "params.username.invalid"),
+            ("long_username", {"username": "a" * 21}, "params.username.invalid"),
+            ("bad_username_chars", {"username": "bad-name"}, "params.username.invalid"),
+            ("uppercase_username", {"username": "UpperName"}, "params.username.invalid"),
+            ("short_password", {"password": "1234567"}, "params.password.invalid"),
+            ("long_password", {"password": "a" * 21}, "params.password.invalid"),
+            ("numeric_password", {"password": 12345678}, "params.password.invalid"),
+            ("object_password", {"password": {"value": "Passw0rd!"}}, "params.password.invalid"),
+            ("numeric_username", {"username": 12345678}, "params.username.invalid"),
+            ("numeric_name", {"name": 12345}, "params.invalid"),
+        ]
+        for label, overrides, expected_err in invalid_cases:
+            with self.subTest(label=label):
+                username = overrides.get("username", "admincreatevalid")
+                self._delete_user(username)
+                d = self._post_create(**overrides)
+                self.assertEqual(d["err"], expected_err)
+                self.assertNotIn("Exception:", d.get("msg", ""))
+                if isinstance(username, str):
+                    self._assert_user_not_created(username)
+
+    def test_rejects_non_object_json_body(self):
+        for body in ("[]", "null", '"text"', "123"):
+            with self.subTest(body=body):
+                d = self.json("/api/admin/users", method="POST", body=body)
+                self.assertEqual(d["err"], "params.invalid")
+                self.assertNotIn("Exception:", d.get("msg", ""))
+
+    def test_valid_create_ignores_allow_register_and_is_active(self):
+        from webserver import main, models
+
+        username = "admincreatevalid"
+        original = main.CONF.get("ALLOW_REGISTER")
+        try:
+            self._delete_user(username)
+            main.CONF["ALLOW_REGISTER"] = False
+            d = self._post_create()
+            self.assertEqual(d["err"], "ok")
+
+            session = get_db()
+            user = session.query(models.Reader).filter(models.Reader.username == username).first()
+            self.assertIsNotNone(user)
+            self.assertTrue(user.active)
+            self.assertFalse(user.admin)
+        finally:
+            main.CONF["ALLOW_REGISTER"] = original
+            self._delete_user(username)
 
 
 class TestAdminOPDSBrowse(TestWithAdminUser):

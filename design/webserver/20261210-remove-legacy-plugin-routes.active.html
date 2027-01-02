@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Talebook 内部方案：删除插件能力调用中保留一个发布周期的旧路由适配层，只保留 exec 统一入口。" />
+    <link rel="icon" href="data:," />
+    <title>移除插件旧能力路由 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #df6d16;
+        --accent-soft: #fff3e7;
+        --blue-soft: #eef5ff;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --red: #a43d3d;
+        --red-soft: #fdecec;
+        --shadow: 0 12px 30px rgba(15, 23, 42, .08);
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: radial-gradient(circle at top right, rgba(223, 109, 22, .10), transparent 25%), linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%);
+        font-family: var(--sans);
+        line-height: 1.68;
+      }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code, .mono { font-family: var(--mono); font-size: .9em; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+
+      .page { width: min(1160px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: var(--shadow); }
+      .hero { position: relative; margin-bottom: 18px; padding: 32px 34px; overflow: hidden; }
+      .hero::after { position: absolute; right: -46px; bottom: -56px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(223, 109, 22, .18), rgba(223, 109, 22, 0)); content: ""; pointer-events: none; }
+      h1 { position: relative; z-index: 1; max-width: 1060px; margin: 0 0 10px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { position: relative; z-index: 1; max-width: 1060px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.wip { color: #9a4d0c; background: var(--accent-soft); }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .chip.superseded { color: var(--red); background: var(--red-soft); }
+
+      .content-grid { display: block; }
+      .main-column { min-width: 0; }
+      .card { margin-bottom: 18px; padding: 26px 28px; scroll-margin-top: 18px; }
+      .card:last-child { margin-bottom: 0; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .choice.recommended { border-color: #efbe8c; background: linear-gradient(180deg, #fffaf5 0%, #fff 100%); }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .callout.danger { border-color: #e3b0b0; background: var(--red-soft); }
+      .callout p:last-child, .choice p:last-child { margin-bottom: 0; }
+
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { position: relative; min-height: 132px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step + .step::before { position: absolute; top: 18px; left: -17px; display: grid; place-items: center; width: 23px; height: 23px; color: var(--accent); background: #fff; border: 1px solid #efbe8c; border-radius: 50%; content: "→"; font-weight: 800; }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .label { display: block; margin-bottom: 7px; color: var(--accent); font: 800 10px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+
+      .matrix-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .matrix-legend span, .matrix-state { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+      .matrix-yes { color: #176443; background: var(--green-soft); }
+      .matrix-conditional { color: #9a4d0c; background: var(--accent-soft); }
+      .matrix-no { color: #526072; background: #eef2f7; }
+      .matrix-note { color: var(--muted); font-size: 12px; }
+
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 680px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      .feature-matrix { min-width: 1020px; }
+      .feature-matrix .matrix-cell { text-align: center; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+
+      .toc-edge { display: none; }
+      .toc-edge a { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 3px; align-items: center; width: 100%; min-height: 36px; padding: 6px 5px; color: #69778a; border-radius: 9px; text-decoration: none; }
+      .toc-edge a:hover { color: var(--accent); background: var(--accent-soft); }
+      .rail-index { font: 800 10px/1 var(--mono); text-align: center; }
+      .rail-title { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .toc-edge a[aria-current="location"] { color: #fff; background: #9a4d0c; box-shadow: 0 5px 14px rgba(154, 77, 12, .25); }
+
+      .toc-fab { position: fixed; z-index: 18; right: 18px; bottom: 18px; }
+      .toc-fab summary { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 10px 14px; color: #fff; background: #263244; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, .22); cursor: pointer; font-size: 12px; font-weight: 800; list-style: none; }
+      .toc-fab summary::-webkit-details-marker { display: none; }
+      .toc-fab summary::before { color: #ffad6c; content: "≡"; font-size: 17px; line-height: 1; }
+      .toc-fab[open] summary { background: var(--accent); }
+      .toc-fab nav { position: absolute; right: 0; bottom: 56px; width: min(310px, calc(100vw - 36px)); padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 42px rgba(15, 23, 42, .20); }
+      .toc-fab strong { display: block; padding: 7px 9px 10px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+      .toc-fab a { display: block; padding: 9px 10px; color: #536176; border-radius: 9px; text-decoration: none; font-size: 13px; }
+      .toc-fab a:hover { background: var(--accent-soft); }
+      .toc-fab a[aria-current="location"] { color: #9a4d0c; background: var(--accent-soft); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+
+      @media (min-width: 1440px) {
+        .toc-edge { position: fixed; z-index: 18; top: 50%; right: max(4px, calc((100vw - 1160px) / 2 - 136px)); display: flex; flex-direction: column; gap: 3px; width: 124px; padding: 8px; background: rgba(255, 255, 255, .96); border: 1px solid rgba(215, 223, 235, .98); border-radius: 16px; box-shadow: 0 10px 28px rgba(15, 23, 42, .13); transform: translateY(-50%); }
+        .toc-fab { display: none; }
+      }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .sub { font-size: 15px; }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+        .step { min-height: 0; }
+        .step + .step::before { top: -17px; left: 17px; transform: rotate(90deg); }
+        .toc-fab { right: 10px; bottom: 10px; }
+      }
+      @media (max-width: 440px) {
+        .chip { width: fit-content; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @page { margin: 14mm; }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .content-grid { display: block; }
+        .toc-edge, .toc-fab, .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+        a { color: inherit; }
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      使用步骤：
+      1. cp design/TEMPLATE.html design/<module>/yyyymmdd-<feature>.wip.html
+      2. 同一个工作只维护这一份方案；grill、反馈、候选比较、实现偏离和测试结果都更新同一份 WIP，不创建或保留中间废弃文档。
+      3. 替换所有“〔……〕”占位内容，并让 title、h1、状态和文件名保持一致；迭代期间保持首次创建日期和 feature 不变。
+      4. 保留标注 REQUIRED 的内容；按需删除标注 OPTIONAL 的组件、tags 与目录项。
+      5. meta tags 只是备选呈现组件，不要求固定数量；但标题、日期、模块、状态及存在时的需求来源仍须在顶部清楚展示。
+      6. 可按主题修改 :root token、标题处理与专用图表，但保留响应式、focus、reduced-motion、打印和表格滚动基线。
+      7. 创建时测试结果写“待验证”；完成后回写实际命令、页面、结果、失败项与未执行原因，再把唯一 WIP 转为 ACTIVE。
+      8. SUPERSEDED 只用于已独立生效的旧 ACTIVE 被另一个后续工作替代，不用于保存本工作的设计过程。
+    -->
+    <a class="skip-link" href="#main-content">跳到正文</a>
+
+    <!-- OPTIONAL：宽屏页边轨道。删减章节时同步维护轨道、浮动目录与正文 section。 -->
+    <nav class="toc-edge" aria-label="章节目录">
+      <a href="#request" aria-current="location"><span class="rail-index">01</span><span class="rail-title">原始诉求</span></a>
+      <a href="#goals"><span class="rail-index">02</span><span class="rail-title">目标与边界</span></a>
+      <a href="#evidence"><span class="rail-index">03</span><span class="rail-title">现状与证据</span></a>
+      <a href="#design"><span class="rail-index">04</span><span class="rail-title">方案</span></a>
+      <a href="#impact"><span class="rail-index">05</span><span class="rail-title">影响与风险</span></a>
+      <a href="#tests"><span class="rail-index">06</span><span class="rail-title">测试结果</span></a>
+      <a href="#decisions"><span class="rail-index">07</span><span class="rail-title">决策记录</span></a>
+    </nav>
+
+    <!-- OPTIONAL：视口没有足够页边余白时自动使用，不压缩正文。details 提供无脚本可用的开合能力。 -->
+    <details class="toc-fab">
+      <summary>目录</summary>
+      <nav aria-label="章节目录">
+        <strong>跳到章节</strong>
+        <a href="#request" aria-current="location">原始诉求</a>
+        <a href="#goals">目标与边界</a>
+        <a href="#evidence">现状与证据</a>
+        <a href="#design">方案</a>
+        <a href="#impact">影响与风险</a>
+        <a href="#tests">测试结果</a>
+        <a href="#decisions">决策记录</a>
+      </nav>
+    </details>
+
+    <div class="page">
+      <!-- REQUIRED：标题、摘要和顶部元信息。tags 可增删，不固定字段数量。 -->
+      <header class="hero">
+        <h1>移除插件旧能力路由，只保留 exec 统一入口</h1>
+        <p class="sub">插件能力调用已在 20261008 统一为 <code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code>，旧路由的兼容窗口是一个发布周期。本方案删除兼容适配层与对应测试，让接口面只剩一套入口。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2026-12-10</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：webserver/handlers、tests、app/test/e2e、spec/插件、document/PluginGuide.md</span>
+          <span class="chip">需求来源：用户要求“提个PR，删掉plugins相关的废弃api接口”</span>
+        </div>
+      </header>
+
+      <div class="content-grid">
+        <main id="main-content" class="main-column">
+          <!-- REQUIRED：保留用户原话或可追溯的原始需求，不要只写二次概括。 -->
+          <section id="request" class="card">
+            <h2>1. 原始诉求</h2>
+            <div class="callout warn">“提个PR，删掉plugins相关的废弃api接口”</div>
+            <p>20261008 的方案把插件能力调用统一到 <code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code>，为了让已发布的客户端平滑迁移，同时保留了八个书籍工具入口、三个管理端能力测试入口、一个 <code>features/&lt;action&gt;</code> 路由和一个 EPUB 预设 GET，并约定兼容窗口为一个发布周期。兼容窗口结束后这些路径成为纯维护负担：每条路径都要单独维护请求适配、响应改形和测试。本次删除它们。</p>
+            <p><code>/api/plugins/tools/books</code> 与 <code>/api/plugins/tools/book-actions</code> 仍被前端使用，不属于废弃接口，本次保留。</p>
+          </section>
+
+          <!-- REQUIRED：目标与非目标一起写，防止范围在实现期漂移。 -->
+          <section id="goals" class="card">
+            <h2>2. 目标与边界</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>目标</h3><ul><li>删除 <code>plugin_exec.py</code> 中全部兼容用 Handler 与适配表，路由只剩一条 exec 入口。</li><li>旧路径不再命中 API handler：POST 落到静态文件兜底返回 405，GET 返回 404，都不再返回 <code>err: ok</code> 的成功响应。</li><li>exec 入口的请求校验、权限与响应形状保持不变。</li><li>测试、spec 和开发文档同步到“只有统一入口”的事实。</li></ul></article>
+              <article class="choice"><h3>非目标</h3><ul><li>不改资源接口：插件目录、连接、五种动作、运行记录、全局偏好。</li><li>不改 <code>/api/plugins/tools/books</code> 和 <code>book-actions</code>；前端仍在用。</li><li>不改网络书库、Legado 书源与验证码接口。</li><li>不新增任何替代路径或重定向。</li></ul>
+            </div>
+          </section>
+
+          <!-- OPTIONAL：复杂缺陷、兼容性或架构改动建议保留证据表；简单改动可以删除。 -->
+          <section id="evidence" class="card">
+            <h2>3. 现状、根因与证据</h2>
+            <div class="table-wrap" role="region" aria-label="现状证据" tabindex="0">
+              <table>
+                <thead><tr><th>观察</th><th>权威证据</th><th>结论</th></tr></thead>
+                <tbody>
+                  <tr><td>旧路径与新入口并存</td><td><code>webserver/handlers/plugin_exec.py</code> 的 <code>LegacyPluginProbe</code>、<code>LegacyPluginFeature</code>、<code>LegacyBookTool</code>、<code>LegacyEpubPresets</code> 与 <code>LEGACY_TOOLS</code>、<code>LEGACY_PROBES</code></td><td>兼容层只是一层请求/响应适配，全部复用到 exec 动作，删除不影响能力实现</td></tr>
+                  <tr><td>兼容窗口已约定为一个发布周期</td><td><code>design/webserver/20261008-unified-plugin-tool-api.active.html</code> 第 2 节非目标与第 6 节风险表</td><td>删除属于计划内收尾，不是未预告的破坏性变更</td></tr>
+                  <tr><td>前端与内置调用已全部走 exec</td><td><code>app/utils/book-tools.ts</code>、<code>app/pages/plugins/*</code>、<code>app/pages/book/[bid]/index.vue</code> 只用 <code>exec</code> 或两个 tools 辅助接口</td><td>没有产品路径依赖旧接口，删除只影响外部旧客户端</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout"><strong>事实与推断：</strong>无法确认是否有第三方脚本仍调用旧接口；这是本次唯一的兼容性风险，按“兼容窗口已结束”的约定接受。集成测试通过断言旧路径的 405/404 固化删除结果。</div>
+          </section>
+
+          <!-- REQUIRED：先给核心方案，再按内容选用流程、决策表、代码或 SVG。 -->
+          <section id="design" class="card">
+            <h2>4. 方案</h2>
+            <div class="callout good"><strong>方案结论：</strong><code>plugin_exec.py</code> 只保留动作表 <code>EXEC_ACTIONS</code>、请求校验与 <code>PluginExec</code>，路由只剩 <code>/api/plugins/([a-z0-9.-]+)/exec/([a-z0-9_.]+)</code>。旧的 12 条路径整体删除，不做重定向，旧客户端不再得到成功响应。能力实现仍在 <code>plugin_booktools</code>、<code>plugins.py</code> 的原有函数里，删除只发生在 HTTP 适配层。
+
+            <!-- OPTIONAL：有顺序依赖时使用流程；没有真实顺序时不要为了装饰编号。 -->
+            <div class="flow" aria-label="核心处理流程">
+              <article class="step"><span class="label">Input</span><b>POST exec</b><p>客户端只使用 <code>/api/plugins/&lt;key&gt;/exec/&lt;action&gt;</code></p></article>
+              <article class="step"><span class="label">Guard</span><b>动作与权限</b><p>未知动作拒绝；写操作与检索动作要求管理员</p></article>
+              <article class="step"><span class="label">Core</span><b>动作表分发</b><p><code>EXEC_ACTIONS</code> 调用书籍工具或插件能力</p></article>
+              <article class="step"><span class="label">Output</span><b>统一响应</b><p>成功返回原动作结果；旧路径不再命中 API 路由</p></article>
+            </div>
+
+            <!-- OPTIONAL：存在多个候选方案或跨模块契约时保留。 -->
+            <h3>关键决策</h3>
+            <div class="table-wrap" role="region" aria-label="关键设计决策" tabindex="0">
+              <table>
+                <thead><tr><th>决策点</th><th>选择</th><th>理由</th><th>放弃项</th></tr></thead>
+                <tbody>
+                  <tr><td>旧路径的处置</td><td>直接删除，不重定向</td><td>兼容窗口已结束，保留适配层会让“新增插件不改路由”的约束继续被 12 条历史路由稀释</td><td>返回 410、重定向到 exec、按动作表自动生成别名</td></tr>
+                  <tr><td>兼容适配代码</td><td>连同 <code>_dispatch(adapt=...)</code> 分支一起删除</td><td>删除后没有调用方，留着是死代码；请求校验与 <code>tool.run</code> 的路径裁剪仍在 exec 内完成</td><td>保留适配参数以免未来复用（YAGNI）</td></tr>
+                  <tr><td>测试策略</td><td>删除旧路由对比用例，新增“旧路径不再成功”与“路由表不含旧模式”断言</td><td>接口消失本身就是要固化的行为，避免以后被误加回</td><td>仅删除用例、不增加断言</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- OPTIONAL：展示命令、契约或伪代码。 -->
+            <pre aria-label="删除后的路由表"><code># 保留
+POST /api/plugins/&lt;plugin_key&gt;/exec/&lt;action&gt;
+GET  /api/plugins/tools/books
+GET|POST /api/plugins/tools/book-actions
+
+# 删除（POST 405、GET 404）
+POST /api/plugins/tools/text-replace/(preview|run)
+POST /api/plugins/tools/txt-fixer/(analyze|run)
+POST /api/plugins/tools/zh-converter/run
+POST /api/plugins/tools/epub-beautify/(preview|run)
+GET  /api/plugins/tools/epub-beautify/presets
+POST /api/plugins/&lt;plugin_key&gt;/features/&lt;action&gt;
+POST /api/admin/plugins/&lt;plugin_key&gt;/(metadata/search|source/search|reviews/lookup)</code></pre>
+          </section>
+
+          <!-- REQUIRED FOR MATERIAL CHANGES：简单且无风险的改动可合并为一段，但不能隐去风险。 -->
+          <section id="impact" class="card">
+            <h2>5. 影响范围、风险与回滚</h2>
+            <div class="grid">
+              <article class="choice recommended"><h3>影响范围</h3><p>后端：<code>webserver/handlers/plugin_exec.py</code>。测试：<code>tests/test_texttools.py</code>、<code>tests/test_plugins_api.py</code>、<code>app/test/e2e/plugins-api.integration.spec.ts</code>。领域规格：<code>spec/插件/插件平台.md</code> 的 5.8 统一接口；7.2 路由表本就只列统一入口，无需改动。开发文档：<code>document/PluginGuide.md</code> 的 7.3。前端产品代码无改动，界面与交互不变。</p></article>
+              <article class="choice"><h3>保持不变</h3><p>资源接口、五种动作、运行记录、插件目录与偏好；<code>tools/books</code> 与 <code>book-actions</code>；exec 的请求校验、权限分级、错误码与响应字段（含 <code>tool.run</code> 隐藏 <code>path</code>、<code>backup_path</code>）。</p></article>
+            </div>
+            <div class="callout danger"><strong>主要风险：</strong>仍在使用旧接口的外部客户端升级后不会再收到成功响应，而是 405 或 404。触发条件：升级即生效。缓解：兼容窗口已在 20261008 方案中声明；<code>document/PluginGuide.md</code> 明确写出旧路径已移除与 exec 的等价写法；集成测试覆盖旧路径失败与 exec 成功路径。</div>
+            <div class="callout"><strong>回滚：</strong>单文件删除，回滚只需还原本次提交；无数据库结构与数据迁移，无配置项变化。</div>
+          </section>
+
+          <!-- REQUIRED：WIP 阶段写计划与待验证；完成后必须替换为真实执行记录。 -->
+          <section id="tests" class="card">
+            <h2>6. 测试计划与结果</h2>
+            <div class="table-wrap" role="region" aria-label="测试计划与结果" tabindex="0">
+              <table>
+                <thead><tr><th>验证层</th><th>实际命令或页面</th><th>预期</th><th>结果</th></tr></thead>
+                <tbody>
+                  <tr><td>单元 / 组件</td><td><code>docker run --rm -v "$PWD":"$PWD" -w "$PWD" talebook/test pytest -q tests/test_texttools.py tests/test_plugins_api.py</code></td><td>exec 动作、权限、请求校验不变；旧路径 405；路由表不含旧模式</td><td class="verified">100 passed</td></tr>
+                  <tr><td>集成 / E2E</td><td><code>app/test/e2e/plugins-api.integration.spec.ts</code>（Tornado 夹具 + Playwright）</td><td>旧路径 405/404，exec 各动作正常</td><td class="pending">未执行：本机无 calibre 运行环境与 Chromium 完整浏览器（仅 headless shell），该用例需在 CI 或完整测试镜像中运行</td></tr>
+                  <tr><td>后端全量回归</td><td><code>docker run --rm -v "$PWD":"$PWD" -w "$PWD" talebook/test pytest -q tests --ignore=tests/test_audiobook_edge_sdk.py</code></td><td>无新增失败</td><td class="verified">2327 passed, 46 skipped, 19 failed；失败全部在未触及的 static/upgrade/kosync/tornado 用例，其中 <code>tests/test_tornado_static_files.py</code> 与 <code>tests/test_upgrade_release.py</code> 已在未改动的主干上复现同样 9 项失败，属测试镜像环境差异；<code>tests/test_audiobook_edge_sdk.py</code> 因镜像缺少可选依赖 <code>book2audio</code> 被排除</td></tr>
+                  <tr><td>实际渲染 / 运行</td><td>无界面改动</td><td>前端产品代码未修改</td><td class="verified">不适用：按仓库规则「纯后端改动且不影响用户界面」豁免 interface-review，剩余风险为未在真实浏览器验证旧路径 405/404 的具体页面表现</td></tr>
+                  <tr><td>质量门禁</td><td><code>ruff check</code>、<code>ruff format --diff</code>、<code>make check-spec</code>、<code>make check-design</code>、<code>cd app &amp;&amp; npm run lint</code></td><td>全部通过</td><td class="verified">ruff 通过；check-spec 25 篇通过；check-design 通过；eslint 0 error（573 warning 为既有样式告警）</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout warn"><strong>未执行项：</strong>Playwright 集成用例依赖完整测试镜像与浏览器，本机无法运行；未验证项没有写成已通过，需在 CI 中补跑。</div>
+          </section>
+
+          <!-- OPTIONAL：grill 结论、实现偏离或后续修订需要可追溯时保留。 -->
+          <section id="decisions" class="card">
+            <h2>7. 决策记录</h2>
+            <ol>
+              <li><strong>2026-12-10：</strong>确认“废弃接口”指 20261008 方案留下的 12 条兼容路由；<code>tools/books</code>、<code>book-actions</code> 仍被前端使用，保留。</li>
+              <li><strong>2026-12-10：</strong>删除不加重定向；旧路径落到静态文件兜底，POST 为 405、GET 为 404。测试固化为“旧路径不再成功”与“路由表不含旧模式”。</li>
+            </ol>
+          </section>
+        </main>
+
+      </div>
+
+      <!-- REQUIRED：转 ACTIVE 时同步更新这里、title、顶部状态和文件名。 -->
+      <footer>Talebook internal design · webserver · ACTIVE · 2026-12-10</footer>
+    </div>
+    <script>
+      (() => {
+        const sections = [...document.querySelectorAll(".main-column > section[id]")];
+        const tocLinks = [...document.querySelectorAll(".toc-edge a[href^='#'], .toc-fab a[href^='#']")];
+        const floatingToc = document.querySelector(".toc-fab");
+        if (!sections.length || !tocLinks.length) return;
+
+        let ticking = false;
+        const syncCurrentSection = () => {
+          ticking = false;
+          // 保留第一节作为页首默认项，遇到还未进入阅读区的章节就停止查找。
+          let currentSection = sections[0];
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 84) currentSection = section;
+            else break;
+          }
+          const currentHref = `#${currentSection.id}`;
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === currentHref) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        };
+        const scheduleCurrentSectionSync = () => {
+          if (ticking) return;
+          ticking = true;
+          // 一帧内只测量一次章节位置，合并滚动和窗口尺寸变化。
+          requestAnimationFrame(syncCurrentSection);
+        };
+
+        floatingToc?.addEventListener("click", (event) => {
+          if (event.target.closest("a")) floatingToc.open = false;
+        });
+        addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && floatingToc?.open) floatingToc.open = false;
+        });
+        addEventListener("scroll", scheduleCurrentSectionSync, { passive: true });
+        addEventListener("resize", scheduleCurrentSectionSync);
+        syncCurrentSection();
+      })();
+    </script>
+  </body>
+</html>

@@ -79,7 +79,12 @@ def _as_bool(value):
 class AnnotationHandlerMixin:
     def _annotation_dict(self, annotation):
         data = annotation.to_api_dict()
-        data["can_edit"] = annotation.reader_id == self.user_id()
+        is_owner = annotation.reader_id == self.user_id()
+        data["can_edit"] = is_owner
+        if not is_owner:
+            # 外部副本与客户端幂等标识只属于作者本人，其他读者只看到本站权威正文。
+            data.pop("sources", None)
+            data.pop("client_id", None)
         return data
 
     def _json_body(self):
@@ -109,7 +114,8 @@ class AnnotationHandlerMixin:
                     return None
         source_filters = {field: value for field, value in self._source_filters().items() if value is not None}
         if source_filters:
-            query = query.join(AnnotationSource)
+            # 外部映射只属于记录作者，按来源筛选只命中自己的记录，避免探测他人公开记录的外部来源。
+            query = query.join(AnnotationSource).filter(Annotation.reader_id == self.user_id())
             for field, value in source_filters.items():
                 query = query.filter(getattr(AnnotationSource, field) == value)
             query = query.distinct()
@@ -140,9 +146,14 @@ class AnnotationHandlerMixin:
         return self.session.get(Annotation, annotation.root_id)
 
     def _is_visible(self, annotation):
-        """回复没有独立的公开范围：私有主评论及其全部回复只有主评论作者可见。"""
+        """回复没有独立的公开范围：私有主评论、书评及其回复只走各自专用接口。"""
         root = self._root_of(annotation)
-        return root is not None and (root.reader_id == self.user_id() or not root.is_private)
+        return (
+            root is not None
+            and annotation.rating is None
+            and root.rating is None
+            and (root.reader_id == self.user_id() or not root.is_private)
+        )
 
     def _visible_item(self, book_id, annotation_id):
         annotation = self.session.get(Annotation, int(annotation_id))
@@ -158,7 +169,7 @@ class AnnotationHandlerMixin:
 
     def _is_publicly_visible(self, annotation):
         root = self._root_of(annotation)
-        return root is not None and not root.is_private
+        return root is not None and annotation.rating is None and root.rating is None and not root.is_private
 
     def _detach_remote_copies(self, annotations, drop=True):
         """记下这些记录在外部来源的副本身份；drop 时同时解除映射，之后重新公开会作为新记录同步。"""
@@ -267,6 +278,7 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
         query = self.session.query(Annotation).filter(
             Annotation.book_id == book_id,
             Annotation.root_id.is_(None),
+            Annotation.rating.is_(None),
             or_(Annotation.reader_id == self.user_id(), Annotation.is_private.is_(False)),
         )
         if scope == "public":
@@ -288,7 +300,9 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
         if offset is None:
             return {"err": "params.invalid", "msg": _("分页参数错误")}
         me = self.user_id()
-        query = self.session.query(Annotation).filter(Annotation.book_id == book_id, Annotation.root_id.is_(None))
+        query = self.session.query(Annotation).filter(
+            Annotation.book_id == book_id, Annotation.root_id.is_(None), Annotation.rating.is_(None)
+        )
         if view == "mine":
             query = query.filter(Annotation.reader_id == me, Annotation.annotation_type.in_(MINE_TYPES))
         else:
@@ -322,13 +336,14 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
             or root.book_id != book_id
             or root.root_id is not None
             or root.is_private
+            or root.rating is not None
             or root.annotation_type not in PUBLIC_COMMENT_TYPES
         ):
             return None, None, {"err": "annotation.not_found", "msg": _("要回复的评论不存在或不接受回复")}
         thread_id = None
         if reply_to_id and reply_to_id != root.id:
             target = self.session.get(Annotation, reply_to_id)
-            if target is None or target.root_id != root.id:
+            if target is None or target.root_id != root.id or target.rating is not None:
                 return None, None, {"err": "annotation.not_found", "msg": _("要回复的评论不存在")}
             thread_id = target.thread_id or target.id
         return root, (reply_to_id if reply_to_id != root.id else None, thread_id), None
@@ -359,6 +374,7 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
             annotation_type not in ANNOTATION_TYPES
             or not (client_id or source_annotation_id)
             or source_name == "talebook"
+            or (client_id and client_id.startswith("review:"))
             or has_source_fields != bool(source_name)
             or source_name
             and not source_annotation_id
@@ -408,14 +424,19 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
                 return {"err": "annotation.id_conflict", "msg": _("笔记幂等标识已被其他记录占用")}
 
         created = annotation is None
+        was_public = not created and not annotation.is_private
         now = datetime.datetime.now()
         if created:
+            is_private = _as_bool(data.get("is_private", True))
+            if annotation_type == "highlight":
+                # 划线固定私有，忽略客户端传入的公开请求。
+                is_private = True
             annotation = Annotation(
                 reader_id=owner_id,
                 book_id=book_id,
                 client_id=client_id,
                 annotation_type=annotation_type,
-                is_private=_as_bool(data.get("is_private", True)),
+                is_private=is_private,
             )
             if reply_root is not None:
                 annotation.root_id = reply_root.id
@@ -484,14 +505,26 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
                 values.update({"cfi": None, "range_cfi": None, "chapter": root.chapter if root else "", "quote_text": ""})
             if created or not source_name:
                 values["is_private"] = _as_bool(data.get("is_private", annotation.is_private))
+            if annotation_type == "highlight":
+                # 划线固定私有：新建、幂等更新或类型切换为划线的最终状态都必须私有。
+                values["is_private"] = True
             for field, value in values.items():
                 if getattr(annotation, field) != value:
                     setattr(annotation, field, value)
                     content_changed = True
+        if annotation.annotation_type == "highlight" and not annotation.is_private:
+            annotation.is_private = True
+            content_changed = True
         if not source_name and not created and content_changed:
             annotation.user_modified_at = now
             _mark_plugin_records_locally_modified(self.session, annotation.id, now)
         annotation.update_time = now
+        remote = []
+        if was_public and annotation.is_private:
+            # 改为私有（含类型切换为划线）：外部副本必须撤回，私有内容永不外发。
+            # 外部来源删除主评论时会级联删除其下回复；回复的映射在本地一并解除。
+            remote = self._detach_remote_copies([annotation])
+            self._detach_remote_copies(self._descendants(annotation))
 
         try:
             self.session.commit()
@@ -499,6 +532,8 @@ class BookAnnotations(AnnotationHandlerMixin, BaseHandler):
             self.session.rollback()
             return {"err": "annotation.id_conflict", "msg": _("笔记幂等标识已被其他记录占用")}
 
+        if remote:
+            AnnotationSyncService().delete_remote(remote)
         sync_enqueued = bool(not annotation.is_private and content_changed and self._is_publicly_visible(annotation))
         if sync_enqueued:
             AnnotationSyncService().sync_annotation(
@@ -565,9 +600,13 @@ class BookAnnotationItem(AnnotationHandlerMixin, BaseHandler):
         if annotation.root_id is not None:
             # 回复只能改正文。
             mutable = {"content"}
-        elif annotation.annotation_type == "highlight":
-            # 划线固定私有。
-            mutable.discard("is_private")
+        else:
+            final_type = data.get("annotation_type", annotation.annotation_type)
+            if final_type not in ANNOTATION_TYPES:
+                return {"err": "params.invalid", "msg": _("笔记类型错误")}
+            if final_type == "highlight":
+                # 划线固定私有：无论当前类型是什么，改为或保持划线时都不能公开。
+                mutable.discard("is_private")
         changed = False
         for field in mutable:
             if field not in data:
@@ -590,6 +629,9 @@ class BookAnnotationItem(AnnotationHandlerMixin, BaseHandler):
             if getattr(annotation, field) != value:
                 setattr(annotation, field, value)
                 changed = True
+        if annotation.annotation_type == "highlight" and not annotation.is_private:
+            annotation.is_private = True
+            changed = True
         if changed:
             now = datetime.datetime.now()
             annotation.user_modified_at = now
@@ -658,6 +700,7 @@ class BookAnnotationSummary(AnnotationHandlerMixin, BaseHandler):
                 Annotation.book_id == book_id,
                 Annotation.chapter == chapter,
                 Annotation.root_id.is_(None),
+                Annotation.rating.is_(None),
                 Annotation.is_private.is_(False),
                 Annotation.annotation_type == "note",
                 Annotation.cfi.isnot(None),
@@ -737,7 +780,7 @@ class BookAnnotationVote(AnnotationHandlerMixin, BaseHandler):
 
 class AnnotationCollection(AnnotationHandlerMixin, BaseHandler):
     def _query(self):
-        query = self.session.query(Annotation).filter(Annotation.reader_id == self.user_id())
+        query = self.session.query(Annotation).filter(Annotation.reader_id == self.user_id(), Annotation.rating.is_(None))
         return self._apply_filters(query)
 
     @js

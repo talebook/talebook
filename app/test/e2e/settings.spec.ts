@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { builtinThemeNames } from '../../utils/builtin-theme-overlay';
 
 const mockApi = process.env.MOCK_API_URL || 'http://127.0.0.1:8080';
 
@@ -26,6 +27,33 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         }, { timeout: 3000 }).toBeLessThanOrEqual(104);
     });
 
+    for (const theme of ['default', ...builtinThemeNames]) {
+        for (const mode of ['light', 'dark']) {
+            test(`系统设置说明栏使用页签背景（${theme}/${mode}）`, async ({ baseURL, context, page, request }) => {
+                if (theme !== 'default') {
+                    const response = await request.post(`${mockApi}/api/themes/activate`, { data: { name: theme } });
+                    expect(await response.json()).toMatchObject({ err: 'ok' });
+                }
+                await context.addCookies([{ name: 'theme', value: mode, url: baseURL }]);
+
+                await page.goto('/admin/settings/general');
+                const bar = page.locator('.settings-titlebar');
+                await expect(bar.getByText('管理当前 Talebook 实例的全局设置。', { exact: true })).toBeVisible({ timeout: 20_000 });
+                if (theme === 'default') {
+                    await expect(page.locator('.v-application')).toHaveClass(new RegExp(`v-theme--${mode}\\b`));
+                } else {
+                    await expect(page.locator('body')).toHaveClass(new RegExp(`tb-current-builtin-theme-${theme}\\b`));
+                    await expect(page.locator('body')).toHaveClass(new RegExp(`tb-current-builtin-theme-mode-${mode}\\b`));
+                }
+
+                const tabs = page.locator('.route-tab-shell__nav');
+                const background = await tabs.evaluate(el => getComputedStyle(el).backgroundColor);
+                expect(background).toMatch(/^rgb\(/);
+                await expect(bar).toHaveCSS('background-color', background);
+            });
+        }
+    }
+
     test('左侧分组导航与全部分类渲染', async ({ page }) => {
         await page.goto('/admin/settings');
         await expect(page.locator('.loading-page')).toBeHidden();
@@ -36,13 +64,45 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         }
 
         // 系统设置包含重连所用的 Calibre 书库分类。
-        await expect(page.locator('.settings-section')).toHaveCount(15);
+        await expect(page.locator('.settings-section')).toHaveCount(16);
         await expect(page.getByRole('button', { name: 'Calibre 书库', exact: true })).toBeVisible();
         await expect(page.locator('.settings-nav-item', { hasText: '互联网书籍信息源' })).toHaveCount(0);
         await expect(page.locator('.settings-nav-item', { hasText: '全局设备管理' })).toHaveCount(0);
 
         // 首个导航项默认高亮
         await expect(page.locator('.settings-nav-item.active')).toHaveText('基础信息');
+    });
+
+    test('升级后可保存站点默认语言，旧语言 Cookie 仍然优先', async ({ page, browser, baseURL }) => {
+        const visitor = await browser.newContext({ baseURL, locale: 'en-US' });
+        try {
+            const visitorPage = await visitor.newPage();
+            await visitorPage.goto('/');
+            await expect(visitorPage.locator('html')).toHaveAttribute('lang', 'en-US');
+
+            await page.context().addCookies([{ name: 'i18n_redirected', value: 'zh-CN', url: baseURL! }]);
+            await page.goto('/admin/settings/general');
+            const language = page.getByRole('combobox', { name: '站点默认语言' });
+            await expect(language).toHaveValue('跟随浏览器');
+            await language.press('Enter');
+            await page.getByRole('option', { name: 'Русский', exact: true }).click();
+            const saved = page.waitForResponse(response =>
+                response.url().endsWith('/api/admin/settings') && response.request().method() === 'POST'
+            );
+            await page.getByRole('button', { name: '保存配置' }).click();
+            expect(await (await saved).json()).toMatchObject({ err: 'ok' });
+
+            await page.reload();
+            await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+            await expect(language).toHaveValue('Русский');
+            await page.screenshot({ path: test.info().outputPath('settings-site-language.png') });
+
+            await visitorPage.reload();
+            await expect(visitorPage.locator('html')).toHaveAttribute('lang', 'ru-RU');
+            expect((await visitor.cookies()).some(cookie => cookie.name === 'i18n_redirected')).toBe(false);
+        } finally {
+            await visitor.close();
+        }
     });
 
     test('保存书库主页登录限制', async ({ page }) => {
@@ -62,11 +122,11 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await expect(restriction).toBeChecked();
     });
 
-    test('有声书版本设置展示默认备份保留数', async ({ page }) => {
+    test('有声书设置展示默认备份保留数', async ({ page }) => {
         await page.goto('/admin/settings');
         await expect(page.locator('.loading-page')).toBeHidden();
 
-        await page.locator('.settings-nav-item', { hasText: '有声书版本设置' }).click();
+        await page.locator('.settings-nav-item', { hasText: '有声书设置' }).click();
         await expect(page.getByLabel('每本有声书保留的历史版本数')).toHaveValue('3');
     });
 
@@ -174,4 +234,34 @@ test.describe('Admin Settings (GitHub-style layout)', () => {
         await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight }));
         await expect(page.locator('.settings-nav-item.active')).toHaveText('检查更新');
     });
+});
+
+test('stores a write-only speech key, preserves it and removes it explicitly', async ({ page, request }) => {
+    await request.post(`${mockApi}/_test/reset`, { data: { installed: true } });
+    const key = 'VOICEBOOK_OPENAI_API_KEY';
+    const sent: Record<string, unknown>[] = [];
+    await page.route('**/api/admin/settings', async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        const body = route.request().postDataJSON();
+        sent.push(body);
+        return route.fulfill({ json: { err: 'ok', rsp: { [key + '_CONFIGURED']: body[key] !== null } } });
+    });
+    await page.goto('/admin/settings/general');
+    const settings = page.locator('#sec-audiobookSettings');
+    await settings.scrollIntoViewIfNeeded();
+    const field = settings.getByLabel('OpenAI API 密钥', { exact: true });
+    await expect(field).toHaveAttribute('type', 'password');
+    await field.fill('offline-fixture-only');
+    const save = page.getByRole('button', { name: '保存配置' });
+    await save.click();
+    await expect(field).toHaveValue('');
+    expect(sent[0][key]).toBe('offline-fixture-only');
+    await save.click();
+    await expect.poll(() => sent.length).toBe(2);
+    expect(sent[1]).not.toHaveProperty(key);
+    await settings.getByRole('button', { name: '移除 · OpenAI API 密钥' }).click();
+    await expect(field).toBeDisabled();
+    await save.click();
+    await expect(field).toBeEnabled();
+    expect(sent[2][key]).toBeNull();
 });

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
+import contextlib
+import datetime
 import hashlib
 import json
 import uuid
+from unittest import mock
 
-from tests.test_main import BID_EPUB, TestWithUserLogin, get_db, temporary_book_scope
+from tests.test_main import BID_EPUB, BaseHandler, TestWithUserLogin, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init
+from webserver.handlers.base import BaseHandler
 
 
 def setUpModule():
@@ -237,6 +241,60 @@ class TestBookReadingProgress(TestWithUserLogin):
         d = self.json("/api/book/99999/progress", method="POST", body=body)
         self.assertEqual(d["err"], "params.book.invalid")
 
+    def test_progress_get_nonexistent_book(self):
+        d = self.json("/api/book/99999/progress")
+        self.assertEqual(d["err"], "params.book.invalid")
+        self.assertNotIn("progress", d)
+
+    def test_progress_rejects_user_without_read_permission(self):
+        from tests.test_main import mock_permission
+        from webserver.models import ReadingState
+
+        self._clear_reading_state(BID_EPUB)
+        body = json.dumps({"progress": {"percentage": 42}})
+        try:
+            with mock_permission() as user:
+                user.set_permission("R")
+                d = self.json("/api/book/%d/progress" % BID_EPUB)
+                self.assertEqual(d["err"], "user.no_permission")
+                self.assertNotIn("progress", d)
+                d = self.json("/api/book/%d/progress" % BID_EPUB, method="POST", body=body)
+                self.assertEqual(d["err"], "user.no_permission")
+            session = get_db()
+            state = (
+                session.query(ReadingState)
+                .filter(ReadingState.book_id == BID_EPUB, ReadingState.reader_id == 1)
+                .first()
+            )
+            self.assertIsNone(state)
+        finally:
+            self._clear_reading_state(BID_EPUB)
+
+    def test_progress_hides_private_book_from_other_user(self):
+        self._clear_reading_state(BID_EPUB, reader_id=2)
+        try:
+            progress = {"cfi": "epubcfi(/6/4!/4/2/2)", "percentage": 25}
+            with mock.patch.object(BaseHandler, "user_id", return_value=2):
+                d = self.json("/api/book/%d/progress" % BID_EPUB, method="POST", body=json.dumps({"progress": progress}))
+                self.assertEqual(d["err"], "ok")
+
+                with temporary_book_scope(BID_EPUB, "private", collector_id=1):
+                    d = self.json("/api/book/%d/progress" % BID_EPUB)
+                    self.assertEqual(d["err"], "params.book.invalid")
+                    self.assertNotIn("progress", d)
+                    d = self.json(
+                        "/api/book/%d/progress" % BID_EPUB,
+                        method="POST",
+                        body=json.dumps({"progress": {"percentage": 99}}),
+                    )
+                    self.assertEqual(d["err"], "params.book.invalid")
+
+                d = self.json("/api/book/%d/progress" % BID_EPUB)
+                self.assertEqual(d["err"], "ok")
+                self.assertEqual(d["progress"], progress)
+        finally:
+            self._clear_reading_state(BID_EPUB, reader_id=2)
+
     def test_conditional_progress_uses_calibre_epub(self):
         self._clear_reading_state(BID_EPUB)
         try:
@@ -360,6 +418,122 @@ class TestBookListReadState(TestWithUserLogin):
         book = next(b for b in d["books"] if b["id"] == BID_EPUB)
         self.assertIn("state", book)
         self.assertEqual(book["state"]["read_state"], 0)
+
+
+@contextlib.contextmanager
+def temporary_reader_states(reader_id=1):
+    """清空并恢复指定读者的阅读状态，隔离统计接口测试。"""
+    from webserver.models import ReadingState
+
+    session = get_db()
+    existing = session.query(ReadingState).filter(ReadingState.reader_id == reader_id).all()
+    snapshots = [{column.name: getattr(state, column.name) for column in ReadingState.__table__.columns} for state in existing]
+    session.query(ReadingState).filter(ReadingState.reader_id == reader_id).delete(synchronize_session=False)
+    session.commit()
+    try:
+        yield
+    finally:
+        session = get_db()
+        session.query(ReadingState).filter(ReadingState.reader_id == reader_id).delete(synchronize_session=False)
+        session.commit()
+        for data in snapshots:
+            state = ReadingState(data["book_id"], data["reader_id"])
+            for key, value in data.items():
+                setattr(state, key, value)
+            session.add(state)
+        session.commit()
+
+
+class TestReadingStatsVisibility(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        # 测试库默认管理员身份会跳过私有书过滤，这里固定以普通读者身份验证统计口径。
+        admin_patch = mock.patch.object(BaseHandler, "is_admin", return_value=False)
+        admin_patch.start()
+        self.addCleanup(admin_patch.stop)
+
+    def _clear_states(self, reader_id=1):
+        from webserver.models import ReadingState
+
+        session = get_db()
+        session.query(ReadingState).filter(ReadingState.reader_id == reader_id).delete(synchronize_session=False)
+        session.commit()
+
+    def _seed_state(self, book_id, read_state, read_date=None, reader_id=1):
+        from webserver.models import ReadingState
+
+        session = get_db()
+        state = ReadingState(book_id, reader_id)
+        state.read_state = read_state
+        state.read_date = read_date or datetime.datetime.now()
+        session.add(state)
+        session.commit()
+
+    def test_stats_exclude_other_private_and_deleted_books(self):
+        now = datetime.datetime.now()
+        with temporary_reader_states(), temporary_book_scope(2, "private", collector_id=2), temporary_book_scope(
+            4, "private", collector_id=2
+        ):
+            self._seed_state(1, 1, now)
+            self._seed_state(2, 1, now)
+            self._seed_state(99999, 1, now)
+            self._seed_state(3, 2, now)
+            self._seed_state(4, 2, now)
+            self._seed_state(99998, 2, now)
+
+            d = self.json("/api/reading/stats")
+
+        self.assertEqual(d["err"], "ok")
+        stats = d["stats"]
+        self.assertEqual(stats["total_reading"], 1)
+        self.assertEqual(stats["total_read_done"], 1)
+        self.assertEqual(stats["month_reading"], 1)
+        self.assertEqual(stats["month_read_done"], 1)
+        self.assertEqual([book["id"] for book in d["current_reading_books"]], [1])
+        self.assertEqual([book["id"] for book in d["month_read_done_books"]], [3])
+
+    def test_stats_apply_limit_after_visibility_filter(self):
+        book_ids = sorted(self._app.settings["cache"].all_book_ids())
+        self.assertGreaterEqual(len(book_ids), 13)
+        book_ids = book_ids[:13]
+        now = datetime.datetime.now()
+        hidden_book_id = book_ids[0]
+        expected_ids = book_ids[1:]
+
+        with temporary_reader_states(), temporary_book_scope(hidden_book_id, "private", collector_id=2):
+            for read_state, list_key in ((1, "current_reading_books"), (2, "month_read_done_books")):
+                with self.subTest(read_state=read_state):
+                    self._clear_states()
+                    for index, book_id in enumerate(book_ids):
+                        self._seed_state(book_id, read_state, now - datetime.timedelta(minutes=index))
+
+                    d = self.json("/api/reading/stats")
+
+                    self.assertEqual(d["err"], "ok")
+                    self.assertEqual(d["stats"]["total_reading" if read_state == 1 else "total_read_done"], len(expected_ids))
+                    self.assertEqual(
+                        d["stats"]["month_reading" if read_state == 1 else "month_read_done"], len(expected_ids)
+                    )
+                    returned_ids = [book["id"] for book in d[list_key]]
+                    self.assertEqual(len(returned_ids), 12)
+                    self.assertEqual(returned_ids, expected_ids)
+
+    def test_stats_aggregate_across_small_id_chunks(self):
+        book_ids = sorted(self._app.settings["cache"].all_book_ids())[:5]
+        now = datetime.datetime.now()
+        with temporary_reader_states():
+            self._clear_states()
+            for index, book_id in enumerate(book_ids):
+                self._seed_state(book_id, 1 if index < 3 else 2, now - datetime.timedelta(minutes=index))
+            with mock.patch("webserver.handlers.book.BookReadingStats.READING_STATS_ID_CHUNK_SIZE", 1):
+                d = self.json("/api/reading/stats")
+            self.assertEqual(d["err"], "ok")
+            self.assertEqual(d["stats"]["total_reading"], 3)
+            self.assertEqual(d["stats"]["total_read_done"], 2)
+            self.assertEqual(d["stats"]["month_reading"], 3)
+            self.assertEqual(d["stats"]["month_read_done"], 2)
+            self.assertEqual([book["id"] for book in d["current_reading_books"]], book_ids[:3])
+            self.assertEqual([book["id"] for book in d["month_read_done_books"]], book_ids[3:5])
 
 
 class TestBookDetailWithReadingState(TestWithUserLogin):
