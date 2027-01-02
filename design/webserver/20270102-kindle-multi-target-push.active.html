@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kindle 多目标推送 · ACTIVE</title>
+<style>
+body { margin: 2rem auto; max-width: 960px; padding: 0 1rem; font: 15px/1.7 system-ui, sans-serif; color: #1f2937; }
+h1 { font-size: 1.8rem; }
+h2 { margin-top: 2rem; font-size: 1.25rem; }
+table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .92rem; }
+th, td { border: 1px solid #d0d7de; padding: 7px 10px; text-align: left; vertical-align: top; }
+th { background: #f6f8fa; }
+code { padding: .1em .3em; background: #f0f3f8; border-radius: 4px; overflow-wrap: anywhere; }
+.callout { padding: 12px 14px; border-left: 4px solid #df6d16; background: #fff7ef; margin: 1rem 0; }
+@media (max-width: 640px) { body { margin: 1rem auto; } table { display: block; overflow-x: auto; } }
+</style>
+</head>
+<body>
+<header>
+<h1>Kindle 单次推送支持多个邮箱与设备</h1>
+<p>2027-01-02 · webserver + app · ACTIVE · TB-763（来源 GitHub issue #293）</p>
+</header>
+<main>
+<section>
+<h2>1. 原始诉求</h2>
+<div class="callout">“家里有三个kindle，但是书库基本都一样，希望发送到kindle的时候，可以多个kindle邮箱一起发送。”</div>
+<p>现有设备推送入口按单个邮箱投递。需要在不破坏已有单目标接口和权限语义的前提下，支持一次选择/填写多个 Kindle 目标并逐目标反馈结果。</p>
+</section>
+<section>
+<h2>2. 目标与边界</h2>
+<ul>
+<li>Kindle 推送入口兼容原有 <code>mailbox</code> 单目标调用，并新增 <code>mailboxes</code> 数组；单次上限 20 个，去空白并按不区分大小写去重。</li>
+<li>逐目标校验邮箱格式并逐目标调用插件；单个目标失败不回滚也不中断其余目标，响应通过 <code>results</code> 返回每个目标的状态、错误码与消息。</li>
+<li>权限、账号激活、游客开关、插件安装状态与既有邮箱格式/长度校验全部保持。</li>
+<li>推送历史与下载/推送计数按一次请求记录一次，不因目标数量重复累加。</li>
+<li>前端发送到设备对话框支持多选已保存 Kindle 设备与输入多个邮箱，展示加载/错误/逐目标结果；桌面与移动端可用。</li>
+<li>不改变 SMTP 配置，不新增第三方推送服务，不把设备目标安全策略扩展到任意广播。</li>
+</ul>
+</section>
+<section>
+<h2>3. 方案</h2>
+<ol>
+<li>后端 <code>BookSendToDevice</code> 保持 <code>mailbox</code> 兼容分支，新增 <code>mailboxes</code> 结构校验与 <code>MAX_KINDLE_PUSH_TARGETS = 20</code>；单目标失败保持原有顶层错误码，批量成功/部分失败/全部失败分别返回 <code>ok</code>、<code>partial</code>、共同错误码或 <code>push.failed</code>。</li>
+<li><code>_send_kindle_targets</code> 只写一次 <code>record_book_push</code>；<code>_send_kindle_target</code> 捕获单目标运行时异常并返回统一结果对象，其余目标继续执行。</li>
+<li>前端抽出 <code>app/components/SendToDeviceDialog.vue</code>：多选已保存 Kindle 设备，手动邮箱支持逗号/分号/换行分隔，合并去重后提交 <code>mailboxes</code>；结果列表同时用文字与图标表达状态，不只依赖颜色。</li>
+<li>同步 Swagger、<code>spec/插件/发送到设备.md</code> 与中英俄三语文案；新增后端与前端组件测试。</li>
+</ol>
+</section>
+<section>
+<h2>4. 影响范围</h2>
+<ul>
+<li>接口：<code>/api/book/{book_id}/send_to_device</code>，新增可选请求字段 <code>mailboxes</code> 与响应字段 <code>results</code>。</li>
+<li>前端：书籍详情页的发送到设备对话框、三语 locale。</li>
+<li>规格：<a href="../../spec/插件/发送到设备.md">发送到设备</a>。</li>
+<li>存储：沿用现有 <code>Device</code>、插件连接、<code>Item</code> 计数与读者推送历史，无迁移。</li>
+</ul>
+</section>
+<section>
+<h2>5. 界面审查</h2>
+<p>按项目 <code>interface-review</code> / <code>better-interface</code> 规则检查本次前端变更（<code>app/components/SendToDeviceDialog.vue</code>、<code>app/pages/book/[bid]/index.vue</code>、三语 locale）。</p>
+<table>
+<tr><th>领域</th><th>检查证据</th><th>结果</th></tr>
+<tr><td>可访问性</td><td>关闭按钮 aria-label、结果区域 live region、按钮 loading/disabled、文字+图标状态标签</td><td>Clear</td></tr>
+<tr><td>布局</td><td>对话框 max-width 640，640/320 宽度下字段与网络地址网格可换行；结果列表可滚动</td><td>Clear</td></tr>
+<tr><td>文案</td><td>三语新增 key 对称，无字面量 @ / &lt;；hint 说明分隔符与上限</td><td>Clear</td></tr>
+<tr><td>排版/颜色/视觉</td><td>沿用 Vuetify outlined/compact 表单与 tonal alert；状态同时有文字与图标</td><td>Clear</td></tr>
+</table>
+<p>审查发现并修复：成功发送后 <code>closeDialog()</code> 曾被 <code>sending</code> 状态拦截导致弹窗无法关闭；组件测试覆盖后已修复。其余为已存在页面空白换行 lint warning，与本变更无关。</p>
+</section>
+<section>
+<h2>6. 测试结果</h2>
+<table>
+<tr><th>项目</th><th>命令</th><th>结果</th></tr>
+<tr><td>前端依赖</td><td><code>cd app &amp;&amp; npm ci --no-audit --no-fund</code></td><td>通过（738 packages）</td></tr>
+<tr><td>前端组件测试</td><td><code>cd app &amp;&amp; npx vitest run test/components/SendToDeviceDialog.spec.ts</code></td><td>通过：4 passed（多设备+手输邮箱提交、去重、逐目标结果、非 Kindle 单设备兼容、加载失败重试、超上限禁用提交）</td></tr>
+<tr><td>前端俄语/文案测试</td><td><code>cd app &amp;&amp; npx vitest run test/utils/russian-locale.spec.ts</code></td><td>通过：5 passed</td></tr>
+<tr><td>前端 lint</td><td><code>cd app &amp;&amp; npx eslint components/SendToDeviceDialog.vue</code></td><td>组件无错误；页面仅有既有 multiline warning</td></tr>
+<tr><td>Swagger 校验</td><td><code>python -m pytest -q tests/test_swagger.py</code></td><td>通过：7 passed</td></tr>
+<tr><td>Python 格式</td><td><code>ruff check ./webserver --no-cache</code> / <code>ruff format --diff webserver/handlers/book.py</code></td><td>通过（全仓其余格式差异为既有文件）</td></tr>
+<tr><td>规格与方案校验</td><td><code>python scripts/check_spec.py</code> / <code>python scripts/check_design_docs.py</code></td><td>通过</td></tr>
+<tr><td>后端集成测试</td><td><code>python -m pytest tests/test_kindle_multi_push.py</code></td><td>本地未运行：缺少可导入的 <code>calibre</code> / <code>quickjs._quickjs</code> 编译模块，留待 Docker CI <code>make pytest</code> 执行</td></tr>
+</table>
+</section>
+<section>
+<h2>7. 决策记录</h2>
+<ul>
+<li><strong>2027-01-02：</strong>新增并列字段 <code>mailboxes</code> 而不把 <code>mailbox</code> 改为数组，保持已有客户端与测试的类型契约（既有非字符串 <code>mailbox</code> 仍返回 <code>params.invalid</code>）。</li>
+<li><strong>2027-01-02：</strong>单次请求只记录一次推送历史/下载计数，避免多设备推送造成统计放大。</li>
+<li><strong>2027-01-02：</strong>前端将发送对话框抽为独立组件，便于加载、错误与逐目标结果状态测试。</li>
+</ul>
+</section>
+</main>
+</body>
+</html>

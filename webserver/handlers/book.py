@@ -132,6 +132,8 @@ _PDF_UPLOAD_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thre
 # /mailto 与 Kindle 设备推送共用的邮箱地址格式与长度约束。
 _EMAIL_ADDRESS_PATTERN = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 _EMAIL_ADDRESS_MAX_LENGTH = 254
+# 单次 Kindle 批量推送的目标上限：既是滥用边界，也保证同步调用不会长时间占用请求。
+MAX_KINDLE_PUSH_TARGETS = 20
 
 
 def _is_valid_email_address(value):
@@ -2916,25 +2918,52 @@ class BookSendToDevice(BaseHandler):
         # 解析请求参数
         try:
             data = tornado.escape.json_decode(self.request.body)
+            if not isinstance(data, dict):
+                return {"err": "params.invalid", "msg": _("请求参数格式错误")}
             device_type = data.get("device_type", "").lower()
             device_url = data.get("device_url", "")
             mailbox = data.get("mailbox", "")
+            mailboxes = data.get("mailboxes")
         except Exception:
             return {"err": "params.invalid", "msg": _("请求参数格式错误")}
 
         if not device_type:
             return {"err": "params.missing", "msg": _("设备类型和设备地址不能为空")}
 
+        kindle_batch = device_type == "kindle" and "mailboxes" in data
+        kindle_targets = []
         # Kindle 设备使用邮箱地址：在触达插件运行时前完成类型/格式/长度校验，
         # 与 /mailto 保持一致，避免非法地址进入 PluginRuntime/MailService。
         if device_type == "kindle":
-            if mailbox is None or (isinstance(mailbox, str) and not mailbox.strip()):
-                return {"err": "params.missing", "msg": _("Kindle设备需要提供邮箱地址")}
-            if not isinstance(mailbox, str):
-                return {"err": "params.invalid", "msg": _("请求参数格式错误")}
-            mailbox = mailbox.strip()
-            if not _is_valid_email_address(mailbox):
-                return {"err": "email.invalid", "msg": _("邮箱地址格式不正确")}
+            if kindle_batch:
+                if not isinstance(mailboxes, list):
+                    return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+                if not mailboxes:
+                    return {"err": "params.missing", "msg": _("Kindle设备需要提供邮箱地址")}
+                if len(mailboxes) > MAX_KINDLE_PUSH_TARGETS:
+                    return {
+                        "err": "params.too_many",
+                        "msg": _("一次最多推送%(max)d个Kindle邮箱") % {"max": MAX_KINDLE_PUSH_TARGETS},
+                    }
+                if any(not isinstance(item, str) for item in mailboxes):
+                    return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+                seen = set()
+                for item in mailboxes:
+                    target = item.strip()
+                    key = target.lower()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    kindle_targets.append(target)
+            else:
+                if mailbox is None or (isinstance(mailbox, str) and not mailbox.strip()):
+                    return {"err": "params.missing", "msg": _("Kindle设备需要提供邮箱地址")}
+                if not isinstance(mailbox, str):
+                    return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+                mailbox = mailbox.strip()
+                if not _is_valid_email_address(mailbox):
+                    return {"err": "email.invalid", "msg": _("邮箱地址格式不正确")}
+                kindle_targets = [mailbox]
 
         try:
             PluginRuntime(self.session, CONF).provider_for(
@@ -2946,6 +2975,8 @@ class BookSendToDevice(BaseHandler):
 
         if device_type == "kindle":
             # Kindle设备通过邮件发送
+            if kindle_batch:
+                return self._send_to_kindle_many(book, book_id, kindle_targets)
             return self._send_to_kindle(book, book_id, mailbox)
         else:
             # 地址可省略：回落到该用户上次保存在插件连接里的设备地址。
@@ -2962,10 +2993,65 @@ class BookSendToDevice(BaseHandler):
             return self._send_to_other_device(book, book_id, device_type, device_url)
 
     def _send_to_kindle(self, book, book_id, mail_to):
-        """通过邮件发送书籍到Kindle设备"""
-        record_book_push(self.session, CONF, self.current_user, self.cache, book, count_download=1)
+        """通过邮件发送书籍到Kindle设备（兼容原有单目标调用）。"""
+        results = self._send_kindle_targets(book, book_id, [mail_to])
+        result = results[0]
+        if result["status"] == "failed":
+            return {"err": result["err"], "msg": result["msg"], "results": results}
+        return {"err": "ok", "msg": result["msg"], "results": results}
+
+    def _send_to_kindle_many(self, book, book_id, targets):
+        """批量推送 Kindle 邮箱：逐目标校验与发送，返回每个目标的结果。"""
+        results = self._send_kindle_targets(book, book_id, targets)
+        succeeded = [item for item in results if item["status"] != "failed"]
+        failed = [item for item in results if item["status"] == "failed"]
+        if not failed:
+            return {
+                "err": "ok",
+                "msg": _("服务器已开始向%(count)d个Kindle邮箱推送") % {"count": len(succeeded)},
+                "results": results,
+            }
+        if succeeded:
+            return {
+                "err": "partial",
+                "msg": _("已向%(success)d个邮箱开始推送，%(failed)d个失败")
+                % {"success": len(succeeded), "failed": len(failed)},
+                "results": results,
+            }
+        codes = {item["err"] for item in failed}
+        if len(codes) == 1:
+            err = failed[0]["err"]
+            msg = failed[0]["msg"]
+        else:
+            err = "push.failed"
+            msg = _("所有目标推送失败")
+        return {"err": err, "msg": msg, "results": results}
+
+    def _send_kindle_targets(self, book, book_id, targets):
+        """按目标逐个调用 Kindle 插件；部分失败不回滚已排队的目标。"""
+        # 推送历史与下载/推送计数按一次请求记一次，不随目标数量重复累加。
+        if any(_is_valid_email_address(target) for target in targets):
+            record_book_push(self.session, CONF, self.current_user, self.cache, book, count_download=1)
         runtime = PluginRuntime(self.session, CONF)
         platform = {"book": book, "user_id": self.user_id(), "site_url": self.site_url}
+        return [self._send_kindle_target(book, book_id, target, runtime, platform) for target in targets]
+
+    def _send_kindle_target(self, book, book_id, mail_to, runtime, platform):
+        """向单个 Kindle 邮箱投递，并返回统一的逐目标结果。"""
+        if not mail_to:
+            return {
+                "target": mail_to,
+                "status": "failed",
+                "err": "params.missing",
+                "msg": _("Kindle设备需要提供邮箱地址"),
+            }
+        if not _is_valid_email_address(mail_to):
+            return {
+                "target": mail_to,
+                "status": "failed",
+                "err": "email.invalid",
+                "msg": _("邮箱地址格式不正确"),
+            }
         try:
             if not self.user_id():
                 result = runtime.guest_sync(
@@ -2995,18 +3081,45 @@ class BookSendToDevice(BaseHandler):
                     audit_data={"book_id": book_id, "device_type": "kindle"},
                 )
         except PluginRuntimeError as exc:
-            return {"err": "upload.error", "msg": str(exc)}
+            return {"target": mail_to, "status": "failed", "err": "upload.error", "msg": str(exc)}
+        except Exception as exc:  # noqa: BLE001 - 单个目标异常不能中断其余目标
+            logging.error("[SEND_TO_KINDLE] target failed: %s: %s", mail_to, exc)
+            return {
+                "target": mail_to,
+                "status": "failed",
+                "err": "upload.error",
+                "msg": _("发送过程出错，请查看日志获取详细信息"),
+            }
 
         if not result.get("success"):
-            return {"err": "format.not_supported", "msg": _("书籍没有Kindle支持的格式!")}
+            return {
+                "target": mail_to,
+                "status": "failed",
+                "err": "format.not_supported",
+                "msg": _("书籍没有Kindle支持的格式!"),
+            }
 
         self.add_msg(
             "success",
             _("服务器正在推送《%(title)s》到%(email)s") % {"title": book["title"], "email": mail_to},
         )
         if result.get("converting"):
-            return {"err": "ok", "msg": _("服务器正在转换格式，稍后将自动推送。您可关闭此窗口，继续浏览其他书籍。")}
-        return {"err": "ok", "msg": _("服务器后台正在推送。您可关闭此窗口，继续浏览其他书籍。")}
+            return {
+                "target": mail_to,
+                "status": "converting",
+                "err": "ok",
+                "msg": _("服务器正在转换格式，稍后将自动推送。您可关闭此窗口，继续浏览其他书籍。"),
+                "queued": True,
+                "converting": True,
+            }
+        return {
+            "target": mail_to,
+            "status": "queued",
+            "err": "ok",
+            "msg": _("服务器后台正在推送。您可关闭此窗口，继续浏览其他书籍。"),
+            "queued": True,
+            "converting": False,
+        }
 
     def _saved_device_url(self, device_type):
         """取当前用户在该设备插件连接里保存过的地址。"""
