@@ -2,14 +2,16 @@
 <template>
     <v-card>
         <v-card-title class="pl-4">
-            {{ t('admin.books.title') }} <v-chip
-                size="small"
-                variant="elevated"
-                color="primary"
-                class="ml-2"
-            >
-                Beta
-            </v-chip>
+            <h1 class="admin-books-title">
+                {{ t('admin.books.title') }} <v-chip
+                    size="small"
+                    variant="elevated"
+                    color="primary"
+                    class="ml-2"
+                >
+                    Beta
+                </v-chip>
+            </h1>
         </v-card-title>
         <v-card-text class="pb-0"> {{ t('admin.books.message.bookTableInfo') }}</v-card-text>
         <v-card-actions class="pt-0 flex-wrap ga-2">
@@ -27,7 +29,7 @@
                 :disabled="loading"
                 variant="outlined"
                 color="info"
-                @click="show_dialog_auto_file"
+                @click="show_dialog_auto_file($event)"
             >
                 <v-icon start>
                     mdi-information
@@ -37,7 +39,7 @@
                 :disabled="loading"
                 variant="outlined"
                 color="info"
-                @click="show_kindle_convert_dialog"
+                @click="show_kindle_convert_dialog($event)"
             >
                 <v-icon start>
                     mdi-book-sync
@@ -58,7 +60,7 @@
                 :disabled="loading"
                 variant="outlined"
                 color="error"
-                @click="delete_selected_books"
+                @click="delete_selected_books($event)"
             >
                 <v-icon start>
                     mdi-delete-alert
@@ -99,6 +101,13 @@
             />
         </v-card-actions>
         
+        <div
+            class="d-sr-only"
+            role="status"
+            aria-live="polite"
+        >
+            {{ loading ? t('book.loading') : '' }}
+        </div>
         <v-data-table-server
             v-model="books_selected"
             density="compact"
@@ -174,14 +183,20 @@
             </template>
             
             <template #item.img="{ item }">
-                <v-img
-                    :src="item.img"
-                    width="40"
-                    height="60"
-                    cover
-                    class="cursor-pointer"
-                    @click="editCover(item)"
-                />
+                <button
+                    type="button"
+                    class="cover-edit-button"
+                    :aria-label="`${t('common.edit')} ${t('book.cover')}: ${item.title || item.id}`"
+                    @click="editCover(item, $event)"
+                >
+                    <v-img
+                        :src="item.img"
+                        width="40"
+                        height="60"
+                        cover
+                        alt=""
+                    />
+                </button>
             </template>
             
             <template #item.id="{ item }">
@@ -193,64 +208,70 @@
             </template>
             
             <template #item.title="{ item }">
-                <div
-                    class="cursor-pointer"
+                <button
+                    type="button"
+                    class="cell-edit-button"
                     style="min-width: 120px; white-space: normal; word-break: break-word;"
-                    @click="editField(item, 'title', t('admin.books.label.title'))"
+                    @click="editField(item, 'title', t('admin.books.label.title'), $event)"
                 >
                     {{ item.title }}
-                </div>
+                </button>
             </template>
 
             <template #item.authors="{ item }">
-                <div
-                    class="cursor-pointer"
+                <button
+                    type="button"
+                    class="cell-edit-button"
                     style="min-width: 60px; white-space: normal; word-break: break-word;"
-                    @click="editField(item, 'authors', t('admin.books.label.authors'))"
+                    @click="editField(item, 'authors', t('admin.books.label.authors'), $event)"
                 >
                     <span v-if="item.authors">{{ item.authors.join("/") }}</span>
                     <span v-else> - </span>
-                </div>
+                </button>
             </template>
 
             <template #item.rating="{ item }">
-                <div
-                    class="cursor-pointer"
-                    @click="editField(item, 'rating', t('admin.books.label.rating'))"
+                <button
+                    type="button"
+                    class="cell-edit-button"
+                    @click="editField(item, 'rating', t('admin.books.label.rating'), $event)"
                 >
                     <span v-if="item.rating != null">{{ item.rating }} {{ t('admin.books.label.star') }}</span>
                     <span v-else> - </span>
-                </div>
+                </button>
             </template>
 
             <template #item.publisher="{ item }">
-                <div
-                    class="cursor-pointer"
-                    @click="editField(item, 'publisher', t('admin.books.label.publisher'))"
+                <button
+                    type="button"
+                    class="cell-edit-button"
+                    @click="editField(item, 'publisher', t('admin.books.label.publisher'), $event)"
                 >
                     {{ item.publisher || '-' }}
-                </div>
+                </button>
             </template>
 
             <template #item.tags="{ item }">
-                <div
-                    class="cursor-pointer"
+                <button
+                    type="button"
+                    class="cell-edit-button"
                     style="min-width: 200px; white-space: normal; word-break: break-word;"
-                    @click="editField(item, 'tags', t('admin.books.label.tags'))"
+                    @click="editField(item, 'tags', t('admin.books.label.tags'), $event)"
                 >
                     <span v-if="item.tags">{{ (tagsStr = item.tags.join("/"), tagsStr.slice(0, 77) + (tagsStr.length > 70 ? '...' : '')) }}</span>
                     <span v-else> - </span>
-                </div>
+                </button>
             </template>
 
             <template #item.comments="{ item }">
-                <div
-                    class="cursor-pointer"
+                <button
+                    type="button"
+                    class="cell-edit-button"
                     style="min-width: 300px; white-space: normal; word-break: break-word;"
-                    @click="editField(item, 'comments', t('admin.books.label.comments'))"
+                    @click="editField(item, 'comments', t('admin.books.label.comments'), $event)"
                 >
                     {{ item.comments ? item.comments.slice(0, 65) + (item.comments.length > 65 ? '...' : '') : '-' }}
-                </div>
+                </button>
             </template>
 
             <template #item.actions="{ item }">
@@ -278,10 +299,13 @@
         <!-- 通用编辑对话框 -->
         <v-dialog
             v-model="editDialog"
+            aria-labelledby="book-edit-dialog-title"
             width="500"
         >
             <v-card>
-                <v-card-title>{{ t('common.edit') }}{{ editFieldLabel }}</v-card-title>
+                <v-card-title id="book-edit-dialog-title">
+                    {{ t('common.edit') }}{{ editFieldLabel }}
+                </v-card-title>
                 <v-card-text>
                     <v-text-field
                         v-if="['title', 'publisher'].includes(editingField)"
@@ -296,6 +320,7 @@
                     <v-rating
                         v-else-if="editingField === 'rating'"
                         v-model="editingValue"
+                        :aria-label="editFieldLabel"
                         length="10"
                         dense
                     />
@@ -303,6 +328,7 @@
                         v-else-if="['authors', 'tags'].includes(editingField)"
                         v-model="editingValue"
                         :items="editingValue"
+                        :label="editFieldLabel"
                         multiple
                         chips
                     />
@@ -328,10 +354,13 @@
         <!-- 封面编辑对话框 -->
         <v-dialog
             v-model="coverDialog"
+            aria-labelledby="book-cover-dialog-title"
             width="500"
         >
             <v-card>
-                <v-card-title>{{ t('book.editCoverTitle') }}</v-card-title>
+                <v-card-title id="book-cover-dialog-title">
+                    {{ t('book.editCoverTitle') }}
+                </v-card-title>
                 <v-card-text>
                     <v-row>
                         <v-col
@@ -400,6 +429,7 @@
         <v-dialog
             v-model="meta_dialog"
             persistent
+            aria-labelledby="book-meta-dialog-title"
             transition="dialog-bottom-transition"
             width="500"
         >
@@ -411,7 +441,7 @@
                     color="primary"
                     class="pl-4"
                 >
-                    {{ t('common.info') }}
+                    <span id="book-meta-dialog-title">{{ t('common.info') }}</span>
                 </v-toolbar>
                 <v-card-text class="pt-4">
                     <p>{{ t('admin.books.message.aboutToFetch') }}</p>
@@ -456,6 +486,7 @@
         <v-dialog
             v-model="kindle_convert_dialog"
             persistent
+            aria-labelledby="book-kindle-dialog-title"
             width="500"
         >
             <v-card>
@@ -466,7 +497,7 @@
                     color="info"
                     class="pl-4"
                 >
-                    {{ t('admin.books.reminderTitle') }}
+                    <span id="book-kindle-dialog-title">{{ t('admin.books.reminderTitle') }}</span>
                 </v-toolbar>
                 <v-card-text class="pt-4">
                     <p v-if="books_selected.length > 0">
@@ -581,6 +612,7 @@
         <v-dialog
             v-model="delete_dialog"
             persistent
+            aria-labelledby="book-delete-dialog-title"
             width="500"
         >
             <v-card>
@@ -591,7 +623,7 @@
                     color="error"
                     class="pl-4"
                 >
-                    {{ t('actions.confirmDelete') }}
+                    <span id="book-delete-dialog-title">{{ t('actions.confirmDelete') }}</span>
                 </v-toolbar>
                 <v-card-text class="pt-4">
                     <p>{{ t('admin.books.message.confirmDeleteSelected', [books_selected.length]) }}</p>
@@ -619,6 +651,7 @@
 <script setup>
 import { withBasePath } from '@/utils/base-path';
 import { ref, computed, watch, onMounted, nextTick } from 'vue';
+import { useNuxtApp, useHead } from 'nuxt/app';
 import { useI18n } from 'vue-i18n';
 import { useMainStore } from '@/stores/main';
 import BookMergeDialog from '@/components/BookMergeDialog.vue';
@@ -636,6 +669,20 @@ const meta_dialog = ref(false);
 const delete_dialog = ref(false);
 const kindle_convert_dialog = ref(false);
 const coverFile = ref(null);
+const editTrigger = ref(null);
+const coverTrigger = ref(null);
+const metaTrigger = ref(null);
+const kindleTrigger = ref(null);
+const deleteTrigger = ref(null);
+
+function captureTrigger(target) {
+    return target instanceof HTMLElement ? target : null;
+}
+
+function restoreFocus(target) {
+    if (target?.isConnected) target.focus();
+}
+
 
 const books_selected = ref([]);
 const writeMetaDialog = ref(false);
@@ -692,6 +739,21 @@ const editingValue = ref(null);
 const editFieldLabel = ref('');
 
 const coverDialog = ref(false);
+watch(editDialog, (open) => {
+    if (!open) nextTick(() => restoreFocus(editTrigger.value));
+});
+watch(coverDialog, (open) => {
+    if (!open) nextTick(() => restoreFocus(coverTrigger.value));
+});
+watch(meta_dialog, (open) => {
+    if (!open) nextTick(() => restoreFocus(metaTrigger.value));
+});
+watch(kindle_convert_dialog, (open) => {
+    if (!open) nextTick(() => restoreFocus(kindleTrigger.value));
+});
+watch(delete_dialog, (open) => {
+    if (!open) nextTick(() => restoreFocus(deleteTrigger.value));
+});
 const selectedBookDetails = ref(new Map());
 const mergeSelection = computed(() => {
     const books = [...selectedBookDetails.value.values()];
@@ -760,7 +822,8 @@ const refresh_progress = () => {
         });
 };
 
-const show_dialog_auto_file = () => {
+const show_dialog_auto_file = (event) => {
+    metaTrigger.value = captureTrigger(event?.currentTarget);
     meta_dialog.value = true;
     refresh_progress();
 };
@@ -802,13 +865,14 @@ const delete_book = (book) => {
         });
 };
 
-const delete_selected_books = () => {
+const delete_selected_books = (event) => {
     if (books_selected.value.length === 0) {
         snack.value = true;
         snackColor.value = 'warning';
         snackText.value = t('admin.books.message.selectBooksFirst');
         return;
     }
+    deleteTrigger.value = captureTrigger(event?.currentTarget);
     delete_dialog.value = true;
 };
 
@@ -895,7 +959,8 @@ const writeSelectedMetadata = async () => {
 };
 
 // Edit Field Logic
-const editField = (item, field, label) => {
+const editField = (item, field, label, event) => {
+    editTrigger.value = captureTrigger(event?.currentTarget);
     editingItem.value = item;
     editingField.value = field;
     // Deep copy for arrays
@@ -929,7 +994,8 @@ const saveField = () => {
 };
 
 // Cover Edit Logic
-const editCover = (item) => {
+const editCover = (item, event) => {
+    coverTrigger.value = captureTrigger(event?.currentTarget);
     editingItem.value = item;
     coverFile.value = null;
     coverDialog.value = true;
@@ -978,7 +1044,8 @@ const saveCover = () => {
     });
 };
 
-const show_kindle_convert_dialog = () => {
+const show_kindle_convert_dialog = (event) => {
+    kindleTrigger.value = captureTrigger(event?.currentTarget);
     kindle_convert_dialog.value = true;
 };
 
@@ -1022,8 +1089,34 @@ useHead(() => ({
 </script>
 
 <style scoped>
-.cursor-pointer {
+.admin-books-title {
+    display: flex;
+    align-items: center;
+    margin: 0;
+    font-size: inherit;
+    line-height: inherit;
+}
+
+.cell-edit-button,
+.cover-edit-button {
+    display: inline-block;
+    padding: 0;
+    border: 0;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    text-align: inherit;
     cursor: pointer;
+}
+
+.cover-edit-button {
+    line-height: 0;
+}
+
+.cell-edit-button:focus-visible,
+.cover-edit-button:focus-visible {
+    outline: 3px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
 }
 
 /* 加宽分页选择器 */

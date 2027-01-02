@@ -35,6 +35,7 @@
             <nav
                 v-if="!display.smAndDown.value"
                 class="settings-nav"
+                :aria-label="t('navigation.settings')"
             >
                 <template
                     v-for="grp in navGroups"
@@ -49,6 +50,7 @@
                         type="button"
                         class="settings-nav-item"
                         :class="{ active: activeKey === item.key }"
+                        :aria-current="activeKey === item.key ? 'page' : undefined"
                         :data-navkey="item.key"
                         @click="scrollToSection(item.key)"
                     >
@@ -525,6 +527,7 @@
                                             {{ t('admin.settings.button.testDbConnection') }}
                                         </v-btn>
                                         <v-btn
+                                            ref="dbMigrateTrigger"
                                             color="warning"
                                             :loading="dbMigrating"
                                             @click="dbMigrateDialog = true"
@@ -557,6 +560,7 @@
                                     <span style="font-weight: bold; color: #1976d2; margin-left: 8px">{{ trashSizeTexts.upload }}</span>
                                 </div>
                                 <v-btn
+                                    ref="trashTrigger"
                                     color="red"
                                     dark
                                     @click="trashConfirmDialog = true"
@@ -572,9 +576,14 @@
             </div>
         </div>
 
-        <v-dialog v-model="trashConfirmDialog" max-width="400" persistent>
+        <v-dialog
+            v-model="trashConfirmDialog"
+            aria-labelledby="trash-confirm-title"
+            max-width="400"
+            persistent
+        >
             <v-card>
-                <v-card-title class="headline">{{
+                <v-card-title id="trash-confirm-title" class="headline">{{
                     t("admin.settings.button.trashClearConfirm")
                 }}</v-card-title>
                 <v-card-text>{{
@@ -592,9 +601,14 @@
             </v-card>
         </v-dialog>
 
-        <v-dialog v-model="dbMigrateDialog" max-width="440" persistent>
+        <v-dialog
+            v-model="dbMigrateDialog"
+            aria-labelledby="db-migrate-confirm-title"
+            max-width="440"
+            persistent
+        >
             <v-card>
-                <v-card-title>{{ t('admin.settings.message.dbMigrateConfirmTitle') }}</v-card-title>
+                <v-card-title id="db-migrate-confirm-title">{{ t('admin.settings.message.dbMigrateConfirmTitle') }}</v-card-title>
                 <v-card-text>{{ t('admin.settings.message.dbMigrateWarning') }}</v-card-text>
                 <v-card-actions>
                     <v-spacer />
@@ -604,9 +618,14 @@
             </v-card>
         </v-dialog>
 
-        <v-dialog v-model="dbForceDialog" max-width="480" persistent>
+        <v-dialog
+            v-model="dbForceDialog"
+            aria-labelledby="db-force-confirm-title"
+            max-width="480"
+            persistent
+        >
             <v-card>
-                <v-card-title>{{ t('admin.settings.message.dbForceTitle') }}</v-card-title>
+                <v-card-title id="db-force-confirm-title">{{ t('admin.settings.message.dbForceTitle') }}</v-card-title>
                 <v-card-text>{{ t('admin.settings.message.dbForceWarning', { count: dbTargetDataCount }) }}</v-card-text>
                 <v-card-actions>
                     <v-spacer />
@@ -640,6 +659,14 @@ const friendKeys = new WeakMap();
 const friendDeleteButtons = new WeakMap();
 const friendOrderStatus = ref('');
 let addFriendButton;
+const trashTrigger = ref(null);
+const dbMigrateTrigger = ref(null);
+
+const restoreSettingsFocus = (trigger) => {
+    const element = trigger?.value?.$el || trigger?.value || trigger;
+    if (element?.isConnected) element.focus();
+};
+
 
 const friendKey = (friend) => {
     if (!friendKeys.has(friend)) {
@@ -707,6 +734,15 @@ const dbTesting = ref(false);
 const dbMigrating = ref(false);
 const dbMigrateDialog = ref(false);
 const dbForceDialog = ref(false);
+watch(trashConfirmDialog, (open) => {
+    if (!open) nextTick(() => restoreSettingsFocus(trashTrigger.value));
+});
+watch(dbMigrateDialog, (open) => {
+    if (!open) nextTick(() => restoreSettingsFocus(dbMigrateTrigger.value));
+});
+watch(dbForceDialog, (open) => {
+    if (!open) nextTick(() => restoreSettingsFocus(dbMigrateTrigger.value));
+});
 const dbTargetDataCount = ref(0);
 const dbTypeOptions = computed(() => [
     { text: t('admin.settings.option.dbSqlite'), value: 'sqlite' },
