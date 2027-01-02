@@ -649,6 +649,8 @@ class ReadingState(Base, SQLAlchemyMixin):
     favorite_date = Column(DateTime)
     wants = Column(Integer, default=0)
     wants_date = Column(DateTime)
+    # 「接下来读」队列中的显式顺序；NULL 表示未加入队列。仅书架内未读完的书可占用。
+    up_next_order = Column(Integer, nullable=True)
     read_state = Column(Integer, default=0, nullable=False)
     read_date = Column(DateTime)
     online_read = Column(Integer, default=0)
@@ -664,6 +666,7 @@ class ReadingState(Base, SQLAlchemyMixin):
         self.reader_id = reader_id
         self.favorite = 0
         self.wants = 0
+        self.up_next_order = None
         self.read_state = 0
 
     def set_favorite(self, favorite_status):
@@ -676,14 +679,24 @@ class ReadingState(Base, SQLAlchemyMixin):
     def set_wants(self, wants_status):
         self.wants = 1 if wants_status else 0
         self.wants_date = datetime.datetime.now()
+        if not wants_status:
+            self.up_next_order = None
 
     def is_wants(self):
         return self.wants == 1
+
+    def set_up_next_order(self, order):
+        self.up_next_order = order
+
+    def is_up_next(self):
+        return self.up_next_order is not None
 
     def set_read_state(self, read_state):
         if read_state in [0, 1, 2]:
             self.read_state = read_state
             self.read_date = datetime.datetime.now()
+            if read_state == 2:
+                self.up_next_order = None
 
     def get_read_state(self):
         return self.read_state

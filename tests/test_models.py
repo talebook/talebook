@@ -288,6 +288,21 @@ class TestReadingState(unittest.TestCase):
         s.set_read_state(1)
         self.assertEqual(s.wants, 1)
 
+    def test_up_next_order_clears_when_leaving_shelf_or_finishing(self):
+        s = self._make_state()
+        s.set_wants(True)
+        s.set_up_next_order(1)
+        self.assertTrue(s.is_up_next())
+        s.set_wants(False)
+        self.assertIsNone(s.up_next_order)
+
+        s.set_wants(True)
+        s.set_up_next_order(2)
+        s.set_read_state(1)
+        self.assertEqual(s.up_next_order, 2)
+        s.set_read_state(2)
+        self.assertIsNone(s.up_next_order)
+
     def test_set_online_read(self):
         s = self._make_state()
         s.set_online_read(True)

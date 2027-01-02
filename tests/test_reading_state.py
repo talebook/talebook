@@ -8,9 +8,10 @@ import json
 import uuid
 from unittest import mock
 
-from tests.test_main import BID_EPUB, BaseHandler, TestWithUserLogin, get_db, temporary_book_scope
+from tests.test_main import BID_EPUB, BaseHandler, TestApp, TestWithUserLogin, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init
 from webserver.handlers.base import BaseHandler
+from webserver.handlers.book import CONF
 
 
 def setUpModule():
@@ -565,3 +566,177 @@ class TestBookDetailWithReadingState(TestWithUserLogin):
         finally:
             session.delete(state)
             session.commit()
+
+
+class TestBookUpNext(TestWithUserLogin):
+    def setUp(self):
+        super().setUp()
+        admin_patch = mock.patch.object(BaseHandler, "is_admin", return_value=False)
+        admin_patch.start()
+        self.addCleanup(admin_patch.stop)
+        self.book_ids = sorted(self._app.settings["cache"].all_book_ids())
+        self.assertGreaterEqual(len(self.book_ids), 7)
+
+    def _seed_shelf(self, book_id, reader_id=1, read_state=0, wants_date=None, up_next_order=None):
+        from webserver.models import ReadingState
+
+        session = get_db()
+        state = (
+            session.query(ReadingState)
+            .filter(ReadingState.book_id == book_id, ReadingState.reader_id == reader_id)
+            .first()
+        )
+        if not state:
+            state = ReadingState(book_id, reader_id)
+            session.add(state)
+        state.set_wants(True)
+        state.read_state = read_state
+        if wants_date is not None:
+            state.wants_date = wants_date
+        state.up_next_order = up_next_order
+        session.commit()
+
+    def _put_up_next(self, book_ids):
+        return self.json("/api/shelf/up-next", method="PUT", body=json.dumps({"book_ids": book_ids}))
+
+    def test_empty_queue_default_limit_and_recent_candidates(self):
+        with temporary_reader_states():
+            d = self.json("/api/shelf/up-next")
+            self.assertEqual(d["err"], "ok")
+            self.assertEqual(d["title"], "接下来读")
+            self.assertEqual(d["limit"], 5)
+            self.assertEqual(d["total"], 0)
+            self.assertEqual(d["books"], [])
+
+            base = datetime.datetime(2026, 1, 1)
+            for index, book_id in enumerate(self.book_ids[:6]):
+                self._seed_shelf(book_id, wants_date=base + datetime.timedelta(minutes=index))
+
+            d = self.json("/api/shelf/up-next")
+            self.assertEqual(d["books"], [])
+            expected = list(reversed(self.book_ids[:6]))[:5]
+            self.assertEqual([book["id"] for book in d["candidates"]], expected)
+
+    def test_put_persists_order_and_supports_reorder_and_remove(self):
+        ids = self.book_ids[:3]
+        with temporary_reader_states():
+            for index, book_id in enumerate(ids):
+                self._seed_shelf(book_id, wants_date=datetime.datetime(2026, 1, 1, 0, index))
+
+            d = self._put_up_next([ids[2], ids[0]])
+            self.assertEqual(d["err"], "ok")
+            self.assertEqual(d["total"], 2)
+            self.assertEqual([book["id"] for book in d["books"]], [ids[2], ids[0]])
+            self.assertEqual([book["id"] for book in d["candidates"]], [ids[1]])
+
+            d = self.json("/api/shelf/up-next")
+            self.assertEqual([book["id"] for book in d["books"]], [ids[2], ids[0]])
+
+            d = self._put_up_next([ids[0], ids[2]])
+            self.assertEqual(d["err"], "ok")
+            self.assertEqual([book["id"] for book in d["books"]], [ids[0], ids[2]])
+
+            d = self._put_up_next([ids[2]])
+            self.assertEqual(d["err"], "ok")
+            self.assertEqual([book["id"] for book in d["books"]], [ids[2]])
+            self.assertIn(ids[0], [book["id"] for book in d["candidates"]])
+
+    def test_limit_is_configurable_and_rejects_overflow(self):
+        ids = self.book_ids[:3]
+        with temporary_reader_states(), mock.patch.dict(CONF, {"UP_NEXT_LIMIT": 2}):
+            for book_id in ids:
+                self._seed_shelf(book_id)
+
+            d = self._put_up_next([ids[0], ids[1]])
+            self.assertEqual(d["err"], "ok")
+            self.assertEqual(d["limit"], 2)
+            self.assertEqual([book["id"] for book in d["books"]], [ids[0], ids[1]])
+
+            d = self._put_up_next(ids)
+            self.assertEqual(d["err"], "params.limit_exceeded")
+            self.assertEqual(d["limit"], 2)
+
+            d = self.json("/api/shelf/up-next")
+            self.assertEqual(d["limit"], 2)
+            self.assertEqual([book["id"] for book in d["books"]], [ids[0], ids[1]])
+            self.assertEqual(d["candidates"], [])
+
+    def test_put_rejects_invalid_payloads_and_ineligible_books(self):
+        shelf_id, done_id, off_shelf_id = self.book_ids[:3]
+        with temporary_reader_states():
+            self._seed_shelf(shelf_id)
+            self._seed_shelf(done_id, read_state=2)
+            for payload in ({}, {"book_ids": None}, {"book_ids": "x"}, {"book_ids": [True]}, {"book_ids": [shelf_id, shelf_id]}, {"book_ids": [0]}, {"book_ids": [-1]}):
+                with self.subTest(payload=payload):
+                    d = self.json("/api/shelf/up-next", method="PUT", body=json.dumps(payload))
+                    self.assertEqual(d["err"], "params.invalid")
+
+            for invalid_id in (done_id, off_shelf_id, 99999):
+                with self.subTest(invalid_id=invalid_id):
+                    d = self._put_up_next([invalid_id])
+                    self.assertEqual(d["err"], "params.book.invalid")
+
+            d = self._put_up_next([shelf_id])
+            self.assertEqual(d["err"], "ok")
+            self.assertEqual([book["id"] for book in d["books"]], [shelf_id])
+
+    def test_visibility_and_reader_isolation(self):
+        own_id, hidden_id = self.book_ids[:2]
+        other_id = self.book_ids[2]
+        with temporary_reader_states(1), temporary_reader_states(2):
+            self._seed_shelf(own_id, reader_id=1, up_next_order=1)
+            self._seed_shelf(hidden_id, reader_id=1, up_next_order=2)
+            self._seed_shelf(other_id, reader_id=2, up_next_order=1)
+
+            with temporary_book_scope(hidden_id, "private", collector_id=2):
+                d = self.json("/api/shelf/up-next")
+                self.assertEqual(d["err"], "ok")
+                returned = [book["id"] for book in d["books"] + d["candidates"]]
+                self.assertEqual(returned, [own_id])
+
+                d = self._put_up_next([hidden_id])
+                self.assertEqual(d["err"], "params.book.invalid")
+
+                d = self._put_up_next([own_id])
+                self.assertEqual(d["err"], "ok")
+                self.assertEqual([book["id"] for book in d["books"]], [own_id])
+
+            session = get_db()
+            from webserver.models import ReadingState
+
+            other_state = (
+                session.query(ReadingState)
+                .filter(ReadingState.book_id == other_id, ReadingState.reader_id == 2)
+                .one()
+            )
+            self.assertEqual(other_state.up_next_order, 1)
+
+    def test_removing_shelf_or_finishing_book_leaves_queue(self):
+        first_id, second_id, third_id = self.book_ids[:3]
+        with temporary_reader_states():
+            for book_id in (first_id, second_id, third_id):
+                self._seed_shelf(book_id)
+            d = self._put_up_next([first_id, second_id, third_id])
+            self.assertEqual(d["err"], "ok")
+
+            d = self.json("/api/book/%d/readstate" % first_id, method="POST", body=json.dumps({"read_state": 2}))
+            self.assertEqual(d["err"], "ok")
+            d = self.json("/api/shelf/up-next")
+            self.assertEqual([book["id"] for book in d["books"]], [second_id, third_id])
+
+            d = self.json("/api/book/%d/shelf" % second_id, method="POST", body=json.dumps({"shelf": False}))
+            self.assertEqual(d["err"], "ok")
+            d = self.json("/api/shelf/up-next")
+            self.assertEqual([book["id"] for book in d["books"]], [third_id])
+            self.assertEqual(d["candidates"], [])
+
+
+class TestBookUpNextRequiresLogin(TestApp):
+    def test_requires_login(self):
+        with mock.patch.object(BaseHandler, "user_id", return_value=None), mock.patch.object(
+            BaseHandler, "is_admin", return_value=False
+        ):
+            d = self.json("/api/shelf/up-next")
+            self.assertEqual(d["err"], "user.need_login")
+            d = self.json("/api/shelf/up-next", method="PUT", body=json.dumps({"book_ids": []}))
+            self.assertEqual(d["err"], "user.need_login")

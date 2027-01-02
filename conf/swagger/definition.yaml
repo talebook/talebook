@@ -10567,6 +10567,118 @@ paths:
                 books: []
       tags:
       - user - reading_state | 书架（包含阅读状态）
+  /api/shelf/up-next:
+    get:
+      summary: 获取当前读者的「接下来读」队列
+      description: 需要登录。返回显式排序的队列 books，以及按最近加入书架顺序补足剩余名额的候选 candidates；最多返回 UP_NEXT_LIMIT（默认 5）本显式队列。仅包含当前读者书架上可见且未读完的书。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  title:
+                    type: string
+                  limit:
+                    type: integer
+                    example: 5
+                  total:
+                    type: integer
+                    example: 0
+                  books:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        title:
+                          type: string
+                        author:
+                          type: string
+                        img:
+                          type: string
+                        state:
+                          type: object
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+              example:
+                err: ok
+                title: 接下来读
+                limit: 5
+                total: 0
+                books: []
+                candidates: []
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
+    put:
+      summary: 设置当前读者的「接下来读」队列顺序
+      description: 需要登录。请求体 book_ids 为当前读者书架上可见且未读完的书籍 ID 有序数组；不可重复，按提交顺序保存。超过队列上限返回 params.limit_exceeded，包含不在书架、不可见或已读完的书返回 params.book.invalid。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、params.limit_exceeded、params.book.invalid、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                  title:
+                    type: string
+                  limit:
+                    type: integer
+                  total:
+                    type: integer
+                  books:
+                    type: array
+                    items:
+                      type: object
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+              example:
+                err: ok
+                title: 接下来读
+                limit: 5
+                total: 0
+                books: []
+                candidates: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - book_ids
+              properties:
+                book_ids:
+                  type: array
+                  items:
+                    type: integer
+                  example: [1, 2]
+      tags:
+      - user - reading_state | 书架（包含阅读状态）
   /api/shelf:
     get:
       summary: 列出个人书架中的书籍

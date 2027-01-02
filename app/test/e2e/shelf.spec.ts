@@ -73,6 +73,36 @@ test.describe('Shelf', () => {
         await expect(page.getByTestId('metadata-reading-option-wanted')).toHaveAttribute('aria-pressed', 'true');
     });
 
+    test('maintains ordered Up Next queue across reloads', async ({ page, request }) => {
+        const [first, second] = books;
+        await request.post(`${mockApiUrl}/api/book/${first.id}/shelf`, { data: { shelf: true } });
+        await request.post(`${mockApiUrl}/api/book/${second.id}/shelf`, { data: { shelf: true } });
+
+        await page.goto('/user/shelf');
+        await expect(page.getByTestId('up-next-empty')).toBeVisible();
+
+        await page.getByTestId(`shelf-up-next-toggle-${first.id}`).click();
+        await expect(page.getByTestId('up-next-item')).toHaveCount(1);
+        await expect(page.getByTestId('up-next-item').first()).toContainText(first.title);
+
+        await page.getByTestId(`shelf-up-next-toggle-${second.id}`).click();
+        await expect(page.getByTestId('up-next-item')).toHaveCount(2);
+
+        await page.reload();
+        await expect(page.getByTestId('up-next-item')).toHaveCount(2);
+        await expect(page.getByTestId('up-next-item').nth(0)).toContainText(first.title);
+        await expect(page.getByTestId('up-next-item').nth(1)).toContainText(second.title);
+
+        await page.getByTestId(`up-next-move-up-${second.id}`).click();
+        await expect(page.getByTestId('up-next-item').nth(0)).toContainText(second.title);
+        await page.reload();
+        await expect(page.getByTestId('up-next-item').nth(0)).toContainText(second.title);
+
+        await page.getByTestId(`up-next-remove-${second.id}`).click();
+        await expect(page.getByTestId('up-next-item')).toHaveCount(1);
+        await expect(page.getByTestId('up-next-item').first()).toContainText(first.title);
+    });
+
     test('restores reading state after reload and keeps books independent', async ({ page }) => {
         await page.goto(`/book/${book.id}`);
         await expect(page.getByText(book.title).first()).toBeVisible({ timeout: 15_000 });
