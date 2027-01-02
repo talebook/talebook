@@ -9,6 +9,7 @@ def routes():
 
     from . import (
         admin,
+        admin_export,
         annotation_merge,
         annotations,
         assistant,
@@ -44,6 +45,7 @@ def routes():
 
     routes = []
     routes += admin.routes()
+    routes += admin_export.routes()
     routes += upgrade.routes()
     routes += scan.routes()
     routes += opds.routes()
