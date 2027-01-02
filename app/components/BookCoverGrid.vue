@@ -37,6 +37,10 @@
                     :show-summary="showSummary"
                 />
             </v-card>
+            <slot
+                name="book-actions"
+                :book="book"
+            />
         </v-col>
     </v-row>
 </template>

@@ -3667,6 +3667,109 @@ class BookShelf(BaseHandler):
         return {"err": "ok", "title": _("我的书架"), "total": len(shelf_books), "books": shelf_books}
 
 
+class BookUpNext(BaseHandler):
+    """书架内限量「接下来读」队列。
+
+    显式队列顺序保存在 ``ReadingState.up_next_order``；未显式指定的剩余名额
+    按最近加入书架的确定性顺序给出候选。所有读写仅作用于当前读者，并按书库
+    可见性过滤。
+    """
+
+    DEFAULT_LIMIT = 5
+
+    def _limit(self):
+        try:
+            limit = int(CONF.get("UP_NEXT_LIMIT", self.DEFAULT_LIMIT))
+        except (TypeError, ValueError):
+            limit = self.DEFAULT_LIMIT
+        return max(1, limit)
+
+    def _collect(self, user_id, limit):
+        states = (
+            self.session.query(ReadingState)
+            .filter(ReadingState.reader_id == user_id, ReadingState.wants == 1)
+            .all()
+        )
+        book_ids = [state.book_id for state in states]
+        books = {book["id"]: book for book in self.get_books(ids=book_ids)} if book_ids else {}
+        eligible = [state for state in states if state.book_id in books and state.read_state != 2]
+        explicit = sorted(
+            [state for state in eligible if state.up_next_order is not None],
+            key=lambda state: (state.up_next_order, state.book_id),
+        )[:limit]
+        explicit_ids = {state.book_id for state in explicit}
+        remaining = max(0, limit - len(explicit))
+        candidates = sorted(
+            [state for state in eligible if state.up_next_order is None and state.book_id not in explicit_ids],
+            key=lambda state: (state.wants_date or datetime.datetime.min, state.book_id),
+            reverse=True,
+        )[:remaining]
+        return explicit, candidates, books
+
+    def _format_books(self, states, books):
+        formatted = []
+        for state in states:
+            book_data = utils.BookFormatter(self, books[state.book_id]).format()
+            book_data["state"] = utils.ReadingStateFormatter.format_reading_state(state)
+            formatted.append(book_data)
+        return formatted
+
+    def _payload(self, user_id, limit):
+        explicit, candidates, books = self._collect(user_id, limit)
+        return {
+            "err": "ok",
+            "title": _("接下来读"),
+            "limit": limit,
+            "total": len(explicit),
+            "books": self._format_books(explicit, books),
+            "candidates": self._format_books(candidates, books),
+        }
+
+    @js
+    @auth
+    def get(self):
+        return self._payload(self.user_id(), self._limit())
+
+    @js
+    @auth
+    def put(self):
+        user_id = self.user_id()
+        data = _parse_json_object_body(self)
+        if data is None:
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        book_ids = data.get("book_ids")
+        if not isinstance(book_ids, list) or any(type(book_id) is not int or book_id <= 0 for book_id in book_ids):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        if len(set(book_ids)) != len(book_ids):
+            return {"err": "params.invalid", "msg": _("请求参数格式错误")}
+        limit = self._limit()
+        if len(book_ids) > limit:
+            return {
+                "err": "params.limit_exceeded",
+                "msg": _("接下来读队列最多 %d 本") % limit,
+                "limit": limit,
+            }
+        states = {
+            state.book_id: state
+            for state in self.session.query(ReadingState)
+            .filter(ReadingState.reader_id == user_id, ReadingState.wants == 1)
+            .all()
+        }
+        visible_ids = {book["id"] for book in self.get_books(ids=book_ids)} if book_ids else set()
+        for book_id in book_ids:
+            state = states.get(book_id)
+            if state is None or state.read_state == 2 or book_id not in visible_ids:
+                return {"err": "params.book.invalid", "msg": _("书籍不在书架或已读完")}
+        for state in (
+            self.session.query(ReadingState).filter(ReadingState.reader_id == user_id).all()
+        ):
+            state.set_up_next_order(None)
+        for order, book_id in enumerate(book_ids, start=1):
+            states[book_id].set_up_next_order(order)
+        self.session.commit()
+        return self._payload(user_id, limit)
+
+
 class BookReading(BaseHandler):
     @js
     @auth
@@ -3911,6 +4014,7 @@ def routes():
         (r"/api/book/([0-9]+)/readstate", BookReadingState),
         (r"/api/favorites", BookFavorite),
         (r"/api/shelf", BookShelf),
+        (r"/api/shelf/up-next", BookUpNext),
         (r"/api/reading", BookReading),
         (r"/api/read-done", BookReadDone),
         (r"/api/reading/stats", BookReadingStats),

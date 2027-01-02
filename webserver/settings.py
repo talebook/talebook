@@ -28,6 +28,8 @@ settings = {
     "import_allowed_roots": ["/data/books/imports/"],
     "import_watch_interval_seconds": 30,
     "import_scan_batch_size": 500,
+    # 书架「接下来读」队列上限，可在 auto.py / manual.py 中覆盖。
+    "UP_NEXT_LIMIT": 5,
     "extract_path"  : "/data/books/extract/",
     "with_library"  : "/data/books/library/",
     "cookie_secret" : "cookie_secret",

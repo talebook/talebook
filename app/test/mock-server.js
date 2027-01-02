@@ -45,6 +45,7 @@ let booksourceCheckRunning = false;
 let booksourceCheckPolls = 0;
 let pluginRuns = [];
 let shelfBookIds = new Set();
+let upNextBookIds = [];
 let readingStateByBookId = new Map();
 let annotationsByBookId = new Map();
 let annotationPermissionDenied = false;
@@ -229,6 +230,7 @@ router.post('/_test/reset', eventHandler(async (event) => {
     .filter(item => item.definition.connection_owners.includes('instance'))
     .map(installation => mockPluginConnection(installation));
   shelfBookIds = new Set();
+  upNextBookIds = [];
   readingStateByBookId = new Map();
   annotationsByBookId = body?.annotationsEmpty ? new Map() : new Map([[1, mockAnnotations(1)]]);
   annotationPermissionDenied = !!body?.annotationPermissionDenied;
@@ -1864,7 +1866,68 @@ router.post('/api/book/:id/shelf', eventHandler(async (event) => {
     return { err: 'ok', msg: '加入书架成功' };
   }
   shelfBookIds.delete(id);
+  upNextBookIds = upNextBookIds.filter(bookId => bookId !== id);
   return { err: 'ok', msg: '移除书架成功' };
+}));
+
+const getUpNextPayload = () => {
+  const limit = 5;
+  const eligible = getShelfBooks().filter(book => (book.state?.read_state || 0) !== 2);
+  const byId = new Map(eligible.map(book => [Number(book.id), book]));
+  const explicit = upNextBookIds
+    .filter(id => byId.has(id))
+    .slice(0, limit)
+    .map(id => byId.get(id));
+  const explicitIds = new Set(explicit.map(book => Number(book.id)));
+  const candidates = eligible
+    .filter(book => !explicitIds.has(Number(book.id)))
+    .slice(0, Math.max(0, limit - explicit.length));
+  return { limit, explicit, candidates };
+};
+
+router.get('/api/shelf/up-next', eventHandler(() => {
+  if (!isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
+  const { limit, explicit, candidates } = getUpNextPayload();
+  return {
+    err: 'ok',
+    title: '接下来读',
+    limit,
+    total: explicit.length,
+    books: explicit,
+    candidates,
+  };
+}));
+
+router.put('/api/shelf/up-next', eventHandler(async (event) => {
+  if (!isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
+  const body = await readBody(event);
+  const ids = body?.book_ids;
+  if (!Array.isArray(ids) || ids.some(id => !Number.isInteger(id) || id <= 0) || new Set(ids).size !== ids.length) {
+    return { err: 'params.invalid', msg: '请求参数格式错误' };
+  }
+  if (ids.length > 5) {
+    return { err: 'params.limit_exceeded', msg: '接下来读队列最多 5 本', limit: 5 };
+  }
+  const eligibleIds = new Set(
+    getShelfBooks()
+      .filter(book => (book.state?.read_state || 0) !== 2)
+      .map(book => Number(book.id)),
+  );
+  for (const id of ids) {
+    if (!eligibleIds.has(id)) {
+      return { err: 'params.book.invalid', msg: '书籍不在书架或已读完' };
+    }
+  }
+  upNextBookIds = ids;
+  const { limit, explicit, candidates } = getUpNextPayload();
+  return {
+    err: 'ok',
+    title: '接下来读',
+    limit,
+    total: explicit.length,
+    books: explicit,
+    candidates,
+  };
 }));
 
 router.get('/api/book/:id/readstate', eventHandler((event) => {
@@ -1894,6 +1957,9 @@ router.post('/api/book/:id/readstate', eventHandler(async (event) => {
     readState,
     readDate: new Date().toISOString(),
   });
+  if (readState === 2) {
+    upNextBookIds = upNextBookIds.filter(bookId => bookId !== id);
+  }
   return {
     err: 'ok',
     msg: 'Reading state updated',
