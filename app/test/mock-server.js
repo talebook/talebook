@@ -2104,6 +2104,89 @@ router.delete('/api/book/:id/annotations/:annotationId', eventHandler((event) =>
   return { err: 'ok', deleted: 1 };
 }));
 
+const mockAnnotationBook = (bookId) => (readJson('books.json') || []).find(book => Number(book.id) === Number(bookId)) || {};
+
+const mockAnnotationCategoryData = () => {
+  const categories = new Map();
+  for (const [bookId, annotations] of annotationsByBookId.entries()) {
+    const book = mockAnnotationBook(bookId);
+    const tags = Array.isArray(book.tags) ? book.tags : [];
+    for (const tag of tags) {
+      if (!categories.has(tag)) categories.set(tag, { name: tag, annotation_count: 0, book_count: 0 });
+      const item = categories.get(tag);
+      item.annotation_count += annotations.length;
+      item.book_count += 1;
+    }
+  }
+  return [...categories.values()].sort((a, b) => b.annotation_count - a.annotation_count || a.name.localeCompare(b.name));
+};
+
+router.get('/api/annotations/categories', eventHandler(() => {
+  if (!isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
+  if (annotationPermissionDenied) return { err: 'params.invalid', msg: '分类参数无效' };
+  const categories = mockAnnotationCategoryData();
+  return { err: 'ok', categories, total: categories.length };
+}));
+
+router.get('/api/annotations/categories/:category', eventHandler((event) => {
+  if (!isLoggedIn) return { err: 'user.need_login', msg: '请先登录' };
+  if (annotationPermissionDenied) return { err: 'params.invalid', msg: '分类参数无效' };
+  const category = decodeURIComponent(getRouterParam(event, 'category') || '');
+  const query = getQuery(event);
+  const offset = Math.max(0, Number(query.cursor || 0));
+  const limit = Math.min(100, Math.max(1, Number(query.limit || 20)));
+  const groupBy = query.group_by === 'book' ? 'book' : 'list';
+  const categoryItem = mockAnnotationCategoryData().find(item => item.name === category);
+  if (!categoryItem) return { err: 'params.invalid', msg: '分类参数无效' };
+  const all = [];
+  for (const [bookId, annotations] of annotationsByBookId.entries()) {
+    const book = mockAnnotationBook(bookId);
+    const tags = Array.isArray(book.tags) ? book.tags : [];
+    if (!tags.includes(category)) continue;
+    for (const annotation of annotations) {
+      const item = {
+        ...annotation,
+        book: {
+          id: Number(bookId),
+          title: book.title || '',
+          author: book.author || (book.authors || []).join(', '),
+          authors: book.authors || [],
+          tags,
+        },
+      };
+      if (!annotation.can_edit) {
+        delete item.sources;
+        delete item.client_id;
+      }
+      all.push(item);
+    }
+  }
+  all.sort((a, b) => a.book_id - b.book_id || a.id - b.id);
+  const page = all.slice(offset, offset + limit);
+  const hasMore = all.length > offset + limit;
+  const groups = [];
+  if (groupBy === 'book') {
+    for (const item of page) {
+      let group = groups.find(entry => entry.book.id === item.book.id);
+      if (!group) {
+        group = { book: item.book, annotations: [] };
+        groups.push(group);
+      }
+      group.annotations.push(item);
+    }
+  }
+  return {
+    err: 'ok',
+    category: categoryItem,
+    items: page,
+    groups,
+    total: all.length,
+    has_more: hasMore,
+    next_cursor: hasMore ? String(offset + limit) : null,
+    group_by: groupBy,
+  };
+}));
+
 router.delete('/api/annotations', eventHandler((event) => {
   const query = getQuery(event);
   const bookId = Number(query.book_id);

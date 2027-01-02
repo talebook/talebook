@@ -2045,7 +2045,8 @@
       "highlight": "高亮",
       "note": "笔记",
       "bookmark": "书签",
-      "chapter_comment": "章评"
+      "chapter_comment": "章评",
+      "book_comment": "整书评论"
     },
     "sources": {
       "talebook": "Talebook 原生",
@@ -2054,6 +2055,29 @@
       "brs": "BRS",
       "moke": "Moke",
       "readest": "Readest"
+    },
+    "categoryBrowse": {
+      "tab": "按分类浏览",
+      "title": "批注分类浏览",
+      "description": "选择一个书架分类，跨书查看自己的批注，并一步定位到原文。",
+      "refresh": "刷新分类",
+      "loadingCategories": "正在加载分类…",
+      "categoriesLoadFailed": "分类加载失败，请重试。",
+      "categoryLabel": "选择分类",
+      "categoryOption": "{name}（{count} 条批注）",
+      "categoriesEmptyTitle": "暂无可浏览的分类",
+      "categoriesEmptyBody": "在你添加或导入批注后，这里会按书架分类汇总显示。",
+      "loadingAnnotations": "正在加载该分类的批注…",
+      "annotationsLoadFailed": "批注加载失败，请重试。",
+      "annotationsEmptyTitle": "该分类暂无批注",
+      "annotationsEmptyBody": "选择其他分类，或在该分类的书籍中继续添加批注。",
+      "openAnnotation": "打开《{title}》并定位到{chapter}",
+      "locate": "定位到批注",
+      "openChapter": "打开章节",
+      "loadMore": "加载更多",
+      "bookCount": "{count} 本书",
+      "annotationCount": "{count} 条批注",
+      "groupLabel": "《{title}》中的批注"
     }
   },
   "wereadImport": {

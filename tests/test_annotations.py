@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from tests.test_main import BID_EPUB, TestApp, TestWithUserLogin, get_db, temporary_book_scope
+from tests.test_main import BID_EPUB, BID_MOBI, BID_TXT, Q, TestApp, TestWithUserLogin, get_db, temporary_book_scope
 from tests.test_main import setUpModule as init
 from webserver import models
 from webserver.migrate_db import compare_and_migrate
@@ -91,6 +91,10 @@ class TestAnnotationAuthentication(TestApp):
     def test_annotation_endpoints_require_login(self):
         d = self.json("/api/book/%d/annotations" % BID_EPUB)
         self.assertEqual(d["err"], "user.need_login")
+
+    def test_category_browse_endpoints_require_login(self):
+        self.assertEqual(self.json("/api/annotations/categories")["err"], "user.need_login")
+        self.assertEqual(self.json("/api/annotations/categories/%s" % Q("经典"))["err"], "user.need_login")
 
     def test_guest_reader_gets_no_reader_identity(self):
         rsp = self.fetch("/read/%d?reader=candle" % BID_EPUB)
@@ -1219,6 +1223,205 @@ class TestAnnotations(TestWithUserLogin):
             settings=PLUGIN_SETTINGS,
         )
         self.assertEqual(len(calls), 1)
+
+    def _clear_book_annotations(self, *book_ids):
+        session = get_db()
+        annotation_ids = [
+            annotation_id
+            for (annotation_id,) in session.query(models.Annotation.id)
+            .filter(models.Annotation.book_id.in_(book_ids))
+            .all()
+        ]
+        if annotation_ids:
+            session.query(models.AnnotationVote).filter(models.AnnotationVote.annotation_id.in_(annotation_ids)).delete(
+                synchronize_session=False
+            )
+            session.query(models.PluginSourceRecord).filter(
+                models.PluginSourceRecord.entity_type == "annotation",
+                models.PluginSourceRecord.entity_id.in_([str(value) for value in annotation_ids]),
+            ).delete(synchronize_session=False)
+            session.query(models.AnnotationSource).filter(
+                models.AnnotationSource.annotation_id.in_(annotation_ids)
+            ).delete(synchronize_session=False)
+        session.query(models.Annotation).filter(models.Annotation.book_id.in_(book_ids)).delete()
+        session.commit()
+
+    def test_category_browse_groups_visible_annotations_and_filters_private_and_hidden_books(self):
+        self._clear_book_annotations(BID_TXT, BID_MOBI)
+        try:
+            self.user.return_value = 2
+            session = get_db()
+            own_private = models.Annotation(
+                reader_id=2,
+                book_id=BID_EPUB,
+                client_id="cat-own-private",
+                annotation_type="note",
+                is_private=True,
+                chapter="第一章",
+                cfi="epubcfi(/6/4!/4/2)",
+                quote_text="自己的引用",
+                content="自己的私密笔记",
+                author_name="读者乙",
+            )
+            own_public = models.Annotation(
+                reader_id=2,
+                book_id=BID_EPUB,
+                client_id="cat-own-public",
+                annotation_type="note",
+                is_private=False,
+                chapter="第二章",
+                cfi="epubcfi(/6/4!/4/8)",
+                quote_text="自己的公开引用",
+                content="自己的公开笔记",
+                author_name="读者乙",
+            )
+            other_public = models.Annotation(
+                reader_id=1,
+                book_id=BID_MOBI,
+                client_id="weread:conn-secret:ext-1",
+                annotation_type="note",
+                is_private=False,
+                chapter="第一章",
+                cfi="epubcfi(/6/4!/4/2)",
+                quote_text="他人公开引用",
+                content="他人的公开来源笔记",
+                author_name="读者甲",
+            )
+            other_private = models.Annotation(
+                reader_id=1,
+                book_id=BID_MOBI,
+                client_id="cat-other-private",
+                annotation_type="note",
+                is_private=True,
+                chapter="第一章",
+                content="他人的私密笔记",
+                author_name="读者甲",
+            )
+            review = models.Annotation(
+                reader_id=1,
+                book_id=BID_EPUB,
+                client_id="review:1",
+                annotation_type="book_comment",
+                rating=8,
+                is_private=False,
+                content="这是书评不是批注",
+                author_name="读者甲",
+            )
+            hidden_book = models.Annotation(
+                reader_id=1,
+                book_id=BID_TXT,
+                client_id="cat-hidden",
+                annotation_type="note",
+                is_private=False,
+                chapter="第一章",
+                content="隐藏私有书里的批注",
+                author_name="读者甲",
+            )
+            session.add_all([own_private, own_public, other_public, other_private, review, hidden_book])
+            session.flush()
+            session.add(
+                models.AnnotationSource(
+                    annotation_id=other_public.id,
+                    source_name="weread",
+                    source_connection_id="conn-secret",
+                    source_annotation_id="ext-1",
+                    source_run_id="run-secret",
+                )
+            )
+            session.add(
+                models.Annotation(
+                    reader_id=1,
+                    book_id=BID_MOBI,
+                    client_id="cat-reply",
+                    annotation_type="note",
+                    is_private=False,
+                    root_id=other_public.id,
+                    chapter="第一章",
+                    content="这是回复",
+                    author_name="读者甲",
+                )
+            )
+            session.commit()
+
+            with temporary_book_scope(BID_TXT, "private", collector_id=1):
+                categories_rsp = self.json("/api/annotations/categories")
+                self.assertEqual(categories_rsp["err"], "ok")
+                categories = {item["name"]: item for item in categories_rsp["categories"]}
+                self.assertIn("外国文学", categories)
+                self.assertEqual(categories["外国文学"]["annotation_count"], 3)
+                self.assertEqual(categories["外国文学"]["book_count"], 2)
+                self.assertEqual(categories["经典"]["annotation_count"], 3)
+                self.assertEqual(categories["文学"]["annotation_count"], 3)
+                # 仅存在于他人私藏书的标签不能泄露。
+                self.assertNotIn("传记", categories)
+
+                detail = self.json("/api/annotations/categories/%s?group_by=book&limit=10" % Q("外国文学"))
+                self.assertEqual(detail["err"], "ok")
+                self.assertEqual(detail["total"], 3)
+                self.assertFalse(detail["has_more"])
+                self.assertEqual(len(detail["items"]), 3)
+                self.assertEqual(len(detail["groups"]), 2)
+                groups = {group["book"]["id"]: group for group in detail["groups"]}
+                self.assertEqual(len(groups[BID_EPUB]["annotations"]), 2)
+                self.assertEqual(groups[BID_EPUB]["book"]["title"], "百年孤独")
+                self.assertEqual(len(groups[BID_MOBI]["annotations"]), 1)
+                self.assertEqual(groups[BID_MOBI]["book"]["title"], "安徒生童话")
+                body = json.dumps(detail, ensure_ascii=False)
+                for hidden in (
+                    "他人的私密笔记",
+                    "这是书评不是批注",
+                    "这是回复",
+                    "隐藏私有书里的批注",
+                    "conn-secret",
+                    "ext-1",
+                    "weread:conn-secret:ext-1",
+                ):
+                    self.assertNotIn(hidden, body)
+                other_item = next(item for item in detail["items"] if item["content"] == "他人的公开来源笔记")
+                self.assertFalse(other_item["is_mine"])
+                self.assertNotIn("sources", other_item)
+                self.assertNotIn("client_id", other_item)
+                self.assertEqual(other_item["book"]["id"], BID_MOBI)
+                self.assertEqual(other_item["cfi"], "epubcfi(/6/4!/4/2)")
+                own_item = next(item for item in detail["items"] if item["content"] == "自己的私密笔记")
+                self.assertTrue(own_item["can_edit"])
+                self.assertTrue(own_item["is_private"])
+
+                first = self.json("/api/annotations/categories/%s?limit=2" % Q("外国文学"))
+                self.assertEqual((first["total"], first["has_more"], first["next_cursor"]), (3, True, "2"))
+                self.assertEqual(len(first["items"]), 2)
+                second = self.json("/api/annotations/categories/%s?limit=2&cursor=2" % Q("外国文学"))
+                self.assertEqual((second["has_more"], second["next_cursor"]), (False, None))
+                self.assertEqual(len(second["items"]), 1)
+        finally:
+            self.user.return_value = 1
+            self._clear_book_annotations(BID_TXT, BID_MOBI)
+
+    def test_category_browse_validates_parameters_and_returns_empty_states(self):
+        empty = self.json("/api/annotations/categories")
+        self.assertEqual(empty["err"], "ok")
+        self.assertEqual(empty["categories"], [])
+        self.assertEqual(empty["total"], 0)
+
+        for index in range(3):
+            self._post_local(client_id="cat-page-%d" % index, chapter="第一章", content="分页笔记%d" % index)
+        for url in (
+            "/api/annotations/categories/%s" % Q("不存在的分类"),
+            "/api/annotations/categories/%s" % Q("经" * 101),
+            "/api/annotations/categories/%s?limit=abc" % Q("经典"),
+            "/api/annotations/categories/%s?limit=0" % Q("经典"),
+            "/api/annotations/categories/%s?limit=101" % Q("经典"),
+            "/api/annotations/categories/%s?cursor=-1" % Q("经典"),
+            "/api/annotations/categories/%s?group_by=bad" % Q("经典"),
+        ):
+            self.assertEqual(self.json(url)["err"], "params.invalid", url)
+
+        page = self.json("/api/annotations/categories/%s?limit=2" % Q("经典"))
+        self.assertEqual((page["err"], page["total"], page["has_more"], page["next_cursor"]), ("ok", 3, True, "2"))
+        self.assertEqual(len(page["items"]), 2)
+        self.assertTrue(all("book" in item for item in page["items"]))
+        rest = self.json("/api/annotations/categories/%s?limit=2&cursor=2" % Q("经典"))
+        self.assertEqual((rest["has_more"], rest["next_cursor"], len(rest["items"])), (False, None, 1))
 
 
 if __name__ == "__main__":

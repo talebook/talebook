@@ -2039,7 +2039,8 @@
       "highlight": "Выделение",
       "note": "Примечание",
       "bookmark": "Закладка",
-      "chapter_comment": "Комментарий к главе"
+      "chapter_comment": "Комментарий к главе",
+      "book_comment": "Комментарий к книге"
     },
     "sources": {
       "talebook": "Встроенные заметки Talebook",
@@ -2048,6 +2049,29 @@
       "brs": "BRS",
       "moke": "Moke",
       "readest": "Readest"
+    },
+    "categoryBrowse": {
+      "tab": "Просмотр по категориям",
+      "title": "Заметки по категориям",
+      "description": "Выберите категорию полки, чтобы просматривать заметки по книгам и сразу переходить к фрагменту.",
+      "refresh": "Обновить категории",
+      "loadingCategories": "Загрузка категорий…",
+      "categoriesLoadFailed": "Не удалось загрузить категории. Повторите попытку.",
+      "categoryLabel": "Выберите категорию",
+      "categoryOption": "{name} ({count} аннотаций)",
+      "categoriesEmptyTitle": "Нет категорий для просмотра",
+      "categoriesEmptyBody": "Категории появятся здесь после добавления или импорта аннотаций.",
+      "loadingAnnotations": "Загрузка аннотаций категории…",
+      "annotationsLoadFailed": "Не удалось загрузить аннотации. Повторите попытку.",
+      "annotationsEmptyTitle": "В этой категории нет аннотаций",
+      "annotationsEmptyBody": "Выберите другую категорию или добавьте аннотации в книги этой категории.",
+      "openAnnotation": "Открыть «{title}» в разделе {chapter}",
+      "locate": "Перейти к аннотации",
+      "openChapter": "Открыть главу",
+      "loadMore": "Загрузить ещё",
+      "bookCount": "{count} книг",
+      "annotationCount": "{count} аннотаций",
+      "groupLabel": "Заметки в книге {title}"
     }
   },
   "wereadImport": {

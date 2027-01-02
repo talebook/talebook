@@ -2039,7 +2039,8 @@
       "highlight": "Highlight",
       "note": "Note",
       "bookmark": "Bookmark",
-      "chapter_comment": "Chapter comment"
+      "chapter_comment": "Chapter comment",
+      "book_comment": "Book comment"
     },
     "sources": {
       "talebook": "Talebook native",
@@ -2048,6 +2049,29 @@
       "brs": "BRS",
       "moke": "Moke",
       "readest": "Readest"
+    },
+    "categoryBrowse": {
+      "tab": "Browse by category",
+      "title": "Browse notes by category",
+      "description": "Choose a shelf category to browse notes across books and jump straight to the passage.",
+      "refresh": "Refresh categories",
+      "loadingCategories": "Loading categories…",
+      "categoriesLoadFailed": "Categories could not be loaded. Try again.",
+      "categoryLabel": "Choose a category",
+      "categoryOption": "{name} ({count} notes)",
+      "categoriesEmptyTitle": "No categories to browse",
+      "categoriesEmptyBody": "Categories will appear here once you add or import annotations.",
+      "loadingAnnotations": "Loading annotations in this category…",
+      "annotationsLoadFailed": "Annotations could not be loaded. Try again.",
+      "annotationsEmptyTitle": "No annotations in this category",
+      "annotationsEmptyBody": "Choose another category or add annotations in books from this category.",
+      "openAnnotation": "Open {title} at {chapter}",
+      "locate": "Go to annotation",
+      "openChapter": "Open chapter",
+      "loadMore": "Load more",
+      "bookCount": "{count} books",
+      "annotationCount": "{count} notes",
+      "groupLabel": "Notes in {title}"
     }
   },
   "wereadImport": {
