@@ -114,6 +114,26 @@ class TestMetadataSnapshotService(unittest.TestCase):
             assert snapshots[0].restored_time is not None
             assert snapshots[1].fields["title"] == "New title"
 
+    def test_record_change_swallows_snapshot_and_rollback_failures(self):
+        class BrokenSession:
+            def add(self, row):
+                raise RuntimeError("add failed")
+
+            def rollback(self):
+                raise RuntimeError("rollback failed")
+
+        with patch("webserver.services.metadata_snapshots.logging.exception"):
+            self.assertIsNone(
+                record_change(
+                    BrokenSession(),
+                    1,
+                    1,
+                    "manual_edit",
+                    {"title": "Old"},
+                    {"title": "New"},
+                )
+            )
+
     def test_restore_to_empty_tags_clears_calibre_tags(self):
         with self.sessions() as session:
             before = snapshot_fields(self.library.metadata[1])
