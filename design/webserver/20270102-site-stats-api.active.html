@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>站点基础信息只读 API · ACTIVE</title>
+  <style>
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    section + section { margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #c9ced6; padding: 0.4rem 0.55rem; text-align: left; vertical-align: top; }
+    .pending { color: #9a5c09; font-weight: 700; }
+    .pass { color: #166534; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>站点基础信息只读 API</h1>
+      <p>2027-01-02 · webserver · ACTIVE · TB-762</p>
+    </header>
+    <section>
+      <h2>原始诉求</h2>
+      <p>在 <code>talebook/talebook</code> 中提供只读站点基础信息 API，供 Homepage 等仪表盘读取书籍、作者、标签、丛书、出版社等基础统计，并严格过滤私有与不可见书籍。</p>
+    </section>
+    <section>
+      <h2>范围核对与收窄</h2>
+      <p>当前 <code>master</code> 已有 <code>/api/user/info</code> 的 <code>sys</code> 统计字段，以及 TB-680 / PR #1209 的私有书可见性过滤实现；但该接口混有用户信息、站点配置和用户计数，不符合“不返回用户信息或敏感配置”的纯统计约定。开放 PR #1257（TB-746）是站点统计脚本配置与前端注入，不是统计 API；GitHub issue #444 仍未有等价开放 PR。</p>
+      <p>因此不重复实现统计查询，只新增独立的公开只读 <code>GET /api/site/stats</code>，与 <code>/api/user/info</code> 共用同一份可见性统计实现，收窄在后台接口、规格、Swagger 与测试范围内。</p>
+    </section>
+    <section>
+      <h2>目标与边界</h2>
+      <p>返回 <code>books</code>、<code>tags</code>、<code>authors</code>、<code>publishers</code>、<code>series</code>、<code>formats</code> 六个计数与书库最后修改日期 <code>mtime</code>（YYYY-MM-DD）。不返回书名、书籍列表、用户信息或站点配置；不提供写接口。访问遵循既有安装、邀请、演示与主页登录限制；计数遵循当前访问者可见书籍范围。</p>
+    </section>
+    <section>
+      <h2>方案</h2>
+      <p>新增 <code>webserver/services/site_stats.py</code> 的 <code>visible_library_stats()</code>，复用 Calibre 缓存 <code>all_book_ids()</code>、<code>BaseHandler._get_private_book_ids()</code> 与书库 SQLite 聚合查询，并在 <code>_db_lock</code> 下执行。<code>UserInfo.get_sys_info()</code> 改为调用该函数以消除重复逻辑；新增 <code>SiteStats</code> handler 挂在 <code>/api/site/stats</code>。</p>
+      <p>访问策略：站点公开时允许访客只读访问；<code>INVITE_MODE</code> 由 <code>BaseHandler.prepare()</code> 返回 <code>not_invited</code>；开启 <code>MAIN_PAGE_REQUIRE_LOGIN</code> 且访客未登录时返回 <code>user.need_login</code>；未安装返回 <code>not_installed</code>；关闭“浏览”权限的读者看到全零计数。无障碍、“无界面影响”：本次为纯后端只读 JSON 接口，不修改前端页面、文案或交互，按规范免除 <code>interface-review</code>；剩余风险为未在真实大书库上做性能压测。</p>
+    </section>
+    <section>
+      <h2>影响范围</h2>
+      <p>代码：<code>webserver/services/site_stats.py</code>、<code>webserver/handlers/user.py</code>。文档：<code>conf/swagger/definition.yaml</code>、<code>spec/用户.md</code>、<code>spec/书库.md</code>、<code>spec/系统设置.md</code>。测试：<code>tests/test_site_stats.py</code>。无数据迁移，回滚只需撤回上述文件改动。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <table>
+        <thead><tr><th>验证层</th><th>实际命令</th><th>预期 / 断言</th><th>结果</th></tr></thead>
+        <tbody>
+          <tr><td>新增定向接口测试</td><td><code>calibre-debug.exe -e run_tests.py -- tests/test_site_stats.py -q</code></td><td>计数、重复请求稳定、可见性过滤、私有书库零计数、主页登录限制、邀请模式、无浏览权限</td><td class="pass">7 passed</td></tr>
+          <tr><td>主回归与相邻接口</td><td><code>calibre-debug.exe -e run_tests.py -- tests/test_main.py tests/test_conditional_reading_progress.py tests/test_demo_mode.py tests/test_swagger.py -q</code></td><td><code>/api/user/info</code> 系统信息统计、演示模式、条件接口与 Swagger 路由校验不回归</td><td class="pass">195 passed, 1 skipped</td></tr>
+          <tr><td>私有分类可见性回归</td><td><code>calibre-debug.exe -e run_tests.py -- tests/test_private_category_privacy.py -q</code></td><td>分类与导航统计继续按私有书可见性过滤</td><td class="pass">3 passed</td></tr>
+          <tr><td>静态检查</td><td><code>ruff check ./webserver --no-cache</code>；<code>ruff format --diff webserver/handlers/user.py webserver/services/site_stats.py --no-cache</code>；<code>python scripts/check_spec.py</code>；<code>python scripts/check_design_docs.py</code></td><td>改动文件 lint、格式、规格与方案检查通过</td><td class="pass">均通过</td></tr>
+        </tbody>
+      </table>
+      <p>测试通过 Windows Calibre 8.5 内嵌 Python 3.11（<code>calibre-debug.exe -e</code>）在短路径副本中运行 pytest；未执行完整 Docker/Linux 测试套件与真实大书库性能压测，剩余风险为其他模块集成回归与大数据量下聚合查询性能。全量 <code>ruff format --diff ./webserver</code> 会报告与本改动无关的既有文件 <code>webserver/base/trash_manager.py</code> 格式差异，本 PR 未改动该文件。</p>
+    </section>
+  </main>
+</body>
+</html>
