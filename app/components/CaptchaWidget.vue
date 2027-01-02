@@ -60,7 +60,7 @@ const { t } = useI18n();
 const { $backend } = useNuxtApp();
 
 const props = defineProps({
-    // 验证场景: register, login, welcome, reset, download, read
+    // 验证场景: register, login, welcome, reset, download, read, crawl
     configuration: { type: Object, default: null },
     scene: {
         type: String,

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <title>TB-747 安全防护增强设计文档（单账号单会话 / 会话指纹绑定 / 反爬挑战）</title>
+    <style>
+      :root { --fg: #1f2933; --muted: #52606d; --accent: #1f6feb; --bg: #f7f9fc; --card: #ffffff; --border: #d9e2ec; }
+      body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; color: var(--fg); background: var(--bg); line-height: 1.65; }
+      main { width: min(960px, calc(100vw - 32px)); margin: 0 auto; padding: 32px 0 64px; }
+      h1 { font-size: 1.8rem; margin: 0 0 8px; }
+      h2 { font-size: 1.25rem; margin: 32px 0 12px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+      h3 { font-size: 1.05rem; margin: 20px 0 8px; }
+      .meta { color: var(--muted); font-size: 0.9rem; margin-bottom: 24px; }
+      .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; margin: 12px 0; }
+      code { background: #eef2f7; padding: 1px 4px; border-radius: 4px; font-size: 0.9em; }
+      .table-wrap { overflow-x: auto; }
+      table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+      th, td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
+      th { background: #eef2f7; }
+      @media (max-width: 720px) { main { width: calc(100vw - 24px); } }
+      @media print { body { background: #fff; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>TB-747 安全防护增强设计文档</h1>
+      <p class="meta">单账号单会话 · 会话指纹绑定 · 反爬风险评分与挑战模式（三项开关默认关闭）</p>
+
+      <h2>1. 原始诉求</h2>
+      <p>公开部署的 Talebook 需要补充面向滥用与共享账号的安全防护：同一账号多设备并发会话控制、被复制会话 cookie 的检测、自动化抓取/批量枚举的识别与验证码挑战。三项能力必须为可选开关、默认关闭，关闭时不改变现有登录、阅读、下载、WebDAV/OPDS、API 与插件行为。</p>
+
+      <h2>2. 目标与边界</h2>
+      <ul>
+        <li>默认关闭零行为变化：关闭时前端不生成/不上报指纹请求头，后端不评估请求、不改变登录 cookie。</li>
+        <li>前台读者会话（<code>user_id</code> / <code>lt</code> / <code>session_version</code>）与管理员代理会话（<code>admin_id</code> / <code>admin_session_version</code>）保持隔离。</li>
+        <li>既有验证码 provider（image / Geetest / Turnstile / 插件）与各业务场景开关不回归。</li>
+        <li>日志不记录密码、session token、API key、指纹明文与 URL 查询串签名参数。</li>
+        <li>不引入新的外部服务依赖；进程内状态限制在文档中明确。</li>
+      </ul>
+
+      <h2>3. 设置项</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>设置键</th><th>默认值</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td><code>SECURITY_SINGLE_SESSION</code></td><td><code>False</code></td><td>开启后新登录（密码与社交登录）使该账号其他已有会话立即失效</td></tr>
+            <tr><td><code>SECURITY_FINGERPRINT_BINDING</code></td><td><code>False</code></td><td>开启后浏览器会话绑定当前客户端指纹</td></tr>
+            <tr><td><code>SECURITY_CRAWL_ENABLED</code></td><td><code>False</code></td><td>反爬风险评分总开关</td></tr>
+            <tr><td><code>SECURITY_CRAWL_MODE</code></td><td><code>monitor</code></td><td><code>monitor</code> 仅记录；<code>challenge</code> 对高风险请求要求人机验证</td></tr>
+            <tr><td><code>SECURITY_CRAWL_LEVEL</code></td><td><code>standard</code></td><td>阈值：standard 3 分，strict 5 分</td></tr>
+            <tr><td><code>SECURITY_CRAWL_EXEMPT_PATHS</code></td><td><code>[]</code></td><td>追加豁免路径前缀（以 <code>/</code> 开头，最多 100 条）</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>设置通过现有 <code>/api/admin/settings</code> 保存，带类型/取值校验；管理后台安全卡片提供开关、模式、等级控件与三语说明/风险提示。</p>
+
+      <h2>4. 方案</h2>
+      <h3>4.1 单账号单会话</h3>
+      <ul>
+        <li>所有交互式登录路径（密码 <code>SignIn</code>、社交回调 <code>Done</code>）统一走 <code>BaseHandler.complete_login()</code>：开启开关时调用 <code>Reader.invalidate_sessions()</code>（<code>session_version + 1</code>）并保存，随后 <code>login_user()</code> 写入新版本 cookie。</li>
+        <li>旧会话 cookie 的 <code>session_version</code> 不匹配，<code>_session_user_id()</code> 清理认证 cookie 并视为未登录，受保护接口返回 <code>user.need_login</code>。</li>
+        <li>HTTP Basic 认证（<code>process_auth_header()</code>）按凭证逐请求核验，不触发会话失效，也不参与指纹绑定。</li>
+        <li>密码修改/重置、管理员强制下线沿用既有 <code>invalidate_sessions()</code> 逻辑，与开关兼容。</li>
+      </ul>
+
+      <h3>4.2 会话指纹绑定协议</h3>
+      <div class="card">
+        <p><strong>前端</strong>：仅在检测到后端下发的可读标记 cookie <code>tb_fp_binding</code> 时启用（关闭时不生成、不存储、不发头）。开启后 <code>app/utils/fingerprint.js</code> 在 <code>localStorage</code> 生成并复用 16–128 位随机指纹（<code>[A-Za-z0-9_-]</code>），经 <code>$backend</code> / <code>backend_stream</code> 统一附加 <code>X-Talebook-Fingerprint</code> 请求头；SSR 透传该请求头；社交登录顶层跳转通过短期 cookie <code>tb_fp_social</code> 传给 <code>/api/done/</code> 回调（使用后清理），不把指纹写入 URL；<code>fp</code> 查询参数仅在 <code>/api/done/</code> 路径被接受，访问日志对 <code>fp</code> 参数脱敏为 <code>[redacted]</code>。</p>
+        <p><strong>服务端</strong>：<code>complete_login()</code> 校验指纹格式（非空、UTF-8 编码 ≤128 字节、无控制字符）后，写入会话级 <code>HttpOnly</code> 签名 cookie <code>fingerprint_claim = sha256(user_id + "\0" + session_version + "\0" + fingerprint)</code>。该值不写入账号 <code>extra</code>，因此同一账号多设备可各自绑定、互不影响；<code>public_extra()</code> 同时过滤历史遗留的 <code>fingerprint</code> 字段。</p>
+        <p><strong>校验</strong>：<code>_session_user_id()</code> 对浏览器会话重新计算 claim 并使用常量时间比较；缺失、非法或不匹配则清理认证 cookie（含 <code>fingerprint_claim</code>）并记录安全日志（仅 user id，不含指纹/token 明文）。</p>
+        <p><strong>降级策略</strong>：隐私模式等 localStorage 不可用时退化为当前页面内存指纹（刷新后需重新登录，属预期内安全降级）；浏览器升级不影响持久化指纹；禁用 cookie 的客户端无法通过指纹绑定登录（改用 HTTP Basic 路径的 OPDS/KOReader/WebDAV 不受影响）。</p>
+      </div>
+
+      <h3>4.3 反爬判定、豁免与降级</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>信号</th><th>判定</th><th>分数</th></tr></thead>
+          <tbody>
+            <tr><td>可疑 User-Agent</td><td>不区分大小写匹配已知自动化特征（python-requests、curl/、Go-http-client、Scrapy、Ahrefs、Semrush 等）</td><td>+3</td></tr>
+            <tr><td>批量枚举</td><td>同一请求中 <code>id</code>/<code>ids</code>/<code>book</code>/<code>file</code>/<code>path</code>/<code>md5</code> 多个值</td><td>+3</td></tr>
+            <tr><td>单 IP 高频</td><td>60 秒滑动窗口内请求数 ≥ 阈值（默认 120，<code>SECURITY_CRAWL_IP_THRESHOLD</code> 可配，10–10000）</td><td>+3</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><strong>处置</strong>：<code>monitor</code> 模式对所有命中信号（分数 &gt; 0）的请求记录 <code>SECURITY: crawl risk score=... signals=... path=... ip=...</code>（仅 <code>request.path</code>，不含查询串，避免签名 token 进入日志）并累加进程内指标；<code>challenge</code> 模式达到等级阈值时要求 <code>scene=crawl</code> 的人机验证，验证通过签发 5 分钟 <code>crawl_allowance</code> 签名 cookie（绑定 IP 与客户端指纹哈希），有效期内同一来源不再挑战；未通过时返回 403 <code>{"err":"captcha.required","scene":"crawl","available":bool,"msg":...}</code>。前端 <code>CrawlChallengeDialog</code> 挂载于 <code>default</code>（含 <code>studio</code>）与 <code>blank</code> 布局，并发被挑战请求共享同一挑战 Promise，验证通过后统一重发原请求；<code>backend_stream</code> 复用同一处理；<code>silent</code> 后台请求不弹出阻塞式验证码；无弹窗监听者或用户取消时透传原始 403；<code>available=false</code>（fail-closed）时展示可关闭错误提示并透传 403，不进入弹窗循环。</p>
+      <p><strong>fail-closed 降级</strong>：验证码 provider 未配置/不可用时 <code>check_captcha(..., required=True)</code> 返回失败，挑战模式下直接 403 拦截（响应含 <code>available=false</code>），不会静默放行；前端以可关闭错误提示展示并透传 403。</p>
+      <p><strong>豁免清单（可审计/可配置）</strong>：精确路径 <code>/</code>、<code>/status.json</code>、<code>/favicon.ico</code>、<code>/robots.txt</code>；前缀 <code>/static/</code>、<code>/api/admin/</code>、<code>/api/captcha/</code>、<code>/opds</code>、<code>/books/</code>（WebDAV/KOReader 实际路由）、<code>/get/</code>（封面/缩略图/进度图）、<code>/logo/</code>、<code>/api/koreader</code>、<code>/api/kosync</code>、<code>/api/welcome</code>、<code>/api/active/</code>、<code>/api/user/sign_in|sign_up|reset</code>、<code>/api/user/messages</code> 与 <code>/api/user/info</code>（后台 10 秒轮询与启动接口）、<code>/auth/</code>。可通过 <code>SECURITY_CRAWL_EXEMPT_PATHS</code> 追加，<code>crawl_risk.exempt_paths_snapshot()</code> 返回当前生效清单用于审计。<code>SECURITY_CRAWL_IP_THRESHOLD</code>（默认 120）与 <code>SECURITY_CRAWL_EXEMPT_PATHS</code> 为部署级配置项，通过设置 API 或配置文件写入，管理后台不提供 UI 控件。NAT 共享出口 IP 下多用户/多标签页共享同一 IP 计数窗口，可按需调高阈值或追加豁免。</p>
+
+      <h3>4.4 多实例与重启限制</h3>
+      <p>IP 频率计数、风险指标与挑战放行凭据中的状态均在<strong>进程内存储</strong>（IP 计数表上限 10000 条并周期性清理过期 key）：多实例部署时各实例独立计数，单实例重启后计数清零；<code>crawl_allowance</code> 为签名 cookie，多实例共享 <code>cookie_secret</code> 时仍可校验。后续如需跨实例共享计数/黑名单，可引入 Redis 等共享存储；当前不引入外部依赖。</p>
+
+      <h2>5. 测试计划与结果</h2>
+      <ul>
+        <li>后端单元/集成：<code>tests/test_single_session.py</code>（含社交登录与 HTTP Basic 交叉测试）、<code>tests/test_fingerprint_binding.py</code>（含非法指纹、Basic 豁免、社交登录绑定、会话级多设备、公开序列化不泄露、日志不泄露）、<code>tests/test_crawl_risk.py</code>（含真实路由豁免、UA 大小写、IP 计数上限、放行凭据绑定/过期）、<code>tests/test_crawl_challenge.py</code>（HTTP 级 monitor 脱敏日志、challenge fail-closed、放行后不重复挑战、豁免路径）、<code>tests/test_session_invalidation.py</code>。</li>
+        <li>前端：<code>app/test/plugins/fingerprint.spec.ts</code>、<code>app/test/plugins/crawl-challenge.spec.ts</code>（并发挑战共享 Promise、无监听者不挂起、取消 resolve(false)）、<code>app/test/components/settings-security.spec.ts</code>；<code>vitest</code> 通过 CI 或本地安装依赖后执行（本次环境无 <code>node_modules</code>，未执行，属未验证项）。</li>
+        <li>挑战端到端：<code>tests/test_crawl_challenge.py</code> 新增真实 image provider 流程（获取图形验证码 → <code>/api/captcha/verify?scene=crawl</code> 签发 <code>crawl_allowance</code> → 重试放行）、豁免轮询接口、fail-closed 响应 <code>available=false</code> 断言。</li>
+        <li>文档校验：<code>scripts/check_design_docs.py</code> 与相关 spec 测试。</li>
+      </ul>
+
+      <h2>6. 未验证项</h2>
+      <ul>
+        <li>前端 vitest 组件/插件测试在本环境无法执行（无 node_modules），需在 CI 或安装依赖后运行。</li>
+        <li>真实浏览器端到端流程（指纹 localStorage 持久化、challenge 弹窗与自动重发）依赖 Playwright/浏览器环境，未在本环境执行。</li>
+        <li>多实例部署下的共享计数方案未实现（当前进程内存储，已在上文注明限制）。</li>
+      </ul>
+    </main>
+  </body>
+</html>

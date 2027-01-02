@@ -79,6 +79,7 @@
                 </v-card>
             </v-dialog>
             <LoginPrompt />
+            <CrawlChallengeDialog />
         </v-main>
         <Upload v-if="showNavigation && !route.meta.hideUpload" />
         <AudiobookPlayer v-if="!fullscreen" />
@@ -94,6 +95,7 @@ import { useDisplay } from 'vuetify';
 import Loading from '@/components/Loading.vue';
 import AudiobookPlayer from '@/components/AudiobookPlayer.vue';
 import LoginPrompt from '@/components/LoginPrompt.vue';
+import CrawlChallengeDialog from '@/components/CrawlChallengeDialog.vue';
 import WapModeLink from '@/components/WapModeLink.vue';
 
 const MESSAGE_REFRESH_INTERVAL = 10_000;

@@ -546,6 +546,29 @@ class AdminSettings(BaseHandler):
             return {"err": "params.security_single_session", "msg": _("单账号单会话开关需要布尔值")}
         if "SECURITY_FINGERPRINT_BINDING" in data and type(data["SECURITY_FINGERPRINT_BINDING"]) is not bool:
             return {"err": "params.security_fingerprint_binding", "msg": _("会话指纹绑定开关需要布尔值")}
+        if "SECURITY_CRAWL_ENABLED" in data and type(data["SECURITY_CRAWL_ENABLED"]) is not bool:
+            return {"err": "params.security_crawl_enabled", "msg": _("反爬总开关需要布尔值")}
+        if "SECURITY_CRAWL_MODE" in data and data["SECURITY_CRAWL_MODE"] not in ("monitor", "challenge"):
+            return {"err": "params.security_crawl_mode", "msg": _("反爬模式只能是 monitor 或 challenge")}
+        if "SECURITY_CRAWL_LEVEL" in data and data["SECURITY_CRAWL_LEVEL"] not in ("standard", "strict"):
+            return {"err": "params.security_crawl_level", "msg": _("反爬等级只能是 standard 或 strict")}
+        if "SECURITY_CRAWL_IP_THRESHOLD" in data:
+            try:
+                threshold = int(data["SECURITY_CRAWL_IP_THRESHOLD"])
+            except (TypeError, ValueError):
+                return {"err": "params.security_crawl_ip_threshold", "msg": _("反爬 IP 频率阈值必须是 10 到 10000 的整数")}
+            if isinstance(data["SECURITY_CRAWL_IP_THRESHOLD"], bool) or threshold < 10 or threshold > 10000:
+                return {"err": "params.security_crawl_ip_threshold", "msg": _("反爬 IP 频率阈值必须是 10 到 10000 的整数")}
+            data["SECURITY_CRAWL_IP_THRESHOLD"] = threshold
+        if "SECURITY_CRAWL_EXEMPT_PATHS" in data:
+            exempt = data["SECURITY_CRAWL_EXEMPT_PATHS"]
+            if (
+                not isinstance(exempt, list)
+                or len(exempt) > 100
+                or any(not isinstance(item, str) or not item.strip() or len(item) > 200 or not item.startswith("/") for item in exempt)
+            ):
+                return {"err": "params.security_crawl_exempt_paths", "msg": _("反爬豁免路径需要以 / 开头的路径前缀列表")}
+            data["SECURITY_CRAWL_EXEMPT_PATHS"] = [item.strip() for item in exempt]
         if "AI_ENABLED" in data and type(data["AI_ENABLED"]) is not bool:
             return {"err": "params.ai_enabled", "msg": _("AI 模块开关需要布尔值")}
 
@@ -692,6 +715,12 @@ class AdminSettings(BaseHandler):
             # 安全防护开关
             "SECURITY_SINGLE_SESSION",
             "SECURITY_FINGERPRINT_BINDING",
+            # 反爬风险评分与挑战模式
+            "SECURITY_CRAWL_ENABLED",
+            "SECURITY_CRAWL_MODE",
+            "SECURITY_CRAWL_LEVEL",
+            "SECURITY_CRAWL_IP_THRESHOLD",
+            "SECURITY_CRAWL_EXEMPT_PATHS",
         ]
 
         args = loader.SettingsLoader()

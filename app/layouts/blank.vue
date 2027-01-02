@@ -3,6 +3,7 @@
         <Loading />
         <v-main v-show="themeRuntimeReady">
             <slot />
+            <CrawlChallengeDialog />
 
             <v-dialog
                 v-model="store.alert.show"
@@ -62,6 +63,7 @@
 </template>
 
 <script setup>
+import CrawlChallengeDialog from '@/components/CrawlChallengeDialog.vue';
 import { useMainStore } from '@/stores/main';
 import { useThemeRuntime } from '@/composables/useThemeRuntime';
 import { useDisplay } from 'vuetify';

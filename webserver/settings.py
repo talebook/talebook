@@ -62,6 +62,14 @@ settings = {
     "SECURITY_SINGLE_SESSION": False,
     # 会话指纹绑定：开启后，会话绑定当前客户端指纹；缺失、非法或与会话不匹配的会话将被拒绝
     "SECURITY_FINGERPRINT_BINDING": False,
+    # 反爬风险评分与挑战模式（可选，默认关闭；模式 monitor 只记录，challenge 要求高风险请求完成人机验证）
+    "SECURITY_CRAWL_ENABLED": False,
+    "SECURITY_CRAWL_MODE": "monitor",
+    "SECURITY_CRAWL_LEVEL": "standard",
+    # 单 IP 60 秒窗口内的请求数阈值（达到即计 ip_high_frequency 信号）
+    "SECURITY_CRAWL_IP_THRESHOLD": 120,
+    # 追加的反爬豁免路径前缀（通过设置 API/配置文件配置；内置豁免清单见 webserver/services/crawl_risk.py）
+    "SECURITY_CRAWL_EXEMPT_PATHS": [],
 
     "db_engine_args": {
         "echo": False,
