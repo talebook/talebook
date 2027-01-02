@@ -55,12 +55,14 @@ def test_is_exempt_path():
         "/api/user/sign_in",
         "/api/user/sign_up",
         "/api/user/reset",
+        "/api/user/messages",
+        "/api/user/info",
         "/auth/login/github/",
         "/auth/complete/github.do",
     ):
         assert crawl_risk.is_exempt_path(path), path
     for path in (
-        "/api/user/messages",
+        "/api/user/sign_out",
         "/api/books/list",
         "/search",
         "/api/book/1/comments",
@@ -156,3 +158,19 @@ def test_allowance_payload_binds_ip_fingerprint_and_expires():
     # 指纹改变则失效
     changed = make_request("/api/books", remote_ip="1.2.3.4", headers={"X-Talebook-Fingerprint": "different-fp"})
     assert not crawl_risk.allowance_valid(payload, changed, now=1010)
+
+
+def test_ip_threshold_configurable_and_ignores_exempt_polling():
+    crawl_risk.reset_state_for_tests()
+    conf = loader.get_settings()
+    with mock.patch.dict(conf, {"SECURITY_CRAWL_IP_THRESHOLD": 12}):
+        assert crawl_risk.get_crawl_config()["ip_threshold"] == 12
+        ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0)"}
+        # 后台轮询接口豁免，不累计 IP 计数
+        for _ in range(5):
+            crawl_risk.evaluate_request(make_request("/api/user/messages", headers=ua, remote_ip="9.9.9.9"))
+        assert crawl_risk.ip_request_count("9.9.9.9") == 0
+        for index in range(12):
+            result = crawl_risk.evaluate_request(make_request("/api/books/list", headers=ua, remote_ip="9.9.9.9"))
+        assert "ip_high_frequency" in result["signals"]
+    crawl_risk.reset_state_for_tests()

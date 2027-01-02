@@ -71,6 +71,8 @@ DEFAULT_EXEMPT_PATH_PREFIXES = (
     "/api/user/sign_in",
     "/api/user/sign_up",
     "/api/user/reset",
+    "/api/user/messages",  # 默认布局 10 秒后台轮询
+    "/api/user/info",  # 页面启动与登录状态刷新
     "/auth/",  # 社交登录入口与回调
 )
 # 兼容旧代码引用
@@ -85,8 +87,10 @@ LOGIN_PATHS = frozenset(
 )
 
 # 单 IP 滑动窗口：窗口内请求数达到该值即判定为异常高频。
+# 注意：NAT 共享出口 IP 时阈值会被多个用户/标签页共享，可通过 SECURITY_CRAWL_IP_THRESHOLD 调整。
 IP_WINDOW_SECONDS = 60
-IP_FREQUENCY_THRESHOLD = 60
+DEFAULT_IP_FREQUENCY_THRESHOLD = 120
+IP_FREQUENCY_THRESHOLD = DEFAULT_IP_FREQUENCY_THRESHOLD
 
 # IP 计数表上限，避免来源 IP 被大量伪造时内存无界增长。
 IP_COUNTER_MAX_ENTRIES = 10000
@@ -192,7 +196,17 @@ def is_bulk_enumeration(request):
     return False
 
 
-def score_request(request):
+def _ip_threshold(config=None):
+    if config and config.get("ip_threshold"):
+        return int(config["ip_threshold"])
+    try:
+        value = int((config or get_crawl_config()).get("ip_threshold") or DEFAULT_IP_FREQUENCY_THRESHOLD)
+    except (TypeError, ValueError):
+        value = DEFAULT_IP_FREQUENCY_THRESHOLD
+    return max(1, value)
+
+
+def score_request(request, ip_threshold=None):
     """根据请求信号计算反爬风险分。"""
     score = 0
     ua = request.headers.get("User-Agent") if request.headers else None
@@ -200,12 +214,13 @@ def score_request(request):
         score += 3
     if is_bulk_enumeration(request):
         score += 3
-    if ip_request_count(request.remote_ip) >= IP_FREQUENCY_THRESHOLD:
+    threshold = ip_threshold if ip_threshold is not None else _ip_threshold()
+    if ip_request_count(request.remote_ip) >= threshold:
         score += 3
     return score
 
 
-def evaluate_request(request):
+def evaluate_request(request, config=None):
     """评估单个请求：豁免、风险分与信号。
 
     返回 {"exempt": bool, "score": int, "signals": [str]}。
@@ -220,7 +235,7 @@ def evaluate_request(request):
         signals.append("suspicious_user_agent")
     if is_bulk_enumeration(request):
         signals.append("bulk_enumeration")
-    if ip_request_count(request.remote_ip) >= IP_FREQUENCY_THRESHOLD:
+    if ip_request_count(request.remote_ip) >= _ip_threshold(config):
         signals.append("ip_high_frequency")
     score = 0
     for signal in signals:
@@ -255,10 +270,17 @@ def get_crawl_config():
     from webserver import loader
 
     conf = loader.get_settings()
+    try:
+        ip_threshold = int(conf.get("SECURITY_CRAWL_IP_THRESHOLD", DEFAULT_IP_FREQUENCY_THRESHOLD))
+    except (TypeError, ValueError):
+        ip_threshold = DEFAULT_IP_FREQUENCY_THRESHOLD
+    if ip_threshold < 10 or ip_threshold > 10000:
+        ip_threshold = DEFAULT_IP_FREQUENCY_THRESHOLD
     return {
         "enabled": bool(conf.get("SECURITY_CRAWL_ENABLED", False)),
         "mode": conf.get("SECURITY_CRAWL_MODE", "monitor"),
         "level": conf.get("SECURITY_CRAWL_LEVEL", "standard"),
+        "ip_threshold": ip_threshold,
     }
 
 
@@ -267,7 +289,7 @@ def is_high_risk(request, config=None):
     config = config or get_crawl_config()
     if not config.get("enabled", False):
         return False
-    result = evaluate_request(request)
+    result = evaluate_request(request, config)
     if result["exempt"]:
         return False
     return result["score"] >= threshold_for_level(config.get("level", "standard"))

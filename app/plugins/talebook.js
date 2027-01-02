@@ -62,6 +62,27 @@ export default defineNuxtPlugin((nuxtApp) => {
     }
   }
 
+  // 统一处理反爬 challenge 的 403 响应：
+  // - fail-closed（available=false）：展示可关闭错误提示并透传原始 403 响应；
+  // - 后台 silent 请求：不弹出阻塞式验证码，直接透传原始 403；
+  // - 其他情况：挂起并弹出全局验证码（并发请求共享同一挑战 Promise），通过后重发一次。
+  async function handleCrawlChallengeResponse(rsp, options) {
+    if (rsp.status !== 403) return { rsp };
+    const data = await rsp.clone().json().catch(() => null);
+    if (!data || data.err !== 'captcha.required' || data.scene !== 'crawl') return { rsp };
+    if (data.available === false) {
+      store.setAlert({ type: 'error', msg: data.msg || '' });
+      return { rsp, data };
+    }
+    if (options && options.allowChallenge === false) {
+      return { rsp, data };
+    }
+    const passed = await requestCrawlChallenge();
+    if (passed === false) return { rsp, data };
+    const nextRsp = await options.refetch();
+    return { rsp: nextRsp };
+  }
+
   async function backend(url, options) {
     if (url === undefined) {
       throw 'url is undefined ';
@@ -116,20 +137,18 @@ export default defineNuxtPlugin((nuxtApp) => {
     delete args.structuredForbiddenErrors;
     async function fetchWithCrawlChallenge() {
       const rsp = await fetch(full_url, args);
-      if (rsp.status === 403) {
-        const data = await rsp.clone().json().catch(() => null);
-        // 反爬 challenge：挂起原请求并弹出全局验证码；验证通过后自动重发一次。
-        if (data && data.err === 'captcha.required' && data.scene === 'crawl') {
-          const passed = await requestCrawlChallenge();
-          if (passed !== false) {
-            return fetch(full_url, args);
-          }
-        }
-      }
-      return rsp;
+      return handleCrawlChallengeResponse(rsp, {
+        allowChallenge: !silent,
+        refetch: () => fetch(full_url, args),
+      });
     }
     try {
-      const rsp = await fetchWithCrawlChallenge();
+      const crawlResult = await fetchWithCrawlChallenge();
+      if (crawlResult.data) {
+        // 透传原始 403 challenge 响应（fail-closed / silent 轮询 / 用户关闭弹窗）
+        return crawlResult.data;
+      }
+      const rsp = crawlResult.rsp;
       if (quietMaintenance && (rsp.status === 502 || rsp.status === 503)) {
         throw new Error('Application maintenance');
       }
@@ -212,7 +231,19 @@ export default defineNuxtPlugin((nuxtApp) => {
       args.headers = attachFingerprintHeader(args.headers);
     }
     const requestRoute = router.currentRoute.value;
-    const rsp = await fetch(server + '/api' + url, args);
+    let rsp = await fetch(server + '/api' + url, args);
+    if (rsp.status === 403) {
+      const crawlResult = await handleCrawlChallengeResponse(rsp, {
+        allowChallenge: args.silent !== true,
+        refetch: () => fetch(server + '/api' + url, args),
+      });
+      rsp = crawlResult.rsp;
+      if (crawlResult.data) {
+        await handleErrorEnvelope(crawlResult.data, requestRoute);
+        yield crawlResult.data;
+        return;
+      }
+    }
     if (!rsp.ok) {
       throw new Error('stream request failed: ' + rsp.status);
     }

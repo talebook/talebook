@@ -1,29 +1,49 @@
-// 反爬挑战共享状态：backend() 遇到 403 + crawl 场景时挂起原请求，
-// 由 CrawlChallengeDialog 在全局渲染验证码；验证通过后恢复并重发原请求。
+// 反爬挑战共享状态：多个并发请求同时被挑战时共享同一个 Promise，
+// 验证通过（或取消 / fail-closed）后统一 settle，所有挂起请求按结果重发或透传原始 403。
 import { reactive } from 'vue'
 
 export const crawlChallengeState = reactive({
     open: false,
-    resolve: null,
 })
 
+let pendingPromise = null
+let pendingResolve = null
+let listenerCount = 0
+
+export function registerCrawlChallengeListener() {
+    listenerCount += 1
+    let registered = true
+    return () => {
+        if (!registered) return
+        registered = false
+        listenerCount = Math.max(0, listenerCount - 1)
+    }
+}
+
+export function hasCrawlChallengeListener() {
+    return listenerCount > 0
+}
+
 export function requestCrawlChallenge() {
-    return new Promise((resolve) => {
+    // 没有任何已挂载的验证码弹窗时直接放弃等待，避免请求永久挂起。
+    if (listenerCount === 0) return Promise.resolve(false)
+    if (pendingPromise) return pendingPromise
+    pendingPromise = new Promise((resolve) => {
+        pendingResolve = resolve
         crawlChallengeState.open = true
-        crawlChallengeState.resolve = resolve
+    }).then((passed) => {
+        pendingPromise = null
+        pendingResolve = null
+        crawlChallengeState.open = false
+        return passed
     })
+    return pendingPromise
 }
 
 export function resolveCrawlChallenge() {
-    crawlChallengeState.open = false
-    const resolve = crawlChallengeState.resolve
-    crawlChallengeState.resolve = null
-    if (resolve) resolve()
+    if (pendingResolve) pendingResolve(true)
 }
 
 export function closeCrawlChallenge() {
-    crawlChallengeState.open = false
-    const resolve = crawlChallengeState.resolve
-    crawlChallengeState.resolve = null
-    if (resolve) resolve(false)
+    if (pendingResolve) pendingResolve(false)
 }

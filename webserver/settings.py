@@ -66,7 +66,9 @@ settings = {
     "SECURITY_CRAWL_ENABLED": False,
     "SECURITY_CRAWL_MODE": "monitor",
     "SECURITY_CRAWL_LEVEL": "standard",
-    # 追加的反爬豁免路径前缀（管理员可配置；内置豁免清单见 webserver/services/crawl_risk.py）
+    # 单 IP 60 秒窗口内的请求数阈值（达到即计 ip_high_frequency 信号）
+    "SECURITY_CRAWL_IP_THRESHOLD": 120,
+    # 追加的反爬豁免路径前缀（通过设置 API/配置文件配置；内置豁免清单见 webserver/services/crawl_risk.py）
     "SECURITY_CRAWL_EXEMPT_PATHS": [],
 
     "db_engine_args": {

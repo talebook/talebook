@@ -388,7 +388,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
     def _apply_crawl_policy(self):
         """反爬策略：monitor 仅记录命中风险的请求；challenge 对高风险请求要求完成人机验证，
         验证通过后签发绑定 IP 与客户端指纹的短时放行凭据并放行。"""
-        from webserver.handlers.captcha import check_captcha, issue_crawl_allowance
+        from webserver.handlers.captcha import check_captcha, crawl_challenge_enabled, issue_crawl_allowance
         from webserver.services import crawl_risk
 
         config = crawl_risk.get_crawl_config()
@@ -411,12 +411,13 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         if crawl_risk.allowance_valid(self._crawl_allowance(), self.request):
             return
         # 验证码未配置/不可用时必须降级为拦截（fail-closed）
+        available = crawl_challenge_enabled()
         passed, msg = check_captcha(self, "crawl", required=True)
         if passed:
             issue_crawl_allowance(self)
             return
         self.set_status(403)
-        self.write({"err": "captcha.required", "scene": "crawl", "msg": msg})
+        self.write({"err": "captcha.required", "scene": "crawl", "available": bool(available), "msg": msg})
         raise web.Finish()
 
     def _crawl_allowance(self):

@@ -552,6 +552,14 @@ class AdminSettings(BaseHandler):
             return {"err": "params.security_crawl_mode", "msg": _("反爬模式只能是 monitor 或 challenge")}
         if "SECURITY_CRAWL_LEVEL" in data and data["SECURITY_CRAWL_LEVEL"] not in ("standard", "strict"):
             return {"err": "params.security_crawl_level", "msg": _("反爬等级只能是 standard 或 strict")}
+        if "SECURITY_CRAWL_IP_THRESHOLD" in data:
+            try:
+                threshold = int(data["SECURITY_CRAWL_IP_THRESHOLD"])
+            except (TypeError, ValueError):
+                return {"err": "params.security_crawl_ip_threshold", "msg": _("反爬 IP 频率阈值必须是 10 到 10000 的整数")}
+            if isinstance(data["SECURITY_CRAWL_IP_THRESHOLD"], bool) or threshold < 10 or threshold > 10000:
+                return {"err": "params.security_crawl_ip_threshold", "msg": _("反爬 IP 频率阈值必须是 10 到 10000 的整数")}
+            data["SECURITY_CRAWL_IP_THRESHOLD"] = threshold
         if "SECURITY_CRAWL_EXEMPT_PATHS" in data:
             exempt = data["SECURITY_CRAWL_EXEMPT_PATHS"]
             if (
@@ -711,6 +719,7 @@ class AdminSettings(BaseHandler):
             "SECURITY_CRAWL_ENABLED",
             "SECURITY_CRAWL_MODE",
             "SECURITY_CRAWL_LEVEL",
+            "SECURITY_CRAWL_IP_THRESHOLD",
             "SECURITY_CRAWL_EXEMPT_PATHS",
         ]
 
