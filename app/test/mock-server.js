@@ -698,6 +698,7 @@ router.get('/api/audio-studios', eventHandler((event) => {
 }));
 
 router.get('/api/book/:bookId/audio-studio', eventHandler(() => ({ err: 'not_found' })));
+router.get('/api/book/:bookId/audio-studio/tone-review', eventHandler(() => ({ err: 'ok', status: 'ready', suggestions: [] })));
 
 router.get('/api/audio-jobs', eventHandler((event) => {
   if (audiobookJobs.length && !audiobookJobs[0].generation) {
