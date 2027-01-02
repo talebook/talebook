@@ -3,12 +3,16 @@
         v-show="store.loading"
         class="loading-page"
         :class="{ 'dark-theme': store.theme === 'dark' }"
+        role="status"
+        aria-live="polite"
     >
         <v-progress-circular
             indeterminate
             size="128"
             color="primary"
+            aria-hidden="true"
         />
+        <span class="d-sr-only">{{ $t('book.loading') }}</span>
     </div>
 </template>
 

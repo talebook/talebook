@@ -15,7 +15,7 @@
                         dark
                         color="primary"
                     >
-                        <v-toolbar-title>{{ t('auth.signupFormTitle') }}</v-toolbar-title>
+                        <v-toolbar-title tag="h1">{{ t('auth.signupFormTitle') }}</v-toolbar-title>
                         <v-spacer />
                         <v-btn
                             rounded
@@ -117,7 +117,7 @@
                     dark
                     color="primary"
                 >
-                    <v-toolbar-title>{{ t('captcha.title') }}</v-toolbar-title>
+                    <v-toolbar-title tag="h2">{{ t('captcha.title') }}</v-toolbar-title>
                 </v-toolbar>
                 <v-card-text>
                     <CaptchaWidget

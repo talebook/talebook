@@ -1,5 +1,9 @@
 <template>
     <v-app :theme="store.theme">
+        <a
+            class="skip-link"
+            href="#main-content"
+        >{{ $t('accessibility.skipToContent') }}</a>
         <Loading />
         <template v-if="showNavigation && themeRuntimeReady">
             <ClientOnly>
@@ -7,7 +11,11 @@
                 <AppPress />
             </ClientOnly>
         </template>
-        <v-main v-show="themeRuntimeReady">
+        <v-main
+            id="main-content"
+            v-show="themeRuntimeReady"
+            tabindex="-1"
+        >
             <v-container
                 fluid
                 :class="{ 'pa-0': fullscreen, 'has-library-footer': showNavigation }"
@@ -153,6 +161,26 @@ watch(themeRuntimeReady, value => store.setLoading(!value), { immediate: true })
 </script>
 
 <style scoped>
+.skip-link {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: 10000;
+    padding: 10px 14px;
+    border-radius: 6px;
+    color: rgb(var(--v-theme-on-primary));
+    background: rgb(var(--v-theme-primary));
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+    transform: translateY(-160%);
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+    outline: 3px solid rgb(var(--v-theme-on-primary));
+    outline-offset: 2px;
+    transform: translateY(0);
+}
 @media (max-width: 400px) {
     .has-library-footer::after {
         /* Keep the footer links clear of the fixed upload button. */

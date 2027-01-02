@@ -8,7 +8,7 @@
                 dark
                 color="primary"
             >
-                <v-toolbar-title>{{ t('common.welcome') }}</v-toolbar-title>
+                <v-toolbar-title tag="h1">{{ t('common.welcome') }}</v-toolbar-title>
                 <v-spacer />
                 <v-btn
                     v-if="allowRegister"
@@ -106,7 +106,7 @@
                 dark
                 color="error"
             >
-                <v-toolbar-title>{{ t('auth.resetPassword') }}</v-toolbar-title>
+                <v-toolbar-title tag="h1">{{ t('auth.resetPassword') }}</v-toolbar-title>
                 <v-btn
                     v-if="showCloseButton"
                     icon="mdi-close"
@@ -174,7 +174,7 @@
                     dark
                     color="primary"
                 >
-                    <v-toolbar-title>{{ t('captcha.title') }}</v-toolbar-title>
+                    <v-toolbar-title tag="h2">{{ t('captcha.title') }}</v-toolbar-title>
                 </v-toolbar>
                 <v-card-text>
                     <CaptchaWidget

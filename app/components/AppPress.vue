@@ -29,6 +29,7 @@
                 variant="text"
                 size="small"
                 density="comfortable"
+                :aria-label="$t('common.close')"
                 @click="close"
             >
                 <v-icon size="20">

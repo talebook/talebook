@@ -223,3 +223,11 @@ describe('BuiltinThemeHeader.vue navigation', () => {
         wrapper.unmount();
     });
 });
+
+describe('BuiltinThemeHeader.vue accessibility', () => {
+    it('gives the icon-only theme switcher a readable name', () => {
+        const wrapper = mountHeader('light-gray');
+        expect(wrapper.find('button[aria-label="navigation.switchTheme"]').exists()).toBe(true);
+        wrapper.unmount();
+    });
+});

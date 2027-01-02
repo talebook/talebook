@@ -1,10 +1,13 @@
 <template>
     <div>
+        <h1 class="d-sr-only">
+            {{ t('navigation.home') }}
+        </h1>
         <v-row v-if="indexData?.recommendations_enabled !== false">
             <v-col cols="12">
-                <p class="ma-0 title">
+                <h2 class="ma-0 title">
                     {{ t('navigation.recommended') }}
-                </p>
+                </h2>
             </v-col>
             <v-col
                 v-if="get_random_books.length"
@@ -44,9 +47,9 @@
         <v-row>
             <v-col cols="12">
                 <v-divider class="new-legend" />
-                <p class="ma-0 title">
+                <h2 class="ma-0 title">
                     {{ t('index.newReleases') }}
-                </p>
+                </h2>
             </v-col>
             <v-col cols="12">
                 <BookCards :books="get_recent_books" />
@@ -55,9 +58,9 @@
         <v-row v-if="recentReviews.length">
             <v-col cols="12">
                 <v-divider class="new-legend" />
-                <p class="ma-0 title">
+                <h2 class="ma-0 title">
                     {{ t('index.recentReviews') }}
-                </p>
+                </h2>
             </v-col>
             <v-col
                 v-for="review in recentReviews"
@@ -120,9 +123,9 @@
         <v-row>
             <v-col cols="12">
                 <v-divider class="new-legend" />
-                <p class="ma-0 title">
+                <h2 class="ma-0 title">
                     {{ t('index.browseByCategory') }}
-                </p>
+                </h2>
             </v-col>
             <v-col
                 v-for="nav in navs"

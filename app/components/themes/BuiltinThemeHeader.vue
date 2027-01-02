@@ -113,6 +113,7 @@
                 v-if="display.mdAndUp.value"
                 icon
                 class="tb-theme-icon"
+                :aria-label="t('navigation.switchTheme')"
                 @click="store.toggleTheme"
             >
                 <v-icon>{{ store.theme === 'light' ? 'mdi-weather-night' : 'mdi-weather-sunny' }}</v-icon>

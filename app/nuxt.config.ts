@@ -100,7 +100,7 @@ export default defineNuxtConfig({
             titleTemplate: '%s | talebook',
             meta: [
                 { charset: 'utf-8' },
-                { name: 'viewport', content: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, minimal-ui' },
+                { name: 'viewport', content: 'width=device-width, initial-scale=1' },
                 { name: 'keywords', content: '在线阅读 电子书 下载 推送 kindle epub mobi' },
                 {
                     name: 'description',

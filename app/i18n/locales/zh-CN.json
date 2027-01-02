@@ -1,4 +1,7 @@
 {
+    "accessibility": {
+        "skipToContent": "跳至主内容"
+    },
     "bookLists": {
         "title": "我的书单",
         "sharedTitle": "分享书单",

@@ -1,4 +1,7 @@
 {
+    "accessibility": {
+        "skipToContent": "Перейти к основному содержимому"
+    },
     "bookLists": {
         "title": "Мои списки книг",
         "sharedTitle": "Общий список книг",
