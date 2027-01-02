@@ -394,10 +394,42 @@ test('filters the initial cast without losing a selected voice', async ({ page }
     await shared.click();
     await expect(frame.locator('.cast-list .item:visible')).toHaveCount(1);
     await expect(frame.locator('.cast-detail h2')).toHaveText('小张');
+    await expect(frame.getByRole('button', { name: '试听音色样例' })).toBeVisible();
     await shared.click();
     await search.fill('小林');
     await expect(frame.locator('#firstVoice')).toHaveValue('1');
     await expect(frame.locator('#castContinue')).toBeEnabled();
+});
+
+test('cast preview reads both displayed lines in the selected voice and pauses in place', async ({ page }) => {
+    const voice = 'zh-CN-YunxiaNeural';
+    const requests: unknown[] = [];
+    await page.route('**/api/audio-voices?all_languages=1', route => route.fulfill({ json: {
+        err: 'ok', catalog: { voices: [{ engine: 'edgetts', voice_id: voice, gender: '男', preview_url: '/sample.mp3' }] },
+    } }));
+    await page.route('**/api/book/1/audio-studio**', route => {
+        const request = route.request();
+        if (request.url().endsWith('/takes')) {
+            requests.push(request.postDataJSON().preview);
+            return route.fulfill({ json: { err: 'ok', take: { asset: 'a'.repeat(64) } } });
+        }
+        const state = { err: 'ok', revision: 1, versions: [], jobs: [{ id: 123, mode: 'advanced', status: 'awaiting_review', config: {} }] };
+        return route.fulfill({ json: request.url().includes('?') ? { ...state, casting: {
+            chapter_count: 2, characters: [{ name: '旁白' }, { name: '小林' }],
+            samples: { 小林: [['第一章', '要走了吗？'], ['第二章', '等等我！']] },
+        } } : { ...state, draft: { opening: { id: 'a'.repeat(32) } } } });
+    });
+    await page.route('**/media/audio-studio/1/asset/**', route => route.fulfill({ contentType: 'audio/wav', body: tone() }));
+    await page.goto('/audio-studio/1?create=1');
+    const f = page.frameLocator('iframe.studio-document');
+    await f.locator('#firstVoice').selectOption({ label: '普通话 · 云夏 · 少年男声' });
+    const play = f.getByRole('button', { name: '试听书中对白' });
+    await play.click();
+    await f.getByRole('button', { name: '暂停试听' }).click();
+    expect(requests).toEqual(['要走了吗？', '等等我！'].map(text => ({ text, voice, engine: 'edgetts' })));
+    await f.getByRole('button', { name: '继续试听' }).click();
+    await expect(play).toBeVisible();
+    expect(requests).toHaveLength(2);
 });
 
 test('keeps original chapter numbers in casting, Markdown and narration after moving or renaming', async ({ page }) => {

@@ -483,6 +483,7 @@ async function renderAudio(lines, vm, c, settings) {
     return { out, pos };
 }
 function stopAudio(redraw = true) {
+    playback?.resetCast?.();
     const sample = playback?.sampleButton;
     if (sample) {
         sample.setAttribute('aria-pressed', 'false');
@@ -572,12 +573,50 @@ async function voiceSample(v, role) {
         (remote.draft?.opening?.text || bookName);
     return sourceSpeech(example, v, null, projectSettings.model, linePrompt({ role }), roleLabel(role));
 }
-function playSample(v, speed = 1, role) {
-    stopAudio();
-    const token = playToken;
-    voiceSample(v, role)
-        .then((b) => { if (playToken === token) listenBuffer(b, 1, speed); })
-        .catch((e) => { if (playToken === token) sayStatus(e.message); });
+function castPreviewButton(r, samples) {
+    const lines = samples.map(([, text]) => text);
+    const useLines = () => lines.length && !generating;
+    const control = button('', 'btn', toggle);
+    control.id = 'castPreview';
+    control.setAttribute('aria-live', 'polite');
+    function resetCast() {
+        control.replaceChildren(icon('play'), useLines() ? tr('试听书中对白') : tr('试听音色样例'));
+    }
+    resetCast();
+    async function toggle() {
+        if (playback?.resetCast === resetCast) {
+            if (!playingNode) return stopAudio();
+            if (liveContext.state === 'running') await liveContext.suspend();
+            else await liveContext.resume();
+            if (playback?.resetCast === resetCast) {
+                const paused = liveContext.state === 'suspended';
+                control.replaceChildren(icon(paused ? 'play' : 'pause'), paused ? tr('继续试听') : tr('暂停试听'));
+            }
+            return;
+        }
+        stopAudio();
+        const token = playToken;
+        playback = { kind: 'cast', resetCast };
+        control.replaceChildren(icon('stop'), tr('取消试听'));
+        try {
+            await unlockAudio();
+            if (token !== playToken) return;
+            const parts = [];
+            if (!useLines()) parts.push(await voiceSample(voices[r], r));
+            else for (const text of lines) {
+                if (token !== playToken) return;
+                parts.push(await sourceSpeech(text, voices[r], null, projectSettings.model, linePrompt({ role: r }), roleLabel(r)));
+            }
+            if (token !== playToken) return;
+            await sound(joinBuffers(parts), 0, null, null, token, 1, speechRate(profiles[r].speed));
+            if (token === playToken) control.replaceChildren(icon('pause'), tr('暂停试听'));
+        } catch (e) {
+            if (token !== playToken) return;
+            stopAudio();
+            sayStatus(e.message);
+        }
+    }
+    return control;
 }
 let lookAhead = true,
     stopAfterParagraph = false;
@@ -5413,7 +5452,10 @@ function casting(preview) {
         }), heading);
         const delivery = el('div', 'cast-delivery');
         const speed = roleChoice('speed', tr('语速'), speedChoices, profiles[r].speed);
-        speed.onchange = (event) => change('speed', event.target.value);
+        speed.onchange = (event) => {
+            stopAudio();
+            change('speed', event.target.value);
+        };
         delivery.append(
             makeSelect(
                 tr('全书音色'),
@@ -5429,38 +5471,33 @@ function casting(preview) {
             ),
             speed,
         );
+        const samples = preview ? (preview.samples[roleNames[r]] || []).filter(([, text]) => text.trim()).slice(0, 2) : [];
+        if (!preview) {
+            for (const n of chapterOrder) {
+                const line = draft[n].find((l) => !l.heading && l.role === r && l.text.trim());
+                if (line) samples.push([chapterNames[n], line.text]);
+                if (samples.length === 2) break;
+            }
+        }
         info.append(
             identity, delivery,
             ...(projectSettings.model >= 2 ? [promptField('role', { role: r, castChange: change })] : []),
-            button(tr('试听音色样例'), 'btn', () => playSample(voices[r], speechRate(profiles[r].speed), r), 'play'),
+            castPreviewButton(r, samples),
             el('p', null, profiles[r].description?.startsWith('共用音色')
                 ? profileDescription(profiles[r].description) + tr('。单独更换不会影响其他角色。')
                 : tr('这个音色用于该角色在全书中的所有段落。')),
             el('h3', 'section-label', tr('书中对白')),
         );
-        if (preview) {
-            const samples = preview.samples[roleNames[r]] || [];
-            for (const [title, text] of samples) {
-                const quote = el('div', 'quote');
-                quote.append(el('small', null, title), el('span', null, text));
-                info.append(quote);
-            }
-            if (!samples.length) info.append(el('p', null, tr('暂无对白示例')));
-            return;
-        }
-        let count = 0;
-        for (const n of chapterOrder) {
-            const line = draft[n].find((l) => !l.heading && l.role === r);
-            if (!line) continue;
+        for (const [title, text] of samples) {
             const quote = el('div', 'quote');
-            quote.append(el('small', null, chapterNames[n]), el('span', null, line.text));
+            quote.append(el('small', null, title), el('span', null, text));
             info.append(quote);
-            if (++count === 2) break;
         }
-        if (!count) info.append(el('p', null, tr('暂无对白示例')));
+        if (!samples.length) info.append(el('p', null, tr('暂无对白示例')));
     }
     show(Math.min(cast, roleNames.length - 1));
     const next = button(tr('继续校对剧本'), 'btn primary', async () => {
+        stopAudio();
         if (preview) {
             next.disabled = true;
             note.textContent = tr('正在载入剧本…');
@@ -5882,6 +5919,8 @@ function schedulePoll() {
                 return showError(Error(tr('识别任务已变更，请重新载入')));
             if (state.casting && !previewJob) casting(state.casting);
             if (previewJob && job?.status === 'awaiting_review') {
+                if (!playback?.resetCast && document.querySelector('.cast-detail .quote'))
+                    byId('castPreview').replaceChildren(icon('play'), tr('试听书中对白'));
                 byId('castContinue').disabled = false;
                 byId('castProgress').textContent = '';
             } else if (!previewJob && state.revision) {

@@ -59,6 +59,7 @@ export function voiceTitle(option, model, language = uiLocale) {
     if (!id) return option.name;
     const stem = id.split('-').at(-1).replace(/Neural$/, '');
     if (language !== 'zh-CN') return [stem, option.gender && tr(option.gender)].filter(Boolean).join(' · ');
+    if (id === 'zh-CN-YunxiaNeural') return '云夏 · 少年男声';
     return [chinese[stem] || stem, option.gender && option.gender + '声'].filter(Boolean).join(' · ');
 }
 
