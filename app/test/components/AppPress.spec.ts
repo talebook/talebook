@@ -29,7 +29,7 @@ import AppPress from '@/components/AppPress.vue';
 function mountPress() {
     return mount(
         { components: { AppPress }, template: '<v-app><AppPress /></v-app>' },
-        { global: { plugins: [vuetify] } },
+        { global: { plugins: [vuetify], mocks: { $t: (key: string) => key } } },
     );
 }
 
@@ -42,6 +42,7 @@ describe('AppPress.vue', () => {
 
         expect(wrapper.find('.app-press').exists()).toBe(true);
         expect(wrapper.html()).toContain('欢迎光临本站');
+        expect(wrapper.get('.app-press__close').attributes('aria-label')).toBe('common.close');
         wrapper.unmount();
     });
 

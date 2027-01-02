@@ -1,4 +1,7 @@
 {
+    "accessibility": {
+        "skipToContent": "Skip to main content"
+    },
     "bookLists": {
         "title": "My book lists",
         "sharedTitle": "Shared book list",

@@ -2,7 +2,9 @@
     <div>
         <v-row>
             <v-col cols="12">
-                <h2>{{ title }}</h2>
+                <h1 class="book-list-title">
+                    {{ title }}
+                </h1>
                 <v-divider class="mt-3 mb-0" />
             </v-col>
 
@@ -357,3 +359,11 @@ useHead({
     title: () => title.value
 });
 </script>
+
+<style scoped>
+.book-list-title {
+    margin: 0.5rem 0;
+    font-size: 1.5rem;
+    line-height: 1.3;
+}
+</style>

@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="TB-758 主站与默认网页阅读器无障碍关键路径基线、缺陷修复与人工读屏验证说明。">
+    <title>无障碍关键路径基线与修复 · ACTIVE</title>
+    <style>
+        :root {
+            color-scheme: light;
+            --bg: #f6f7fb;
+            --panel: #fff;
+            --ink: #1f2937;
+            --muted: #5a6475;
+            --line: #d7dfeb;
+            --accent: #315f91;
+            --good: #1f7a53;
+            --warn: #9a4d0c;
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; color: var(--ink); background: var(--bg); font: 15px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
+        a { color: var(--accent); }
+        a:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+        .skip-link { position: fixed; top: 8px; left: 8px; z-index: 10; padding: 8px 12px; color: #fff; background: #1f2937; transform: translateY(-160%); }
+        .skip-link:focus { transform: translateY(0); }
+        .page { width: min(1120px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+        header.hero, section.card { margin-bottom: 18px; padding: 26px 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 26px rgb(15 23 42 / 6%); }
+        h1 { margin: 0 0 10px; font-size: clamp(28px, 4vw, 42px); line-height: 1.15; }
+        h2 { margin: 0 0 14px; font-size: 22px; }
+        h3 { margin: 20px 0 8px; font-size: 17px; }
+        p, li { color: #283548; }
+        p { margin: 0 0 12px; }
+        ul, ol { margin: 8px 0 0 20px; padding: 0; }
+        li + li { margin-top: 6px; }
+        code { padding: .1em .34em; border-radius: 4px; background: #eef2f7; font-family: "SFMono-Regular", Consolas, monospace; font-size: .9em; overflow-wrap: anywhere; }
+        .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+        .chip { display: inline-flex; min-height: 30px; align-items: center; padding: 4px 10px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+        .chip.active { color: var(--good); background: #e7f5ee; }
+        .table-wrap { margin-top: 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+        table { width: 100%; min-width: 760px; border-collapse: collapse; background: #fff; font-size: 13px; }
+        th, td { padding: 10px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+        th { background: #f8fafc; color: #556376; font-size: 12px; }
+        th:last-child, td:last-child { border-right: 0; }
+        tr:last-child td { border-bottom: 0; }
+        .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid #f0d7a8; border-radius: 12px; background: #fff8eb; }
+        .callout.good { border-color: #bddcc4; background: #e7f5ee; }
+        .callout.danger { border-color: #e3b0b0; background: #fdecec; }
+        .ok { color: var(--good); font-weight: 700; }
+        .pending { color: var(--warn); font-weight: 700; }
+        pre { margin: 12px 0 0; padding: 14px 16px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 12px; font: 12.5px/1.65 Consolas, monospace; }
+        @media (max-width: 720px) {
+            .page { width: calc(100vw - 20px); padding-top: 10px; }
+            header.hero, section.card { padding: 20px 18px; border-radius: 14px; }
+        }
+        @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+        @page { margin: 14mm; }
+        @media print { body { background: #fff; } .page { width: 100%; padding: 0; } .skip-link { display: none; } header.hero, section.card { box-shadow: none; break-inside: avoid; } }
+    </style>
+</head>
+<body>
+<a class="skip-link" href="#main-content">跳至正文</a>
+<main class="page" id="main-content">
+    <header class="hero">
+        <h1>无障碍关键路径基线与修复</h1>
+        <p>在 Talebook 主站管理端与默认网页阅读器上建立键盘、焦点、读屏与缩放基线，并修复阻碍完成核心任务的明确缺陷。</p>
+        <div class="meta">
+            <span class="chip">创建日期：2027-01-02</span>
+            <span class="chip">所属模块：app / webserver</span>
+            <span class="chip active">状态：ACTIVE</span>
+            <span class="chip">需求来源：TB-758（来自 TB-182 调研）</span>
+            <span class="chip">核对基线：master f4b000a2</span>
+        </div>
+    </header>
+
+    <section class="card">
+        <h2>原始诉求</h2>
+        <p>主站与管理端、默认网页阅读器需要让键盘与读屏用户完成登录、浏览书库、搜索、查看书籍详情、开始在线阅读、操作阅读器工具栏/目录/设置/批注入口，以及管理员图书管理核心表单。</p>
+        <p>同时记录当前基线缺口，修复明确缺陷，提供可离线运行的自动化断言，并给出人工读屏检查项与未验证环境风险。</p>
+    </section>
+
+    <section class="card">
+        <h2>目标与边界</h2>
+        <ul>
+            <li>页面提供跳至主内容入口；主要页面有合理的 landmark 与标题层级；全局键盘焦点可见。</li>
+            <li>图标按钮与交互控件具备可读名称；弹层打开时焦点进入，关闭后归还触发元素；不产生键盘陷阱。</li>
+            <li>阅读器方向键翻页在输入框、文本域、选择框、可编辑区域、对话框/菜单/抽屉内以及带修饰键时不劫持按键。</li>
+            <li>移除阻碍缩放的 <code>user-scalable=no</code> / 固定 <code>maximum-scale</code>；阅读模板语言跟随界面语言；异步加载、错误、章节切换可被读屏感知。</li>
+            <li>新增文案同步 <code>zh-CN</code>、<code>en-US</code>、<code>ru-RU</code> 三语；文档同步阅读规格与方案。</li>
+        </ul>
+        <div class="callout danger">
+            <p><strong>明确不做：</strong>不替换默认阅读器，不做 Readest/Moke 客户端改造，不对嵌入式 Readest 静态包做内部改造；不承诺产品整体通过 WCAG 或 EPUB Accessibility 认证；不修复源 EPUB 自身语义缺陷；不做与关键路径无关的全站视觉重设计。</p>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>现状与基线缺口</h2>
+        <p>对 <code>f4b000a2</code> 的核对确认 TB-182 基线缺口仍然存在，且 GitHub 没有专门的无障碍开放 PR；本次仅修复关键路径上的明确缺口：</p>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>区域</th><th>基线缺口</th><th>本次处理</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>主站页面</td><td><code>app/nuxt.config.ts</code> viewport 含 <code>maximum-scale=1</code> 与 <code>user-scalable=no</code>；无跳至主内容入口；首页、搜索、书库/我的阅读/系统设置页缺少页面级 h1；仅依赖浏览器默认焦点样式。</td><td>放开缩放；默认布局增加三语 skip link 与 <code>#main-content</code>；全局 <code>:focus-visible</code> 焦点环；补页面 h1 与标题层级。</td></tr>
+                    <tr><td>全局控件</td><td>公告关闭按钮、内置主题切换按钮等纯图标按钮缺少可读名称；全局 Loading 仅显示旋转动画。</td><td>补 <code>aria-label</code>；Loading 增加 <code>role="status"</code>、<code>aria-live="polite"</code> 与隐藏文本。</td></tr>
+                    <tr><td>阅读模板</td><td>图文书模板 <code>creader.html</code> 写死 <code>lang="zh-CN"</code>；<code>readium.html</code>/<code>epubjs.html</code> 无 lang；<code>epubjs.html</code> 禁止缩放；转换等待层没有 live region；Candle Reader 只排除了 input/textarea/select/contenteditable，未排除对话框、菜单、按钮或修饰键。</td><td>按当前界面语言传入并渲染 lang；移除旧模板缩放限制；转换等待/超时进入 live region/alert；新增宿主按键保护脚本，不修改第三方阅读器包。</td></tr>
+                    <tr><td>TXT/网络阅读器</td><td>工具栏导航、主题、头像按钮缺少可读名称；点击标题的 div 不可键盘访问；加载与切章没有稳定播报，章节失败只改正文。</td><td>补可读名称、标题链接、页面 h1、loading/status live region；切章与错误写入同一状态区。</td></tr>
+                    <tr><td>管理端核心表单</td><td>图书管理表格的可编辑单元格与封面是鼠标点击 div；程序化打开的对话框缺少标题关联与关闭后焦点归还；评分/标签输入缺可读标签；系统设置数据库/回收站对话框同样不归还焦点。</td><td>改为原生按钮；补 <code>aria-labelledby</code>、字段标签与共用焦点归还；设置导航补充可读名称与 <code>aria-current</code>。</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>方案与功能拆分</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>功能 PR</th><th>改动范围</th><th>主要落点</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>主站基础</td><td>缩放、skip link、main landmark、焦点环、页面标题层级、图标按钮名称、Loading 状态、三语 skip 文案、主站回归测试</td><td><code>app/nuxt.config.ts</code>、<code>app/layouts/default.vue</code>、<code>app/app.vue</code>、<code>app/components/Loading.vue</code>、<code>app/components/AppPress.vue</code>、<code>app/components/themes/BuiltinThemeHeader.vue</code>、<code>app/components/RouteTabShell.vue</code>、<code>app/components/BookList.vue</code>、<code>app/pages/index.vue</code>、<code>app/components/LoginForm.vue</code>、<code>app/pages/signup.vue</code>、三语 locale</td></tr>
+                    <tr><td>阅读模板与阅读器</td><td>模板语言、缩放、转换状态 live region、方向键保护、TXT/网络阅读器状态播报与控件名称、阅读规格同步</td><td><code>webserver/handlers/book.py</code>、<code>webserver/resources/book/creader.html</code>、<code>readium.html</code>、<code>epubjs.html</code>、<code>readest_error.html</code>、<code>app/public/static/reader-key-guard.js</code>、<code>app/pages/book/[bid]/readtxt.vue</code>、<code>app/pages/network/read.vue</code>、<code>spec/阅读器.md</code></td></tr>
+                    <tr><td>管理端表单</td><td>可编辑单元格按钮化、对话框名称与焦点归还、设置导航语义、字段标签、回归测试</td><td><code>app/pages/admin/books.vue</code>、<code>app/components/admin/GeneralSettingsContent.vue</code></td></tr>
+                </tbody>
+            </table>
+        </div>
+        <h3>按键保护策略</h3>
+        <p><code>reader-key-guard.js</code> 在阅读器挂载前以冒泡阶段注册 <code>keyup</code> 监听；聚焦控件和对话框先处理事件，随后仅在方向键且目标属于输入/可编辑/交互层，或带修饰键时阻止事件继续到达阅读器自己的 document 监听。脚本可独立移除，失败时阅读器仍可正常翻页。</p>
+    </section>
+
+    <section class="card">
+        <h2>已覆盖的关键路径</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>关键路径</th><th>键盘/焦点</th><th>语义、状态与读屏</th><th>自动化回归</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>登录 / 首页</td><td>首个可聚焦元素是跳至主内容；登录表单标题为 h1；登录预填、按钮与登录浮窗原有焦点归还保持。</td><td>首页有 h1 与 h2 区块标题；Loading 与全局弹窗可播报；登录错误由 alert 呈现。</td><td><code>AccessibilityFoundation.spec.ts</code>、<code>AlertMessage.spec.ts</code>、既有 E2E 登录用例。</td></tr>
+                    <tr><td>书库列表与搜索</td><td>RouteTabShell 提供页面 h1；搜索框与建议列表保持 combobox/ listbox 语义与方向键选择。</td><td>搜索错误 <code>role="alert"</code>、空态与加载状态可读；BookList 标题为 h1。</td><td><code>RouteTabShell.spec.ts</code>、<code>BookList.nuxt.spec.ts</code>、既有搜索/书库 E2E。</td></tr>
+                    <tr><td>书籍详情</td><td>详情页原有 h1 与阅读操作按钮可达；全局焦点样式覆盖按钮和卡片链接。</td><td>阅读状态组按钮带 <code>aria-pressed</code>，评分带可读名称。</td><td>既有 <code>BookDetailActions.spec.ts</code> 与详情 E2E。</td></tr>
+                    <tr><td>开始在线阅读 / 图文书模板</td><td>阅读器转换等待界面标题为 h1；方向键在可编辑区、对话框、菜单、按钮或修饰键下不触发翻页。</td><td>模板 lang 跟随当前界面语言；允许缩放；转换等待、超时错误通过 live region/alert 播报。</td><td><code>reader-key-guard.spec.ts</code>、<code>test_reader_accessibility.py</code>、<code>test_reader_template_escape.py</code>。</td></tr>
+                    <tr><td>TXT / 网络阅读器工具栏与目录</td><td>导航、主题、头像按钮有可读名称；标题为链接；目录抽屉有可读名称。</td><td>切章加载、成功、失败写入稳定 <code>role="status"</code>；页面含隐藏 h1；Loading 进入状态区。</td><td><code>readtxt-accessibility.spec.ts</code>。</td></tr>
+                    <tr><td>管理端图书管理核心表单</td><td>表格单元格与封面是原生按钮；对话框打开焦点进入，关闭后归还触发按钮；无键盘陷阱。</td><td>对话框关联标题；评分、标签、作者字段有可读标签；表格加载有状态区。</td><td><code>admin-books-accessibility.spec.ts</code>。</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>人工读屏验证步骤</h2>
+        <p>本地未安装 NVDA/VoiceOver，以下为 QA 或维护者在真实环境执行的检查清单：</p>
+        <ol>
+            <li><strong>NVDA + Windows Chrome/Edge：</strong>打开首页，按 Tab 确认焦点环可见且首个控件为「跳至主内容」；回车后焦点进入 main。</li>
+            <li>使用 NVDA 浏览模式依次检查首页、书库、搜索、书籍详情、登录页：标题层级、landmark（banner/navigation/main/contentinfo）和按钮名称可读；页面加载时 Loading 文本被播报。</li>
+            <li>打开发起登录浮窗与关闭按钮：确认焦点进入用户名输入框，Esc 关闭后焦点回到原触发按钮；Tab/Shift+Tab 不离开对话框。</li>
+            <li>打开一本 EPUB：确认模板语言与当前界面语言一致（中文/英语/俄语切换后刷新）；打开阅读器设置、目录、批注编辑器，在输入框内按方向键移动光标而不翻页；关闭面板后方向键可继续翻页。</li>
+            <li>浏览器缩放至 200% 与 320px 宽度：确认主站与阅读模板可放大、无横向截断；模拟首次转换慢网速时确认转换等待与超时文本可被读屏播报。</li>
+            <li>打开 TXT 阅读器切换章节：确认加载、章节标题和失败信息进入状态区；验证目录抽屉与工具栏按钮可读名称。</li>
+            <li>管理员打开图书管理：Tab 到表格编辑单元格并回车打开对话框，关闭后焦点回到原单元格；打开封面编辑、批量删除和数据库迁移确认框重复检查。</li>
+        </ol>
+    </section>
+
+    <section class="card">
+        <h2>未覆盖范围与风险</h2>
+        <ul>
+            <li>嵌入式 Readest 静态包未修改，其 <code>app/public/readest/reader.html</code> 仍含旧的 <code>user-scalable=no</code> 与第三方界面；嵌入式 Moke/Readest 客户端无障碍不在本方案范围。</li>
+            <li>旧版 Readium 与 epubjs 阅读器的内部工具栏、PDF.js 查看器、第三方 Candle Reader 包内文案未做全量无障碍改造；本次只控制宿主模板与语言/状态/按键边界。</li>
+            <li>管理端只覆盖图书管理核心表单与系统设置关键确认框；其他管理页、插件配置页与全站组件的 ARIA 未逐一审计。</li>
+            <li>未在真实 NVDA/VoiceOver/移动端读屏环境执行人工验证；自动化断言只验证 DOM、事件和组件状态，不替代读屏实测。</li>
+            <li>未承诺 WCAG/EPUB Accessibility 认证，也不修复源 EPUB 内部语义缺陷。</li>
+        </ul>
+    </section>
+
+    <section class="card">
+        <h2>测试结果</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>范围</th><th>实际命令</th><th>结果</th></tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>主站基础</td>
+                        <td><code>cd app &amp;&amp; npx vitest run test/components/AccessibilityFoundation.spec.ts test/components/AlertMessage.spec.ts test/components/RouteTabShell.spec.ts test/components/AppPress.spec.ts test/components/BuiltinThemeHeader.spec.ts test/components/AppHeader.spec.ts test/components/BookList.nuxt.spec.ts test/utils/accessibility-baseline.spec.ts test/utils/i18n-locale-keys.spec.ts</code></td>
+                        <td><span class="ok">通过</span>：9 个测试文件，51 passed。</td>
+                    </tr>
+                    <tr>
+                        <td>阅读模板与按键保护</td>
+                        <td><code>python -m pytest -q tests/test_reader_accessibility.py tests/test_reader_template_escape.py tests/test_comic_reader_host.py</code></td>
+                        <td><span class="ok">通过</span>：27 passed。</td>
+                    </tr>
+                    <tr>
+                        <td>阅读器前端</td>
+                        <td><code>cd app &amp;&amp; npx vitest run test/utils/reader-key-guard.spec.ts test/pages/readtxt-accessibility.spec.ts</code></td>
+                        <td><span class="ok">通过</span>：12 passed。</td>
+                    </tr>
+                    <tr>
+                        <td>管理端表单</td>
+                        <td><code>cd app &amp;&amp; npx vitest run test/pages/admin-books-accessibility.spec.ts test/components/AdminShares.spec.ts test/components/AdminUsersGuestPermission.spec.ts test/utils/i18n-locale-keys.spec.ts</code></td>
+                        <td><span class="ok">通过</span>：11 passed。</td>
+                    </tr>
+                    <tr>
+                        <td>规格与方案校验</td>
+                        <td><code>python scripts/check_spec.py</code>、<code>python scripts/check_design_docs.py</code></td>
+                        <td><span class="ok">通过</span>：34 篇 spec；design 文档结构与单文件资源校验通过。</td>
+                    </tr>
+                    <tr>
+                        <td>完整后端集成测试</td>
+                        <td><code>python -m pytest -q tests/test_annotations.py::TestAnnotations::test_reader_page_injects_hooks_and_no_host_drawn_annotation_ui</code></td>
+                        <td><span class="pending">未执行通过</span>：本机缺少 Calibre 运行库（<code>No module named 'calibre'</code>），依赖 Calibre 初始化的集成用例需在 Docker 测试镜像或安装 Calibre 的环境运行；模板渲染与静态断言已通过。</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="callout good">
+            <p><strong>本地结论：</strong>三项功能分支的最小相关测试集、规格/方案校验、ESLint（0 errors，存在仓库既有风格 warning）均通过；真实读屏、移动浏览器与完整 Calibre 集成测试保留给 QA 环境复核。</p>
+        </div>
+    </section>
+</main>
+</body>
+</html>

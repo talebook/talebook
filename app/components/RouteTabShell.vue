@@ -1,5 +1,8 @@
 <template>
     <section class="route-tab-shell">
+        <h1 class="d-sr-only">
+            {{ title }}
+        </h1>
         <nav
             class="route-tab-shell__nav"
             :aria-label="title"
