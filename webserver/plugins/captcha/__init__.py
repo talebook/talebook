@@ -73,6 +73,16 @@ def get_captcha_provider(settings: Dict[str, Any]) -> Optional[BaseCaptchaProvid
         return None
 
 
+def is_crawl_challenge_enabled(settings: Dict[str, Any]) -> bool:
+    """反爬 challenge 模式是否可用：总开关开启、模式为 challenge 且 provider 已配置。"""
+    if not settings.get("SECURITY_CRAWL_ENABLED", False):
+        return False
+    if settings.get("SECURITY_CRAWL_MODE", "monitor") != "challenge":
+        return False
+    provider = get_captcha_provider(settings)
+    return bool(provider and provider.is_configured())
+
+
 def is_captcha_enabled(settings: Dict[str, Any], scene: str) -> bool:
     """
     检查某场景是否启用了人机验证
@@ -125,5 +135,6 @@ def get_captcha_config(settings: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "reset": is_captcha_enabled(settings, "reset"),
         "download": is_captcha_enabled(settings, "download"),
         "read": is_captcha_enabled(settings, "read"),
+        "crawl": is_crawl_challenge_enabled(settings),
     }
     return config

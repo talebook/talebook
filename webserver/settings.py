@@ -66,6 +66,8 @@ settings = {
     "SECURITY_CRAWL_ENABLED": False,
     "SECURITY_CRAWL_MODE": "monitor",
     "SECURITY_CRAWL_LEVEL": "standard",
+    # 追加的反爬豁免路径前缀（管理员可配置；内置豁免清单见 webserver/services/crawl_risk.py）
+    "SECURITY_CRAWL_EXEMPT_PATHS": [],
 
     "db_engine_args": {
         "echo": False,

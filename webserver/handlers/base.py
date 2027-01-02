@@ -386,29 +386,47 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             self._apply_crawl_policy()
 
     def _apply_crawl_policy(self):
-        """反爬策略：monitor 只记录，challenge 对高风险请求要求完成人机验证。"""
-        from webserver.handlers.captcha import check_captcha
+        """反爬策略：monitor 仅记录命中风险的请求；challenge 对高风险请求要求完成人机验证，
+        验证通过后签发绑定 IP 与客户端指纹的短时放行凭据并放行。"""
+        from webserver.handlers.captcha import check_captcha, issue_crawl_allowance
         from webserver.services import crawl_risk
 
         config = crawl_risk.get_crawl_config()
         result = crawl_risk.evaluate_request(self.request)
         if result["exempt"]:
             return
-        if config["mode"] == "monitor":
+        if result["score"] > 0:
+            # 只记录脱敏路径（不含查询串，避免漫画/在线图片的签名 token 进入日志）与命中信号。
             logging.warning(
-                "SECURITY: crawl risk score=%d signals=%s uri=%s",
+                "SECURITY: crawl risk score=%d signals=%s path=%s ip=%s",
                 result["score"],
                 result["signals"],
-                self.request.uri,
+                self.request.path or "",
+                self.request.remote_ip,
             )
+        if config["mode"] != "challenge":
             return
-        if result["score"] >= crawl_risk.threshold_for_level(config["level"]):
-            # 验证码未配置/不可用时必须降级为拦截（fail-closed）
-            passed, msg = check_captcha(self, "crawl", required=True)
-            if not passed:
-                self.set_status(403)
-                self.write({"err": "captcha.required", "msg": msg})
-                raise web.Finish()
+        if result["score"] < crawl_risk.threshold_for_level(config["level"]):
+            return
+        if crawl_risk.allowance_valid(self._crawl_allowance(), self.request):
+            return
+        # 验证码未配置/不可用时必须降级为拦截（fail-closed）
+        passed, msg = check_captcha(self, "crawl", required=True)
+        if passed:
+            issue_crawl_allowance(self)
+            return
+        self.set_status(403)
+        self.write({"err": "captcha.required", "scene": "crawl", "msg": msg})
+        raise web.Finish()
+
+    def _crawl_allowance(self):
+        raw = self.get_secure_cookie("crawl_allowance")
+        if not raw:
+            return None
+        try:
+            return json.loads(self._cookie_text(raw))
+        except (TypeError, ValueError):
+            return None
 
     def _sync_fingerprint_flag_cookie(self):
         """向浏览器下发可读标记，仅在指纹绑定开启时提示前端上报指纹。

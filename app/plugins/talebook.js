@@ -1,5 +1,6 @@
 import { withBasePath } from '@/utils/base-path';
 import { attachFingerprintHeader } from '@/utils/fingerprint';
+import { requestCrawlChallenge } from '@/utils/crawl-challenge';
 import { useMainStore } from '@/stores/main';
 import { isLoginEntry, loginLocation } from '@/utils/login-redirect';
 
@@ -113,8 +114,22 @@ export default defineNuxtPlugin((nuxtApp) => {
     delete args.quietMaintenance;
     delete args.silent;
     delete args.structuredForbiddenErrors;
-    try {
+    async function fetchWithCrawlChallenge() {
       const rsp = await fetch(full_url, args);
+      if (rsp.status === 403) {
+        const data = await rsp.clone().json().catch(() => null);
+        // 反爬 challenge：挂起原请求并弹出全局验证码；验证通过后自动重发一次。
+        if (data && data.err === 'captcha.required' && data.scene === 'crawl') {
+          const passed = await requestCrawlChallenge();
+          if (passed !== false) {
+            return fetch(full_url, args);
+          }
+        }
+      }
+      return rsp;
+    }
+    try {
+      const rsp = await fetchWithCrawlChallenge();
       if (quietMaintenance && (rsp.status === 502 || rsp.status === 503)) {
         throw new Error('Application maintenance');
       }

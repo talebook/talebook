@@ -20,6 +20,26 @@ CONF = loader.get_settings()
 BOOK_CAPTCHA_TTL = 30 * 60
 
 
+def crawl_challenge_enabled(settings=None):
+    """反爬 challenge 模式是否可用（总开关开启、模式为 challenge 且验证码 provider 已配置）。"""
+    return captcha_module.is_crawl_challenge_enabled(settings or CONF)
+
+
+def issue_crawl_allowance(handler):
+    """签发短时放行凭据（签名 cookie，绑定当前 IP 与客户端指纹哈希）。"""
+    from webserver.services import crawl_risk
+
+    payload = crawl_risk.make_allowance_payload(handler.request)
+    handler.set_secure_cookie(
+        "crawl_allowance",
+        json.dumps(payload),
+        expires_days=crawl_risk.CRAWL_ALLOWANCE_TTL / 86400,
+        httponly=True,
+        samesite="Lax",
+    )
+    handler.set_header("Cache-Control", "no-store")
+
+
 def check_captcha(handler, scene, consume=True, required=False):
     """Verify only the configured provider; consume image answers on submission."""
     if not required and not captcha_module.is_captcha_enabled(CONF, scene):
@@ -147,8 +167,11 @@ class CaptchaConfigHandler(CaptchaBaseHandler):
             "err": "ok",
             "config": captcha_module.get_captcha_config(CONF),
             "scenes": {
-                scene: captcha_module.is_captcha_enabled(CONF, scene)
-                for scene in ("register", "login", "welcome", "reset", "download", "read")
+                **{
+                    scene: captcha_module.is_captcha_enabled(CONF, scene)
+                    for scene in ("register", "login", "welcome", "reset", "download", "read")
+                },
+                "crawl": crawl_challenge_enabled(),
             },
         }
 
@@ -174,6 +197,14 @@ class CaptchaVerifyHandler(CaptchaBaseHandler):
         if not provider or provider != CONF.get("CAPTCHA_PROVIDER"):
             return {"err": "params.invalid", "msg": _("验证提供商不匹配")}
         scene = self.get_argument("scene", "")
+        if scene == "crawl":
+            if not crawl_challenge_enabled():
+                return {"err": "params.invalid", "msg": _("验证场景无效")}
+            valid, message = check_captcha(self, "crawl", consume=True, required=True)
+            if not valid:
+                return {"err": "captcha.invalid", "msg": message}
+            issue_crawl_allowance(self)
+            return {"err": "ok", "msg": _("验证通过")}
         if scene:
             if scene not in ("download", "read"):
                 return {"err": "params.invalid", "msg": _("验证场景无效")}

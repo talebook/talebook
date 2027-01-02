@@ -510,6 +510,9 @@ class UserInfo(BaseHandler):
             },
             "security": {
                 "fingerprint_binding": bool(CONF.get("SECURITY_FINGERPRINT_BINDING", False)),
+                "crawl_challenge": bool(
+                    CONF.get("SECURITY_CRAWL_ENABLED", False) and CONF.get("SECURITY_CRAWL_MODE") == "challenge"
+                ),
             },
             "demo_mode": demo_mode.is_demo_mode(CONF),
             "ai_assistant_enabled": assistant_enabled(ai_settings),

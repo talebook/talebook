@@ -552,6 +552,15 @@ class AdminSettings(BaseHandler):
             return {"err": "params.security_crawl_mode", "msg": _("反爬模式只能是 monitor 或 challenge")}
         if "SECURITY_CRAWL_LEVEL" in data and data["SECURITY_CRAWL_LEVEL"] not in ("standard", "strict"):
             return {"err": "params.security_crawl_level", "msg": _("反爬等级只能是 standard 或 strict")}
+        if "SECURITY_CRAWL_EXEMPT_PATHS" in data:
+            exempt = data["SECURITY_CRAWL_EXEMPT_PATHS"]
+            if (
+                not isinstance(exempt, list)
+                or len(exempt) > 100
+                or any(not isinstance(item, str) or not item.strip() or len(item) > 200 or not item.startswith("/") for item in exempt)
+            ):
+                return {"err": "params.security_crawl_exempt_paths", "msg": _("反爬豁免路径需要以 / 开头的路径前缀列表")}
+            data["SECURITY_CRAWL_EXEMPT_PATHS"] = [item.strip() for item in exempt]
         if "AI_ENABLED" in data and type(data["AI_ENABLED"]) is not bool:
             return {"err": "params.ai_enabled", "msg": _("AI 模块开关需要布尔值")}
 
@@ -702,6 +711,7 @@ class AdminSettings(BaseHandler):
             "SECURITY_CRAWL_ENABLED",
             "SECURITY_CRAWL_MODE",
             "SECURITY_CRAWL_LEVEL",
+            "SECURITY_CRAWL_EXEMPT_PATHS",
         ]
 
         args = loader.SettingsLoader()
