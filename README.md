@@ -196,6 +196,13 @@ NAS安装指南：请参考网友们的帖子：[帖子1](https://post.smzdm.com
 **再次声明！本项目没有维护任何公开的书库站点，各类网站均属于网友搭建的，相关问题请不要咨询我，爱莫能助！**
 
 
+## 致谢
+
+项目中部分功能改编自 [PoxenStudio/MyBooks](https://github.com/PoxenStudio/mybooks)，包括“回收站管理”“图书分享链接”“KOReader 原生同步与设备推送”。感谢 PoxenStudio 和 MyBooks 的贡献者。
+
+相关代码保留了原项目的版权与许可声明，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+
+
 ## 贡献者
 [![](https://contrib.rocks/image?repo=talebook/talebook)](https://github.com/talebook/talebook/graphs/contributors)
 

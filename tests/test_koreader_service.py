@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
+# Contains code adapted from PoxenStudio/MyBooks (https://github.com/PoxenStudio/mybooks).
+# Copyright (c) 2025, PoxenStudio. Licensed under the BSD 2-Clause License; see LICENSE.
 """KOReader 插件 API 只读接口与通用辅助单元测试。"""
 
 import unittest

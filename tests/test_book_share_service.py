@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
+# Contains code adapted from PoxenStudio/MyBooks (https://github.com/PoxenStudio/mybooks).
+# Copyright (c) 2025, PoxenStudio. Licensed under the BSD 2-Clause License; see LICENSE.
 """Unit tests for the book share service and share grant access rules."""
 
 import datetime

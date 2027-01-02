@@ -1,0 +1,35 @@
+Talebook Third-Party Notices
+
+Portions of this project are adapted from PoxenStudio/MyBooks:
+  https://github.com/PoxenStudio/mybooks
+
+Copyright (c) 2025, PoxenStudio
+All rights reserved.
+
+MyBooks is distributed under the BSD 2-Clause License. The full license text
+and disclaimer are provided in the LICENSE file of this repository.
+
+Adapted portions appear in the following files (not exhaustive):
+
+- Calibre trash management (PR #1019)
+  - webserver/base/trash_manager.py
+    (original attribution retained: @author: PoxenStudio, 2026-06)
+
+- External book share links (PR #1241)
+  - webserver/handlers/share.py
+  - webserver/services/book_share_service.py
+  - app/utils/bookShareCard.js
+  - app/components/ShareCardView.vue
+  - tests/test_book_share_service.py
+
+- Native KOReader sync and device push (PR #1242)
+  - webserver/handlers/koreader.py
+  - webserver/services/koreader_service.py
+  - webserver/plugins/push/koreader.py
+  - tests/test_koreader_annotations.py
+  - tests/test_koreader_service.py
+  - tests/test_koreader_sync.py
+
+Some other files in these feature areas also contain smaller portions adapted
+from MyBooks; those portions are covered by the copyright notice and license
+above.

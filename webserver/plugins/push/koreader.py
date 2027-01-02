@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
+# Contains code adapted from PoxenStudio/MyBooks (https://github.com/PoxenStudio/mybooks).
+# Copyright (c) 2025, PoxenStudio. Licensed under the BSD 2-Clause License; see LICENSE.
 """KOReader 设备推送插件。
 
 KOReader 设备（如刷机 Kindle）常驻 FileBrowser，其 WiFi 接收接口就是 FileBrowser

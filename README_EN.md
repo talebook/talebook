@@ -85,6 +85,13 @@ For manual installation, please refer to the [Developer Guide](document/Developm
 **Disclaimer! This project does not maintain any public book library sites. Sites like joyeuse, wenyuange, etc. are built by users. Please do not consult me about related issues, I can't help!**
 
 
+## Credits
+
+Some features in this project are adapted from [PoxenStudio/MyBooks](https://github.com/PoxenStudio/mybooks), including Calibre trash management, book share links, and native KOReader sync and device push. Thanks to PoxenStudio and the MyBooks contributors.
+
+The original copyright and license notices are retained; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+
 ## Contributors
 [![](https://contrib.rocks/image?repo=talebook/talebook)](https://github.com/talebook/talebook/graphs/contributors)
 

@@ -1,3 +1,4 @@
+<!-- Contains code adapted from PoxenStudio/MyBooks (https://github.com/PoxenStudio/mybooks). Copyright (c) 2025, PoxenStudio. Licensed under the BSD 2-Clause License; see LICENSE. -->
 <template>
     <div class="share-card-view">
         <div

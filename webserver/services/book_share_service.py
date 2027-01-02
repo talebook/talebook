@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
+# Contains code adapted from PoxenStudio/MyBooks (https://github.com/PoxenStudio/mybooks).
+# Copyright (c) 2025, PoxenStudio. Licensed under the BSD 2-Clause License; see LICENSE.
 """单本书匿名分享链接的服务层。
 
 访客验证通过后获得授权 cookie（share_grants），后续阅读/下载请求按 cookie
