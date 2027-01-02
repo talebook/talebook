@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="{{ LANGUAGE | default('zh-CN') | e }}">
 <head>
   <meta charset="UTF-8" />
   <meta name="mobile-web-app-capable" content="yes">
@@ -16,6 +16,7 @@
   <link rel="stylesheet" crossorigin href="style.css?v={{ CANDLE_READER_VERSION }}">
 
   <script src="js/epub-v0.3.88.js"></script>
+  <script nonce="{{ csp_nonce }}" src="{{RES}}/static/reader-key-guard.js"></script>
   <script type="module" nonce="{{ csp_nonce }}">
     import { Reader } from "./candle-reader.es.js?v={{ CANDLE_READER_VERSION }}"
 
@@ -165,6 +166,9 @@
     function retry() {
       retries -= 1
       if (retries <= 0) {
+        const converting = document.getElementById('converting')
+        converting.setAttribute('role', 'alert')
+        converting.setAttribute('aria-live', 'assertive')
         document.getElementById('converting-msg').textContent = "转换超时，请刷新页面重试，或联系管理员查看转换日志"
         return
       }
@@ -188,6 +192,10 @@
       text-align: center;
       padding: 0 24px;
     }
+    #converting h1 {
+      margin: 0 0 16px;
+      font-size: 1.17em;
+    }
     #converting .spinner {
       width: 40px;
       height: 40px;
@@ -205,9 +213,15 @@
 </head>
 <body>
   <div id="app"></div>
-  <div id="converting">
-    <div class="spinner"></div>
-    <h3>{{ book.title | e }}</h3>
+  <div
+    id="converting"
+    role="status"
+    aria-live="polite"
+    aria-atomic="true"
+    aria-busy="true"
+  >
+    <div class="spinner" aria-hidden="true"></div>
+    <h1>{{ book.title | e }}</h1>
     <p id="converting-msg">首次在线阅读，服务器正在将本书转换为 EPUB 格式，<br>预计需要 1~2 分钟，请耐心等待，转换完成后将自动打开。</p>
   </div>
 </body>

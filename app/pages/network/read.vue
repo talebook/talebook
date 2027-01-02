@@ -8,6 +8,7 @@
             :order="1"
             width="240"
             :theme="mainStore.theme"
+            :aria-label="t('book.tableOfContents')"
         >
             <v-list-subheader
                 class="d-flex align-center px-4"
@@ -41,13 +42,22 @@
             density="compact"
             :theme="mainStore.theme"
         >
-            <v-app-bar-nav-icon @click.stop="sidebar = !sidebar" />
+            <v-app-bar-nav-icon
+                :aria-label="t('navigation.toggle')"
+                @click.stop="sidebar = !sidebar"
+            />
             <v-toolbar-title class="ml-2">
-                {{ name }}
+                <a
+                    :href="withBasePath('/')"
+                    class="reader-title-link"
+                >
+                    {{ name }}
+                </a>
             </v-toolbar-title>
             <v-spacer />
             <v-btn
                 icon
+                :aria-label="t('navigation.switchTheme')"
                 @click="mainStore.toggleTheme()"
             >
                 <v-icon>{{ mainStore.theme === 'light' ? 'mdi-weather-night' : 'mdi-weather-sunny' }}</v-icon>
@@ -56,18 +66,32 @@
 
         <div class="content-area">
             <v-container>
+                <h1 class="d-sr-only">
+                    {{ name }}
+                </h1>
+                <div
+                    role="status"
+                    aria-live="polite"
+                    aria-atomic="true"
+                    class="d-sr-only"
+                >
+                    {{ announcement }}
+                </div>
                 <div
                     v-if="loading"
                     class="d-flex justify-center align-content-center"
                     style="margin-bottom: 20px"
+                    role="status"
+                    aria-live="polite"
                 >
                     <v-progress-circular
                         color="primary"
                         indeterminate
                         size="28"
                         style="margin-right: 10px"
+                        aria-hidden="true"
                     />
-                    {{ t('book.loading') }}
+                    <span>{{ t('book.loading') }}</span>
                 </div>
                 <ReaderChapterContent
                     v-show="!loading"
@@ -112,7 +136,9 @@
 <script setup>
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useNuxtApp } from 'nuxt/app';
 import { useMainStore } from '@/stores/main';
+import { withBasePath } from '@/utils/base-path';
 import ReaderChapterContent from '~/components/ReaderChapterContent.vue';
 
 definePageMeta({
@@ -133,12 +159,14 @@ const selected = ref(-1);
 const chapterTitle = ref('');
 const chapterText = ref('');
 const loading = ref(true);
+const announcement = ref('');
 
 const getContent = (i) => {
     if (i < 0 || i >= chapters.value.length || selected.value === i) return;
     selected.value = i;
     const ch = chapters.value[i];
     loading.value = true;
+    announcement.value = t('book.loading');
     $backend(
         `/book-sources/content?source_id=${sourceId.value}&chapter_url=${encodeURIComponent(ch.url)}`,
     )
@@ -146,10 +174,17 @@ const getContent = (i) => {
             if (res.err !== 'ok') {
                 chapterTitle.value = '';
                 chapterText.value = t('book.contentError') + (res.msg || res.err);
+                announcement.value = chapterText.value;
                 return;
             }
             chapterTitle.value = ch.name || res.title || '';
             chapterText.value = res.content || '';
+            announcement.value = chapterTitle.value;
+        })
+        .catch(() => {
+            chapterTitle.value = '';
+            chapterText.value = t('book.prepareError');
+            announcement.value = chapterText.value;
         })
         .finally(() => {
             loading.value = false;
@@ -174,6 +209,16 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.reader-title-link {
+    color: inherit;
+    text-decoration: none;
+}
+
+.reader-title-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+
 #txt-main {
     background-color: #f5f5f5;
     min-height: 100vh;
