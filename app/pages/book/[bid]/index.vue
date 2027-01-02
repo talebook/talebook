@@ -23,120 +23,13 @@
                     :book="book"
                 />
 
-                <!-- Send to Device Dialog -->
-                <v-dialog
+                <SendToDeviceDialog
+                    v-if="book.id > 0"
                     v-model="dialog_send_to_device"
-                    persistent
-                    max-width="600"
-                >
-                    <v-card>
-                        <v-card-title>
-                            <v-icon class="mr-2">
-                                mdi-devices
-                            </v-icon>
-                            {{ t('book.sendToDevice') }}
-                        </v-card-title>
-                        <v-card-text>
-                            <p class="mb-4 text-body-2 text-medium-emphasis">
-                                {{ t('messages.willSendFormat', { format: selectedFormat }) }}
-                            </p>
-                            <v-alert
-                                v-if="deviceTypes.length === 0"
-                                type="info"
-                                variant="tonal"
-                                density="compact"
-                            >
-                                {{ t('book.noEnabledDeviceTypes') }}
-                            </v-alert>
-                            <template v-else>
-                                <v-select
-                                    v-model="selectedDeviceType"
-                                    data-testid="send-device-type"
-                                    :items="deviceTypes"
-                                    item-title="text"
-                                    item-value="value"
-                                    :label="t('book.deviceType') + ' *'"
-                                    variant="outlined"
-                                    density="compact"
-                                    :hint="selectedDeviceType ? '' : t('book.deviceTypeFirstHint')"
-                                    persistent-hint
-                                    @update:model-value="handleDeviceTypeChange"
-                                />
-                                <div
-                                    v-if="selectedDeviceType"
-                                    class="device-target mt-3"
-                                >
-                                    <v-select
-                                        v-if="matchingSavedDevices.length > 0"
-                                        v-model="selectedSavedDeviceOption"
-                                        data-testid="send-device-saved"
-                                        :items="savedDeviceItems"
-                                        item-title="title"
-                                        item-value="value"
-                                        :label="t('book.savedDevice')"
-                                        variant="outlined"
-                                        density="compact"
-                                        hide-details="auto"
-                                        @update:model-value="handleSavedDeviceChange"
-                                    />
-                                    <v-text-field
-                                        v-if="isKindleDevice"
-                                        v-model="deviceTarget.mailbox"
-                                        data-testid="send-device-mailbox"
-                                        :label="t('book.kindleMailbox') + ' *'"
-                                        variant="outlined"
-                                        density="compact"
-                                        type="email"
-                                        placeholder="reader@kindle.com"
-                                        hide-details="auto"
-                                    />
-                                    <div
-                                        v-else
-                                        class="device-target__network"
-                                    >
-                                        <v-text-field
-                                            v-model="deviceTarget.ip"
-                                            data-testid="send-device-ip"
-                                            :label="t('book.deviceIP') + ' *'"
-                                            variant="outlined"
-                                            density="compact"
-                                            placeholder="192.168.1.100"
-                                            hide-details="auto"
-                                        />
-                                        <v-text-field
-                                            v-model="deviceTarget.port"
-                                            data-testid="send-device-port"
-                                            :label="t('book.devicePort') + ' *'"
-                                            variant="outlined"
-                                            density="compact"
-                                            type="number"
-                                            placeholder="8080"
-                                            hide-details="auto"
-                                        />
-                                    </div>
-                                </div>
-                            </template>
-                        </v-card-text>
-                        <v-card-actions>
-                            <v-spacer />
-                            <v-btn
-                                variant="text"
-                                @click="closeDeviceDialog"
-                            >
-                                {{ t('common.cancel') }}
-                            </v-btn>
-                            <v-btn
-                                color="primary"
-                                variant="flat"
-                                :loading="sending_to_device"
-                                :disabled="!canSendToDevice"
-                                @click="sendToDevice"
-                            >
-                                {{ t('common.send') }}
-                            </v-btn>
-                        </v-card-actions>
-                    </v-card>
-                </v-dialog>
+                    :book-id="book.id"
+                    :book-title="book.title"
+                    :format="selectedFormat"
+                />
 
                 <!-- Download Dialog -->
                 <v-dialog
@@ -928,7 +821,7 @@
 <script setup>
 import { withBasePath } from '@/utils/base-path';
 import { loginLocation } from '@/utils/login-redirect';
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { useAsyncData, useNuxtApp } from 'nuxt/app';
@@ -939,6 +832,7 @@ import BookDetailActions from '~/components/BookDetailActions.vue';
 import BookListAddButton from '~/components/BookListAddButton.vue';
 import BookReviewPanel from '~/components/BookReviewPanel.vue';
 import BookShareDialog from '~/components/BookShareDialog.vue';
+import SendToDeviceDialog from '~/components/SendToDeviceDialog.vue';
 import AnnotationMergeDialog from '~/components/AnnotationMergeDialog.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
 import BookVersions from '~/components/BookVersions.vue';
@@ -1041,19 +935,6 @@ const conversion_options = ref([]);
 // Kindle sender for reference
 const kindle_sender = ref('');
 
-// Device management
-const sending_to_device = ref(false);
-const devices = ref([]);
-const deviceTypes = ref([]);
-const selectedDeviceType = ref('');
-const selectedSavedDeviceOption = ref('temporary');
-const deviceTarget = ref({
-    mailbox: '',
-    ip: '',
-    port: '',
-    schema: 'http',
-});
-
 // Refer books
 const refer_books_loading = ref(false);
 const refer_books_setting_btn_loading = ref(false);
@@ -1155,31 +1036,6 @@ const selectedFormat = computed(() => {
     return formats[0]?.toUpperCase() || 'N/A';
 });
 
-const matchingSavedDevices = computed(() => {
-    return devices.value
-        .map((device, index) => ({ device, index }))
-        .filter(item => item.device.type === selectedDeviceType.value);
-});
-
-const savedDeviceItems = computed(() => {
-    const items = matchingSavedDevices.value.map(({ device, index }) => {
-        const target = device.type === 'kindle' ? device.mailbox : `${device.ip}:${device.port}`;
-        return {
-            title: `${device.name} · ${target}`,
-            value: `saved-${index}`,
-        };
-    });
-    return [...items, { title: t('book.temporaryDevice'), value: 'temporary' }];
-});
-
-const isKindleDevice = computed(() => selectedDeviceType.value === 'kindle');
-
-const canSendToDevice = computed(() => {
-    if (!selectedDeviceType.value) return false;
-    if (isKindleDevice.value) return !!deviceTarget.value.mailbox.trim();
-    return !!(deviceTarget.value.ip.trim() && String(deviceTarget.value.port).trim());
-});
-
 const hasEpubAzw3OrPDF = computed(() => {
     if (!book.value || !book.value.files) return false;
     const formats = book.value.files.map(f => f.format.toLowerCase());
@@ -1196,121 +1052,6 @@ const openAnnotationInReader = (annotation) => {
 useHead({
     title: () => book.value.title || t('book.detailsTitle')
 });
-
-// Device methods
-const resetDeviceTarget = () => {
-    deviceTarget.value = {
-        mailbox: '',
-        ip: '',
-        port: '',
-        schema: 'http',
-    };
-};
-
-const handleSavedDeviceChange = (option) => {
-    selectedSavedDeviceOption.value = option || 'temporary';
-    resetDeviceTarget();
-
-    if (selectedSavedDeviceOption.value === 'temporary') {
-        const type = deviceTypes.value.find(item => item.value === selectedDeviceType.value);
-        if (!isKindleDevice.value && type?.default_port) {
-            deviceTarget.value.port = String(type.default_port);
-        }
-        return;
-    }
-
-    const deviceIndex = Number.parseInt(selectedSavedDeviceOption.value.replace('saved-', ''), 10);
-    const device = devices.value[deviceIndex];
-    if (!device || device.type !== selectedDeviceType.value) {
-        selectedSavedDeviceOption.value = 'temporary';
-        return;
-    }
-    deviceTarget.value = {
-        mailbox: device.mailbox || '',
-        ip: device.ip || '',
-        port: device.port ? String(device.port) : '',
-        schema: device.schema || 'http',
-    };
-};
-
-const handleDeviceTypeChange = (deviceType) => {
-    selectedDeviceType.value = deviceType || '';
-    resetDeviceTarget();
-    const firstSaved = matchingSavedDevices.value[0];
-    selectedSavedDeviceOption.value = firstSaved ? `saved-${firstSaved.index}` : 'temporary';
-    handleSavedDeviceChange(selectedSavedDeviceOption.value);
-};
-
-const loadUserDevices = async () => {
-    try {
-        const rsp = await $backend('/user/devices');
-        if (rsp.err === 'ok') {
-            devices.value = rsp.devices || [];
-            deviceTypes.value = rsp.device_types || [];
-            if (!deviceTypes.value.some(item => item.value === selectedDeviceType.value)) {
-                selectedDeviceType.value = '';
-                selectedSavedDeviceOption.value = 'temporary';
-                resetDeviceTarget();
-            }
-        }
-    } catch (e) {
-        console.error('Failed to load user devices:', e);
-    }
-};
-
-const closeDeviceDialog = () => {
-    dialog_send_to_device.value = false;
-    selectedDeviceType.value = '';
-    selectedSavedDeviceOption.value = 'temporary';
-    resetDeviceTarget();
-};
-
-const sendToDevice = async () => {
-    if (!canSendToDevice.value) {
-        if ($alert) $alert('error', t('book.completeDeviceInfo'));
-        return;
-    }
-
-    sending_to_device.value = true;
-    try {
-        const selectedType = deviceTypes.value.find(item => item.value === selectedDeviceType.value);
-        const deviceIndex = selectedSavedDeviceOption.value.startsWith('saved-')
-            ? Number.parseInt(selectedSavedDeviceOption.value.replace('saved-', ''), 10)
-            : -1;
-        const savedDevice = deviceIndex >= 0 ? devices.value[deviceIndex] : null;
-        const deviceName = savedDevice?.name || selectedType?.text || t('book.temporaryDevice');
-
-        let requestBody;
-        if (isKindleDevice.value) {
-            requestBody = {
-                device_type: selectedDeviceType.value,
-                mailbox: deviceTarget.value.mailbox.trim(),
-            };
-        } else {
-            const url = `${deviceTarget.value.schema || 'http'}://${deviceTarget.value.ip.trim()}:${deviceTarget.value.port}`;
-            requestBody = {
-                device_type: selectedDeviceType.value,
-                device_url: url,
-            };
-        }
-
-        const response = await $backend(`/book/${bookid.value}/send_to_device`, {
-            method: 'POST',
-            body: JSON.stringify(requestBody),
-        });
-
-        if (response.err === 'ok') {
-            if ($alert) $alert('success', t('book.sendToDeviceSuccess', { deviceName }));
-            closeDeviceDialog();
-        } else {
-            if ($alert) $alert('error', response.msg || t('book.sendFailed'));
-        }
-    } catch (error) {
-        if ($alert) $alert('error', t('book.sendRetry'));
-    } finally {
-        sending_to_device.value = false;
-    }
-};
 
 const get_refer = async () => {
     dialog_refer.value = true;
@@ -1729,23 +1470,6 @@ const completedReadingText = computed(() => {
     return t('readingState.completedReading', { date: lastReadTime.value });
 });
 
-// Load devices on mount
-const loadDevices = async () => {
-    if (store.user?.is_login) {
-        await loadUserDevices();
-    }
-};
-
-// Watch user login state
-watch(() => store.user?.is_login, async (isLogin) => {
-    if (isLogin) {
-        await loadDevices();
-    }
-});
-
-onMounted(async () => {
-    await loadDevices();
-});
 </script>
 
 <style scoped>
@@ -1968,8 +1692,6 @@ onMounted(async () => {
 .refer-progress__failures { margin:7px 0 0; color:rgb(var(--v-theme-warning)); font-size:12px; line-height:1.4; overflow-wrap:anywhere; white-space:normal; }
 :global(.refer-dialog .v-overlay__content) { scrollbar-width:none; }
 :global(.refer-dialog .v-overlay__content::-webkit-scrollbar) { display:none; width:0; height:0; }
-.device-target { display:grid; gap:12px; }
-.device-target__network { display:grid; grid-template-columns:minmax(0,1fr) minmax(120px,.38fr); gap:12px; }
 
 @media (max-width: 600px) {
     .book-overview,
@@ -1991,7 +1713,6 @@ onMounted(async () => {
         padding: 18px;
     }
 
-    .device-target__network { grid-template-columns:1fr; }
 }
 
 </style>

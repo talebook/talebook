@@ -4604,15 +4604,23 @@ paths:
         type: integer
         minimum: 0
     post:
-      summary: 将书籍推送到选定设备
-      description: 需要登录。Kindle 邮箱留空返回 params.missing，非字符串返回 params.invalid，格式错误或超过 254 字符返回 email.invalid。
+      summary: 将书籍推送到选定设备（Kindle 支持多邮箱）
+      description: >-
+        需要登录或管理员开启游客推送。Kindle 使用 mailbox 传单个邮箱，保持原有兼容；
+        或使用 mailboxes 数组一次推送多个邮箱（自动去空白并按不区分大小写去重，最多 20 个），
+        逐个校验并发送，返回 results 中的逐目标结果。单目标无效邮箱仍返回 params.missing/params.invalid/email.invalid；
+        多目标部分失败返回 err=partial，全部失败返回首个共同错误码或 push.failed，超过上限返回 params.too_many。
+        其他推送设备使用 device_url。
       security:
       - userCookie: []
         sessionTime: []
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 email.invalid、book.not_found、device.unsupported、params.invalid、params.missing、permission、user.need_login。
+          description: >-
+            JSON 响应。业务结果由 err 表示。常见错误包括 book.not_found、device.unsupported、
+            email.invalid、params.invalid、params.missing、params.too_many、partial、push.failed、
+            permission、user.need_login、user.activation_required。
           content:
             application/json:
               schema:
@@ -4624,9 +4632,46 @@ paths:
                   msg:
                     type: string
                     example: ''
+                  results:
+                    type: array
+                    description: Kindle 推送的逐目标结果；单目标兼容调用也会返回一项。
+                    items:
+                      type: object
+                      properties:
+                        target:
+                          type: string
+                          example: reader@kindle.com
+                        status:
+                          type: string
+                          enum: [queued, converting, failed]
+                        err:
+                          type: string
+                          example: ok
+                        msg:
+                          type: string
+                        queued:
+                          type: boolean
+                        converting:
+                          type: boolean
+                      required:
+                      - target
+                      - status
+                      - err
+                      - msg
               example:
-                err: ok
-                msg: ''
+                err: partial
+                msg: 已向1个邮箱开始推送，1个失败
+                results:
+                - target: reader@kindle.com
+                  status: queued
+                  err: ok
+                  msg: 服务器后台正在推送。您可关闭此窗口，继续浏览其他书籍。
+                  queued: true
+                  converting: false
+                - target: invalid@
+                  status: failed
+                  err: email.invalid
+                  msg: 邮箱地址格式不正确
       requestBody:
         required: true
         content:
@@ -4640,9 +4685,19 @@ paths:
                   type: string
                 mailbox:
                   type: string
+                  maxLength: 254
+                  description: Kindle 单目标邮箱，保持原有兼容调用。
+                mailboxes:
+                  type: array
+                  maxItems: 20
+                  description: Kindle 多目标邮箱列表；与 mailbox 不同时使用，列表内非字符串返回 params.invalid。
+                  items:
+                    type: string
+                    maxLength: 254
+                    format: email
               required:
               - device_type
-        description: Kindle 使用 mailbox，其他推送设备使用 device_url。
+        description: Kindle 使用 mailbox 或 mailboxes，其他推送设备使用 device_url。
       tags:
       - user - book_detail | 书籍详情与操作
   /api/book/{book_id}/separate:
