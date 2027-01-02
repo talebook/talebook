@@ -3,6 +3,7 @@
 """Unit tests for the search query compiler (no Calibre dependency)."""
 
 import json
+import time
 
 import pytest
 
@@ -172,6 +173,15 @@ def test_filters_payload_errors():
     assert any(error["code"] == "clauses.limit" for error in too_many["errors"])
 
 
+def test_whitespace_heavy_raw_query_stays_fast():
+    query = "(" + " " * (MAX_RAW_LENGTH - 3) + "a)"
+    started = time.monotonic()
+    result = compile_search_request(name=query)
+    assert result["errors"] == []
+    assert result["canonical_query"] == "(a)"
+    assert time.monotonic() - started < 1.0
+
+
 def test_invalid_sort_and_order_errors():
     result = compile_filters(
         filters_payload({"field": "title", "op": "contains", "value": "x"}), sort="unknown"
@@ -198,6 +208,16 @@ def test_raw_query_keeps_nesting_and_regex_while_normalizing_operators():
     assert result["canonical_query"] == '(title:"~童.*" or author:"=安徒生") and not tags:小说'
     assert result["raw_query"] == result["canonical_query"]
     assert result["clauses"][0]["kind"] == "raw"
+
+
+def test_raw_query_tightens_parentheses_and_preserves_quoted_spaces():
+    result = compile_search_request(name="  (  title:a  )   ( author:b )")
+    assert result["errors"] == []
+    assert result["canonical_query"] == "(title:a) (author:b)"
+
+    quoted = compile_search_request(name='title:"a ) b"')
+    assert quoted["errors"] == []
+    assert quoted["canonical_query"] == 'title:"a ) b"'
 
 
 def test_raw_query_rejects_unknown_field_and_malformed_syntax():

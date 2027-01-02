@@ -100,6 +100,7 @@ from webserver.services.metadata_search import (
     search_suggestions,
     simplified_search_key,
 )
+from webserver.services.metadata_snapshots import record_change, snapshot_fields
 from webserver.services.plugin_runtime import REGISTRY, PluginRuntime, PluginRuntimeError, ensure_runtime_installations
 from webserver.services.recommendations import recent_book_ids, recommend_book_ids
 from webserver.services.search_query import (
@@ -988,6 +989,7 @@ class BookRefer(BaseHandler):
             return {"err": "user.no_permission", "msg": _("无权限")}
 
         original_cover_data = mi.cover_data
+        snapshot_before = snapshot_fields(mi)
         try:
             refer_mi = self.plugin_get_book_meta(provider_key, provider_value, mi)
         except RuntimeError as e:
@@ -1037,6 +1039,8 @@ class BookRefer(BaseHandler):
             mi.smart_update(refer_mi, replace_metadata=True)
 
         set_metadata_preserving_external_paths(self.db, self.session, book_id, mi)
+        snapshot_after = snapshot_fields(self.db.get_metadata(book_id, index_is_id=True))
+        record_change(self.session, book_id, self.user_id(), "metadata_update", snapshot_before, snapshot_after)
         if cover_fallback:
             return {
                 "err": "ok",
@@ -1130,6 +1134,7 @@ class BookEdit(BaseHandler):
             except (TypeError, ValueError):
                 return {"err": "params.aliases.invalid", "msg": _("别名参数无效")}
         mi = self.db.get_metadata(bid, index_is_id=True)
+        snapshot_before = snapshot_fields(mi)
         original_title = mi.title
         original_authors = tuple(mi.authors or ())
         # 卷序是 Calibre 的独立数值字段，不走通用白名单循环，避免原始字符串被
@@ -1206,6 +1211,8 @@ class BookEdit(BaseHandler):
         set_metadata_preserving_external_paths(self.db, self.session, bid, mi)
         if aliases is not None:
             AliasService(self.session).replace_book_aliases(bid, aliases, title=mi.title)
+        snapshot_after = snapshot_fields(self.db.get_metadata(bid, index_is_id=True))
+        record_change(self.session, bid, self.user_id(), "manual_edit", snapshot_before, snapshot_after)
         return {"err": "ok", "msg": _("更新成功")}
 
     def upload_cover(self, bid):

@@ -605,10 +605,19 @@ def _compile_raw(raw, errors):
         normalized_tokens.append(token)
     if errors:
         return None
-    canonical = " ".join(normalized_tokens)
-    canonical = re.sub(r"\(\s+", "(", canonical)
-    canonical = re.sub(r"\s+\)", ")", canonical)
-    return canonical
+    # Join tokens while keeping parentheses tight, without regexes that can
+    # backtrack on long runs of whitespace from user input.
+    parts = []
+    previous = None
+    for token in normalized_tokens:
+        if token == ")":
+            parts.append(token)
+        else:
+            if previous is not None and previous != "(":
+                parts.append(" ")
+            parts.append(token)
+        previous = token
+    return "".join(parts)
 
 
 def compile_search_request(name="", filters="", sort="", order=""):

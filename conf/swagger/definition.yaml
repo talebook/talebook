@@ -35,6 +35,10 @@ tags:
 - name: admin - booksource | 书源管理
 - name: admin - plugins | 插件
 - name: admin - theme | 主题
+- name: user - smart_shelf | 智能书架
+- name: user - privacy | 个人数据
+- name: admin - maintenance | 书库维护
+- name: admin - diagnostics | 诊断
 paths:
   /api/assistant/status:
     get:
@@ -45292,6 +45296,497 @@ paths:
       tags:
       - user - share | 分享链接
 
+
+  /api/smart-shelf:
+    get:
+      summary: 列出当前读者的智能书架
+      description: 需要登录。只返回当前读者保存的筛选视图，不含其他读者的视图。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - smart_shelf | 智能书架
+    post:
+      summary: 创建智能书架
+      description: 需要登录。按 search_query 规则校验 query/filters/sort/order 后保存，名称在读者内唯一。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - smart_shelf | 智能书架
+  /api/smart-shelf/{shelf_id}:
+    parameters:
+    - name: shelf_id
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      summary: 查看智能书架定义
+      description: 需要登录且书架属于当前读者。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - smart_shelf | 智能书架
+    patch:
+      summary: 更新智能书架定义
+      description: 需要登录且书架属于当前读者。部分字段更新后重新编译校验。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - smart_shelf | 智能书架
+    delete:
+      summary: 删除智能书架
+      description: 需要登录且书架属于当前读者。只删除保存的筛选定义，不影响书籍。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - smart_shelf | 智能书架
+  /api/smart-shelf/{shelf_id}/books:
+    parameters:
+    - name: shelf_id
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      summary: 查询智能书架命中的书籍
+      description: 需要登录且书架属于当前读者。按保存条件实时计算，应用书库可见性过滤并支持分页。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - smart_shelf | 智能书架
+  /api/book/{book_id}/format-health:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      summary: 查看书籍格式健康度
+      description: 需要登录且书籍可见。只读检查各格式文件是否存在以及 EPUB/PDF/ZIP 结构，同时返回当前读者的首选格式。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - book | 书库与上传
+  /api/book/{book_id}/preferred-format:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: string
+    put:
+      summary: 设置场景首选格式
+      description: 需要登录且书籍可见。格式必须是本书现有格式，场景为 read/transfer/archive。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - book | 书库与上传
+    delete:
+      summary: 清除场景首选格式
+      description: 需要登录且书籍可见。按 scenario 查询参数删除当前读者在该场景的首选格式。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - book | 书库与上传
+  /api/book/{book_id}/metadata-snapshots:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      summary: 列出书籍元数据快照
+      description: 需要登录且书籍可见。返回手动编辑与元数据更新前保存的字段快照列表。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - book | 书库与上传
+  /api/book/{book_id}/metadata-snapshots/{snapshot_id}:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: string
+    - name: snapshot_id
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      summary: 查看元数据快照差异
+      description: 需要登录且书籍可见。返回快照字段与当前字段的逐字段差异。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - book | 书库与上传
+  /api/book/{book_id}/metadata-snapshots/{snapshot_id}/restore:
+    parameters:
+    - name: book_id
+      in: path
+      required: true
+      schema:
+        type: string
+    - name: snapshot_id
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      summary: 恢复单书元数据快照
+      description: 需要登录并具备编辑权限。恢复前会把当前字段另存为新快照，便于再次撤销。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - book | 书库与上传
+  /api/admin/library/integrity:
+    get:
+      summary: 只读扫描书库完整性
+      description: 仅管理员。检查 Calibre 记录与物理文件缺失、孤儿文件、封面/格式缺失与基线哈希漂移，分页返回结果与摘要；不修改书库。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - admin - maintenance | 书库维护
+  /api/admin/library/integrity/baseline:
+    post:
+      summary: 记录书库文件哈希基线
+      description: 仅管理员。计算现有格式文件 SHA-256 并保存基线供后续漂移检查，不修改书籍文件。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - admin - maintenance | 书库维护
+  /api/admin/storage/attribution:
+    get:
+      summary: 查看书库存储归因
+      description: 仅管理员。只读汇总格式大小、最大书籍/文件、重复文件提示及回收站/上传暂存占用。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - admin - maintenance | 书库维护
+  /api/admin/storage/reclaim:
+    post:
+      summary: 安全回收现有暂存
+      description: 仅管理员且需 confirm=true。复用 TrashManager 只清空 .caltrash 与上传暂存，不删除活动书库文件。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - admin - maintenance | 书库维护
+  /api/admin/duplicate/review:
+    get:
+      summary: 只读审阅重复书候选
+      description: 仅管理员。基于书名/作者与 ISBN 匹配生成只读重复候选分组，不执行合并或写入。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - admin - maintenance | 书库维护
+  /api/admin/tag/preview:
+    get:
+      summary: 预览标签重命名或合并影响
+      description: 仅管理员。返回受影响书籍数量、示例与目标标签是否存在。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - admin - maintenance | 书库维护
+  /api/admin/tag/rename:
+    post:
+      summary: 执行标签重命名或合并
+      description: 仅管理员。调用 Calibre 标签重命名并保存逐书原始标签快照用于撤销。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - admin - maintenance | 书库维护
+  /api/admin/tag/undo:
+    post:
+      summary: 撤销标签重命名
+      description: 仅管理员。按快照恢复受影响书籍的原始标签。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - admin - maintenance | 书库维护
+  /api/admin/tag/rename/history:
+    get:
+      summary: 查看标签重命名历史
+      description: 仅管理员。返回最近的重命名/合并快照及是否已撤销。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - admin - maintenance | 书库维护
+  /api/admin/diagnostics:
+    get:
+      summary: 预览脱敏诊断快照
+      description: 仅管理员。汇总版本、启动自检、脱敏配置摘要、索引与后台任务状态，不含密钥或路径值。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - admin - diagnostics | 诊断
+  /api/admin/diagnostics/export:
+    get:
+      summary: 导出脱敏诊断支持包
+      description: 仅管理员。返回与预览一致的脱敏 JSON 下载文件。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - admin - diagnostics | 诊断
+  /api/user/privacy:
+    get:
+      summary: 查看个人数据清单
+      description: 需要登录。只统计当前读者自己的批注、书评、书单、阅读状态、阅读时长、KOReader 位置、智能书架与首选格式数量。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - privacy | 个人数据
+  /api/user/privacy/export:
+    get:
+      summary: 导出个人数据
+      description: 需要登录。导出当前读者本人所选数据域（默认全部）的 JSON，不含其他读者数据。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - privacy | 个人数据
+  /api/user/privacy/delete:
+    post:
+      summary: 选择性清理个人数据
+      description: 需要登录且 confirm=true。只删除当前读者本人所选数据域，与管理员全量导出相互独立。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。
+          content:
+            application/json:
+              schema:
+                type: object
+      tags:
+      - user - privacy | 个人数据
 
 components:
   parameters:
