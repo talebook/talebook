@@ -140,6 +140,7 @@ try {
         await studio.getByRole('radio', { name: /高级制作|Advanced production/ }).check();
         await studio.locator('#createJob').click();
         await studio.getByRole('button', { name: /继续校对剧本|Review script/ }).click({ timeout: 45000 });
+        await expect(studio.locator('.rail')).toBeVisible({ timeout: 45000 });
         await studio.locator('[data-panel="project"]').click();
         await studio.getByLabel(/项目语音模型|Project speech model/).selectOption({ label: 'Qwen3 TTS' });
         await studio.locator('#generate').click();

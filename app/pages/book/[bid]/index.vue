@@ -23,6 +23,12 @@
                     :book="book"
                 />
 
+                <BookExploreDialog
+                    v-if="book.id > 0"
+                    v-model="dialog_explore"
+                    :book="book"
+                />
+
                 <!-- Send to Device Dialog -->
                 <v-dialog
                     v-model="dialog_send_to_device"
@@ -861,6 +867,7 @@
                     @get-refer="get_refer"
                     @set-scope="set_scope"
                     @share="dialog_share = true"
+                    @explore="dialog_explore = true"
                     @delete-book="delete_book"
                     @annotation-merge="dialog_annotation_merge = true"
                 >
@@ -939,6 +946,7 @@ import BookDetailActions from '~/components/BookDetailActions.vue';
 import BookListAddButton from '~/components/BookListAddButton.vue';
 import BookReviewPanel from '~/components/BookReviewPanel.vue';
 import BookShareDialog from '~/components/BookShareDialog.vue';
+import BookExploreDialog from '~/components/BookExploreDialog.vue';
 import AnnotationMergeDialog from '~/components/AnnotationMergeDialog.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
 import BookVersions from '~/components/BookVersions.vue';
@@ -1034,6 +1042,7 @@ const dialog_send_to_device = ref(false);
 const dialog_refer = ref(false);
 const dialog_convert = ref(false);
 const dialog_share = ref(false);
+const dialog_explore = ref(false);
 const dialog_annotation_merge = ref(false);
 const converting_book = ref(false);
 const conversion_options = ref([]);

@@ -15,6 +15,7 @@ def routes():
         audiobook,
         audiobook_studio,
         book,
+        book_explore,
         book_lists,
         book_review,
         booksource_admin,
@@ -47,6 +48,7 @@ def routes():
     routes += upgrade.routes()
     routes += scan.routes()
     routes += opds.routes()
+    routes += book_explore.routes()  # 必须在 book.routes() 之前匹配 /api/book/<id>/explore
     routes += book.routes()
     routes += book_lists.routes()
     routes += share.routes()

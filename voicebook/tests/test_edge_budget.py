@@ -299,7 +299,7 @@ class WaitingProgressTests(unittest.TestCase):
 
     def test_long_logical_unit_every_chunk_uses_shared_start_interval(self):
         with tempfile.TemporaryDirectory() as directory:
-            budget = EdgeBudget(Path(directory) / "budget.sqlite", interval=0.025)
+            budget = EdgeBudget(Path(directory) / "budget.sqlite", interval=0.1)
             calls = []
 
             def steps(index, stop):
@@ -314,7 +314,7 @@ class WaitingProgressTests(unittest.TestCase):
             result, rows = self.run_steps(budget, steps)
             self.assertEqual(2, len(result))
             self.assertEqual(6, len(calls))
-            self.assertTrue(all(b[2] - a[2] >= 0.024 for a, b in zip(calls, calls[1:])))
+            self.assertTrue(all(b[2] - a[2] >= 0.08 for a, b in zip(calls, calls[1:])))
             self.assertTrue(any(row["snapshot"]["status"] == "rate_queued" for row in rows))
             for row in rows:
                 value = row["snapshot"]

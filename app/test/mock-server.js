@@ -2288,6 +2288,39 @@ router.get('/api/book/:id/versions', eventHandler(() => ({
   err: 'ok', can_edit: false, version_type: null, versions: [],
 })));
 
+const exploreDimensions = [
+  { key: 'author', field: 'authors', label: '作者', value_count: 1, total: 2, values: [{ value: '加西亚·马尔克斯', count: 2 }] },
+  { key: 'publisher', field: 'publisher', label: '出版社', value_count: 1, total: 1, values: [{ value: '南海出版公司', count: 1 }] },
+  { key: 'tag', field: 'tags', label: '标签', value_count: 2, total: 2, values: [{ value: '魔幻现实主义', count: 2 }, { value: '经典', count: 0 }] },
+  { key: 'series', field: 'series', label: '丛书', value_count: 1, total: 2, values: [{ value: '新经典文库', count: 2 }] },
+];
+
+const exploreBooks = [
+  { id: 2, title: '霍乱时期的爱情', authors: ['加西亚·马尔克斯'], author: '加西亚·马尔克斯', img: '/get/cover/2.jpg', thumb: '/get/thumb_60x80/2.jpg' },
+  { id: 3, title: '族长的秋天', authors: ['加西亚·马尔克斯'], author: '加西亚·马尔克斯', img: '/get/cover/3.jpg', thumb: '/get/thumb_60x80/3.jpg' },
+];
+
+router.get('/api/book/:id/explore', eventHandler(event => ({
+  err: 'ok',
+  book_id: Number(getRouterParam(event, 'id')),
+  dimensions: exploreDimensions,
+})));
+
+router.get('/api/book/:id/explore/:dimension', eventHandler((event) => {
+  const value = String(getQuery(event).value || '');
+  return {
+    err: 'ok',
+    book_id: Number(getRouterParam(event, 'id')),
+    dimension: getRouterParam(event, 'dimension'),
+    value,
+    total: exploreBooks.length,
+    start: 0,
+    size: 12,
+    has_more: false,
+    books: exploreBooks,
+  };
+}));
+
 router.get('/api/book/:id', eventHandler((event) => {
   const id = getRouterParam(event, 'id');
   console.log(`[Mock] Book request id: ${id}`);

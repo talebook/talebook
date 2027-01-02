@@ -352,6 +352,25 @@
     "currentlyReading": "Читаю сейчас",
     "alreadyFinished": "Уже прочитано",
     "readerActions": "Действия с книгой",
+    "explore": {
+        "open": "Обзор",
+        "title": "Обзор книг",
+        "back": "Назад",
+        "dimension": {
+            "author": "Автор",
+            "publisher": "Издательство",
+            "tag": "Тег",
+            "series": "Серия"
+        },
+        "booksCount": "Всего книг: {count}",
+        "noDimension": "У этой книги пока нет метаданных для обзора",
+        "empty": "Других связанных книг не найдено",
+        "error": "Не удалось загрузить. Попробуйте позже",
+        "retry": "Повторить",
+        "loadMore": "Загрузить ещё",
+        "continueFrom": "Обзор",
+        "fromBook": "Обзор от {title}"
+    },
     "ownerActions": "Управление для владельца",
     "introduction": "Описание",
     "addedBy": "Добавил",
