@@ -109,6 +109,19 @@ test.describe('Admin Pages', () => {
         await expect(saveBtn).toBeVisible();
     });
 
+    test('Kobo sync toggle is available in service settings', async ({ page }) => {
+        await page.route('**/api/admin/upgrade', route => route.fulfill({
+            json: { err: 'ok', status: { phase: 'idle' } },
+        }));
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto('/admin/settings');
+        await page.locator('button[data-navkey="koboSettings"]').click();
+        const setting = page.getByRole('checkbox', { name: '启用 Kobo 同步' });
+        await expect(setting).toBeVisible();
+        await expect(setting).toBeChecked();
+        await expect(page.getByText('Kobo 同步设置', { exact: true }).first()).toBeVisible();
+    });
+
     test('KOReader native sync toggle is available in service settings', async ({ page }) => {
         await page.route('**/api/admin/upgrade', route => route.fulfill({
             json: { err: 'ok', status: { phase: 'idle' } },

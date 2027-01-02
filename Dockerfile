@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.6
 # ----------------------------------------
 # 第一阶段，拉取 node 基础镜像并安装依赖，执行构建
-FROM node:24-alpine AS builder
+# Node 24 不提供 ARMv7 镜像，前端编译使用构建机架构。
+FROM --platform=$BUILDPLATFORM node:24-alpine AS builder
 ARG BUILD_COUNTRY=""
-ARG TARGETARCH
 
 WORKDIR /build
 RUN if [ "x${BUILD_COUNTRY}" = "xCN" ]; then \
@@ -14,18 +14,19 @@ RUN if [ "x${BUILD_COUNTRY}" = "xCN" ]; then \
 COPY app/package.json app/package-lock.json* ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 
-# spa build mode will clear ssr build data, run it first
 COPY app/ /build/
 ARG TALEBOOK_BASE_PATH=""
 ENV TALEBOOK_BASE_PATH=${TALEBOOK_BASE_PATH}
-RUN mkdir -p /app-ssr/ /app-static/
+
+FROM builder AS ssr-builder
 RUN npm run build
-RUN ls -al
-RUN cp -r .output package* /app-ssr/
+RUN mkdir /app-ssr && cp -r .output package* /app-ssr/
+
+FROM builder AS spa-builder
 RUN npm run build-spa
 RUN rm -rf dist && cp -r .output/public dist
 RUN if [ ! -f dist/index.html ]; then cp dist/200.html dist/index.html; fi
-RUN cp -r dist package* /app-static/
+RUN mkdir /app-static && cp -r dist package* /app-static/
 
 
 # ----------------------------------------
@@ -187,8 +188,8 @@ COPY conf/nginx/talebook.conf /etc/nginx/conf.d/
 RUN python3 -m docker.configure_base_path /etc/nginx/conf.d/talebook.conf
 COPY conf/supervisor/talebook.conf /etc/supervisor/conf.d/
 COPY docker/status_page.html /var/www/talebook/status/status_page.html
-COPY --from=builder /app-static/ /var/www/talebook/app/
-COPY --from=builder /app-static/dist/logo/ /data/books/logo/
+COPY --from=spa-builder /app-static/ /var/www/talebook/app/
+COPY --from=spa-builder /app-static/dist/logo/ /data/books/logo/
 
 RUN rm -f /etc/nginx/sites-enabled/default /var/www/html -rf && \
     cd /var/www/talebook/ && \
@@ -258,7 +259,7 @@ RUN mkdir -p /var/lib/apt/lists/partial && \
 COPY conf/nginx/server-side-render.conf /etc/nginx/conf.d/talebook.conf
 RUN python3 -m docker.configure_base_path /etc/nginx/conf.d/talebook.conf
 COPY conf/supervisor/server-side-render.conf /etc/supervisor/conf.d/talebook.conf
-COPY --from=builder /app-ssr/ /var/www/talebook/app/
+COPY --from=ssr-builder /app-ssr/ /var/www/talebook/app/
 
 # fix: symlink logo dir so user can override /data/books/logo/link.png
 RUN rm -rf /var/www/talebook/app/.output/public/logo && \
