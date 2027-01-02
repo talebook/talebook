@@ -7,7 +7,7 @@ from unittest import mock
 from tests.test_main import TestWithAdminUser
 from tests.test_main import setUpModule as init
 from webserver import loader
-from webserver.handlers.admin import AdminSettings
+from webserver.handlers.base import BaseHandler
 
 
 def setUpModule():
@@ -92,7 +92,7 @@ class DiscoveryAdminTest(TestWithAdminUser):
     def test_demo_save_and_status_are_isolated(self):
         loader.get_settings()["LAN_DISCOVERY_ENABLED"] = True
         loader.get_settings()["LAN_DISCOVERY_ENDPOINTS"] = [self.endpoint]
-        with mock.patch.object(AdminSettings, "is_demo_fake_admin", return_value=True):
+        with mock.patch.object(BaseHandler, "is_demo_fake_admin", return_value=True):
             self.assertEqual(self.save(LAN_DISCOVERY_ENABLED=False)["err"], "ok")
             response = self.json("/api/admin/discovery")
         self.assertFalse(response["enabled"])
