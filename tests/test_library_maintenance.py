@@ -58,6 +58,11 @@ class FakeCache:
     def format_abspath(self, book_id, fmt):
         return self.paths.get(book_id, {}).get(fmt)
 
+    def get_item_id(self, field, name):
+        assert field == "tags"
+        names = sorted({tag for book in self.books.values() for tag in book["tags"]})
+        return names.index(name) + 1 if name in names else None
+
     def search(self, query):
         if 'tags:"=old"' in query:
             return {book_id for book_id, book in self.books.items() if "old" in book["tags"]}
@@ -65,14 +70,17 @@ class FakeCache:
 
     def rename_items(self, field, mapping):
         assert field == "tags"
+        names = sorted({tag for book in self.books.values() for tag in book["tags"]})
+        old_by_id = {index + 1: name for index, name in enumerate(names)}
+        rename = {old_by_id[tag_id]: new_name for tag_id, new_name in mapping.items() if tag_id in old_by_id}
         for book in self.books.values():
             updated = []
             for tag in book["tags"]:
-                replacement = mapping.get(tag, tag)
+                replacement = rename.get(tag, tag)
                 if replacement not in updated:
                     updated.append(replacement)
             book["tags"] = updated
-        return {}
+        return {}, {}
 
 
 class FakeLibrary:
@@ -146,14 +154,18 @@ class TestLibraryMaintenanceHTTP(AsyncHTTPTestCase):
         assert integrity["summary"]["issue_counts"]["missing_file"] == 1
         baseline = self.call("/api/admin/library/integrity/baseline", method="POST")
         assert baseline["err"] == "ok" and baseline["captured"] == 1
-        with patch("webserver.handlers.library_maintenance.TrashManager.get_trash_sizes", return_value={"trash": 3, "upload": 4}):
+        with patch(
+            "webserver.handlers.library_maintenance.TrashManager.get_trash_sizes", return_value={"trash": 3, "upload": 4}
+        ):
             with patch("webserver.handlers.library_maintenance.TrashManager.list_books", return_value=[]):
                 storage = self.call("/api/admin/storage/attribution")
         assert storage["err"] == "ok"
         assert storage["summary"]["reclaimable"]["total_bytes"] == 7
         assert self.call("/api/admin/storage/reclaim", method="POST", data={})["err"] == "params.confirm"
         with patch("webserver.handlers.library_maintenance.TrashManager.clear_trashs", return_value=[]) as clear:
-            with patch("webserver.handlers.library_maintenance.TrashManager.get_trash_sizes", return_value={"trash": 0, "upload": 0}):
+            with patch(
+                "webserver.handlers.library_maintenance.TrashManager.get_trash_sizes", return_value={"trash": 0, "upload": 0}
+            ):
                 reclaimed = self.call("/api/admin/storage/reclaim", method="POST", data={"confirm": True})
         assert reclaimed["err"] == "ok"
         clear.assert_called_once()
@@ -163,26 +175,35 @@ class TestLibraryMaintenanceHTTP(AsyncHTTPTestCase):
         diagnostics = self.call("/api/admin/diagnostics")
         assert diagnostics["err"] == "ok"
         assert diagnostics["diagnostics"]["index"]["book_count"] == 2
-        response = self.fetch("/api/admin/diagnostics/export", headers={
-            "Cookie": "; ".join(
-                f"{key}={create_signed_value(SECRET, key, value).decode()}"
-                for key, value in {
-                    "user_id": "1",
-                    "lt": str(int(time.time())),
-                    "admin_id": "1",
-                }.items()
-            )
-        })
+        response = self.fetch(
+            "/api/admin/diagnostics/export",
+            headers={
+                "Cookie": "; ".join(
+                    f"{key}={create_signed_value(SECRET, key, value).decode()}"
+                    for key, value in {
+                        "user_id": "1",
+                        "lt": str(int(time.time())),
+                        "admin_id": "1",
+                    }.items()
+                )
+            },
+        )
         assert response.code == 200
         assert response.headers["Content-Type"].startswith("application/json")
         assert "attachment" in response.headers["Content-Disposition"]
         assert json.loads(response.body)["schema_version"] == 1
-        assert self.fetch("/api/admin/diagnostics/export", headers={
-            "Cookie": "; ".join(
-                f"{key}={create_signed_value(SECRET, key, value).decode()}"
-                for key, value in {"user_id": "2", "lt": str(int(time.time()))}.items()
-            )
-        }).code == 403
+        assert (
+            self.fetch(
+                "/api/admin/diagnostics/export",
+                headers={
+                    "Cookie": "; ".join(
+                        f"{key}={create_signed_value(SECRET, key, value).decode()}"
+                        for key, value in {"user_id": "2", "lt": str(int(time.time()))}.items()
+                    )
+                },
+            ).code
+            == 403
+        )
 
     def test_tag_preview_rename_history_and_undo(self):
         preview = self.call("/api/admin/tag/preview?old_name=old&new_name=new")

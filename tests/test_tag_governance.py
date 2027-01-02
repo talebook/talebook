@@ -36,6 +36,14 @@ class FakeCache:
             return ["EPUB"]
         return None
 
+    def _all_tags(self):
+        return sorted({tag for tags in self.tags.values() for tag in tags})
+
+    def get_item_id(self, field, name):
+        assert field == "tags"
+        names = self._all_tags()
+        return names.index(name) + 1 if name in names else None
+
     def search(self, query):
         marker = 'tags:"='
         if marker in query:
@@ -45,14 +53,17 @@ class FakeCache:
 
     def rename_items(self, field, mapping):
         assert field == "tags"
+        old_names = self._all_tags()
+        old_by_id = {index + 1: name for index, name in enumerate(old_names)}
+        rename = {old_by_id[tag_id]: new_name for tag_id, new_name in mapping.items() if tag_id in old_by_id}
         for book_id, tags in list(self.tags.items()):
             updated = []
             for tag in tags:
-                replacement = mapping.get(tag, tag)
+                replacement = rename.get(tag, tag)
                 if replacement not in updated:
                     updated.append(replacement)
             self.tags[book_id] = updated
-        return {}
+        return {}, {}
 
 
 class FakeDb:

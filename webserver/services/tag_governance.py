@@ -41,6 +41,27 @@ def books_with_tag(cache, tag):
     return sorted({int(book_id) for book_id in (ids or ())})
 
 
+def _tag_item_id(cache, tag):
+    getter = getattr(cache, "get_item_id", None)
+    if not callable(getter):
+        return None
+    try:
+        value = getter("tags", tag)
+    except Exception:
+        return None
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _rename_map(cache, old_tag, new_tag):
+    tag_id = _tag_item_id(cache, old_tag)
+    if tag_id is not None:
+        return {tag_id: new_tag}
+    return {old_tag: new_tag}
+
+
 def _book_summary(cache, book_id):
     return {
         "id": int(book_id),
@@ -82,7 +103,7 @@ def apply_rename(session, cache, db, admin_id, old_name, new_name):
         raise TagGovernanceError("tag.not_found", _("未找到包含该标签的书籍"))
     affected = {str(book_id): list(cache.field_for("tags", book_id) or ()) for book_id in affected_ids}
     try:
-        rename_items_preserving_external_paths(db, session, "tags", {old_tag: new_tag}, set(affected_ids))
+        rename_items_preserving_external_paths(db, session, "tags", _rename_map(cache, old_tag, new_tag), set(affected_ids))
     except Exception:
         session.rollback()
         logging.exception("Failed to rename tag %s -> %s", old_tag, new_tag)

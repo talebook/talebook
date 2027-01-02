@@ -1,7 +1,7 @@
 import datetime
 import json
-import unittest
 import time
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -133,6 +133,13 @@ class TestMetadataSnapshotService(unittest.TestCase):
                     {"title": "New"},
                 )
             )
+
+    def test_snapshot_failure_never_breaks_metadata_write(self):
+        with self.sessions() as session:
+            before = current_fields(self.library, 1)
+            after = dict(before, title="Changed")
+            assert record_change(object(), 1, 1, "manual_edit", before, after) is None
+            assert session.query(MetadataSnapshot).count() == 0
 
     def test_restore_to_empty_tags_clears_calibre_tags(self):
         with self.sessions() as session:

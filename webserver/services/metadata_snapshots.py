@@ -103,10 +103,12 @@ def record_change(session, book_id, reader_id, source, before, after, commit=Tru
         return save_snapshot(session, book_id, reader_id, source, before, commit=commit)
     except Exception:
         logging.exception("Failed to save metadata snapshot for book %s", book_id)
-        try:
-            session.rollback()
-        except Exception:
-            logging.exception("Failed to rollback session after snapshot failure for book %s", book_id)
+        rollback = getattr(session, "rollback", None)
+        if callable(rollback):
+            try:
+                rollback()
+            except Exception:
+                logging.exception("Failed to roll back metadata snapshot session for book %s", book_id)
         return None
 
 
