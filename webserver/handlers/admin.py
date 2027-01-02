@@ -465,12 +465,6 @@ GOOGLE_ANALYTICS_ID=%(google_analytics_id)s
 
 
 class AdminSettings(BaseHandler):
-    def is_demo_fake_admin(self):
-        # demo 账号在演示模式下允许“查看”管理员面板，但看到的是 settings.py 的默认
-        # 参数而非真实运行配置，且不要求数据库中的 admin 标记，避免真正解锁其它
-        # 管理接口（如用户管理、批量删除书籍）。
-        return demo_mode.is_demo_mode(CONF) and demo_mode.is_demo_user(CONF, self.current_user)
-
     @js
     @auth
     def get(self):
@@ -790,7 +784,7 @@ class AdminSettings(BaseHandler):
         return result
 
 
-class AdminDiscovery(AdminSettings):
+class AdminDiscovery(BaseHandler):
     @js
     @auth
     def get(self):

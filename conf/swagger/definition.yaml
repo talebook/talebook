@@ -5631,6 +5631,94 @@ paths:
                   type: string
                 user_database:
                   type: string
+  /api/admin/discovery:
+    get:
+      summary: 查看局域网发现状态
+      description: 需要站点管理员权限。返回已保存的广播意图、服务端实际发布状态与本地网卡清单。演示账号返回默认配置和关闭状态。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、user.need_login、permission.not_admin。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  status:
+                    type: object
+                    properties:
+                      state:
+                        type: string
+                        enum: [disabled, loading, publishing, published, error]
+                      error:
+                        type: string
+                        nullable: true
+                      instance_id:
+                        type: string
+                        nullable: true
+                  enabled:
+                    type: boolean
+                  name:
+                    type: string
+                    description: 广播使用的实例名称，取自 site_title。
+                  endpoints:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        url:
+                          type: string
+                        addresses:
+                          type: array
+                          items:
+                            type: string
+                        interfaces:
+                          type: array
+                          items:
+                            type: string
+                  overridden:
+                    type: array
+                    description: 由配置文件显式指定、设置页不能覆盖的键。
+                    items:
+                      type: string
+                  interfaces:
+                    type: object
+                    description: 本机网卡到地址列表的映射。
+                    additionalProperties:
+                      type: object
+                      properties:
+                        addresses:
+                          type: array
+                          items:
+                            type: string
+                        index:
+                          type: integer
+                  demo:
+                    type: boolean
+              example:
+                err: ok
+                status:
+                  state: disabled
+                  error: null
+                  instance_id: null
+                enabled: false
+                name: 奇异书屋
+                endpoints: []
+                overridden: []
+                interfaces:
+                  eth0:
+                    addresses:
+                    - 192.168.50.10
+                    index: 2
+                demo: false
+      tags:
+      - admin - system | 系统管理
       tags:
       - admin - system | 系统管理
   /api/admin/library/reconnect:
