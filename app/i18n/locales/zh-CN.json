@@ -683,7 +683,8 @@
       "operationFailed": "操作失败，请重试",
       "continueReading": "继续阅读",
       "candidates": "书架候选",
-      "candidatesHint": "按最近加入书架排序，可加入剩余名额。"
+      "candidatesHint": "按最近加入书架排序，可加入剩余名额。",
+      "limitReached": "接下来读队列已满（最多 {limit} 本）"
     }
   },
   "user": {

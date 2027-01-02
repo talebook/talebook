@@ -678,7 +678,8 @@
       "operationFailed": "Operation failed. Please try again.",
       "continueReading": "Continue reading",
       "candidates": "Shelf suggestions",
-      "candidatesHint": "Sorted by recently added to your shelf."
+      "candidatesHint": "Sorted by recently added to your shelf.",
+      "limitReached": "Up Next is full (up to {limit} books)"
     }
   },
   "user": {

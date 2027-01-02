@@ -3685,11 +3685,7 @@ class BookUpNext(BaseHandler):
         return max(1, limit)
 
     def _collect(self, user_id, limit):
-        states = (
-            self.session.query(ReadingState)
-            .filter(ReadingState.reader_id == user_id, ReadingState.wants == 1)
-            .all()
-        )
+        states = self.session.query(ReadingState).filter(ReadingState.reader_id == user_id, ReadingState.wants == 1).all()
         book_ids = [state.book_id for state in states]
         books = {book["id"]: book for book in self.get_books(ids=book_ids)} if book_ids else {}
         eligible = [state for state in states if state.book_id in books and state.read_state != 2]
@@ -3760,9 +3756,7 @@ class BookUpNext(BaseHandler):
             state = states.get(book_id)
             if state is None or state.read_state == 2 or book_id not in visible_ids:
                 return {"err": "params.book.invalid", "msg": _("书籍不在书架或已读完")}
-        for state in (
-            self.session.query(ReadingState).filter(ReadingState.reader_id == user_id).all()
-        ):
+        for state in self.session.query(ReadingState).filter(ReadingState.reader_id == user_id).all():
             state.set_up_next_order(None)
         for order, book_id in enumerate(book_ids, start=1):
             states[book_id].set_up_next_order(order)
