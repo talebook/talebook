@@ -25,12 +25,12 @@ test.describe('Login and return to the source page', () => {
             url.pathname === '/login' && url.searchParams.get('redirect') + url.hash === source,
         );
         await expect(loginPrompt(page)).toHaveCount(0);
-        await expect(page.getByText('查看收藏到个人书架的书籍。')).toHaveCount(0);
+        await expect(page.getByText('查看个人书架和扫描导入的分类。')).toHaveCount(0);
 
         await signIn(page.locator('.login-container'));
 
         await expect(page).toHaveURL(url => url.pathname + url.search + url.hash === source);
-        await expect(page.getByText('查看收藏到个人书架的书籍。')).toBeVisible();
+        await expect(page.getByText('查看个人书架和扫描导入的分类。')).toBeVisible();
         await expect(page.getByTestId('header-login')).toHaveCount(0);
     });
 
@@ -115,7 +115,7 @@ test.describe('Login and return to the source page', () => {
         await signIn(page.locator('.login-container'));
 
         await expect(page).toHaveURL(/\/me\/shelf$/);
-        await expect(page.getByText('查看收藏到个人书架的书籍。')).toBeVisible();
+        await expect(page.getByText('查看个人书架和扫描导入的分类。')).toBeVisible();
     });
 
     test('returns an existing session directly to the requested page', async ({ page, request }) => {
