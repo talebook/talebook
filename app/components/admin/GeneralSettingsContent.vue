@@ -772,6 +772,18 @@ const cards = computed(() => [
         ],
     },
     {
+        key: 'security',
+        title: t('admin.settings.section.security'),
+        fields: [
+            { key: 'SECURITY_SINGLE_SESSION', label: t('admin.settings.label.singleSession'), type: 'checkbox' },
+        ],
+        tips: [
+            {
+                text: t('admin.settings.message.singleSessionInfo'),
+            }
+        ],
+    },
+    {
         key: 'userSettings',
         title: t('admin.settings.section.userSettings'),
         groups: [

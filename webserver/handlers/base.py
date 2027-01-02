@@ -484,6 +484,18 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             return False
         return self.current_user.is_admin() and self.current_user.is_active()
 
+    def complete_login(self, user):
+        """统一的交互式登录成功入口。
+
+        所有交互式登录路径（密码登录、社交登录回调等）都应通过这里完成登录：
+        开启单账号单会话时先使该账号其他已有会话失效，再写入当前会话 cookie。
+        HTTP Basic 认证（process_auth_header）按凭证逐请求核验，不触发会话失效。
+        """
+        if CONF.get("SECURITY_SINGLE_SESSION", False):
+            user.invalidate_sessions()
+            user.save()
+        self.login_user(user)
+
     def login_user(self, user):
         logging.info("LOGIN: %s - %d - %s" % (self.request.remote_ip, user.id, user.username))
         self.set_secure_cookie("user_id", str(user.id))

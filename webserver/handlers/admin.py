@@ -590,6 +590,8 @@ class AdminSettings(BaseHandler):
 
         if "ALLOW_AUDIOBOOK_STUDIO" in data and type(data["ALLOW_AUDIOBOOK_STUDIO"]) is not bool:
             return {"err": "params.audio_studio", "msg": _("有声书工作室权限需要布尔值")}
+        if "SECURITY_SINGLE_SESSION" in data and type(data["SECURITY_SINGLE_SESSION"]) is not bool:
+            return {"err": "params.security_single_session", "msg": _("单账号单会话开关需要布尔值")}
         if "AI_ENABLED" in data and type(data["AI_ENABLED"]) is not bool:
             return {"err": "params.ai_enabled", "msg": _("AI 模块开关需要布尔值")}
 
@@ -738,6 +740,8 @@ class AdminSettings(BaseHandler):
             "ai_assistant_context_turns",
             "REVIEW_REQUIRES_APPROVAL",
             "AI_ENABLED",
+            # 安全防护开关
+            "SECURITY_SINGLE_SESSION",
         ]
 
         args = loader.SettingsLoader()
