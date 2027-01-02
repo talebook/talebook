@@ -72,11 +72,13 @@ class NarrationError(RuntimeError):
         )
 
 
-def _append(audio, encoded):
+def _append(audio, encoded, on_audio):
     data = base64.b64decode(encoded, validate=True)
     if len(audio) + len(data) > MAX_BYTES:
         raise ValueError("Audio limit exceeded")
     audio.extend(data)
+    if on_audio and data:
+        on_audio(data)
 
 
 def request_fields(engine: str, text: str, direction: str) -> tuple[str, str, bool]:
@@ -98,7 +100,7 @@ def request_fields(engine: str, text: str, direction: str) -> tuple[str, str, bo
     return text, direction, False
 
 
-async def _openai(session, key, text, voice, direction):
+async def _openai(session, key, text, voice, direction, on_audio=None):
     text, instructions, _ = request_fields("openai", text, direction)
     # A fresh out-of-band response cannot inherit another paragraph or change a prior voice.
     request = {
@@ -123,7 +125,7 @@ async def _openai(session, key, text, voice, direction):
             event = await ws.receive_json()
             kind = event.get("type")
             if kind == "response.output_audio.delta":
-                _append(audio, event["delta"])
+                _append(audio, event["delta"], on_audio)
             elif kind == "error":
                 raise NarrationError(
                     "OpenAI", 429 if event.get("error", {}).get("code") == "rate_limit_exceeded" else None
@@ -134,7 +136,7 @@ async def _openai(session, key, text, voice, direction):
                 return audio
 
 
-async def _doubao(session, key, text, voice, direction):
+async def _doubao(session, key, text, voice, direction, on_audio=None):
     text, direction, _ = request_fields("doubao", text, direction)
     headers = {
         "X-Api-Key": key,
@@ -164,14 +166,14 @@ async def _doubao(session, key, text, voice, direction):
             if event.get("code") != 0:
                 raise NarrationError("Doubao")
             if event.get("data"):
-                _append(audio, event["data"])
+                _append(audio, event["data"], on_audio)
     # A stream ending after audio frames but before the terminal success event is truncated.
     if not completed or not audio:
         raise NarrationError("Doubao")
     return audio
 
 
-async def _doubao3(session, key, text, voice, direction):
+async def _doubao3(session, key, text, voice, direction, on_audio=None):
     text, direction, inline = request_fields("doubao3", text, direction)
     # HTTP fidelity mode supports only a subset of the inline cues.
     settings = {"fidelity_boost": False}
@@ -202,7 +204,7 @@ async def _doubao3(session, key, text, voice, direction):
             if kind == "ready" and not ready:
                 ready = True
             elif kind == "audio" and ready:
-                _append(audio, event["audio"])
+                _append(audio, event["audio"], on_audio)
             elif kind == "final" and event.get("reason") == "TTS_STREAM_FINAL_REASON_CLOSED" and audio:
                 return audio
             else:
@@ -211,7 +213,7 @@ async def _doubao3(session, key, text, voice, direction):
     raise NarrationError("Doubao")
 
 
-async def synthesize(engine: str, text: str, voice: str, output: Path, direction: str = ""):
+async def synthesize(engine: str, text: str, voice: str, output: Path, direction: str = "", *, on_audio=None):
     key = os.environ.get(KEYS[engine], "").strip()
     if not key or voice not in {item[0] for item in VOICES[engine]}:
         raise NarrationError(engine)
@@ -224,7 +226,7 @@ async def synthesize(engine: str, text: str, voice: str, output: Path, direction
             ) as session,
         ):
             request = {"openai": _openai, "doubao": _doubao, "doubao3": _doubao3}[engine]
-            audio = await request(session, key, text, voice, direction)
+            audio = await request(session, key, text, voice, direction, on_audio)
     except NarrationError:
         raise
     except Exception as exc:

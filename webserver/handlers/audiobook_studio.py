@@ -6,6 +6,7 @@ import datetime
 import json
 import os
 import shutil
+import sys
 import tempfile
 import uuid
 import zipfile
@@ -14,6 +15,7 @@ from pathlib import Path
 from book2audio.chapters import clean_draft
 from book2audio.script import normalize_prompt
 from sqlalchemy.orm import defer
+from tornado.iostream import StreamClosedError
 from tornado.web import HTTPError
 
 from webserver.base_path import public_url
@@ -552,6 +554,76 @@ class StudioTakes(StudioProjectHandler):
             take["applied_voice_key"] = studio.voice_key(project.draft, {**take, "prompt": row.get("prompt", "")}, engine)
         return {"err": "ok", "takes": sorted(takes, key=lambda v: v["created_at"], reverse=True)}
 
+    def on_connection_close(self):
+        if getattr(self, "_cancel_preview", None):
+            self._cancel_preview.touch()
+        super().on_connection_close()
+
+    async def stream_preview(self, runner, directory, text, voice, engine, prompt):
+        options = runner.generation_options(engine)
+        request = dict(
+            text=text,
+            voice=voice,
+            engine=engine,
+            prompt=prompt,
+            ffmpeg=studio._ffmpeg_command(),
+            options=dict(zip(options[::2], options[1::2], strict=True)),
+        )
+        self.set_header("Content-Type", "application/x-ndjson")
+        self.set_header("X-Accel-Buffering", "no")
+        self.set_header("Cache-Control", "private, no-store")
+        self._cancel_preview = Path(directory) / "cancel"
+        proc = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                str(Path(studio.__file__).with_name("audiobook_preview.py")),
+                cwd=directory,
+                env=runner.environment(engine, trace_directory=Path(directory)),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            proc.stdin.write(json.dumps(request).encode())
+            proc.stdin.close()
+
+            async def pump():
+                total = 0
+                tail = b""
+                while data := await proc.stdout.read(12288):
+                    data = tail + data
+                    size = len(data) & ~1
+                    tail = data[size:]
+                    if size and not self._cancel_preview.exists():
+                        total += size
+                        self.write(json.dumps({"pcm": base64.b64encode(data[:size]).decode()}) + "\n")
+                        await self.flush()
+                if await proc.wait() or not total or tail:
+                    raise ValueError("试听失败")
+
+            await asyncio.wait_for(pump(), timeout=180)
+            self.finish(
+                json.dumps({"err": "ok", "done": True, "calls": _read_calls(Path(directory), limit=100)["calls"]}) + "\n"
+            )
+        except StreamClosedError:
+            pass
+        except (ValueError, OSError, TimeoutError):
+            self.finish(
+                json.dumps(
+                    {
+                        "err": "voicebook.unavailable",
+                        "msg": "试听失败，请重试",
+                        "calls": _read_calls(Path(directory), limit=100)["calls"],
+                    }
+                )
+                + "\n"
+            )
+        finally:
+            self._cancel_preview = None
+            if proc and proc.returncode is None:
+                proc.kill()
+                await proc.communicate()
+
     @js
     @auth
     async def post(self, book_id, line_id):
@@ -606,6 +678,13 @@ class StudioTakes(StudioProjectHandler):
         calls = []
         try:
             with tempfile.TemporaryDirectory(dir=assets.parent) as directory:
+                runner = VoicebookProcess(AudiobookStorage())
+                if audition and audition.get("stream") is True and voice and runner.command == ["voicebook-tool"]:
+                    from book2audio.voice_casting import all_voice_ids
+
+                    if voice not in all_voice_ids(engine):
+                        return {"err": "params.invalid", "msg": "试听音色无效"}
+                    return await self.stream_preview(runner, directory, text, voice, engine, prompt)
                 from book2audio.script import (
                     ScriptChapter,
                     ScriptCharacter,
@@ -630,7 +709,6 @@ class StudioTakes(StudioProjectHandler):
                     protagonist_voices=draft.get("protagonist_voices", {}),
                 )
                 write_voicebook_script(script, path / "take.script")
-                runner = VoicebookProcess(AudiobookStorage())
                 proc = await asyncio.create_subprocess_exec(
                     *runner.command,
                     "generate",

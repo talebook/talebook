@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import math
@@ -36,6 +37,24 @@ def wav(frames, rate=8000):
         out.setparams((1, 2, rate, 0, "NONE", ""))
         out.writeframes(b"".join(struct.pack("<h", v) for v in frames))
     return buf.getvalue()
+
+
+def test_preview_flushes_wav_frames_before_eof_and_rejects_truncation():
+    from webserver.services.audiobook_preview import stream_wav
+
+    source = io.BytesIO(wav([123] * 5000, 24000))
+    flushed = []
+
+    class Output(io.BytesIO):
+        def flush(self):
+            flushed.append(source.tell())
+
+    result = Output()
+    stream_wav(source, result)
+    assert flushed[0] < len(source.getvalue())
+    assert result.getvalue() == struct.pack("<h", 123) * 5000
+    with pytest.raises(ValueError, match="不完整"):
+        stream_wav(io.BytesIO(source.getvalue()[:-100]), io.BytesIO())
 
 
 def draft_for(tmp_path):
@@ -596,6 +615,61 @@ class TestStudioPermissions(AudiobookFixture, test_main.TestWithAdminUser):
             assert self.json(url)["jobs"] == []
         finally:
             self.user.return_value = 1
+
+    def test_streamed_preview_is_private_revision_checked_and_never_saves_a_partial_take(self):
+        from webserver.services.audiobook import AudiobookStorage
+
+        self.addCleanup(setattr, self.user, "return_value", 1)
+        job = self.create_project()["job"]
+        session = test_main.get_db()
+        project = session.query(models.AudiobookStudio).filter_by(book_id=1).one()
+        directory = AudiobookStorage().job_dir(job["id"])
+        directory.mkdir(parents=True, exist_ok=True)
+        draft = draft_for(directory)
+        project.draft = draft
+        project.revision = 1
+        session.commit()
+        url = "/api/book/1/audio-studio/line/" + draft["opening"]["id"] + "/takes"
+        preview = {"stream": True, "engine": "edgetts", "voice": "zh-CN-YunxiaNeural", "text": "第一句。"}
+
+        def request(revision=1):
+            return self.fetch(url, method="POST", body=json.dumps({"revision": revision, "preview": preview}))
+
+        proc = mock.Mock(returncode=0)
+        proc.wait = mock.AsyncMock(return_value=0)
+        proc.stdout = asyncio.StreamReader()
+        proc.stdout.feed_data(b"\x01\x00" * 9000)
+        proc.stdout.feed_eof()
+        with mock.patch.dict(test_main.main.CONF, {"VOICEBOOK_COMMAND": "voicebook-tool"}), mock.patch(
+            "webserver.handlers.audiobook_studio.asyncio.create_subprocess_exec", return_value=proc
+        ) as spawn:
+            assert json.loads(request(0).body)["err"] == "revision.conflict"
+            self.user.return_value = None
+            assert json.loads(request().body)["err"] == "user.need_login"
+            self.user.return_value = 3
+            assert json.loads(request().body)["err"] == "state.invalid"
+            self.user.return_value = 1
+            spawn.assert_not_called()
+            reply = request()
+            assert reply.headers["Content-Type"].startswith("application/x-ndjson")
+            first, second, end = map(json.loads, reply.body.splitlines())
+            assert first["pcm"] and second["pcm"] and end == {"err": "ok", "done": True, "calls": []}
+            from book2audio.cloud_tts import VOICES
+
+            for engine in ("doubao", "doubao3", "openai"):
+                preview.update(engine=engine, voice=VOICES[engine][0][0], prompt="轻声朗读")
+                proc.stdout = mock.Mock(read=mock.AsyncMock(side_effect=[b"4567", b""]))
+                with mock.patch.dict(test_main.main.CONF, {"VOICEBOOK_DOUBAO_API_KEY":"db", "VOICEBOOK_OPENAI_API_KEY":"oa"}):
+                    assert json.loads(request().body.splitlines()[-1])["done"]
+                    env = spawn.call_args.kwargs["env"]
+                    assert ("VOICEBOOK_DOUBAO_API_KEY" in env) == engine.startswith("doubao")
+                    assert ("VOICEBOOK_OPENAI_API_KEY" in env) == (engine == "openai")
+                    assert json.loads(proc.stdin.write.call_args.args[0])["prompt"] == "轻声朗读"
+            preview.update(engine="edgetts", voice="zh-CN-YunxiaNeural")
+            proc.wait.return_value = 1
+            proc.stdout = mock.Mock(read=mock.AsyncMock(side_effect=[b"\x01\x00", b""]))
+            assert json.loads(request().body.splitlines()[-1])["err"] == "voicebook.unavailable"
+            assert self.json(url)["takes"] == []
 
     def test_private_previews_and_drafts_check_current_generation_access(self):
         with mock.patch.dict(test_main.main.CONF, {"AUDIOBOOK_OWNER_GENERATE": False}):

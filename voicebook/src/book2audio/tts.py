@@ -54,7 +54,7 @@ class EdgeEngine:
         self.single_request = single_request
         self._sem = asyncio.Semaphore(self.CONCURRENCY)
 
-    async def synth(self, text: str, spec: VoiceSpec, out_path: Path):
+    async def synth(self, text: str, spec: VoiceSpec, out_path: Path, *, on_audio=None):
         import edge_tts
 
         communicator = edge_tts.Communicate
@@ -86,11 +86,17 @@ class EdgeEngine:
         async with self._sem:
             for attempt in range(1, self.max_attempts + 1):
                 try:
-                    await communicator(text, spec.voice, rate=spec.rate, pitch=spec.pitch).save(str(out_path))
+                    request = communicator(text, spec.voice, rate=spec.rate, pitch=spec.pitch)
+                    if on_audio:
+                        async for message in request.stream():
+                            if message["type"] == "audio":
+                                on_audio(message["data"])
+                        return
+                    await request.save(str(out_path))
                     if out_path.stat().st_size > 0:
                         return
                 except Exception as e:
-                    if attempt == self.max_attempts:
+                    if on_audio or attempt == self.max_attempts:
                         raise RuntimeError("Edge 语音请求失败") from e
                     await asyncio.sleep(2 * attempt)
 

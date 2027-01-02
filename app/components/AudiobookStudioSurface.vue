@@ -56,12 +56,13 @@ function changeView(event: Event) {
     progressHost.value = null;
     editing.value = (event as CustomEvent).detail === 'editor';
 }
-const { $backend } = useNuxtApp();
+const { $backend, $backend_stream } = useNuxtApp();
 const ready = ref(false);
 const initialHash = ref('');
 function request(event: Event) {
     const { path, options, resolve, reject } = (event as CustomEvent).detail;
-    $backend(path, options).then(resolve, reject);
+    if (options.stream) resolve($backend_stream(path, options));
+    else $backend(path, options).then(resolve, reject);
 }
 const source = computed(() => {
     const args = new URLSearchParams({
