@@ -1,4 +1,5 @@
 import { withBasePath } from '@/utils/base-path';
+import { attachFingerprintHeader } from '@/utils/fingerprint';
 import { useMainStore } from '@/stores/main';
 import { isLoginEntry, loginLocation } from '@/utils/login-redirect';
 
@@ -6,7 +7,7 @@ export default defineNuxtPlugin((nuxtApp) => {
   // Capture request-scoped values while the plugin still has Nuxt context.
   const backendConfig = useRuntimeConfig();
   const backendHeaders = process.server
-    ? useRequestHeaders(['cookie', 'host', 'x-forwarded-for', 'x-forwarded-proto', 'x-scheme', 'accept-language'])
+    ? useRequestHeaders(['cookie', 'host', 'x-forwarded-for', 'x-forwarded-proto', 'x-scheme', 'accept-language', 'x-talebook-fingerprint'])
     : {};
   const store = useMainStore();
   const router = nuxtApp.$router;
@@ -83,6 +84,9 @@ export default defineNuxtPlugin((nuxtApp) => {
         'X-Forwarded-Proto': headers['x-forwarded-proto'],
         'X-Scheme': headers['x-scheme'],
       };
+      if (headers['x-talebook-fingerprint']) {
+        args.headers['X-Talebook-Fingerprint'] = headers['x-talebook-fingerprint'];
+      }
     } else {
       server = window.location.origin + withBasePath('/').replace(/\/$/, '');
     }
@@ -97,6 +101,10 @@ export default defineNuxtPlugin((nuxtApp) => {
     if (applicationVersion) {
       args.headers = new Headers(args.headers);
       args.headers.set('X-Talebook-App-Version', applicationVersion);
+    }
+    if (process.client) {
+      // 仅在指纹绑定开启时附加指纹请求头（默认关闭时不产生额外请求头）。
+      args.headers = attachFingerprintHeader(args.headers);
     }
     const requestRoute = router.currentRoute.value;
     const quietMaintenance = args.quietMaintenance === true;
@@ -185,6 +193,9 @@ export default defineNuxtPlugin((nuxtApp) => {
       Object.assign(args, options);
     }
 
+    if (process.client) {
+      args.headers = attachFingerprintHeader(args.headers);
+    }
     const requestRoute = router.currentRoute.value;
     const rsp = await fetch(server + '/api' + url, args);
     if (!rsp.ok) {

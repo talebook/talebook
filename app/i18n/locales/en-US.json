@@ -1218,6 +1218,7 @@
         "feedbackUrl": "Feedback URL",
         "inviteMode": "Enable private library mode",
         "singleSession": "Single-session per account (optional)",
+        "fingerprintBinding": "Bind client fingerprint to sessions (optional)",
         "inviteCode": "Access code",
         "inviteMessage": "Invitation message",
         "allowAudioStudio": "Allow readers to create and publish audiobooks for books they can read",

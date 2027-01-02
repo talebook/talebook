@@ -544,6 +544,8 @@ class AdminSettings(BaseHandler):
             return {"err": "params.audio_studio", "msg": _("有声书工作室权限需要布尔值")}
         if "SECURITY_SINGLE_SESSION" in data and type(data["SECURITY_SINGLE_SESSION"]) is not bool:
             return {"err": "params.security_single_session", "msg": _("单账号单会话开关需要布尔值")}
+        if "SECURITY_FINGERPRINT_BINDING" in data and type(data["SECURITY_FINGERPRINT_BINDING"]) is not bool:
+            return {"err": "params.security_fingerprint_binding", "msg": _("会话指纹绑定开关需要布尔值")}
         if "AI_ENABLED" in data and type(data["AI_ENABLED"]) is not bool:
             return {"err": "params.ai_enabled", "msg": _("AI 模块开关需要布尔值")}
 
@@ -689,6 +691,7 @@ class AdminSettings(BaseHandler):
             "AI_ENABLED",
             # 安全防护开关
             "SECURITY_SINGLE_SESSION",
+            "SECURITY_FINGERPRINT_BINDING",
         ]
 
         args = loader.SettingsLoader()

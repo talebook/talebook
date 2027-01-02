@@ -738,6 +738,7 @@ const cards = computed(() => [
         title: t('admin.settings.section.security'),
         fields: [
             { key: 'SECURITY_SINGLE_SESSION', label: t('admin.settings.label.singleSession'), type: 'checkbox' },
+            { key: 'SECURITY_FINGERPRINT_BINDING', label: t('admin.settings.label.fingerprintBinding'), type: 'checkbox' },
         ],
         tips: [
             {
