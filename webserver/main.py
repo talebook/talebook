@@ -4,6 +4,7 @@
 import logging
 import os
 import re
+import signal
 import sys
 import threading
 
@@ -304,6 +305,9 @@ def make_app():
         **app_settings,
     )
     app._engine = engine
+    from webserver.services.lan_discovery import DiscoveryManager
+
+    app.settings["discovery_manager"] = DiscoveryManager(CONF)
     _resume_pending_booksource_checks(ScopedSession)
     return app
 
@@ -416,9 +420,32 @@ def main():
     app = make_app()
     http_server = tornado.httpserver.HTTPServer(app, xheaders=True, max_buffer_size=get_upload_size())
     http_server.listen(options.port, options.host)
-    loop = tornado.ioloop.IOLoop.instance()
+    loop = tornado.ioloop.IOLoop.current()
     schedule_email_import(loop)
-    loop.start()
+    manager = app.settings["discovery_manager"]
+    # HTTP 开始监听后，由同一个 IOLoop 管理发现服务的启动和关闭。
+    loop.add_callback(manager.start)
+
+    async def shutdown():
+        http_server.stop()
+        await manager.close()
+        loop.stop()
+
+    stopping = False
+
+    def stop(signum, frame):
+        nonlocal stopping
+        if not stopping:
+            stopping = True
+            loop.add_callback_from_signal(shutdown)
+
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, stop)
+    try:
+        loop.start()
+    finally:
+        # 事件循环异常退出时也要释放发现服务占用的资源。
+        loop.run_sync(manager.close)
 
 
 if __name__ == "__main__":

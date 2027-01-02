@@ -141,6 +141,12 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             login_url = url_concat(login_url, {"redirect": BASE_PATH + source_path})
         return self.redirect(login_url)
 
+    def is_demo_fake_admin(self):
+        # 演示账号在演示模式下允许“查看”管理员面板，但看到的是 settings.py 的默认
+        # 参数而非真实运行配置，且不要求数据库中的 admin 标记，避免真正解锁其它
+        # 管理接口（如用户管理、批量删除书籍）。
+        return demo_mode.is_demo_mode(CONF) and demo_mode.is_demo_user(CONF, self.current_user)
+
     def write_error(self, status_code, **kwargs):
         exc_info = kwargs.get("exc_info")
         error = exc_info[1] if exc_info else None
@@ -278,6 +284,10 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             self.send_error_of_demo_read_only()
 
     def send_error_of_not_invited(self):
+        # prepare() finishes before @js. Only this public denial envelope uses
+        # the same-origin JSON CORS policy; do not extend it to other early exits.
+        self.set_cors_headers()
+        self.set_header("Cache-Control", "max-age=0")
         self.write({"err": "not_invited"})
         self.set_status(200)
         raise web.Finish()
