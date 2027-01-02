@@ -5,6 +5,7 @@
             :order="1"
             width="240"
             :theme="mainStore.theme"
+            :aria-label="t('book.tableOfContents')"
         >
             <v-list-subheader
                 class="d-flex align-center px-4"
@@ -40,6 +41,7 @@
             class="annotation-drawer"
             temporary
             :theme="mainStore.theme"
+            :aria-label="t('annotations.title')"
         >
             <AnnotationPanel
                 :book-id="bookid"
@@ -55,13 +57,18 @@
             density="compact"
             :theme="mainStore.theme"
         >
-            <v-app-bar-nav-icon @click.stop="sidebar = !sidebar" />
-            <v-toolbar-title
-                class="ml-2 mr-4 align-center"
-                style="cursor: pointer"
-                @click="router.push('/')"
-            >
-                {{ name }}
+            <v-app-bar-nav-icon
+                :aria-label="t('navigation.toggle')"
+                @click.stop="sidebar = !sidebar"
+            />
+            <v-toolbar-title class="ml-2 mr-4 align-center">
+                <a
+                    :href="withBasePath('/')"
+                    class="reader-title-link"
+                    @click.prevent="router.push('/')"
+                >
+                    {{ name }}
+                </a>
             </v-toolbar-title>
             <v-spacer />
             <v-btn
@@ -75,6 +82,7 @@
             <!-- 主题切换按钮 -->
             <v-btn
                 icon
+                :aria-label="t('navigation.switchTheme')"
                 @click="toggleTheme"
             >
                 <v-icon>{{ mainStore.theme === 'light' ? 'mdi-weather-night' : 'mdi-weather-sunny' }}</v-icon>
@@ -126,6 +134,7 @@
                             icon
                             size="45"
                             variant="outlined"
+                            :aria-label="t('messages.userCenter')"
                         >
                             <v-avatar
                                 size="32"
@@ -203,8 +212,13 @@
 
         <div class="content-area">
             <v-container>
+                <h1 class="d-sr-only">
+                    {{ name }}
+                </h1>
                 <div
                     role="status"
+                    aria-live="polite"
+                    aria-atomic="true"
                     class="reader-status"
                 >
                     {{ announcement }}
@@ -229,14 +243,17 @@
                         v-if="loading"
                         class="d-flex justify-center align-content-center"
                         style="margin-bottom: 20px"
+                        role="status"
+                        aria-live="polite"
                     >
                         <v-progress-circular
                             color="primary"
                             indeterminate
                             size="28"
                             style="margin-right: 10px"
+                            aria-hidden="true"
                         />
-                        {{ t('book.loading') }}
+                        <span>{{ t('book.loading') }}</span>
                     </div>
                     <ReaderChapterContent
                         v-show="!loading"
@@ -285,6 +302,7 @@ import { loginLocation } from '@/utils/login-redirect';
 import { ref, reactive, onMounted, onUnmounted, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
+import { useNuxtApp } from 'nuxt/app';
 import { useMainStore } from '@/stores/main';
 import AppFooter from '~/components/AppFooter.vue';
 import AnnotationPanel from '~/components/AnnotationPanel.vue';
@@ -616,21 +634,25 @@ const getNovelContent = (i, remember = true) => {
     selected.value = i;
     const { title, start, end } = chapter;
     loading.value = true;
+    announcement.value = t('book.loading');
     $backend(`/read/txt?id=${bookid}&start=${start}&end=${end}`, { signal: requests.signal })
         .then(res => {
             if (disposed || request !== chapterRequest) return;
             if (res.err !== 'ok') {
                 chapterTitle.value = '';
                 chapterText.value = t('book.contentError') + res.msg;
+                announcement.value = chapterText.value;
                 return;
             }
             chapterTitle.value = title || '';
             chapterText.value = res.content || '';
+            announcement.value = chapterTitle.value;
             if (remember) saveChapter(start);
         }).catch(() => {
             if (!disposed && request === chapterRequest) {
                 chapterTitle.value = '';
                 chapterText.value = t('book.prepareError');
+                announcement.value = chapterText.value;
             }
         }).finally(() => {
             if (disposed || request !== chapterRequest) return;
@@ -658,6 +680,16 @@ const locateTxtAnnotation = (annotation) => {
 </script>
 
 <style scoped>
+.reader-title-link {
+    color: inherit;
+    text-decoration: none;
+}
+
+.reader-title-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+
 .reader-status {
     position: absolute;
     width: 1px;

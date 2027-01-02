@@ -32,7 +32,7 @@ from webserver.constants import (
 )
 from webserver.handlers.base import BaseHandler, ListHandler, auth, js
 from webserver.handlers.captcha import book_captcha_enabled, require_book_captcha
-from webserver.i18n import UI_LANGUAGES, _
+from webserver.i18n import UI_LANGUAGES, _, get_language
 from webserver.models import (
     AudiobookEdition,
     BookShare,
@@ -2535,6 +2535,7 @@ class BookRead(BaseHandler):
                 "is_ready": is_ready,
                 "CANDLE_READER_SERVER": CONF["CANDLE_READER_SERVER"],
                 "CANDLE_READER_VERSION": candle_reader_version(),
+                "LANGUAGE": get_language(),
                 "reader_user_json": self._reader_user_json(),
                 "audiobook_edition_id": audiobook_edition.id if audiobook_edition else None,
                 "csp_nonce": csp_nonce,
@@ -2645,6 +2646,7 @@ class BookRead(BaseHandler):
                     "book": book,
                     "error": "reader.conversion_pending",
                     "message": _("本书正在转换为 EPUB，请稍后重试"),
+                    "LANGUAGE": get_language(),
                 },
             )
 
