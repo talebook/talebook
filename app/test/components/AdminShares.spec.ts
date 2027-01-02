@@ -130,6 +130,23 @@ describe('pages/admin/shares.vue', () => {
         expect(backendMock).not.toHaveBeenCalled();
     });
 
+    it('copies the server-generated share url when available', async () => {
+        backendMock.mockResolvedValueOnce({
+            err: 'ok',
+            total: 1,
+            shares: [{ ...row, url: 'https://books.example.com/s/tok-33' }],
+        });
+        mountPage();
+        await flushPromises();
+        await flushPromises();
+
+        const copyBtn = document.body.querySelector('[data-testid="share-row-copy"]') as HTMLButtonElement | null;
+        expect(copyBtn).not.toBeNull();
+        copyBtn?.click();
+        await flushPromises();
+        expect(copyTextMock).toHaveBeenCalledWith('https://books.example.com/s/tok-33');
+    });
+
     it('copies a share link and runs cancel/delete actions', async () => {
         backendMock.mockResolvedValueOnce({ err: 'ok', total: 1, shares: [row] });
         const wrapper = mountPage();

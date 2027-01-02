@@ -6,6 +6,7 @@ import os
 import re
 import uuid
 from html import escape
+from urllib.parse import urlsplit
 
 from sqlalchemy.exc import IntegrityError
 
@@ -15,6 +16,7 @@ from webserver.handlers.base import BaseHandler, activation_required_error, auth
 from webserver.handlers.captcha import book_captcha_enabled
 from webserver.i18n import _
 from webserver.services.kobo import CONFLICT_RETRIES, KoboDeviceConflict, KoboService
+from webserver.site_url import configured_site_url
 
 
 CONF = loader.get_settings()
@@ -88,6 +90,10 @@ class KoboBaseHandler(BaseHandler):
                     raise
 
     def public_scheme_host(self):
+        explicit = configured_site_url(CONF, BASE_PATH)
+        if explicit:
+            parsed = urlsplit(explicit)
+            return parsed.scheme, parsed.netloc
         scheme = (
             self.request.headers.get("X-Forwarded-Proto")
             or self.request.headers.get("X-Scheme")
@@ -99,6 +105,9 @@ class KoboBaseHandler(BaseHandler):
         return scheme, host
 
     def public_origin(self):
+        explicit = configured_site_url(CONF, BASE_PATH)
+        if explicit:
+            return escape(explicit, quote=True)
         scheme, host = self.public_scheme_host()
         # Forwarded host/proto headers are request-controlled; escape before reflecting them in generated URLs.
         return "%s://%s%s" % (escape(scheme, quote=True), escape(host, quote=True), BASE_PATH)

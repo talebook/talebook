@@ -8,12 +8,16 @@ vi.mock('vue-i18n', () => ({
     useI18n: () => ({ t: (key: string) => key }),
 }));
 
-const { alertMock, backendMock, copyTextMock, downloadImageMock, renderCardMock } = vi.hoisted(() => ({
+const { alertMock, backendMock, copyTextMock, downloadImageMock, renderCardMock, storeState } = vi.hoisted(() => ({
     alertMock: vi.fn(),
     backendMock: vi.fn(),
     copyTextMock: vi.fn(),
     downloadImageMock: vi.fn(),
     renderCardMock: vi.fn(),
+    storeState: {
+        site_title: 'TaleBook',
+        sys: {} as Record<string, unknown>,
+    },
 }));
 
 vi.mock('nuxt/app', () => ({
@@ -21,7 +25,7 @@ vi.mock('nuxt/app', () => ({
 }));
 
 vi.mock('@/stores/main', () => ({
-    useMainStore: () => ({ site_title: 'TaleBook' }),
+    useMainStore: () => storeState,
 }));
 
 vi.mock('@/utils/clipboard', () => ({
@@ -90,6 +94,7 @@ function bodyButton(testId: string): HTMLButtonElement {
 }
 
 beforeEach(() => {
+    storeState.sys = {};
     alertMock.mockReset();
     backendMock.mockReset();
     copyTextMock.mockReset().mockResolvedValue(true);
@@ -118,6 +123,29 @@ describe('BookShareDialog.vue', () => {
         await flushPromises();
         expect(copyTextMock).toHaveBeenCalledWith(expect.stringContaining('/s/token-5'));
         expect(document.body.textContent).toContain('share.copied');
+    });
+
+    it('prefers the server-generated share url', async () => {
+        storeState.sys = { site_url: 'https://books.example.com/team/books' };
+        backendMock.mockResolvedValueOnce({
+            err: 'ok',
+            share: { ...activeShare, url: 'https://public.example.com/team/books/s/token-5' },
+        });
+        mountDialog();
+        await flushPromises();
+
+        const link = document.body.querySelector('[data-testid="share-link"] input') as HTMLInputElement | null;
+        expect(link?.value).toBe('https://public.example.com/team/books/s/token-5');
+    });
+
+    it('uses the configured site url when the share has no full url', async () => {
+        storeState.sys = { site_url: 'https://books.example.com/team/books' };
+        backendMock.mockResolvedValueOnce({ err: 'ok', share: activeShare });
+        mountDialog();
+        await flushPromises();
+
+        const link = document.body.querySelector('[data-testid="share-link"] input') as HTMLInputElement | null;
+        expect(link?.value).toBe('https://books.example.com/team/books/s/token-5');
     });
 
     it('creates a new share, copies the generated link and emits change', async () => {

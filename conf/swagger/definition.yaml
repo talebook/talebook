@@ -5374,6 +5374,9 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      SITE_URL:
+                        type: string
+                        description: 管理员显式配置的外网访问地址（如 https://books.example.com），用于激活邮件、推送与分享等绝对链接；留空表示按请求地址推导。
                       site_default_locale:
                         $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
@@ -5468,7 +5471,7 @@ paths:
       - basicAuth: []
       responses:
         '200':
-          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.download_filename_format、params.site_default_locale、params.enable_download_quota、params.global_download_quota、params.enable_guest_download_quota、params.guest_download_quota、user.need_login、permission.not_admin。
+          description: JSON 响应。 业务结果由 err 表示。常见错误包括 permission、file.permission、params.invite_code_required、params.upload_size_order、params.max_chunk_count、params.max_upload_books、params.audiobook_backup_retention、params.site_url、params.download_filename_format、params.site_default_locale、params.enable_download_quota、params.global_download_quota、params.enable_guest_download_quota、params.guest_download_quota、user.need_login、permission.not_admin。
           content:
             application/json:
               schema:
@@ -5485,6 +5488,9 @@ paths:
                     properties:
                       site_title:
                         type: string
+                      SITE_URL:
+                        type: string
+                        description: 已校验并规范化（仅 http/https，去除尾部斜杠）的外网访问地址；空字符串表示按请求地址推导。
                       site_default_locale:
                         $ref: '#/components/schemas/SiteDefaultLocale'
                       INVITE_MODE:
@@ -5562,6 +5568,10 @@ paths:
               properties:
                 site_title:
                   type: string
+                SITE_URL:
+                  type: string
+                  description: 外网访问地址；仅接受 http/https，不能包含凭据、查询串或片段，尾部斜杠会被去除；留空恢复按请求地址推导。
+                  example: https://books.example.com
                 site_default_locale:
                   $ref: '#/components/schemas/SiteDefaultLocale'
                 INVITE_MODE:
@@ -12377,6 +12387,9 @@ paths:
                         type: string
                       books:
                         type: integer
+                      site_url:
+                        type: string
+                        description: 当前解析出的站点对外基地址；配置了合法外网访问地址时优先使用，否则按请求与反代头推导。
                       demo_mode:
                         type: boolean
                       ai_assistant_enabled:
@@ -31607,6 +31620,9 @@ paths:
                         type: string
                       books:
                         type: integer
+                      site_url:
+                        type: string
+                        description: 当前解析出的站点对外基地址；配置了合法外网访问地址时优先使用，否则按请求与反代头推导。
                       demo_mode:
                         type: boolean
                       ai_assistant_enabled:
@@ -44825,6 +44841,10 @@ paths:
                       path:
                         type: string
                         example: /s/abc123
+                      url:
+                        type: string
+                        description: 按站点当前对外基地址生成的完整分享地址。
+                        example: https://books.example.com/s/abc123
                       password:
                         type: string
                         description: 管理员查看接口返回，匿名接口不返回。
@@ -44925,6 +44945,10 @@ paths:
                       path:
                         type: string
                         example: /s/abc123
+                      url:
+                        type: string
+                        description: 按站点当前对外基地址生成的完整分享地址。
+                        example: https://books.example.com/s/abc123
                       password:
                         type: string
                         description: 管理员查看接口返回，匿名接口不返回。
@@ -45101,6 +45125,10 @@ paths:
                         path:
                           type: string
                           example: /s/abc123
+                        url:
+                          type: string
+                          description: 按站点当前对外基地址生成的完整分享地址。
+                          example: https://books.example.com/s/abc123
                         password:
                           type: string
                           description: 管理员查看接口返回，匿名接口不返回。

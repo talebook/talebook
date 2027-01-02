@@ -28,6 +28,7 @@ from webserver.services.book_merge import unsupported_merge_book_ids
 from webserver.services.external_index import external_index_format_paths
 from webserver.services.file_metadata import write_book_metadata
 from webserver.services.metadata_search import search_books, supports_simplified_keywords
+from webserver.site_url import resolve_site_url
 
 
 messages = defaultdict(list)
@@ -328,9 +329,8 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
             self.set_header("Access-Control-Allow-Credentials", "true")
 
     def set_hosts(self):
-        # site_url为完整路径，用于发邮件等
-        host = self.request.headers.get("X-Forwarded-Host", self.request.host)
-        self.site_url = self.request.protocol + "://" + host + BASE_PATH
+        # site_url为完整路径，用于发邮件等；显式配置的外网地址优先。
+        self.site_url = resolve_site_url(CONF, self.request, BASE_PATH)
 
         # 默认情况下，访问站内资源全部采用相对路径
         self.api_url = BASE_PATH  # API动态请求地址
@@ -338,7 +338,7 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
 
         # 如果设置有static_host配置，则改为绝对路径
         if CONF["static_host"]:
-            self.api_url = self.request.protocol + "://" + host + BASE_PATH
+            self.api_url = self.site_url
             self.cdn_url = self.request.protocol + "://" + CONF["static_host"]
 
     def prepare(self):

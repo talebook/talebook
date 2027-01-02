@@ -304,7 +304,7 @@ class AssistantSocket(tornado.websocket.WebSocketHandler):
                 cache=self.settings.get("cache") or self.settings["legacy"].new_api,
                 user=user,
                 settings=settings,
-                site_url=self._site_url(),
+                site_url=self._site_url().rstrip("/"),
             )
             try:
                 result = await run_chat_turn(
@@ -349,8 +349,7 @@ class AssistantSocket(tornado.websocket.WebSocketHandler):
             self._chat_task = None
 
     def _site_url(self):
-        host = self.request.headers.get("X-Forwarded-Host", self.request.host)
-        return self.request.protocol + "://" + host
+        return self.site_url
 
     def check_origin(self, origin):
         # 仅允许同源页面建立对话连接；不额外放宽跨站来源。

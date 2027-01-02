@@ -2404,6 +2404,12 @@ class TestOpds2(TestWithUserLogin):
                     self.assertEqual(self.fetch(url, follow_redirects=False).code, 404)
         self.assertEqual(self.fetch("/opds/v2/nav/f").code, 404)
 
+    def test_v2_links_prefer_explicit_site_url(self):
+        with mock.patch.dict(main.CONF, {"SITE_URL": "https://books.example.com/"}):
+            root = self.opds_feed("/opds/v2/")
+        self.assertEqual(root["links"][0]["href"], "https://books.example.com/opds/v2/")
+        self.assertTrue(all(link["href"].startswith("https://books.example.com/opds/v2/") for link in root["navigation"]))
+
     def test_v2_links_use_public_proxy_host(self):
         response = self.fetch("/opds/v2/", headers={"X-Forwarded-Host": "books.example.test:8443"})
         self.assertEqual(response.code, 200)

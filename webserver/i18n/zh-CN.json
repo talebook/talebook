@@ -52,6 +52,7 @@
     "The port on which to listen.": "The port on which to listen.",
     "Title": "Title",
     "Unknown": "Unknown",
+    "外网访问地址格式不合法，请输入 http:// 或 https:// 地址，例如 https://books.example.com": "外网访问地址格式不合法，请输入 http:// 或 https:// 地址，例如 https://books.example.com",
     "[%(title)s] 已成功发送至Kindle邮箱 [%(mail_to)s] !!": "[%(title)s] 已成功发送至Kindle邮箱 [%(mail_to)s] !!",
     "baidu 接口查询 %s 失败": "baidu 接口查询 %s 失败",
     "calibre 插件 ISBN 查询 %s 失败": "calibre 插件 ISBN 查询 %s 失败",

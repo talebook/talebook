@@ -1257,6 +1257,7 @@
       "label": {
         "navSection": "配置分类",
         "siteTitle": "网站标题",
+        "siteUrl": "外网访问地址",
         "siteAnnouncement": "网站公告",
         "siteFooter": "网站脚注",
         "footerExtraHtml": "页脚额外 HTML 内容",
@@ -1375,6 +1376,7 @@
         "geetest": "GeeTest (极验)"
       },
       "message": {
+        "siteUrlHint": "用于激活邮件、推送与分享等绝对链接。留空时按请求地址推导；例如 https://books.example.com",
         "emailServiceInfo": "邮箱注册、推送 Kindle 依赖此配置 (SMTP 服务器地址可带端口，或者不带端口，默认为 465 号)",
         "bookCategoriesInfo": "配置「分类导航」页面里预设的分类。添加书籍时，若书名或者作者名称出现以下分类，则自动添加对应的标签。",
         "bookInfoSourcesInfo": "配置从互联网获取书籍元数据的来源。支持多个信息源同时启用。",
