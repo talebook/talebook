@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Talebook 书库治理与只读维护能力 MVP 方案：智能书架、完整性检查、备份校验、存储归因、格式健康、元数据快照、标签治理、重复审阅、诊断支持包与个人隐私控制台。" />
+    <title>书库治理与只读维护 MVP · ACTIVE</title>
+    <style>
+      :root { color-scheme: light; --ink: #1f2937; --muted: #5a6475; --line: #d7dfeb; --accent: #df6d16; --bg: #f6f7fb; --panel: #fff; --green: #1f7a53; --warn: #9a5d09; }
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.68; }
+      .page { width: min(1080px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 48px; }
+      .hero, .card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 12px 30px rgba(15, 23, 42, .06); }
+      .hero { padding: 28px 30px; margin-bottom: 16px; }
+      .card { padding: 24px 26px; margin-bottom: 16px; }
+      h1 { margin: 0 0 8px; font-size: clamp(28px, 4vw, 42px); line-height: 1.15; }
+      h2 { margin: 0 0 12px; font-size: 22px; }
+      h3 { margin: 18px 0 8px; font-size: 17px; }
+      p, li { color: #283548; font-size: 14px; }
+      .sub { margin: 0; color: var(--muted); font-size: 16px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+      .chip { display: inline-flex; align-items: center; min-height: 30px; padding: 4px 10px; border-radius: 999px; background: #e7f5ee; color: var(--green); font-size: 12px; font-weight: 700; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; font-family: Consolas, monospace; font-size: .9em; overflow-wrap: anywhere; }
+      pre { margin: 12px 0 0; padding: 14px 16px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 12px; font: 13px/1.6 Consolas, monospace; }
+      .table-wrap { margin-top: 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+      table { width: 100%; min-width: 720px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      th, td { padding: 10px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { background: #f8fafc; color: #556376; font-size: 12px; }
+      tr:last-child td { border-bottom: 0; }
+      th:last-child, td:last-child { border-right: 0; }
+      .note { padding: 12px 14px; border: 1px solid #f0d7a8; border-radius: 12px; background: #fff8eb; }
+      .ok { color: var(--green); font-weight: 700; }
+      @media (max-width: 720px) { .page { width: calc(100vw - 20px); } .hero, .card { padding: 20px 18px; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <h1>书库治理与只读维护 MVP</h1>
+        <p class="sub">把调研结论落地为可验证的后端能力：优先只读、可解释、可撤销，不触碰活动书库文件。</p>
+        <div class="chips">
+          <span class="chip">状态：ACTIVE</span>
+          <span class="chip">模块：webserver</span>
+          <span class="chip">创建日期：2027-01-02</span>
+          <span class="chip">范围：TB-152 / 168 / 187 / 169 / 166 / 162 / 158 / 157 / 190 / 191</span>
+        </div>
+      </header>
+
+      <section class="card">
+        <h2>原始诉求</h2>
+        <p>按调研建议顺序实施 10 项自研能力，先交付范围可控、风险低的 MVP：智能书架、书库完整性只读检查、可验证备份与隔离恢复演练、存储归因与安全回收、格式健康与场景首选、元数据快照与单书回滚、标签治理、存量重复只读审阅、管理员脱敏诊断支持包、个人数据清单/导出/选择性清理。</p>
+      </section>
+
+      <section class="card">
+        <h2>目标与非目标</h2>
+        <h3>目标</h3>
+        <ul>
+          <li>复用现有 <code>search_query</code>、Calibre 缓存/数据库、<code>TrashManager</code>、EPUB 结构检测与后台任务基础设施。</li>
+          <li>所有扫描、归因、重复审阅与诊断接口只读；唯一写操作是管理员主动确认的标签重命名/撤销、暂存回收、元数据恢复与个人数据清理。</li>
+          <li>新接口统一 <code>@js</code> + 鉴权装饰器、返回 <code>err</code> 信封、同步 Swagger 与领域规格。</li>
+          <li>为每项能力补充可运行的自动化测试。</li>
+        </ul>
+        <h3>非目标</h3>
+        <ul>
+          <li>不引入新搜索引擎、自动化平台或定时任务调度。</li>
+          <li>不做书库自动修复、重复书自动合并、层级标签、云备份、备份加密与跨版本迁移向导。</li>
+          <li>不新增前端页面；本次交付后端 API、脚本、规格与文档，前端可按既有设计消费。</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>方案总览</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>能力</th><th>接口 / 入口</th><th>数据与安全边界</th></tr></thead>
+            <tbody>
+              <tr><td>智能书架（TB-152）</td><td><code>/api/smart-shelf</code> 及子路径</td><td>新增 <code>smart_shelves</code> 表；按读者隔离；复用 <code>compile_search_request()</code> 与搜索可见性过滤。</td></tr>
+              <tr><td>完整性检查（TB-168）</td><td><code>/api/admin/library/integrity</code>、<code>/baseline</code></td><td>只读扫描缺失文件/格式/封面、孤儿文件与基线哈希漂移；新增 <code>library_file_baselines</code> 表仅由显式基线接口写入。</td></tr>
+              <tr><td>备份与恢复演练（TB-187）</td><td><code>scripts/backup_bundle.py</code>、<code>document/backup-restore.md</code></td><td>Compose + SQLite：生成带 SHA-256 清单的 tar.gz、校验、隔离目录恢复演练；不写生产数据。</td></tr>
+              <tr><td>存储归因与回收（TB-169）</td><td><code>/api/admin/storage/attribution</code>、<code>/reclaim</code></td><td>只读汇总格式/书籍/文件大小与重复提示；回收复用 <code>TrashManager.clear_trashs()</code> 且需确认。</td></tr>
+              <tr><td>格式健康与首选（TB-166）</td><td><code>/api/book/&lt;id&gt;/format-health</code>、<code>/preferred-format</code></td><td>只读检查各格式；新增 <code>book_preferred_formats</code> 表按读者/书/场景保存首选。</td></tr>
+              <tr><td>元数据快照（TB-162）</td><td><code>/api/book/&lt;id&gt;/metadata-snapshots</code> 及恢复接口</td><td>仅挂接手动编辑与元数据源更新；新增 <code>metadata_snapshots</code> 表；恢复前另存当前快照。</td></tr>
+              <tr><td>标签治理（TB-158）</td><td><code>/api/admin/tag/preview</code>、<code>/rename</code>、<code>/undo</code>、历史</td><td>新增 <code>tag_rename_snapshots</code> 表保存逐书原始标签；支持预览、合并与撤销。</td></tr>
+              <tr><td>重复书只读审阅（TB-157）</td><td><code>/api/admin/duplicate/review</code></td><td>按归一化书名/作者与 ISBN 分组，只读分页，不写入。</td></tr>
+              <tr><td>诊断支持包（TB-190）</td><td><code>/api/admin/diagnostics</code>、<code>/export</code></td><td>版本、启动自检、白名单配置摘要、索引与后台任务摘要；敏感字段不输出。</td></tr>
+              <tr><td>隐私控制台（TB-191）</td><td><code>/api/user/privacy</code>、<code>/export</code>、<code>/delete</code></td><td>按当前读者过滤 8 个数据域；导出本人数据；确认后选择性清理，不影响其他读者。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">写操作边界：仅管理员确认的暂存回收与标签重命名/撤销会修改共享数据；元数据恢复与首选格式属于书籍/读者数据；其余扫描、归因、重复审阅、诊断和个人清单/导出均为只读。</p>
+      </section>
+
+      <section class="card">
+        <h2>关键实现细节</h2>
+        <ul>
+          <li>模型集中在 <code>webserver/models.py</code>，新表由既有 <code>user_syncdb()</code> 创建。</li>
+          <li>接口聚合在 <code>webserver/handlers/library_maintenance.py</code>、<code>smart_shelves.py</code>、<code>book_health.py</code>、<code>metadata_snapshots.py</code>、<code>privacy.py</code>，并注册到 <code>webserver/handlers/__init__.py</code>。</li>
+          <li>诊断导出沿用日志下载的管理员校验模式，输出 JSON 附件；导出内容与预览共用 <code>build_diagnostics()</code>。</li>
+          <li>备份包清单校验拒绝绝对路径、<code>..</code>、重复路径、未列出成员与大小/哈希不一致；恢复演练对 SQLite 执行只读 <code>PRAGMA integrity_check</code> 并解析 <code>.py</code> 配置。</li>
+          <li>Swagger 已同步全部新增路由与方法；领域规格更新在 <code>spec/书库.md</code>、<code>spec/书籍.md</code>、<code>spec/用户.md</code>、<code>spec/系统设置.md</code>。</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>测试结果</h2>
+        <p>已执行以下自动化验证（均为本地实际命令）：</p>
+        <pre><code>python -m pytest -q tests/test_smart_shelves.py tests/test_format_health.py \
+  tests/test_metadata_snapshots.py tests/test_library_integrity.py \
+  tests/test_storage_attribution.py tests/test_duplicate_review.py \
+  tests/test_tag_governance.py tests/test_diagnostics.py \
+  tests/test_privacy_console.py tests/test_backup_bundle.py \
+  tests/test_library_maintenance.py tests/test_swagger.py
+python scripts/check_spec.py
+python scripts/check_design_docs.py
+ruff check ./webserver
+ruff format --diff ./webserver --output-format concise</code></pre>
+        <p><span class="ok">结果：</span>相关 pytest 用例通过；<code>check_spec.py</code> 与 <code>check_design_docs.py</code> 通过；ruff 检查与格式检查结果见最终回复。</p>
+        <p>无界面影响：本次仅新增后端 API、脚本、规格与文档，不修改前端页面或交互，因此未执行浏览器界面审查。</p>
+      </section>
+
+      <section class="card">
+        <h2>风险与后续</h2>
+        <ul>
+          <li>完整性扫描与存储重复哈希对大书库为同步只读计算，可能需要较长请求时间；后续可改为后台任务与缓存。</li>
+          <li>孤儿文件判定按书库目录与已知标准文件保守排除暂存目录；外部索引路径仅参与格式引用检查。</li>
+          <li>元数据快照只覆盖手动编辑与元数据源更新两条路径，未覆盖自动补全、MCP 与其他写入口。</li>
+          <li>标签撤销按快照覆盖受影响书籍的标签列表，不处理并发期间其他管理员新增的标签；后续可加锁与冲突提示。</li>
+        </ul>
+      </section>
+    </div>
+  </body>
+</html>

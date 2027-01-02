@@ -15,6 +15,7 @@ def routes():
         audiobook,
         audiobook_studio,
         book,
+        book_health,
         book_lists,
         book_review,
         booksource_admin,
@@ -26,16 +27,20 @@ def routes():
         kobo,
         koreader,
         kosync,
+        library_maintenance,
         mcp,
         meta,
+        metadata_snapshots,
         network_comic,
         network_library,
         opds,
         plugin_exec,
         plugins,
+        privacy,
         reading_progress,
         scan,
         share,
+        smart_shelves,
         theme,
         upgrade,
         user,
@@ -72,6 +77,11 @@ def routes():
     routes += plugin_exec.routes()
     routes += format_pruning.routes()
     routes += assistant.routes()
+    routes += smart_shelves.routes()
+    routes += book_health.routes()
+    routes += metadata_snapshots.routes()
+    routes += privacy.routes()
+    routes += library_maintenance.routes()
     captcha_routes = captcha.routes()
     routes += captcha_routes
     logging.info("CAPTCHA routes registered: %s", [r[0] for r in captcha_routes])

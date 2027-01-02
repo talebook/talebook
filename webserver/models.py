@@ -1886,6 +1886,83 @@ class GuestDownloadDaily(Base, SQLAlchemyMixin):
     committed = Column(Boolean, default=False, nullable=False)
 
 
+class SmartShelf(Base, SQLAlchemyMixin):
+    """Per-reader saved search criteria rendered as a dynamic bookshelf."""
+
+    __tablename__ = "smart_shelves"
+    __table_args__ = (UniqueConstraint("reader_id", "name", name="uq_smart_shelf_reader_name"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(BOOK_LIST_NAME_MAX_LENGTH), nullable=False)
+    query = Column(String(500), default="", nullable=False)
+    filters = Column(MutableDict.as_mutable(JSONType), default={})
+    sort = Column(String(32), default="", nullable=False)
+    order = Column(String(8), default="", nullable=False)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class BookPreferredFormat(Base, SQLAlchemyMixin):
+    """Reader-chosen default format for one book and reading scenario."""
+
+    __tablename__ = "book_preferred_formats"
+    __table_args__ = (UniqueConstraint("reader_id", "book_id", "scenario", name="uq_book_preferred_format"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="CASCADE"), nullable=False, index=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    scenario = Column(String(32), default="read", nullable=False)
+    format = Column(String(16), nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
+class MetadataSnapshot(Base, SQLAlchemyMixin):
+    """Field snapshot saved before manual edits or metadata updates for single-book rollback."""
+
+    __tablename__ = "metadata_snapshots"
+    __table_args__ = (Index("ix_metadata_snapshots_book_created", "book_id", "create_time"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    reader_id = Column(Integer, ForeignKey("readers.id", ondelete="SET NULL"), nullable=True)
+    source = Column(String(32), default="manual_edit", nullable=False)
+    fields = Column(MutableDict.as_mutable(JSONType), default={})
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    restored_time = Column(DateTime, nullable=True)
+    restored_by = Column(Integer, nullable=True)
+
+
+class TagRenameSnapshot(Base, SQLAlchemyMixin):
+    """Reversible record of a global tag rename or merge."""
+
+    __tablename__ = "tag_rename_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    admin_id = Column(Integer, ForeignKey("readers.id", ondelete="SET NULL"), nullable=True)
+    old_name = Column(String(255), nullable=False)
+    new_name = Column(String(255), nullable=False)
+    affected = Column(MutableDict.as_mutable(JSONType), default={})
+    affected_count = Column(Integer, default=0, nullable=False)
+    create_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    undone_time = Column(DateTime, nullable=True)
+    undone_by = Column(Integer, nullable=True)
+
+
+class LibraryFileBaseline(Base, SQLAlchemyMixin):
+    """Stored SHA-256 baseline for read-only library integrity drift checks."""
+
+    __tablename__ = "library_file_baselines"
+    __table_args__ = (UniqueConstraint("book_id", "format", name="uq_library_file_baseline_book_format"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    book_id = Column(Integer, nullable=False, index=True)
+    format = Column(String(16), nullable=False)
+    sha256 = Column(String(64), nullable=False)
+    size = Column(BigInteger, default=0, nullable=False)
+    update_time = Column(DateTime, default=datetime.datetime.now, nullable=False)
+
+
 def user_syncdb(engine):
     from webserver.migrate_db import (
         ensure_book_review_columns,
