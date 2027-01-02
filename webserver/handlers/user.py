@@ -4,7 +4,6 @@
 import asyncio
 import datetime
 import hashlib
-import json
 import logging
 import re
 import time
@@ -24,6 +23,7 @@ from webserver.models import Device, Message, Reader, is_duplicate_key_error
 from webserver.plugins.push.base import PUSH_CAPABILITY
 from webserver.services.mail import MailService
 from webserver.services.plugin_runtime import PluginRuntime, ensure_runtime_installations
+from webserver.services.site_stats import visible_library_stats
 from webserver.settings import settings as default_settings
 from webserver.version import VERSION
 
@@ -415,47 +415,10 @@ class UserInfo(BaseHandler):
     def get_sys_info(self):
         from sqlalchemy import func
 
-        db = self.db
         last_week = datetime.datetime.now() - datetime.timedelta(days=7)
         count_all_users = self.session.query(func.count(Reader.id)).scalar()
         count_hot_users = self.session.query(func.count(Reader.id)).filter(Reader.access_time > last_week).scalar()
-        if not self.can_view_books():
-            books_count = tags_count = authors_count = publishers_count = series_count = formats_count = 0
-            with self._db_lock:
-                last_modified = db.last_modified().strftime("%Y-%m-%d")
-        else:
-            private_book_ids = self._get_private_book_ids()
-            # 使用BaseHandler的锁来保护数据库连接的访问
-            with self._db_lock:
-                books_count = len(self.cache.all_book_ids() - private_book_ids)
-                if private_book_ids:
-                    # 与分类列表一致：只统计当前访问者可见书籍关联的分类与格式。
-                    where = " WHERE book NOT IN (SELECT value FROM json_each(?))"
-                    params = (json.dumps(sorted(private_book_ids)),)
-                    counts = {}
-                    for key, table, column in (
-                        ("tags", "books_tags_link", "tag"),
-                        ("authors", "books_authors_link", "author"),
-                        ("publishers", "books_publishers_link", "publisher"),
-                        ("series", "books_series_link", "series"),
-                        ("formats", "data", "format"),
-                    ):
-                        sql = "SELECT COUNT(DISTINCT %s) FROM %s%s" % (column, table, where)
-                        counts[key] = self.cache.backend.conn.get(sql, params)[0][0]
-                    formats_count = counts["formats"]
-                    tags_count = counts["tags"]
-                    authors_count = counts["authors"]
-                    publishers_count = counts["publishers"]
-                    series_count = counts["series"]
-                else:
-                    # 获取格式数量
-                    sql = "SELECT COUNT(DISTINCT format) FROM data"
-                    formats_count = self.cache.backend.conn.get(sql)[0][0]
-                    tags_count = len(db.all_tags())
-                    authors_count = len(db.all_authors())
-                    publishers_count = len(db.all_publishers())
-                    series_count = len(db.all_series())
-                last_modified = db.last_modified().strftime("%Y-%m-%d")
+        stats = visible_library_stats(self)
 
         from webserver.services.ai_assistant import ai_configured, assistant_enabled, effective_ai_settings
 
@@ -466,13 +429,13 @@ class UserInfo(BaseHandler):
             sidebar_html = sidebar_html.replace('src="/logo/link.png"', f'src="{public_url("/logo/link.png")}"')
 
         return {
-            "books": books_count,
-            "tags": tags_count,
-            "authors": authors_count,
-            "publishers": publishers_count,
-            "series": series_count,
-            "formats": formats_count,
-            "mtime": last_modified,
+            "books": stats["books"],
+            "tags": stats["tags"],
+            "authors": stats["authors"],
+            "publishers": stats["publishers"],
+            "series": stats["series"],
+            "formats": stats["formats"],
+            "mtime": stats["mtime"],
             "users": count_all_users,
             "active": count_hot_users,
             "version": VERSION,
@@ -587,6 +550,14 @@ class UserInfo(BaseHandler):
             "user": self.get_user_info(detail),
         }
         return rsp
+
+
+class SiteStats(BaseHandler):
+    @js
+    def get(self):
+        if CONF.get("MAIN_PAGE_REQUIRE_LOGIN", False) and not self.current_user:
+            return {"err": "user.need_login", "msg": _("请先登录")}
+        return {"err": "ok", **visible_library_stats(self)}
 
 
 class SiteLocale(web.RequestHandler):
@@ -740,6 +711,7 @@ class UserDevices(BaseHandler):
 def routes():
     return [
         (r"/api/site/locale", SiteLocale),
+        (r"/api/site/stats", SiteStats),
         (r"/api/welcome", Welcome),
         (r"/api/user/info", UserInfo),
         (r"/api/user/messages", UserMessages),

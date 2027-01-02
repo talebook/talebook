@@ -12252,6 +12252,59 @@ paths:
                 notes: []
       tags:
       - user - koreader | KOReader 同步
+  /api/site/stats:
+    get:
+      summary: 读取站点基础统计
+      description: 只读公开接口，按当前访问者可见的书籍统计书籍、标签、作者、出版社、丛书与格式数量，不返回书籍标题或用户信息。邀请模式下未持有效邀请凭证返回 not_invited；开启书库主页登录限制且访客未登录返回 user.need_login。
+      security: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 not_installed、not_invited、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  books:
+                    type: integer
+                    description: 当前访问者可见的书籍总数。
+                  tags:
+                    type: integer
+                    description: 可见书籍关联的标签去重数量。
+                  authors:
+                    type: integer
+                    description: 可见书籍关联的作者去重数量。
+                  publishers:
+                    type: integer
+                    description: 可见书籍关联的出版社去重数量。
+                  series:
+                    type: integer
+                    description: 可见书籍关联的丛书去重数量。
+                  formats:
+                    type: integer
+                    description: 可见书籍拥有的格式种数。
+                  mtime:
+                    type: string
+                    description: 书库最后修改日期（YYYY-MM-DD）。
+                    example: '2027-01-02'
+              example:
+                err: ok
+                msg: ''
+                books: 13
+                tags: 72
+                authors: 15
+                publishers: 10
+                series: 7
+                formats: 5
+                mtime: '2027-01-02'
+      tags:
+      - user - account | 账户
   /api/site/locale:
     get:
       summary: 读取站点默认语言
