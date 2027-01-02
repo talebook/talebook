@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from webserver.handlers.base import BaseHandler, auth, js
 from webserver.i18n import _
-from webserver.models import Annotation, AnnotationSource, AnnotationVote, PluginSourceRecord
+from webserver.models import Annotation, AnnotationSource, AnnotationVote, Item, PluginSourceRecord
 from webserver.services.annotation_sync import AnnotationSyncService
 
 
@@ -21,6 +21,8 @@ CHAPTER_COMMENT_TYPES = ("note", "chapter_comment")
 MINE_TYPES = ("highlight", "note", "chapter_comment", "book_comment")
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
+CATEGORY_MAX_LENGTH = 100
+CATEGORY_GROUP_MODES = {"list", "book"}
 SOURCE_FILTERS = (
     "source_name",
     "source_connection_id",
@@ -229,6 +231,85 @@ class AnnotationHandlerMixin:
             )
             items.append(data)
         return items
+
+    def _category_page_args(self):
+        """新分类浏览接口的分页校验：越界或非整数直接返回结构化参数错误。"""
+        try:
+            cursor_arg = self.get_argument("cursor", "") or ""
+            limit_arg = self.get_argument("limit", "") or ""
+            offset = int(cursor_arg) if cursor_arg != "" else 0
+            limit = int(limit_arg) if limit_arg != "" else DEFAULT_PAGE_SIZE
+        except (TypeError, ValueError):
+            return None, None
+        if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
+            return None, None
+        return offset, limit
+
+    def _visible_cross_book_annotations(self):
+        """跨书批注的可见性查询：当前读者可见的顶层批注，排除私有/不可见书与书评。"""
+        if not self.can_view_books():
+            return None
+        me = self.user_id()
+        query = self.session.query(Annotation).filter(
+            Annotation.root_id.is_(None),
+            Annotation.rating.is_(None),
+            or_(Annotation.reader_id == me, Annotation.is_private.is_(False)),
+        )
+        if not self.is_admin():
+            # 与 library_access.can_view_book 保持一致：Item 缺失或非 private 的书籍可见。
+            query = query.outerjoin(Item, Item.book_id == Annotation.book_id).filter(
+                or_(
+                    Item.book_id.is_(None),
+                    Item.scope.is_(None),
+                    Item.scope != "private",
+                    Item.collector_id == me,
+                )
+            )
+        return query
+
+    def _visible_category_data(self):
+        """汇总当前读者可见批注的分类统计与书籍摘要。"""
+        query = self._visible_cross_book_annotations()
+        if query is None:
+            return {}, {}, {}, []
+        rows = query.with_entities(Annotation.book_id, func.count(Annotation.id)).group_by(Annotation.book_id).all()
+        book_counts = {int(book_id): int(count) for book_id, count in rows if count}
+        if not book_counts:
+            return {}, {}, {}, []
+        books = self.db.get_data_as_dict(ids=list(book_counts.keys())) or []
+        summaries = {}
+        tags_by_book = {}
+        for book in books:
+            if not book or "id" not in book:
+                continue
+            book_id = int(book["id"])
+            authors = [str(author).strip() for author in (book.get("authors") or []) if str(author).strip()]
+            tags = []
+            for tag in book.get("tags") or []:
+                value = str(tag).strip() if tag is not None else ""
+                if value and value not in tags:
+                    tags.append(value)
+            tags_by_book[book_id] = tags
+            summaries[book_id] = {
+                "id": book_id,
+                "title": str(book.get("title") or ""),
+                "author": ", ".join(authors),
+                "authors": authors,
+                "tags": tags,
+            }
+        categories = {}
+        for book_id, count in book_counts.items():
+            if book_id not in summaries:
+                continue
+            for tag in tags_by_book.get(book_id, []):
+                stat = categories.setdefault(tag, {"name": tag, "annotation_count": 0, "book_count": 0})
+                stat["annotation_count"] += count
+                stat["book_count"] += 1
+        ordered = sorted(
+            categories.values(),
+            key=lambda item: (-item["annotation_count"], item["name"].casefold(), item["name"]),
+        )
+        return book_counts, summaries, tags_by_book, ordered
 
     def _has_source_delete_filter(self):
         return any(self.get_argument(field, None) is not None for field in SOURCE_DELETE_FILTERS)
@@ -841,6 +922,75 @@ class AnnotationExport(AnnotationCollection):
         }
 
 
+class AnnotationCategoryList(AnnotationHandlerMixin, BaseHandler):
+    """按书架分类/标签汇总当前读者可见批注的只读分类列表。"""
+
+    @js
+    @auth
+    def get(self):
+        _, _, _, categories = self._visible_category_data()
+        return {"err": "ok", "categories": categories, "total": len(categories)}
+
+
+class AnnotationCategoryDetail(AnnotationHandlerMixin, BaseHandler):
+    """按书架分类/标签跨书列出当前读者可见批注，并附书籍摘要与定位信息。"""
+
+    @js
+    @auth
+    def get(self, category):
+        category = str(category or "").strip()
+        if not category or len(category) > CATEGORY_MAX_LENGTH:
+            return {"err": "params.invalid", "msg": _("分类参数无效")}
+        offset, limit = self._category_page_args()
+        if offset is None:
+            return {"err": "params.invalid", "msg": _("分页参数错误")}
+        group_by = self.get_argument("group_by", "list")
+        if group_by not in CATEGORY_GROUP_MODES:
+            return {"err": "params.invalid", "msg": _("分组参数错误")}
+        book_counts, summaries, tags_by_book, categories = self._visible_category_data()
+        category_stats = next((item for item in categories if item["name"] == category), None)
+        if category_stats is None:
+            return {"err": "params.invalid", "msg": _("分类参数无效")}
+        matching_ids = [
+            book_id
+            for book_id, tags in tags_by_book.items()
+            if book_id in summaries and book_id in book_counts and category in tags
+        ]
+        base = self._visible_cross_book_annotations()
+        query = base.filter(Annotation.book_id.in_(matching_ids)) if matching_ids else base.filter(Annotation.id < 0)
+        total = query.count()
+        rows = query.order_by(Annotation.book_id.asc(), Annotation.id.asc()).offset(offset).limit(limit + 1).all()
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        annotations = self._reader_items(rows)
+        for item in annotations:
+            item["book"] = summaries.get(
+                int(item["book_id"]),
+                {"id": int(item["book_id"]), "title": "", "author": "", "authors": [], "tags": []},
+            )
+        groups = []
+        if group_by == "book":
+            by_book = {}
+            for item in annotations:
+                book = item["book"]
+                book_id = book["id"]
+                if book_id not in by_book:
+                    group = {"book": book, "annotations": []}
+                    by_book[book_id] = group
+                    groups.append(group)
+                by_book[book_id]["annotations"].append(item)
+        return {
+            "err": "ok",
+            "category": category_stats,
+            "items": annotations,
+            "groups": groups,
+            "total": total,
+            "has_more": has_more,
+            "next_cursor": str(offset + limit) if has_more else None,
+            "group_by": group_by,
+        }
+
+
 def routes():
     return [
         (r"/api/book/([0-9]+)/annotations", BookAnnotations),
@@ -850,4 +1000,6 @@ def routes():
         (r"/api/book/([0-9]+)/annotations/([0-9]+)/vote", BookAnnotationVote),
         (r"/api/annotations", AnnotationCollection),
         (r"/api/annotations/export", AnnotationExport),
+        (r"/api/annotations/categories", AnnotationCategoryList),
+        (r"/api/annotations/categories/(.*)", AnnotationCategoryDetail),
     ]

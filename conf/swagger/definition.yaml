@@ -11107,6 +11107,183 @@ paths:
                 formats: {}
       tags:
       - user - book_reading | 书籍阅读
+  /api/annotations/categories:
+    get:
+      summary: 按书架分类汇总当前读者可见批注
+      description: 需要登录。只读接口，按书架标签分类聚合当前读者可见的顶层批注；排除他人私有书、不可见书、他人私密批注与书评。返回分类名称、批注数量与书籍数量。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  categories:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        annotation_count:
+                          type: integer
+                        book_count:
+                          type: integer
+                  total:
+                    type: integer
+              example:
+                err: ok
+                msg: ''
+                categories:
+                - name: 外国文学
+                  annotation_count: 3
+                  book_count: 2
+                total: 1
+      tags:
+      - user - annotations | 笔记与评论
+  /api/annotations/categories/{category}:
+    parameters:
+    - name: category
+      in: path
+      required: true
+      description: 书架分类（书籍标签）名称。
+      schema:
+        type: string
+    get:
+      summary: 按书架分类跨书列出可见批注
+      description: 需要登录。只读接口，返回当前读者在该分类下可见的顶层批注，附书籍摘要与定位信息（cfi、chapter）。支持按书籍分组或列表展示与分页；排除他人私有书、不可见书、他人私密批注与书评，其他读者的来源与 client_id 不返回。非法分类、分组或分页参数返回 params.invalid。
+      security:
+      - userCookie: []
+        sessionTime: []
+      - basicAuth: []
+      responses:
+        '200':
+          description: JSON 响应。业务结果由 err 表示。常见错误包括 params.invalid、user.need_login。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  err:
+                    type: string
+                    example: ok
+                  msg:
+                    type: string
+                    example: ''
+                  category:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      annotation_count:
+                        type: integer
+                      book_count:
+                        type: integer
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        book_id:
+                          type: integer
+                        annotation_type:
+                          type: string
+                        chapter:
+                          type: string
+                        cfi:
+                          type: string
+                          nullable: true
+                        quote_text:
+                          type: string
+                        content:
+                          type: string
+                        book:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            title:
+                              type: string
+                            author:
+                              type: string
+                            tags:
+                              type: array
+                              items:
+                                type: string
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        book:
+                          type: object
+                        annotations:
+                          type: array
+                          items:
+                            type: object
+                  total:
+                    type: integer
+                  has_more:
+                    type: boolean
+                  next_cursor:
+                    type: string
+                    nullable: true
+                  group_by:
+                    type: string
+                    enum:
+                    - list
+                    - book
+              example:
+                err: ok
+                msg: ''
+                category:
+                  name: 外国文学
+                  annotation_count: 3
+                  book_count: 2
+                items: []
+                groups: []
+                total: 3
+                has_more: false
+                next_cursor: null
+                group_by: list
+      parameters:
+      - name: group_by
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - list
+          - book
+          default: list
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+      tags:
+      - user - annotations | 笔记与评论
   /api/annotations:
     get:
       summary: 按书籍与来源列出个人笔记

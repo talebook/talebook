@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="批注按书架分类跨书浏览与一步定位方案。" />
+    <link rel="icon" href="data:," />
+    <title>批注按书架分类跨书浏览与一步定位 · ACTIVE</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --ink: #1f2937;
+        --muted: #5a6475;
+        --line: #d7dfeb;
+        --accent: #1976d2;
+        --accent-soft: #e9f3fb;
+        --green: #1f7a53;
+        --green-soft: #e7f5ee;
+        --warn-soft: #fff8eb;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: linear-gradient(180deg, #fbfcff 0%, var(--bg) 100%); font-family: var(--sans); line-height: 1.68; }
+      a { color: #315f91; text-underline-offset: 3px; }
+      a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      code { padding: .1em .34em; border-radius: 4px; background: #f0f3f8; font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+      .skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 8px 12px; color: #fff; background: var(--ink); transform: translateY(-160%); }
+      .skip-link:focus { transform: translateY(0); }
+      .page { width: min(1100px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 56px; }
+      .hero, .card { background: var(--panel); border: 1px solid rgba(215, 223, 235, .95); border-radius: 20px; box-shadow: 0 12px 30px rgba(15, 23, 42, .08); }
+      .hero { padding: 32px 34px; margin-bottom: 18px; }
+      h1 { margin: 0 0 10px; font-size: clamp(30px, 4vw, 44px); line-height: 1.12; letter-spacing: -.025em; }
+      .sub { max-width: 960px; margin: 0; color: var(--muted); font-size: 17px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 11px; border-radius: 999px; color: #536176; background: #eef2f7; font-size: 12px; font-weight: 700; }
+      .chip.active { color: var(--green); background: var(--green-soft); }
+      .card { margin-bottom: 18px; padding: 26px 28px; }
+      h2 { margin: 0 0 15px; font-size: 23px; line-height: 1.25; }
+      h3 { margin: 22px 0 10px; font-size: 17px; line-height: 1.35; }
+      p { margin: 0 0 13px; }
+      p, li, td, th { color: #283548; font-size: 14px; }
+      ul, ol { margin: 10px 0 0 20px; padding: 0; }
+      li + li { margin-top: 6px; }
+      .callout { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #f8fafc; }
+      .callout.warn { border-color: #f0d7a8; background: var(--warn-soft); }
+      .callout.good { border-color: #bddcc4; background: var(--green-soft); }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .choice { padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+      .choice h3 { margin-top: 0; }
+      .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .step { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #fff 0%, #fafbfd 100%); }
+      .step b { display: block; margin-bottom: 6px; font-size: 14px; }
+      .step p { margin: 0; color: var(--muted); font-size: 13px; }
+      .table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+      table { width: 100%; min-width: 720px; border-collapse: collapse; background: #fff; font-size: 13px; }
+      th, td { padding: 11px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+      th { color: #556376; background: #f8fafc; font-size: 12px; }
+      th:last-child, td:last-child { border-right: 0; }
+      tr:last-child td { border-bottom: 0; }
+      pre { margin: 14px 0 0; padding: 15px 17px; overflow-x: auto; color: #eef3f8; background: #263244; border-radius: 14px; font: 13px/1.65 var(--mono); }
+      pre code { padding: 0; color: inherit; background: transparent; font: inherit; white-space: pre; }
+      .pending { color: #9a5c09; font-weight: 800; }
+      .verified { color: var(--green); font-weight: 800; }
+      footer { margin-top: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+      @media (max-width: 720px) {
+        .page { width: calc(100vw - 20px); padding-top: 10px; }
+        .hero, .card { border-radius: 16px; }
+        .hero { padding: 24px 20px; }
+        h1 { font-size: clamp(28px, 9vw, 40px); }
+        .card { padding: 21px 19px; }
+        .grid, .flow { grid-template-columns: 1fr; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      @media print {
+        body { background: #fff; }
+        .page { width: 100%; padding: 0; }
+        .hero, .card { box-shadow: none; }
+        .skip-link { display: none; }
+        h1, h2, h3 { break-after: avoid; }
+        .choice, .callout, .step, .table-wrap, pre { break-inside: avoid; }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到正文</a>
+    <div class="page">
+      <header class="hero">
+        <h1>批注按书架分类跨书浏览与一步定位</h1>
+        <p class="sub">在现有批注数据模型与定位能力之上，增加按书籍标签（书架分类）跨书聚合浏览可见批注的只读接口与界面，并让每条批注可一步打开对应书籍定位到原文。</p>
+        <div class="chips" aria-label="方案元信息">
+          <span class="chip active">状态：ACTIVE</span>
+          <span class="chip">创建日期：2027-01-02</span>
+          <span class="chip">所属模块：webserver</span>
+          <span class="chip">影响范围：webserver、app、spec/划线笔记.md、Swagger、i18n 三语</span>
+          <span class="chip">需求来源：Multica TB-760 / GitHub issue #975</span>
+        </div>
+      </header>
+
+      <main id="main-content">
+        <section class="card">
+          <h2>1. 原始诉求</h2>
+          <div class="callout warn">
+            “在 <code>talebook/talebook</code> 中补充批注/笔记的‘按书架分类跨书集中浏览’能力，并支持从分类视图一步跳转到目标书籍的批注位置。当前仓库已有 Annotation 数据模型、<code>webserver/handlers/annotations.py</code>、<code>AnnotationPanel.vue</code> 与独立批注页，侧边栏列出与定位的基础能力已存在；本工单聚焦尚未覆盖的增量：按书架分类聚合浏览跨书批注，并一步定位到书内位置。”
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>2. 目标与边界</h2>
+          <div class="grid">
+            <div class="choice">
+              <h3>目标</h3>
+              <ul>
+                <li>登录读者按书架分类（书籍标签）跨书查看自己可见的批注，并看到分类、批注数和书籍数。</li>
+                <li>分类内批注支持按书籍分组或列表展示、稳定分页，返回书籍摘要与 <code>cfi</code>/<code>chapter</code> 定位信息。</li>
+                <li>复用现有阅读器跳转机制，点击批注一步打开对应书籍并定位。</li>
+                <li>严格复用现有权限与可见性过滤，非法参数返回既有结构化错误，只读无写入副作用。</li>
+              </ul>
+            </div>
+            <div class="choice">
+              <h3>不做</h3>
+              <ul>
+                <li>不做公开社交式批注广场、跨用户浏览或评论回复体系改造。</li>
+                <li>不改批注同步、划线圈选、批注合并进 EPUB 等既有功能。</li>
+                <li>不新增全文索引或重型搜索服务，分类聚合复用现有标签关联与分页查询。</li>
+                <li>不改编辑/删除/撤销导入等既有批注管理行为。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>3. 产品功能矩阵</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>能力</th><th>后端</th><th>前端</th><th>测试</th></tr></thead>
+              <tbody>
+                <tr><td>分类列表与计数</td><td><code>GET /api/annotations/categories</code></td><td>分类选择器与分类数量提示</td><td>后端权限/计数测试；前端分类加载测试</td></tr>
+                <tr><td>跨书批注浏览</td><td><code>GET /api/annotations/categories/&lt;category&gt;</code></td><td>按书籍分组展示书名、作者、分类与批注卡片</td><td>后端分组/分页测试；前端分组渲染测试</td></tr>
+                <tr><td>权限与隐私过滤</td><td>本人私有与可见公开记录；排除他人私密、回复、书评、他人私藏/不可见书；隐藏他人来源与 client_id</td><td>登录拦截与权限错误提示</td><td>后端隐私/可见性/来源隐藏测试</td></tr>
+                <tr><td>一步定位</td><td>返回 <code>cfi</code>、<code>chapter</code> 与书籍摘要</td><td>整张批注卡片为链接，跳转 <code>/read/&lt;book_id&gt;?cfi=&amp;chapter=</code></td><td>前端链接 href 与章节级回退测试</td></tr>
+                <tr><td>状态与分页</td><td>参数校验、<code>group_by</code>、<code>cursor</code>/<code>limit</code></td><td>加载态、空态、错误重试、加载更多</td><td>前后端分页/错误态测试</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>4. 现状与证据</h2>
+          <p>开工前检查当前 <code>master</code>、<code>spec/划线笔记.md</code> 与相关 design 文档，并检索 GitHub issue #975 与开放 PR：</p>
+          <ul>
+            <li>已存在批注数据模型、<code>webserver/handlers/annotations.py</code>、<code>AnnotationPanel.vue</code>、<code>/book/[bid]/annotations.vue</code> 与阅读器内定位；侧边栏列出与定位基础能力已具备。</li>
+            <li>GitHub issue #975 仍为 OPEN，检索开放 PR 未发现等价的“按书架分类跨书浏览”实现，因此按工单增量实现，不重复已有单书列表与定位能力。</li>
+            <li>现有书籍分类维度为书籍标签（Calibre <code>tags</code>），后端通过 <code>db.get_data_as_dict(ids=...)</code> 读取书籍标签；批注表本身不新增分类字段。</li>
+          </ul>
+        </section>
+
+        <section class="card">
+          <h2>5. 方案</h2>
+          <h3>5.1 后端只读接口</h3>
+          <ul>
+            <li>在 <code>webserver/handlers/annotations.py</code> 增加 <code>AnnotationCategoryList</code> 与 <code>AnnotationCategoryDetail</code>，并在 <code>routes()</code> 注册 <code>/api/annotations/categories</code> 与 <code>/api/annotations/categories/(.*)</code>。</li>
+            <li>可见性统一走 <code>_visible_cross_book_annotations()</code>：要求 <code>can_view_books()</code>，只取顶层、<code>rating IS NULL</code>、<code>reader_id = 当前读者 OR is_private = false</code> 的记录；非管理员通过 <code>Item</code> 外连接排除他人 <code>scope=private</code> 书籍，与 <code>library_access.can_view_book</code> 规则一致。</li>
+            <li>分类列表按可见批注书籍的标签聚合，只返回当前读者可见的分类；分类详情按 <code>book_id, id</code> 稳定排序，校验分类名长度（≤100）、<code>group_by</code>（<code>list</code>/<code>book</code>）、<code>cursor</code>/<code>limit</code>（<code>0..</code>、<code>1..100</code>），非法返回 <code>params.invalid</code>；游客返回 <code>user.need_login</code>。</li>
+            <li>删除/写入逻辑未改动；接口只读，不写访问记录、进度或批注内容。</li>
+          </ul>
+          <h3>5.2 前端界面</h3>
+          <ul>
+            <li>新增 <code>app/components/AnnotationCategoryBrowser.vue</code> 与 <code>app/pages/me/annotations-categories.vue</code>，并在 <code>app/pages/me.vue</code> 的“我的阅读”页签增加“按分类浏览”入口。</li>
+            <li>界面包含加载态、空态、错误重试、分类选择、按书籍分组（书名/作者/分类标签）的批注卡片、加载更多分页。</li>
+            <li>每条批注卡片是原生 <code>&lt;a href&gt;</code> 链接，复用现有定位机制：带 <code>cfi</code>、<code>chapter</code> 跳转 <code>/read/&lt;book_id&gt;</code>；无 <code>cfi</code> 时仍保留章节级定位入口；支持键盘聚焦、可见 focus ring、移动端换行与 <code>prefers-reduced-motion</code>。</li>
+            <li>三语文案新增到 <code>annotations.categoryBrowse.*</code> 与 <code>annotations.types.book_comment</code>，同步 <code>zh-CN</code>、<code>en-US</code>、<code>ru-RU</code>。</li>
+          </ul>
+          <h3>5.3 文档与契约</h3>
+          <ul>
+            <li>更新 <code>conf/swagger/definition.yaml</code>，补充两个只读接口路径、参数与响应。</li>
+            <li>更新 <code>spec/划线笔记.md</code> 的功能、术语、操作按钮、5.9 行为、7.2 API、7.3 关键定义、7.4 代码落点与 7.5 界面文案。</li>
+          </ul>
+          <div class="flow" aria-label="交互流程">
+            <div class="step"><b>1. 进入分类浏览</b><p>个人区域页签打开“按分类浏览”。</p></div>
+            <div class="step"><b>2. 选择书架分类</b><p>加载可见分类与批注/书籍数量，默认选中首个可用分类。</p></div>
+            <div class="step"><b>3. 浏览跨书批注</b><p>按书籍分组展示书名、作者、分类与批注摘要。</p></div>
+            <div class="step"><b>4. 一步定位</b><p>点击批注卡片跳转阅读器并携带 cfi 与 chapter。</p></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>6. 影响与风险</h2>
+          <ul>
+            <li><strong>权限风险：</strong>分类聚合必须同时过滤批注可见性与书籍可见性；已用拥有者、非管理员与隐藏私藏书测试覆盖。</li>
+            <li><strong>性能风险：</strong>分类列表与详情会按可见批注的去重书籍读取标签元数据；MVP 规模可接受，未引入全文索引或新表。</li>
+            <li><strong>兼容性：</strong>只新增路由与前端页面，未修改既有批注读写接口和返回字段。</li>
+            <li><strong>未验证项：</strong>本地 Linux Docker 不可用，后端测试通过本机 Calibre 内置 Python 加测试桩运行；Nuxt dev 在本地启动后因内存分配失败未能完成浏览器渲染验证；Chrome DevTools MCP 不在本 runner 中。QA 需在标准环境复跑并截图验收桌面/移动端。</li>
+          </ul>
+        </section>
+
+        <section class="card">
+          <h2>7. 测试结果</h2>
+          <h3>7.1 后端与接口契约</h3>
+          <ul>
+            <li><span class="verified">通过</span>：<code>tests/test_annotations.py</code> 新增分类聚合、权限隐私过滤、来源隐藏、参数校验、分页与游客拒绝用例；本地 <code>calibre-debug -e</code> 运行结果 <code>43 passed</code>。</li>
+            <li><span class="verified">通过</span>：<code>python -m pytest -q tests/test_swagger.py</code> → <code>7 passed</code>。</li>
+            <li><span class="verified">通过</span>：<code>python -m py_compile webserver/handlers/annotations.py tests/test_annotations.py</code>；<code>ruff check webserver/handlers/annotations.py</code>；<code>ruff format --check</code>。</li>
+            <li><span class="verified">通过</span>：<code>python scripts/check_spec.py</code> → <code>34 spec document(s) passed</code>。</li>
+          </ul>
+          <h3>7.2 前端测试与静态检查</h3>
+          <ul>
+            <li><span class="verified">通过</span>：<code>npx vitest run test/components/AnnotationCategoryBrowser.spec.ts test/components/AnnotationPanel.spec.ts test/utils/i18n-locale-keys.spec.ts</code> → <code>18 passed</code>（分类加载、分组、定位 href、分页、空/错误/重试状态、既有面板无回归、三语 key 同步）。</li>
+            <li><span class="verified">通过</span>：<code>npx eslint components/AnnotationCategoryBrowser.vue pages/me/annotations-categories.vue pages/me.vue</code> → <code>0 errors</code>。</li>
+            <li><span class="pending">环境相关未通过</span>：<code>LocalMdiIcons.spec.ts</code> 在未改动文件上缺少 <code>mdi-cancel</code> 等 5 个既有图标（来自 <code>AiAssistantDialog.vue</code> 等），与本次改动无关，已保留记录不扩大修改面。</li>
+            <li><span class="pending">未验证</span>：浏览器真实渲染与截图（Nuxt dev 启动后本地内存分配失败）；QA 复跑时需补桌面与 390px 移动端截图。</li>
+          </ul>
+        </section>
+
+        <section class="card">
+          <h2>8. 决策记录</h2>
+          <ul>
+            <li>采用书籍标签作为现有“书架分类”维度，不新增分类表或批注关联表；避免改变所有权模型与迁移风险。</li>
+            <li>分类列表只暴露存在可见批注的分类，避免泄露仅属于他人私藏书的标签名称。</li>
+            <li>分类详情默认 <code>group_by=list</code>，同时返回 <code>groups</code>，满足“按书籍分组或列表展示”；前端按书籍分组渲染并保留分页。</li>
+            <li>前端整张批注卡片使用原生链接，天然支持键盘、右键/中键新标签页与既有阅读器 URL 定位机制。</li>
+            <li>根据项目 <code>interface-review</code> / <code>better-interface</code> 技能对本次改动执行 full 模式自审：覆盖 Accessibility、Layout、Writing、Typography、Colors、UI；加载/空/错误/重试/390px 与 320px 换行、键盘 focus、reduced-motion、三语文案均有实现，无 actionable finding；渲染类验证按上文标记为未验证。</li>
+          </ul>
+        </section>
+      </main>
+      <footer>TB-760 · 2027-01-02 · ACTIVE</footer>
+    </div>
+  </body>
+</html>

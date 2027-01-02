@@ -16,6 +16,7 @@ definePageMeta({ middleware: 'auth' });
 const { t } = useI18n();
 const tabs = computed(() => [
     { label: t('navigation.myShelf'), to: '/me/shelf', icon: 'mdi-bookshelf' },
+    { label: t('annotations.categoryBrowse.tab'), to: '/me/annotations-categories', icon: 'mdi-tag-outline' },
     { label: t('bookLists.title'), to: '/me/book-list', icon: 'mdi-playlist-edit' },
     { label: t('messages.readingHistory'), to: '/me/history', icon: 'mdi-history' },
     { label: t('user.basicInfo'), to: '/me/account', icon: 'mdi-account-outline' },
