@@ -314,9 +314,12 @@ const socialLoginUrl = (provider) => {
     const url = withBasePath('/auth/login/' + provider);
     const doneParams = new URLSearchParams();
     if (props.returnTo) doneParams.set('redirect', props.returnTo);
-    // 顶层跳转无法携带自定义请求头，指纹绑定开启时通过回调参数 fp 传递客户端指纹。
+    // 顶层跳转无法携带自定义请求头，指纹绑定开启时通过短期 cookie 传给 /api/done/ 回调，
+    // 不把指纹拼进 URL（避免进入浏览器历史、Referer 与访问日志）。
     const fingerprint = typeof window === 'undefined' ? '' : getClientFingerprint();
-    if (fingerprint) doneParams.set('fp', fingerprint);
+    if (fingerprint && typeof document !== 'undefined') {
+        document.cookie = 'tb_fp_social=' + encodeURIComponent(fingerprint) + '; path=/; max-age=600; SameSite=Lax';
+    }
     const query = doneParams.toString();
     if (!query) return url;
 

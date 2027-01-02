@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import threading
 import time
 from collections import defaultdict
@@ -166,11 +167,16 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
 
         return '%s %s (%s) "%d %s"' % (
             self.request.method,
-            self.request.uri,
+            self._redact_sensitive_uri(self.request.uri),
             self.request.remote_ip,
             userid,
             username,
         )
+
+    @staticmethod
+    def _redact_sensitive_uri(uri):
+        """遮挡查询参数中的会话绑定指纹，避免进入访问日志。"""
+        return re.sub(r"([?&])fp=[^&]*", r"\1fp=[redacted]", uri or "")
 
     def get_argument(self, name, default=None, strip=True):
         value = super().get_argument(name, default, strip)
@@ -422,8 +428,14 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
 
     @staticmethod
     def fingerprint_valid(value):
-        """客户端指纹格式校验：非空、不超过 128 字节、不含控制字符。"""
-        if not value or len(value) > 128:
+        """客户端指纹格式校验：非空、UTF-8 编码不超过 128 字节、不含控制字符。"""
+        if not value:
+            return False
+        try:
+            size = len(value.encode("utf-8"))
+        except UnicodeError:
+            return False
+        if size > 128:
             return False
         return all(ord(ch) >= 32 and ord(ch) != 127 for ch in value)
 
@@ -433,17 +445,26 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
         raw = "%s\0%s\0%s" % (user_id, int(session_version or 0), fingerprint)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
+    def _is_social_callback_path(self):
+        path = (self.request.path or "").rstrip("/")
+        return path == "/api/done" or path.endswith("/api/done")
+
     def request_fingerprint(self):
         header = self.request.headers.get("X-Talebook-Fingerprint")
         if header:
             return header.strip()
-        # 社交登录等顶层跳转无法携带自定义请求头，前端把指纹放在回调参数 fp 中。
-        try:
-            query_fp = self.get_query_argument("fp", "")
-        except Exception:
-            query_fp = ""
-        if query_fp:
-            return query_fp.strip()
+        # 社交登录等顶层跳转无法携带自定义请求头：仅在 /api/done/ 回调路径接受
+        # 短期 cookie 或 fp 查询参数，其他路由不接受 fp 参数（避免凭据进入 URL 历史/日志）。
+        if self._is_social_callback_path():
+            try:
+                query_fp = self.get_query_argument("fp", "")
+            except Exception:
+                query_fp = ""
+            if query_fp:
+                return query_fp.strip()
+            social_fp = self.get_cookie("tb_fp_social") or ""
+            if social_fp:
+                return social_fp.strip()
         return (self.get_cookie("fingerprint") or "").strip()
 
     def _session_user_id(self):
@@ -583,6 +604,9 @@ class BaseHandler(PublicPathMixin, web.RequestHandler):
                 httponly=True,
                 samesite="Lax",
             )
+            # 社交登录临时指纹 cookie 用后即清，缩小暴露窗口。
+            if self.get_cookie("tb_fp_social"):
+                self.clear_cookie("tb_fp_social")
         return None
 
     def login_user(self, user):

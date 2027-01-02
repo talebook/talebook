@@ -454,6 +454,9 @@ class TestFingerprintBinding(TestSessionInvalidation):
         self.assertFalse(BaseHandler.fingerprint_valid("x" * 129))
         self.assertFalse(BaseHandler.fingerprint_valid("fp\x01bad"))
         self.assertFalse(BaseHandler.fingerprint_valid("fp\x7fbad"))
+        # 长度按 UTF-8 字节计数：42 个汉字 126 字节通过，43 个汉字 129 字节拒绝
+        self.assertTrue(BaseHandler.fingerprint_valid("中" * 42))
+        self.assertFalse(BaseHandler.fingerprint_valid("中" * 43))
         with mock.patch.dict(self.conf, {"SECURITY_FINGERPRINT_BINDING": True}):
             login_data, _ = self.sign_in(
                 "tb674_reader", OLD_PASSWORD, headers={"X-Talebook-Fingerprint": "x" * 129}
@@ -588,3 +591,27 @@ class TestFingerprintBinding(TestSessionInvalidation):
             response = self.protected(cookies2, headers={"X-Talebook-Fingerprint": "fp-2"})
             data = self.json_response(response)
             self.assertEqual(data["err"], "user.need_login")
+
+    def test_fp_query_param_only_accepted_on_social_callback(self):
+        """fp 查询参数仅在 /api/done/ 回调路径被接受，其他路由忽略。"""
+        from webserver.handlers.base import BaseHandler
+
+        with mock.patch.dict(self.conf, {"SECURITY_FINGERPRINT_BINDING": True}):
+            body = urlencode({"username": "tb674_reader", "password": OLD_PASSWORD})
+            response = self.fetch(
+                "/api/user/sign_in?fp=query-fp-0001",
+                method="POST",
+                body=body,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                follow_redirects=False,
+            )
+            self.assertEqual(self.json_response(response)["err"], "params.fingerprint_invalid")
+
+        self.assertEqual(
+            BaseHandler._redact_sensitive_uri("/api/done/?redirect=/&fp=secret-value"),
+            "/api/done/?redirect=/&fp=[redacted]",
+        )
+        self.assertEqual(
+            BaseHandler._redact_sensitive_uri("/api/user/info?x=1&fp=secret-value&y=2"),
+            "/api/user/info?x=1&fp=[redacted]&y=2",
+        )
