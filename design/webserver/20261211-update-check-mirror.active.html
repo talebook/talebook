@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>版本更新检查默认镜像</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { max-width: 68ch; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.25; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>版本更新检查默认镜像</h1>
+    <p>2026-12-11 · webserver · ACTIVE · TB-616</p>
+  </header>
+  <main>
+    <section>
+      <h2>原始诉求与目标</h2>
+      <p>将 <code>v4.gh-proxy.org</code> 设为 Talebook 版本更新检查的默认镜像，验证镜像可返回版本信息，并保留部署方显式配置的优先级。</p>
+    </section>
+    <section>
+      <h2>方案与影响范围</h2>
+      <p>在默认设置中提供 <code>UPDATE_CHECK_URL</code>。定时任务与管理员手动检查共用的服务在每次请求时读取合并后的值。部署方可配置完整的 Release JSON 地址，采用现有的仓库默认值、运行时配置、本地覆盖顺序。</p>
+      <p>每次检查向选定的地址发起请求。镜像不可用时沿用更新检查的错误反馈。签名应用包的 <code>sources</code> 由独立的升级加载器处理。无界面影响，系统设置页继续消费现有版本检查接口和字段。</p>
+      <p>领域规格更新 <code>spec/系统设置.md</code> 的「日志与更新」及配置定义。</p>
+    </section>
+    <section>
+      <h2>测试结果</h2>
+      <ul>
+        <li><code>python -m pytest -q -p no:cacheprovider tests/test_update_checker.py</code> 通过 7 项。</li>
+        <li>直接运行 <code>UpdateChecker.check_for_updates()</code>，默认镜像返回 HTTP 200，解析出 <code>26.12.04</code> 和对应的 GitHub 发布页。</li>
+        <li>以临时目录中的 <code>auto.py</code> 和 <code>manual.py</code> 加载实际配置，捕获服务请求，确认运行时配置覆盖默认值，本地配置覆盖运行时配置。</li>
+        <li>后端及更新检查测试文件通过 Ruff 检查和格式校验。规格检查通过 25 篇。</li>
+      </ul>
+      <p>本机 Docker 引擎未运行，未执行依赖完整 Calibre 环境的全量测试。</p>
+    </section>
+  </main>
+</body>
+</html>
