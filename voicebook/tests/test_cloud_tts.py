@@ -310,3 +310,25 @@ def test_doubao_requires_terminal_success_event(monkeypatch, tmp_path):
     transport.lines = [{"code": 0, "data": base64.b64encode(b"partial").decode()}, {"code": 20000000}]
     asyncio.run(cloud.synthesize("doubao", "text", voice, output))
     assert output.read_bytes().startswith(b"partial") or output.stat().st_size > 0
+
+
+@pytest.mark.parametrize("engine", cloud.MODELS)
+def test_preview_delivers_audio_before_provider_completion(engine, monkeypatch, tmp_path):
+    monkeypatch.setenv(cloud.KEYS[engine], "test-key")
+    transport = Transport(b"1234")
+    monkeypatch.setattr(cloud.aiohttp, "ClientSession", lambda **kwargs: transport)
+    received = []
+    path = tmp_path / "voice"
+
+    def on_audio(data):
+        assert not path.exists()
+        received.append(data)
+        # Break the terminal event after delivery. A partial preview must not become a saved take.
+        transport.frames[-1]["response"]["status"] = "failed"
+        transport.lines.pop()
+        transport.events.pop()
+
+    with pytest.raises(cloud.NarrationError):
+        asyncio.run(cloud.synthesize(engine, "你好", cloud.VOICES[engine][0][0], path, on_audio=on_audio))
+    assert received == [b"1234"]
+    assert not path.exists()

@@ -426,7 +426,7 @@ test('cast preview reads both displayed lines in the selected voice and pauses i
     const play = f.getByRole('button', { name: '试听书中对白' });
     await play.click();
     await f.getByRole('button', { name: '暂停试听' }).click();
-    expect(requests).toEqual(['要走了吗？', '等等我！'].map(text => ({ text, voice, engine: 'edgetts' })));
+    expect(requests).toEqual(['要走了吗？', '等等我！'].map(text => ({ text, voice, engine: 'edgetts', stream: true })));
     await f.getByRole('button', { name: '继续试听' }).click();
     await expect(play).toBeVisible();
     expect(requests).toHaveLength(2);
@@ -659,6 +659,55 @@ test('opens each paragraph tool in its own page and returns to the selected line
     }
 });
 
+async function holdPreviewAfterFirstPacket(page: Page) {
+    await page.addInitScript(() => {
+        const original = window.fetch;
+        window.fetch = async (url, options) => {
+            if (!String(url).endsWith('/takes')) return original(url, options);
+            const stream = new ReadableStream({
+                start(controller) {
+                    const pcm = btoa('\x10\x00'.repeat(6000));
+                    controller.enqueue(new TextEncoder().encode(JSON.stringify({ pcm }) + '\n'));
+                    options?.signal?.addEventListener('abort', () => {
+                        document.body.dataset.cancelled = 'yes';
+                        controller.close();
+                    });
+                },
+            });
+            return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson' } });
+        };
+        const start = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function (...args) {
+            if (this.context instanceof AudioContext) document.body.dataset.played = String(this.buffer?.length);
+            return start.apply(this, args);
+        };
+    });
+}
+
+test('streams the draft before the first response ends and discards incomplete takes', async ({ page }) => {
+    await holdPreviewAfterFirstPacket(page);
+    const { f, state } = await auditionProject(page);
+    await f.locator('#play').click();
+    await expect(f.locator('body')).toHaveAttribute('data-played', /[1-9]/);
+    await expect(f.locator('#playStatus')).toBeEmpty();
+    await f.locator('#play').click();
+    await expect(page.locator('body')).toHaveAttribute('data-cancelled', 'yes');
+    expect(state.revision).toBe(2);
+});
+
+test('starts cast audio before the first response ends and stops all scheduled packets on voice change', async ({ page }) => {
+    await holdPreviewAfterFirstPacket(page);
+    const { f } = await auditionProject(page, 'zh-CN', 'cast');
+    const play = f.getByRole('button', { name: '试听书中对白' });
+    await play.click();
+    await expect(f.locator('body')).toHaveAttribute('data-played', '6000');
+    await f.getByRole('button', { name: '暂停试听' }).click();
+    await expect(f.getByRole('button', { name: '继续试听' })).toBeVisible();
+    await f.locator('#firstVoice').selectOption({ label: '普通话 · 云夏 · 少年男声' });
+    await expect(page.locator('body')).toHaveAttribute('data-cancelled', 'yes');
+    await expect(play).toBeVisible();
+});
+
 test('plays immediately after one paragraph, prefetches only one and reuses saved audio on reload', async ({ page }) => {
     const { f, state, requests, replies } = await auditionProject(page);
     const play = f.locator('#play');
@@ -805,7 +854,7 @@ test('switches GPT and Doubao without leaking a key or reusing an Edge sample', 
         const chosen = f.locator(`.picker-row[title="${voice}"]`);
         const i = requests.length;
         await chosen.getByRole('button', { name: /^试听/ }).click();
-        await expect.poll(() => requests[i]).toMatchObject({ voice, engine, prompt: '低声朗读' });
+        await expect.poll(() => requests[i]).toMatchObject({ voice, engine, stream: true, prompt: '低声朗读' });
         expect(JSON.stringify(requests[i])).not.toContain('选角备注');
         replies[i]();
         await chosen.locator('.choose-voice').click();

@@ -150,9 +150,7 @@ let undoStack = [],
     selectionEnd = 0,
     zoomScale = 60,
     cursor = 0;
-let playingNode = null,
-    liveContext = null,
-    animation = 0,
+let liveContext = null,
     chosenTake = new Map(),
     ready = new Set();
 let currentLayout = [],
@@ -209,34 +207,54 @@ function isReady(c, l, vm) {
     return ready.has(regionId(c, l) + '/' + signature(l, vm));
 }
 const callLog = createCallLog({ el, button, running: (id) => isWorking(jobRuns.find((j) => j.id === id)) });
-let speechQueue = Promise.resolve();
+let speechQueue = Promise.resolve(), castAnchor;
 function cloudNotice(model) {
     if (model < 2) return '';
     return voiceCatalog.some((v) => v.engine === engines[model])
         ? tr('试听和生成会将朗读文本与提示词发送给服务商，费用由站点承担。')
         : tr('此语音服务未配置，请切换模型或联系管理员。');
 }
-function sourceSpeech(text, voice, chapter, model, prompt, role) {
+async function sourceSpeech(text, voice, chapter, model, prompt, role, output) {
     const engine = engines[model];
     if (model >= 2 && !voiceCatalog.some((v) => v.engine === engine))
         throw Error(tr('此语音服务未配置，请切换模型或联系管理员。'));
     const id = voiceOptions[voice]?.[engine] || '';
     const location = chapter == null ? tr('试听音色样例') : chapterNames[chapter];
-    return memo(speechCache, JSON.stringify([text, engine, id, prompt]), () => {
+    const parts = [];
+    const buffer = await memo(speechCache, JSON.stringify([text, engine, id, prompt]), () => {
         const task = speechQueue.then(async () => {
             await saveTask;
-            const state = remote.draft ? remote : await api(baseApi());
-            const row = state.draft?.opening;
-            if (!row) throw Error(tr('剧本准备好后即可试听此音色。'));
-            const res = await callLog.preview(() => api(baseApi() + '/line/' + row.id + '/takes', 'POST', {
-                revision: state.draft === remote.draft ? revision : state.revision,
-                preview: { text, voice: id, engine, ...(model >= 2 ? { prompt } : {}) },
+            output?.signal?.throwIfAborted();
+            if (!remote.draft && (!castAnchor || castAnchor.revision !== remote.revision)) {
+                const state = await api(baseApi());
+                if (!state.draft?.opening) throw Error(tr('剧本准备好后即可试听此音色。'));
+                castAnchor = { id: state.draft.opening.id, revision: state.revision };
+            }
+            const anchor = remote.draft ? { id: remote.draft.opening.id, revision } : castAnchor;
+            const res = await callLog.preview(() => api(baseApi() + '/line/' + anchor.id + '/takes', 'POST', {
+                revision: anchor.revision,
+                preview: { text, voice: id, engine, stream: true, ...(model >= 2 ? { prompt } : {}) },
+            }, {
+                signal: output?.signal,
+                push(data) {
+                    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+                    const samples = new Int16Array(bytes.buffer);
+                    const block = decoder.createBuffer(1, samples.length, RATE);
+                    const values = block.getChannelData(0);
+                    for (let i = 0; i < samples.length; i++) values[i] = samples[i] / 32768;
+                    parts.push(block);
+                    output?.push(block);
+                },
             }), role, location);
-            return decodeUrl(assetUrl(projectId, res.take.asset));
+            if (res.take) return decodeUrl(assetUrl(projectId, res.take.asset));
+            if (!parts.length) throw Error(tr('音频无法读取'));
+            return joinBuffers(parts);
         });
         speechQueue = task.catch(() => {});
         return task;
     });
+    if (!parts.length) output?.push(buffer);
+    return buffer;
 }
 async function decodeUrl(url) {
     return memo(decoded, url, async () => {
@@ -245,7 +263,7 @@ async function decodeUrl(url) {
         return decoder.decodeAudioData(await response.arrayBuffer());
     });
 }
-function shapeDelivery(buf, stability) {
+function shapeDelivery(buf, stability, offset = 0) {
     if (stability === 50) return buf;
     const out = blank(buf.duration),
         src = buf.getChannelData(0),
@@ -253,7 +271,7 @@ function shapeDelivery(buf, stability) {
     // The offline preview approximates delivery variation with a small, continuous timing shift.
     const depth = ((50 - stability) / 50) * (RATE * 0.007);
     for (let i = 0; i < src.length; i++) {
-        const pos = Math.min(src.length - 1, Math.max(0, i + depth * Math.sin((2 * Math.PI * i) / (RATE * 0.71))));
+        const pos = Math.min(src.length - 1, Math.max(0, i + depth * Math.sin((2 * Math.PI * (offset + i)) / (RATE * 0.71))));
         const k = Math.floor(pos),
             f = pos - k;
         dst[i] = src[k] * (1 - f) + (src[k + 1] ?? src[k]) * f;
@@ -272,8 +290,18 @@ function joinBuffers(parts, stereo = false) {
     }
     return out;
 }
+function highpass(input) {
+    const context = new OfflineAudioContext(input.numberOfChannels, input.length, input.sampleRate);
+    const source = context.createBufferSource(), filter = context.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 125;
+    source.buffer = input;
+    source.connect(filter).connect(context.destination);
+    source.start();
+    return context.startRendering();
+}
 const knownDurations = new Map();
-async function spoken(l, vm, c) {
+async function spoken(l, vm, c, output) {
     if (!l.text.trim()) throw Error(tr('请先填写空白段落。'));
     const key = signature(l, vm), prompt = linePrompt(l), model = l.model ?? projectSettings.model;
     const id = regionId(c, l);
@@ -281,20 +309,37 @@ async function spoken(l, vm, c) {
     const cached = chosen?.sig === key ? chosen : takes.get(id)?.findLast((take) => take.sig === key);
     if (cached?.buffer) {
         knownDurations.set(key, cached.buffer.duration);
+        output?.push(cached.buffer);
         return cached.buffer;
     }
+    let streamed = 0;
+    const sink = output && {
+        signal: output.signal,
+        push(block) {
+            output.push(shapeDelivery(block, l.stability ?? 50, streamed));
+            streamed += block.length;
+        },
+    };
     const buffer = await memo(speechCache, key, async () => {
         if (l.clean) {
-            const input = await spoken({ ...l, clean: false }, vm, c),
-                context = new OfflineAudioContext(input.numberOfChannels, input.length, input.sampleRate);
-            const source = context.createBufferSource(),
-                filter = context.createBiquadFilter();
-            filter.type = 'highpass';
-            filter.frequency.value = 125;
-            source.buffer = input;
-            source.connect(filter).connect(context.destination);
-            source.start();
-            return context.startRendering();
+            let previous, queue = Promise.resolve();
+            const input = await spoken({ ...l, clean: false }, vm, c, output && {
+                signal: output.signal,
+                push(block) {
+                    streamed += block.length;
+                    queue = queue.then(async () => {
+                        // Warm the offline filter with preceding samples to avoid packet-boundary clicks.
+                        const source = previous ? joinBuffers([previous, block]) : block;
+                        const filtered = await highpass(source);
+                        const out = decoder.createBuffer(1, block.length, RATE);
+                        out.copyToChannel(filtered.getChannelData(0).subarray(source.length - block.length), 0);
+                        previous = block;
+                        output.push(out);
+                    });
+                },
+            });
+            await queue;
+            return highpass(input);
         }
         if (l.recording) {
             const audio = files.get(l.recording);
@@ -303,7 +348,7 @@ async function spoken(l, vm, c) {
         }
         const chunks = [];
         const cue = engines[model] === 'doubao3' && !l.prompt?.trim() && deliveryCue(l.tagState);
-        const speak = (text) => sourceSpeech(cue ? '[' + cue + ']' + text : text, lineVoice(l, vm), c, model, prompt, roleLabel(l.role));
+        const speak = (text) => sourceSpeech(cue ? '[' + cue + ']' + text : text, lineVoice(l, vm), c, model, prompt, roleLabel(l.role), sink);
         let pos = 0;
         const boundaries = [
             ...(l.breaks || []),
@@ -311,7 +356,11 @@ async function spoken(l, vm, c) {
         ];
         for (const br of boundaries.sort((a, b) => a.at - b.at)) {
             if (br.at > pos) chunks.push(await speak(l.text.slice(pos, br.at)));
-            if (br.seconds) chunks.push(blank(br.seconds));
+            if (br.seconds) {
+                const silence = blank(br.seconds);
+                chunks.push(silence);
+                sink?.push(silence);
+            }
             pos = br.at;
         }
         if (pos < l.text.length) chunks.push(await speak(l.text.slice(pos)));
@@ -322,6 +371,7 @@ async function spoken(l, vm, c) {
     const current = l.id && draft[c]?.find((row) => row.id === l.id);
     if (signature(l, vm) !== key || (current && linePrompt(current) !== prompt))
         throw Error(tr('朗读设置已更改，请重新生成。'));
+    if (!streamed) output?.push(buffer);
     knownDurations.set(key, buffer.duration);
     return buffer;
 }
@@ -438,17 +488,20 @@ async function prepareLines(lines, vm, c) {
 async function renderAudio(lines, vm, c, settings) {
     const speech = await Promise.all(lines.map((l) => spoken(l, vm, c))),
         pos = positions(lines, vm, c);
+    return mixBuffers(lines, speech, pos, settings);
+}
+async function mixBuffers(lines, speech, pos, settings) {
     const ends = settings.tracks.map((t) => t.start + t.length);
     const end = Math.max(0.01, pos.at(-1)?.end || 0, ...ends);
     const offline = new OfflineAudioContext(2, Math.ceil(end * RATE), RATE);
-    function add(buffer, start, vol, offset = 0, length = buffer.duration, fadeIn = 0, fadeOut = 0) {
+    function add(buffer, start, vol, offset = 0, length = buffer.duration, fadeIn = 0, fadeOut = 0, elapsed = 0) {
         const node = offline.createBufferSource(),
             gain = offline.createGain();
         node.buffer = buffer;
-        gain.gain.setValueAtTime(fadeIn ? 0 : vol, start);
-        const attack = Math.min(fadeIn, length),
+        gain.gain.setValueAtTime(fadeIn ? vol * Math.min(1, elapsed / fadeIn) : vol, start);
+        const attack = Math.min(Math.max(0, fadeIn - elapsed), length),
             release = Math.min(fadeOut, length - attack);
-        if (attack) gain.gain.linearRampToValueAtTime(vol, start + attack);
+        if (attack) gain.gain.linearRampToValueAtTime(vol * ((elapsed + attack) / fadeIn), start + attack);
         if (release) {
             gain.gain.setValueAtTime(vol, start + length - release);
             gain.gain.linearRampToValueAtTime(0, start + length);
@@ -466,6 +519,7 @@ async function renderAudio(lines, vm, c, settings) {
                 b.duration,
                 lines[i].fadeIn || 0,
                 lines[i].fadeOut || 0,
+                pos[i].elapsed || 0,
             ),
         );
     for (const t of settings.tracks) if (!t.muted) add(files.get(t.asset), t.start, t.volume, t.offset, t.length);
@@ -483,6 +537,7 @@ async function renderAudio(lines, vm, c, settings) {
     return { out, pos };
 }
 function stopAudio(redraw = true) {
+    playback?.output?.stop();
     playback?.resetCast?.();
     const sample = playback?.sampleButton;
     if (sample) {
@@ -491,15 +546,6 @@ function stopAudio(redraw = true) {
         sample.replaceChildren(icon('play'), sample.dataset.sample ? '' : tr('试听'));
     }
     ++playToken;
-    cancelAnimationFrame(animation);
-    if (playingNode) {
-        playingNode.onended = null;
-        try {
-            playingNode.stop();
-        } catch {}
-        playingNode.disconnect();
-        playingNode = null;
-    }
     audio.pause();
     audio.onended = null;
     audio.onerror = null;
@@ -515,63 +561,119 @@ function unlockAudio() {
     liveContext ??= new AudioContext();
     return liveContext.resume();
 }
-async function sound(buffer, offset, onTick, finish, token, level = 1, sampleRate = 1) {
-    if (token !== playToken) return;
-    await unlockAudio();
-    if (token !== playToken) return;
-    const node = liveContext.createBufferSource();
-    node.buffer = buffer;
-    const speed = playback?.kind === 'draft' ? rate : sampleRate;
-    node.playbackRate.value = speed;
+// Schedule packets on the audio clock. A gap in delivery is not the end of a preview.
+function previewOutput(token, speed = 1, level = 1) {
+    const nodes = new Set();
+    const controller = new AbortController();
     const gain = liveContext.createGain();
     gain.gain.value = level;
-    node.connect(gain).connect(liveContext.destination);
-    playingNode = node;
-    offset = Math.max(0, Math.min(offset, Math.max(0, buffer.duration - 0.002)));
-    const started = liveContext.currentTime;
-    node.onended = () => {
-        if (token === playToken) {
+    gain.connect(liveContext.destination);
+    let until = 0, complete = false, after, elapsed = 0;
+    let mediaSource, modulation;
+    function drained() {
+        if (complete && !nodes.size && token === playToken) {
             stopAudio();
-            finish?.();
+            after?.();
         }
+    }
+    const output = {
+        signal: controller.signal,
+        playSample(url, stability) {
+            const player = new Audio(url);
+            output.media = player;
+            player.playbackRate = speed;
+            mediaSource = liveContext.createMediaElementSource(player);
+            if (stability === 50) mediaSource.connect(gain);
+            else {
+                const delay = liveContext.createDelay();
+                const depth = liveContext.createGain();
+                depth.gain.value = (stability - 50) * 0.007;
+                delay.delayTime.value = Math.abs(depth.gain.value);
+                modulation = liveContext.createOscillator();
+                modulation.frequency.value = speed / 0.71;
+                modulation.connect(depth).connect(delay.delayTime);
+                modulation.start();
+                mediaSource.connect(delay).connect(gain);
+            }
+            player.onended = () => stopAudio();
+            player.onerror = () => {
+                stopAudio();
+                sayStatus(tr('音频无法读取'));
+            };
+            return player.play();
+        },
+        started: false,
+        paused: false,
+        push(buffer, offset = 0, duration = buffer.duration - offset) {
+            if (token !== playToken || duration <= 0) return;
+            const node = liveContext.createBufferSource();
+            node.buffer = buffer;
+            node.playbackRate.value = speed;
+            node.connect(gain);
+            nodes.add(node);
+            node.onended = () => {
+                nodes.delete(node);
+                drained();
+            };
+            const start = Math.max(liveContext.currentTime + 0.025, until);
+            node.start(start, offset, duration);
+            until = start + duration / speed;
+            if (output.tick) {
+                const base = elapsed;
+                elapsed += duration;
+                function frame() {
+                    if (token !== playToken) return;
+                    const t = (liveContext.currentTime - start) * speed;
+                    if (t >= 0) output.tick(base + Math.min(t, duration));
+                    if (t < duration) requestAnimationFrame(frame);
+                }
+                requestAnimationFrame(frame);
+            }
+            if (!output.started) output.onstart?.();
+            output.started = true;
+        },
+        finish(callback) {
+            after = callback;
+            complete = true;
+            drained();
+        },
+        stop() {
+            if (!complete) controller.abort();
+            if (output.media) {
+                output.media.onended = output.media.onerror = null;
+                output.media.pause();
+                output.media.removeAttribute('src');
+                output.media.load();
+                mediaSource.disconnect();
+                modulation?.stop();
+            }
+            for (const node of nodes) {
+                node.onended = null;
+                node.stop();
+                node.disconnect();
+            }
+            gain.disconnect();
+            if (output.paused) liveContext.resume();
+        },
     };
-    node.start(0, offset);
-    function frame() {
-        if (token !== playToken) return;
-        onTick?.(Math.min(buffer.duration, offset + (liveContext.currentTime - started) * speed));
-        animation = requestAnimationFrame(frame);
-    }
-    frame();
+    playback.output = output;
+    return output;
 }
-async function playBook(lines, vm, c, start, kind, editionMix) {
-    stopAudio();
-    const token = playToken;
-    playback = { kind };
-    byId('audioMsg').textContent = '';
-
-    try {
-        await unlockAudio();
-        const settings = editionMix || releasedMix[c];
-        const snapshot = copy(lines),
-            map = [...vm];
-        const rendered = await renderAudio(snapshot, map, c, copy(settings));
-        if (token !== playToken) return;
-        const offset = rendered.pos[start]?.start || 0;
-        await sound(rendered.out, offset, null, null, token);
-    } catch (e) {
-        if (token === playToken) {
-            stopAudio();
-            sayStatus(e.message);
-        }
-    }
-}
-async function voiceSample(v, role) {
+async function voiceSample(v, role, output, stability = 50) {
     const option = voiceOptions[v];
     const sample = projectSettings.model === 1 ? option?.qwenSample : projectSettings.model === 0 ? option?.sample : null;
-    if (sample) return decodeUrl(sample);
+    if (sample) {
+        await output.playSample(sample, stability);
+        if (playback?.output === output) {
+            output.started = true;
+            output.onstart?.();
+        }
+        return;
+    }
     const example = voiceLanguage.code === 'zh' ? '你好，欢迎收听有声书。窗外的雨终于停了。' :
         (remote.draft?.opening?.text || bookName);
-    return sourceSpeech(example, v, null, projectSettings.model, linePrompt({ role }), roleLabel(role));
+    await sourceSpeech(example, v, null, projectSettings.model, linePrompt({ role }), roleLabel(role), output);
+    output.finish();
 }
 function castPreviewButton(r, samples) {
     const lines = samples.map(([, text]) => text);
@@ -585,13 +687,16 @@ function castPreviewButton(r, samples) {
     resetCast();
     async function toggle() {
         if (playback?.resetCast === resetCast) {
-            if (!playingNode) return stopAudio();
-            if (liveContext.state === 'running') await liveContext.suspend();
+            const output = playback.output;
+            if (!output?.started) return stopAudio();
+            output.paused = !output.paused;
+            if (output.media) {
+                if (output.paused) output.media.pause();
+                else await output.media.play();
+            } else if (output.paused) await liveContext.suspend();
             else await liveContext.resume();
-            if (playback?.resetCast === resetCast) {
-                const paused = liveContext.state === 'suspended';
-                control.replaceChildren(icon(paused ? 'play' : 'pause'), paused ? tr('继续试听') : tr('暂停试听'));
-            }
+            if (playback?.output === output)
+                control.replaceChildren(icon(output.paused ? 'play' : 'pause'), output.paused ? tr('继续试听') : tr('暂停试听'));
             return;
         }
         stopAudio();
@@ -601,15 +706,14 @@ function castPreviewButton(r, samples) {
         try {
             await unlockAudio();
             if (token !== playToken) return;
-            const parts = [];
-            if (!useLines()) parts.push(await voiceSample(voices[r], r));
-            else for (const text of lines) {
+            const output = previewOutput(token, speechRate(profiles[r].speed));
+            output.onstart = () => control.replaceChildren(icon('pause'), tr('暂停试听'));
+            if (!useLines()) return await voiceSample(voices[r], r, output);
+            for (const text of lines) {
                 if (token !== playToken) return;
-                parts.push(await sourceSpeech(text, voices[r], null, projectSettings.model, linePrompt({ role: r }), roleLabel(r)));
+                await sourceSpeech(text, voices[r], null, projectSettings.model, linePrompt({ role: r }), roleLabel(r), output);
             }
-            if (token !== playToken) return;
-            await sound(joinBuffers(parts), 0, null, null, token, 1, speechRate(profiles[r].speed));
-            if (token === playToken) control.replaceChildren(icon('pause'), tr('暂停试听'));
+            output.finish();
         } catch (e) {
             if (token !== playToken) return;
             stopAudio();
@@ -647,92 +751,118 @@ async function playDraft() {
     let i = initialLayout.findIndex((p) => p.end > cursor);
     let at = cursor;
     if (i === -1) i = lines.length;
-    let nextSpeech;
     playback = { kind: 'draft' };
     updateCursor();
     try {
         await unlockAudio();
         if (requested !== playToken) return;
-        async function part(index) {
+        // Prefetch at most one line. If playback catches up, forward its remaining packets live.
+        function prepare(line) {
+            const pending = { blocks: [] };
+            pending.result = spoken(line, vm, c, {
+                signal: playback.output.signal,
+                push(block) {
+                    if (pending.send) pending.send(block);
+                    else pending.blocks.push(block);
+                },
+            }).then(buffer => ({ buffer }), error => ({ error }));
+            return pending;
+        }
+        async function part(index, pending) {
             const session = playToken;
-            playback = { kind: 'draft' };
+            const line = lines[index];
+            playback = { kind: 'draft', preparing: line && !isReady(c, line, vm) && !line.recording };
+            updateCursor();
             try {
-                const line = lines[index];
-                if (line) {
-                    playback.preparing = !isReady(c, line, vm) && !line.recording;
+                const output = previewOutput(session, rate);
+                const start = index === 0 ? 0 : positions(lines, vm, c)[index - 1].end;
+                const origin = at;
+                output.tick = (t) => {
+                    cursor = origin + t;
                     updateCursor();
-                    const pending = nextSpeech;
-                    nextSpeech = null;
-                    const result = pending ? await pending : { buffer: await spoken(line, vm, c) };
+                };
+                output.onstart = () => {
+                    playback.preparing = false;
+                    if (line) {
+                        selected = index;
+                        cast = line.role;
+                        paintSelection();
+                        renderPanel();
+                        renderTrack();
+                        renderEditorStatus();
+                    }
+                    updateCursor();
+                };
+                let time = start;
+                async function mixBlock(block, gap, last) {
+                    if (session !== playToken) return;
+                    const end = time + gap + block.duration;
+                    if (end > at) {
+                        const tracks = [];
+                        for (const t of layers.tracks) {
+                            const left = Math.max(time, t.start), right = Math.min(end, t.start + t.length);
+                            if (right > left) tracks.push({
+                                ...t, start: left - time, offset: t.offset + left - t.start, length: right - left,
+                            });
+                        }
+                        const offset = Math.max(0, at - time);
+                        const elapsed = Math.max(0, time - start - (line?.gap || 0));
+                        const part = { ...line, fadeOut: last ? line?.fadeOut : 0 };
+                        const { out } = await mixBuffers([part], [block], [{ start: gap, end: end - time, elapsed }], { ...layers, tracks });
+                        output.push(out, offset);
+                    }
+                    time = end;
+                }
+                if (line) {
+                    pending ??= prepare(line);
+                    let blocks = [], frames = 0, queue = Promise.resolve();
+                    function flush(count, last) {
+                        const batch = blocks.splice(0, count);
+                        if (!batch.length) return;
+                        const block = batch.length === 1 ? batch[0] : joinBuffers(batch);
+                        frames -= block.length;
+                        queue = queue.then(() => mixBlock(block, time === start ? line.gap || 0 : 0, last));
+                    }
+                    pending.send = (block) => {
+                        if (session !== playToken) return;
+                        blocks.push(block);
+                        frames += block.length;
+                        // Keep only the fade-out tail until the final duration is known.
+                        const hold = RATE * (line.fadeOut || 0);
+                        if (frames < hold + RATE * 0.08) return;
+                        let count = blocks.length, tail = 0;
+                        while (count && tail < hold) tail += blocks[--count].length;
+                        flush(count, false);
+                    };
+                    for (const block of pending.blocks) pending.send(block);
+                    pending.blocks.length = 0;
+                    const result = await pending.result;
                     if (session !== playToken) return;
                     if (result.error) throw result.error;
-                    if (!isReady(c, line, vm)) snapshotTake(c, line, vm, result.buffer);
-                    playback.preparing = false;
-                }
-                const layout = positions(lines, vm, c),
-                    start = index === 0 ? 0 : layout[index - 1].end;
-                const end = line ? layout[index].end : Math.max(start, ...layers.tracks.map((t) => t.start + t.length));
-                if (end - at <= 0.001) {
-                    if (line && index + 1 < lines.length) {
-                        at = end;
-                        return part(index + 1);
+                    flush(blocks.length, true);
+                    if (!isReady(c, line, vm)) {
+                        snapshotTake(c, line, vm, result.buffer);
+                        renderTrack();
+                        renderEditorStatus();
                     }
-                    stopAudio();
-                    return;
+                    await queue;
+                } else {
+                    const end = Math.max(start, ...layers.tracks.map(t => t.start + t.length));
+                    if (end > start) await mixBlock(blank(end - start), 0, true);
                 }
-                const clips = [];
-                for (const t of layers.tracks) {
-                    const left = Math.max(start, t.start),
-                        right = Math.min(end, t.start + t.length);
-                    if (right > left)
-                        clips.push({
-                            ...t,
-                            start: left - start,
-                            offset: t.offset + (left - t.start),
-                            length: right - left,
-                        });
-                }
-                const { out } = await renderAudio(line ? [line] : [], vm, c, { ...layers, tracks: clips });
                 if (session !== playToken) return;
-                if (line) {
-                    selected = index;
-                    cast = line.role;
-                    paintSelection();
-                    renderPanel();
-                    renderTrack();
-                    renderEditorStatus();
-                }
-                await sound(
-                    out,
-                    Math.max(0, at - start),
-                    (t) => {
-                        cursor = start + t;
-                        updateCursor();
-                    },
-                    () => {
-                        at = end;
-                        cursor = end;
-                        if (stopAfterParagraph || !line) {
-                            updateCursor();
-                            return;
-                        }
-                        if (index + 1 < lines.length || layers.tracks.some((t) => t.start + t.length > end + 0.002)) {
-                            part(index + 1);
-                            return;
-                        }
-                        cursor = 0;
-                        updateCursor();
-                    },
-                    session,
-                );
-                // Never hold up the current paragraph or generate beyond the next one.
                 const next = lines[index + 1];
-                if (session === playToken && lookAhead && !stopAfterParagraph && next) {
-                    nextSpeech = spoken(next, vm, c).then(
-                        (buffer) => ({ buffer }),
-                        (error) => ({ error }),
-                    );
-                }
+                const ahead = lookAhead && !stopAfterParagraph && next ? prepare(next) : null;
+                output.finish(() => {
+                    at = time;
+                    cursor = time;
+                    if (!stopAfterParagraph && line) {
+                        if (next || layers.tracks.some(t => t.start + t.length > time + 0.002))
+                            return part(index + 1, ahead);
+                        cursor = 0;
+                    }
+                    updateCursor();
+                });
             } catch (err) {
                 if (session === playToken) {
                     stopAudio();
@@ -1757,9 +1887,15 @@ function roleDetail(box, r) {
     };
     stability.oninput = () => paint(stability);
     function audition(id, control) {
-        return auditionSample(control, tr('停止角色试听'),
-            async () => shapeDelivery(await voiceSample(id, r), +stability.value),
-            +volume.value / 100, speechRate(speed.querySelector('select').value));
+        return auditionSample(control, tr('停止角色试听'), async (output) => {
+            const push = output.push;
+            let offset = 0;
+            output.push = (block) => {
+                push(shapeDelivery(block, +stability.value, offset));
+                offset += block.length;
+            };
+            await voiceSample(id, r, output, +stability.value);
+        }, +volume.value / 100, speechRate(speed.querySelector('select').value));
     }
     function pickVoice(suggested) {
         const body = modal(suggested ? tr('按描述选择音色') : tr('选择角色音色')),
@@ -2415,22 +2551,10 @@ function openTool(i, l) {
             true,
         );
     }
-    function listen(label, line) {
-        return button(
-            label,
-            'btn',
-            async (e) => {
-                const control = e.currentTarget;
-                try {
-                    await unlockAudio();
-                    const audio = await spoken(line, voices, c);
-                    if (control.isConnected) listenBuffer(audio);
-                } catch (error) {
-                    sayStatus(error.message);
-                }
-            },
-            'play',
-        );
+    function listen(label, getLine) {
+        return button(label, 'btn', () => {
+            previewLine(getLine(), voices, c).catch((error) => sayStatus(error.message));
+        }, 'play');
     }
     if (i === 0) {
         const text = el('textarea', 'tool-text');
@@ -2448,8 +2572,8 @@ function openTool(i, l) {
     if (i === 1) {
         body.append(
             el('p', 'remain', tr('离线预览可减弱低频杂音。人声分离需要在线模型。')),
-            listen(tr('试听原音'), { ...l, clean: false }),
-            listen(tr('试听处理后'), { ...l, clean: true }),
+            listen(tr('试听原音'), () => ({ ...l, clean: false })),
+            listen(tr('试听处理后'), () => ({ ...l, clean: true })),
         );
         apply(l.clean ? tr('恢复原音') : tr('应用降噪'), () => {
             if (l.clean) delete l.clean;
@@ -2459,23 +2583,12 @@ function openTool(i, l) {
     }
     if (i === 2) {
         let voice = lineVoice(l, voices);
-        const select = makeSelect(tr('目标音色'), voiceLabels(), voice, (v) => (voice = v), 'toolVoice');
-        body.append(el('p', 'remain', tr('按本段文字试听所选音色，应用后仅覆盖本段。')), select);
-        const preview = button(
-            tr('试听'),
-            'btn',
-            async () => {
-                try {
-                    await unlockAudio();
-                    const audio = await spoken({ ...l, recording: null, voice }, voices, c);
-                    if (preview.isConnected) listenBuffer(audio);
-                } catch (e) {
-                    sayStatus(e.message);
-                }
-            },
-            'play',
-        );
-        body.append(preview);
+        const select = makeSelect(tr('目标音色'), voiceLabels(), voice, (v) => {
+            stopAudio();
+            voice = v;
+        }, 'toolVoice');
+        body.append(el('p', 'remain', tr('按本段文字试听所选音色，应用后仅覆盖本段。')), select,
+            listen(tr('试听'), () => ({ ...l, recording: null, voice })));
         apply(tr('应用音色'), () => {
             delete l.recording;
             (l.overrides ??= {}).voice = true;
@@ -2607,7 +2720,8 @@ async function auditionSample(control, stopLabel, load, level, speed) {
     }
     try {
         await unlockAudio();
-        await sound(await load(), 0, null, null, token, level, speed);
+        if (token !== playToken) return;
+        await load(previewOutput(token, speed, level));
     } catch (e) {
         if (playToken === token) {
             stopAudio();
@@ -2654,7 +2768,10 @@ function effectsPanel(box) {
             const load = () => decodeUrl('./effects/' + id + '.wav');
             const row = el('div', 'effect-row');
             const play = button('', 'icon-btn', () =>
-                auditionSample(play, tr('停止') + ' ' + name, load, 0.45, 1), 'play');
+                auditionSample(play, tr('停止') + ' ' + name, async (output) => {
+                    output.push(await load());
+                    output.finish();
+                }, 0.45, 1), 'play');
             play.dataset.sample = name;
             play.setAttribute('aria-label', tr('试听') + (locale === 'zh-CN' ? '' : ' ') + name);
             play.setAttribute('aria-pressed', 'false');
@@ -3265,11 +3382,40 @@ function downloadLink(name, blob) {
     a.addEventListener('click', () => sayStatus(tr('已请求下载 ') + name));
     return a;
 }
-function listenBuffer(buffer, level = 1, speed = 1) {
+async function previewLine(line, vm, c, level = 1) {
     stopAudio();
     const token = playToken;
     playback = { kind: 'take' };
-    sound(buffer, 0, null, null, token, level, speed).catch((e) => sayStatus(e.message));
+    try {
+        await unlockAudio();
+        if (token !== playToken) return;
+        const output = previewOutput(token, 1, level);
+        const buffer = await spoken(line, vm, c, output);
+        if (token !== playToken) return;
+        output.finish();
+        return buffer;
+    } catch (error) {
+        if (token !== playToken) return;
+        stopAudio();
+        throw error;
+    }
+}
+async function listenBuffer(buffer) {
+    stopAudio();
+    const token = playToken;
+    playback = { kind: 'take' };
+    try {
+        await unlockAudio();
+        if (token !== playToken) return;
+        const output = previewOutput(token);
+        output.push(buffer);
+        output.finish();
+    } catch (error) {
+        if (token === playToken) {
+            stopAudio();
+            sayStatus(error.message);
+        }
+    }
 }
 function takeDialog(c, l) {
     const body = modal(tr('段落生成历史')),
@@ -3389,7 +3535,8 @@ async function generateSelected() {
                     .filter((b) => b.at > start && b.at < end)
                     .map((b) => ({ ...b, at: b.at - start })),
             };
-            const [whole, part] = await Promise.all([spoken(snap, vm, c), spoken(fragment, vm, c)]);
+            if (!await previewLine(fragment, vm, c, l.roleVolume ?? 1)) return;
+            const whole = await spoken(snap, vm, c);
             if (screenName !== 'studio' || chapter !== c || currentLines()[selected] !== l || l.text !== snap.text)
                 return;
             remember();
@@ -3397,20 +3544,19 @@ async function generateSelected() {
             const take = snapshotTake(c, l, vm, whole);
             take.range = [start, end];
             refreshDraft();
-            listenBuffer(part, l.roleVolume ?? 1);
             sayStatus(tr('选区已生成，完整段落已保存到生成历史。'));
             return;
         }
         const snapshot = copy(l),
             vm = [...voices],
-            b = await spoken(snapshot, vm, c);
+            b = await previewLine(snapshot, vm, c, l.roleVolume ?? 1);
+        if (!b) return;
         snapshotTake(c, snapshot, vm, b);
         if (screenName === 'studio') {
             renderPanel();
             renderTrack();
             renderEditorStatus();
         }
-        listenBuffer(b, l.roleVolume ?? 1);
         sayStatus(tr('已生成') + label);
     } catch (e) {
         sayStatus(e.message);
@@ -5340,6 +5486,7 @@ function casting(preview) {
     firstPhase = 'cast';
     if (preview) {
         previewJob = remote.jobs[0].id;
+        castAnchor = null;
         previewVoices.clear();
         previewProfiles.clear();
         baseCharacters = preview.characters;

@@ -2076,6 +2076,10 @@ paths:
                     description: 试听合成成功或失败时返回当次调用明细，不随历史录音保存。
                     items:
                       $ref: '#/components/schemas/AudiobookStudioCall'
+            application/x-ndjson:
+              schema:
+                type: string
+                description: 指定有效音色并启用流式试听时，每行 pcm 为 Base64 编码的 24 kHz 单声道有符号 16 位小端采样。末行为 err=ok 及 done=true，末行包含本次 calls，失败以 err 和 msg 结束。校验错误、未指定音色或自定义命令使用 JSON 响应。
       requestBody:
         required: true
         content:
@@ -2093,6 +2097,7 @@ paths:
                     text: {type: string}
                     engine: {type: string, enum: [edgetts, qwen3tts, openai, doubao, doubao3]}
                     voice: {type: string}
+                    stream: {type: boolean, default: false, description: 按音频块推送临时试听，不保存为段落历史。}
                     prompt: {type: string, maxLength: 500, description: GPT 和豆包临时试听使用的实际朗读提示词，留空不使用指令}
                     direction: {type: string, maxLength: 500, deprecated: true, description: 兼容旧客户端，优先读取 prompt}
                 selection:
