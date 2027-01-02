@@ -313,9 +313,9 @@ async function fetchItems() {
 }
 
 async function copyLink(item) {
-    const url = typeof window !== 'undefined'
+    const url = item.url || (typeof window !== 'undefined'
         ? `${window.location.origin}${withBasePath(item.path)}`
-        : item.path;
+        : item.path);
     const ok = await copyText(url);
     if (ok) {
         if ($alert) $alert('success', t('share.copied'));

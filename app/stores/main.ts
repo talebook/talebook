@@ -35,6 +35,7 @@ export const useMainStore = defineStore('main', () => {
   })
 
   const sys = ref({
+    site_url: '',
     socials: [],
     allow: {},
     footer: '',

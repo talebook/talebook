@@ -127,6 +127,18 @@ class TestBookShareAPI(TestWithUserLogin):
         self.assertIsNone(self.json(f"/api/admin/share/book/{BID_EPUB}")["share"])
         self.assertEqual(self.json(f"/api/admin/share/{share['id']}/delete", method="POST", body="")["err"], "share.not_found")
 
+    def test_admin_share_payload_uses_explicit_site_url(self):
+        with mock.patch.dict("webserver.handlers.base.CONF", {"SITE_URL": "https://books.example.com/team/books/"}):
+            created = self.create_share()
+            detail = self.json(f"/api/admin/share/book/{BID_EPUB}")
+            listing = self.json("/api/admin/shares?start=0&limit=10")
+        token = created["share"]["token"]
+        expected = f"https://books.example.com/team/books/s/{token}"
+        self.assertEqual(created["share"]["url"], expected)
+        self.assertEqual(detail["share"]["url"], expected)
+        row = next(item for item in listing["shares"] if item["id"] == created["share"]["id"])
+        self.assertEqual(row["url"], expected)
+
     def test_admin_endpoints_require_admin(self):
         share = self.create_share()["share"]
         with self.as_guest():

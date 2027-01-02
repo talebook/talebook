@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>site_url 信任反向代理头 · ACTIVE</title>
+<title>site_url 显式外网地址与反向代理头 · ACTIVE</title>
 <style>
   :root { color-scheme: light dark; }
   body { font: 15px/1.7 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; max-width: 960px; margin: 0 auto; padding: 24px; color: #1f2328; background: #fff; }
@@ -23,9 +23,9 @@
 </style>
 </head>
 <body>
-<h1>site_url 信任反向代理头</h1>
+<h1>site_url 显式外网地址与反向代理头</h1>
 <div class="meta">
-  <span><span class="badge active">ACTIVE</span> 待实现</span>
+  <span><span class="badge active">ACTIVE</span> SITE_URL 已实现；TRUSTED_PROXIES 未纳入本次范围</span>
   <span>创建日期：2026-07-16</span>
   <span>所属模块：webserver</span>
   <span>需求来源：Issue #498（"希望能够增加设置外网 ip+port 的功能"）</span>
@@ -35,12 +35,12 @@
 <blockquote>
 希望能够增加设置外网 ip+port 的功能，以便在发送激活邮件等操作时，正确地发送外网地址。
 </blockquote>
-<p>当前 <code>self.site_url = self.request.protocol + "://" + host</code>（<code>webserver/handlers/base.py:194</code>）直接采用请求的 <code>Host</code> 头。Nginx / Caddy / Traefik 反向代理后，Tornado 看到的协议是 HTTP、host 是容器端口，发出去的激活邮件链接就会指向 <code>http://192.168.x.x:8080/...</code>，用户在公网无法点击。</p>
+<p>当前 <code>self.site_url</code> 由 <code>webserver/handlers/base.py</code> 的 <code>set_hosts()</code> 直接从请求协议、<code>X-Forwarded-Host</code>（或 <code>Host</code>）与 <code>BASE_PATH</code> 推导。Nginx / Caddy / Traefik 反向代理后，Tornado 看到的协议是 HTTP、host 是容器端口，发出去的激活邮件链接就会指向 <code>http://192.168.x.x:8080/...</code>，用户在公网无法点击。</p>
 
 <h2>2. 目标</h2>
 <ul>
-  <li>按业界惯例：仅当请求来自可信代理（由 <code>TRUSTED_PROXIES</code> 配置）时，信任 <code>X-Forwarded-Proto</code> 和 <code>X-Forwarded-Host</code>。</li>
-  <li>支持显式覆盖：新增 <code>SITE_URL</code> 配置，优先级最高（避免误用反代头）。</li>
+  <li>本次实现工单范围内部分：新增管理员可配置的显式外网访问地址 <code>SITE_URL</code>，解析时优先级最高。</li>
+  <li>留空时保持现有请求与反向代理头推导行为，老部署零行为变化；可信代理 CIDR 校验（<code>TRUSTED_PROXIES</code>）未纳入本次范围，后续单独评估。</li>
   <li>不改任何业务调用方——继续用 <code>self.site_url</code>。</li>
 </ul>
 
@@ -48,28 +48,14 @@
 <table>
 <thead><tr><th>键</th><th>类型</th><th>默认</th><th>说明</th></tr></thead>
 <tbody>
-<tr><td><code>SITE_URL</code></td><td>str</td><td>空</td><td>显式覆盖，例如 <code>https://books.example.com</code>。留空则按反代头或请求头推断。</td></tr>
-<tr><td><code>TRUSTED_PROXIES</code></td><td>list[str]</td><td><code>["127.0.0.1", "::1"]</code></td><td>可信代理 IP / CIDR。仅这些 IP 来的请求才会被允许覆盖。</td></tr>
+<tr><td><code>SITE_URL</code></td><td>str</td><td>空</td><td>显式覆盖，例如 <code>https://books.example.com</code>。保存时校验并规范化：仅 http/https、禁止凭据/查询串/片段、去除尾部斜杠、允许子路径前缀。留空则按请求头推断。</td></tr>
 </tbody>
 </table>
-<p>两个键加入 <code>webserver/handlers/admin.py</code> 的 KEYS 白名单，写入 <code>/data/books/settings/auto.py</code>。</p>
+<p><code>SITE_URL</code> 加入 <code>webserver/handlers/admin.py</code> 的 KEYS 白名单，写入 <code>/data/books/settings/auto.py</code>，并在管理后台通用设置的基础信息中提供输入框与说明。</p>
 
 <h2>4. 解析逻辑</h2>
-<p>修改 <code>webserver/handlers/base.py:192-194</code> 的 <code>site_url</code> 计算：</p>
-<pre>def _compute_site_url(self):
-    explicit = CONF.get("SITE_URL", "").strip()
-    if explicit:
-        return explicit.rstrip("/")
-
-    remote = self.request.remote_ip or ""
-    trusted = any(_cidr_match(remote, cidr) for cidr in CONF.get("TRUSTED_PROXIES", []))
-    if trusted:
-        proto = self.request.headers.get("X-Forwarded-Proto", self.request.protocol).split(",")[0].strip()
-        host = self.request.headers.get("X-Forwarded-Host", self.request.host).split(",")[0].strip()
-        return f"{proto}://{host}"
-
-    return f"{self.request.protocol}://{self.request.host}"</pre>
-<p><code>_cidr_match</code> 用 <code>ipaddress.ip_network</code> 实现一次，支持单 IP 和 <code>10.0.0.0/8</code>。</p>
+<p>新增 <code>webserver/site_url.py</code> 作为统一解析入口：<code>normalize_site_url()</code> 负责校验与规范化；<code>configured_site_url(conf, base_path)</code> 返回有效配置（无效值静默回退）；<code>resolve_site_url(conf, request, base_path)</code> 在配置合法时优先返回配置地址，否则保持 <code>request.protocol + "://" + host + base_path</code> 的既有推导。若部署设置了 <code>BASE_PATH</code> 而配置地址未带路径，会自动补上基础路径；配置地址已含子路径时原样使用。</p>
+<p><code>BaseHandler.set_hosts()</code>、<code>KoboBaseHandler.public_origin()</code>、助手链接与分享链接统一取用该解析结果，避免各 handler 各自拼请求头。</p>
 
 <h2>5. 影响范围</h2>
 <table>
@@ -88,18 +74,19 @@
   <li>不记录 / 不告警 site_url 被改写；调试时通过日志打印 <code>remote_ip</code> + 解析结果即可。</li>
 </ul>
 
-<h2>7. 测试计划（待验证）</h2>
+<h2>7. 测试计划与结果</h2>
 <table>
 <thead><tr><th>层级</th><th>用例</th></tr></thead>
 <tbody>
-<tr><td>单元</td><td><code>tests/test_base.py</code>：四种组合（SITE_URL 优先 / 可信代理 + 有头 / 可信代理 + 无头 / 不可信代理）</td></tr>
-<tr><td>CIDR</td><td>单 IP、<code>/24</code>、IPv6、IPv4-mapped IPv6</td></tr>
-<tr><td>端到端</td><td>用 mock 起一个请求，<code>X-Forwarded-Proto: https</code> + <code>X-Forwarded-Host: books.example.com</code>，断言激活邮件链接正确</td></tr>
+<tr><td>单元</td><td><code>tests/test_site_url.py</code>：配置优先、留空回退、子路径拼接、各类非法值（凭据、查询串、片段、非 http/https、非法端口等）与规范化</td></tr>
+<tr><td>设置接口</td><td><code>tests/test_admin.py</code> 或 <code>tests/test_site_url.py</code>：管理员保存合法值并持久化、非法值返回 <code>params.site_url</code>、非管理员被拒绝、留空恢复默认</td></tr>
+<tr><td>链接集成</td><td>配置生效时激活邮件、分享链接、OPDS/Kobo 绝对地址使用显式地址；未配置时仍按请求头推导</td></tr>
+<tr><td>前端</td><td><code>app/test/components/BookShareDialog.spec.ts</code>：优先使用服务端返回的分享地址或站点外网地址</td></tr>
 </tbody>
 </table>
-<p class="todo">实现完成后回写实际跑通的命令和结果。</p>
+<p class="todo">已实现并完成本地相关测试，结果记录在工单。</p>
 
 <h2>8. 风险</h2>
 <div class="warn">
-  误把 <code>TRUSTED_PROXIES</code> 设为 <code>0.0.0.0/0</code> 会让任意客户端伪造 <code>X-Forwarded-*</code>。需要在 README / 安装引导里强调该选项的信任模型。
+  未配置 <code>SITE_URL</code> 时仍沿用既有请求头推导逻辑；<code>TRUSTED_PROXIES</code> 的 CIDR 信任模型不在本次范围，后续若引入需在文档中强调不要把可信网段放宽到 <code>0.0.0.0/0</code>。
 </div>

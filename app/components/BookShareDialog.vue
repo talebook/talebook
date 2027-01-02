@@ -327,10 +327,15 @@ const isPrivateBook = computed(() => props.book?.scope === 'private');
 const isActive = computed(() => !!share.value && share.value.state === 'active');
 const shareUrl = computed(() => {
     if (!isActive.value || !share.value || typeof window === 'undefined') return '';
+    if (share.value.url) return share.value.url;
+    const configured = String(store.sys?.site_url || '').replace(/\/+$/, '');
+    if (configured) return `${configured}${share.value.path}`;
     return `${window.location.origin}${withBasePath(share.value.path)}`;
 });
 const readFallbackUrl = computed(() => {
     if (!bookId.value || typeof window === 'undefined') return '';
+    const configured = String(store.sys?.site_url || '').replace(/\/+$/, '');
+    if (configured) return `${configured}/read/${bookId.value}`;
     return `${window.location.origin}${withBasePath(`/read/${bookId.value}`)}`;
 });
 const cardQrUrl = computed(() => shareUrl.value || readFallbackUrl.value);

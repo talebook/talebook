@@ -90,6 +90,37 @@ class TestUserMailFailure(TestWithUserLogin):
         finally:
             self.delete_user(username)
 
+    def test_signup_activation_email_prefers_explicit_site_url(self):
+        username = "tb761_site_url"
+        email = "tb761_site_url@example.com"
+        self.delete_user(username)
+        body = urlencode(
+            {
+                "email": email,
+                "nickname": "Site URL",
+                "username": username,
+                "password": "Password123",
+            }
+        )
+        try:
+            with (
+                mock.patch.dict("webserver.handlers.base.CONF", {"SITE_URL": "https://books.example.com/"}),
+                mock.patch.object(MailService, "send_mail", return_value=None) as send_mail,
+            ):
+                d = self.json(
+                    "/api/user/sign_up",
+                    method="POST",
+                    body=body,
+                    headers={"X-Forwarded-Host": "internal.example:8080"},
+                )
+            self.assertEqual(d["err"], "ok")
+            send_mail.assert_called_once()
+            mail_body = send_mail.call_args.args[3]
+            self.assertIn("https://books.example.com/api/active/%s/" % username, mail_body)
+            self.assertNotIn("internal.example", mail_body)
+        finally:
+            self.delete_user(username)
+
     def test_resend_activation_returns_friendly_error_when_mail_fails(self):
         username = "tb668_active_fail"
         self.create_user(668003, username, "tb668_active_fail@example.com", active=False)

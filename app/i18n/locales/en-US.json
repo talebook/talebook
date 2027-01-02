@@ -1237,6 +1237,7 @@
       "label": {
         "navSection": "Section",
         "siteTitle": "Site Title",
+        "siteUrl": "External site URL",
         "siteAnnouncement": "Site Announcement",
         "siteFooter": "Site Footer",
         "footerExtraHtml": "Extra HTML in Footer",
@@ -1355,6 +1356,7 @@
         "geetest": "GeeTest"
       },
       "message": {
+        "siteUrlHint": "Used for absolute links such as activation emails, push and share links. Leave empty to derive from the request address; for example https://books.example.com",
         "emailServiceInfo": "Email registration and Kindle push rely on this configuration (SMTP server address can include port or not, default is 465)",
         "bookCategoriesInfo": "Configure preset categories for the 'Categories' page. When adding books, if the book title or author name contains these categories, the corresponding tags will be automatically added.",
         "bookInfoSourcesInfo": "Configure sources for fetching book metadata from the internet. Multiple sources can be enabled simultaneously.",

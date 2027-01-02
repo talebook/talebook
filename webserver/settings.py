@@ -38,6 +38,9 @@ settings = {
     "login_url"     : "/login",
     "user_database" : 'sqlite:////data/books/calibre-webserver.db',
     "site_title"    : u"奇异书屋",
+    # Optional explicit public base URL for emails, push and share links.
+    # Empty keeps deriving the address from the incoming request.
+    "SITE_URL"      : "",
     "site_default_locale": "",
     "ssl_crt_file"  : "/data/books/ssl/ssl.crt",
     "ssl_key_file"  : "/data/books/ssl/ssl.key",

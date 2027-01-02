@@ -44,6 +44,7 @@ from webserver.services.ssl_certificate import (
 )
 from webserver.services.update_checker import UpdateChecker
 from webserver.settings import settings as DEFAULT_SETTINGS
+from webserver.site_url import SiteUrlError, normalize_site_url
 
 
 CONF = loader.get_settings()
@@ -526,6 +527,15 @@ class AdminSettings(BaseHandler):
         if data.get("site_default_locale", "") not in ("", *UI_LANGUAGES):
             return {"err": "params.site_default_locale", "msg": _("请选择有效的站点默认语言")}
 
+        if "SITE_URL" in data:
+            try:
+                data["SITE_URL"] = normalize_site_url(data["SITE_URL"])
+            except (SiteUrlError, TypeError, ValueError):
+                return {
+                    "err": "params.site_url",
+                    "msg": _("外网访问地址格式不合法，请输入 http:// 或 https:// 地址，例如 https://books.example.com"),
+                }
+
         if self.is_demo_fake_admin():
             # 演示模式下的“保存”只做参数校验，不写入 CONF、不落盘，
             # 让访客可以感受保存流程但不会影响真实运行配置。
@@ -702,6 +712,7 @@ class AdminSettings(BaseHandler):
             "push_title",
             "push_content",
             "site_title",
+            "SITE_URL",
             "site_default_locale",
             "smtp_password",
             "smtp_server",

@@ -39,6 +39,7 @@ class ShareHandlerMixin:
             "book_id": share.book_id,
             "token": share.token,
             "path": "/s/" + share.token,
+            "url": "%s/s/%s" % (self.site_url.rstrip("/"), share.token),
             "password": share.password,
             "allow_read": bool(share.allow_read),
             "allow_download": bool(share.allow_download),

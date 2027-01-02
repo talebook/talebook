@@ -141,8 +141,11 @@
                                     v-model="settings[f.key]"
                                     :prepend-icon="f.icon"
                                     :label="f.label"
+                                    :hint="f.hint"
+                                    :persistent-hint="!!f.hint"
+                                    :placeholder="f.placeholder"
                                     density="compact"
-                                    type="text"
+                                    :type="f.type || 'text'"
                                 />
                             </template>
                         </template>
@@ -733,6 +736,13 @@ const cards = computed(() => [
         title: t('admin.settings.section.basicInfo'),
         fields: [
             { icon: 'mdi-home', key: 'site_title', label: t('admin.settings.label.siteTitle'), },
+            {
+                icon: 'mdi-link-variant',
+                key: 'SITE_URL',
+                label: t('admin.settings.label.siteUrl'),
+                hint: t('admin.settings.message.siteUrlHint'),
+                placeholder: 'https://books.example.com',
+            },
             { icon: 'mdi-translate', key: 'site_default_locale', label: t('common.siteDefaultLanguage'), type: 'select',
                 items: siteLocaleOptions.value
             },

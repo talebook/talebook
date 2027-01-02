@@ -340,6 +340,76 @@ class TestAdminSettingsSecurity(TestWithAdminUser):
         finally:
             conf["AUDIOBOOK_BACKUP_RETENTION"] = previous
 
+    def test_settings_save_site_url_normalizes_validates_and_persists(self):
+        conf = loader.get_settings()
+        key = "SITE_URL"
+        self.assertEqual(self.json("/api/admin/settings")["settings"][key], "")
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value=tmpdir),
+            mock.patch.dict(conf, nuxt_env_path=os.path.join(tmpdir, ".env")),
+        ):
+            for submitted, expected in (
+                (" https://books.example.com/ ", "https://books.example.com"),
+                ("http://books.example.com:8080/team/books///", "http://books.example.com:8080/team/books"),
+                ("", ""),
+            ):
+                with self.subTest(submitted=submitted):
+                    response = self.json("/api/admin/settings", method="POST", body=json.dumps({key: submitted}))
+                    self.assertEqual(response["err"], "ok")
+                    self.assertEqual(response["rsp"][key], expected)
+                    self.assertEqual(self.json("/api/admin/settings")["settings"][key], expected)
+                    saved = {}
+                    path = os.path.join(tmpdir, "auto.py")
+                    with open(path, encoding="utf-8") as file:
+                        exec(compile(file.read(), path, "exec"), saved)
+                    self.assertEqual(saved["settings"][key], expected)
+
+            accepted = self.json(
+                "/api/admin/settings",
+                method="POST",
+                body=json.dumps({key: "https://books.example.com/team/books"}),
+            )
+            self.assertEqual(accepted["err"], "ok")
+            for invalid in (
+                None,
+                123,
+                "books.example.com",
+                "ftp://books.example.com",
+                "http://user:pw@books.example.com",
+                "https://books.example.com/?a=1",
+                "https://books.example.com/#frag",
+                "javascript:alert(1)",
+            ):
+                with self.subTest(invalid=invalid):
+                    rejected = self.json("/api/admin/settings", method="POST", body=json.dumps({key: invalid}))
+                    self.assertEqual(rejected["err"], "params.site_url")
+                    self.assertTrue(rejected["msg"])
+                    self.assertEqual(
+                        self.json("/api/admin/settings")["settings"][key],
+                        "https://books.example.com/team/books",
+                    )
+
+    def test_settings_save_site_url_rejected_for_non_admin(self):
+        from webserver import models
+
+        session = get_db()
+        user = session.query(models.Reader).filter(models.Reader.id == 1).first()
+        original_admin = user.admin
+        user.admin = False
+        session.commit()
+        try:
+            with mock.patch("webserver.loader.SettingsLoader.set_store_path", return_value="/tmp/"):
+                response = self.json(
+                    "/api/admin/settings",
+                    method="POST",
+                    body=json.dumps({"SITE_URL": "https://books.example.com"}),
+                )
+            self.assertEqual(response["err"], "permission")
+        finally:
+            user.admin = original_admin
+            session.commit()
+
     def test_settings_update_rejects_invalid_chunk_size(self):
         """分片阈值/分片大小配置格式不合法时必须被拒绝，不能污染现有配置"""
         conf = loader.get_settings()

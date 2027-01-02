@@ -477,6 +477,7 @@ class UserInfo(BaseHandler):
             "active": count_hot_users,
             "version": VERSION,
             "title": CONF["site_title"],
+            "site_url": self.site_url,
             "socials": [] if demo_mode.is_demo_mode(CONF) else CONF["SOCIALS"],
             "friends": CONF["FRIENDS"],
             "footer": CONF["FOOTER"],

@@ -250,6 +250,13 @@ class TestKoboSync(TestWithUserLogin):
             session.get(models.Reader, 1).active = original
             session.commit()
 
+    def test_initialization_prefers_explicit_site_url(self):
+        with mock.patch.dict("webserver.handlers.kobo.CONF", {"SITE_URL": "https://books.example.com/"}):
+            resources = self._init_device()["Resources"]
+        self.assertTrue(resources["library_sync"].startswith("https://books.example.com/kobo/"))
+        self.assertEqual(resources["reading_services_host"], "https://books.example.com")
+        self.assertEqual(resources["image_host"], "https://books.example.com")
+
     def test_initialization_preserves_configured_base_path(self):
         with mock.patch("webserver.handlers.kobo.BASE_PATH", "/talebook"):
             resources = self._init_device()["Resources"]

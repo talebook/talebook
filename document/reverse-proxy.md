@@ -65,6 +65,7 @@ location ^~ /talebook/ {
 - 登录与退出使用相同的 cookie Path。切换已有站点的部署路径后需要重新登录。
 - OPDS 地址为 `/talebook/opds/`，WebDAV 地址为 `/talebook/books/`；社交登录服务商需要登记带前缀的回调 URL。
 - 管理员自定义 HTML（公告、页脚、侧栏）、外部主题自带的硬编码 URL、显式 `static_host` / `opds_url_prefix` 属于自定义配置，需要同步改为正确的公开地址。外部完整 URL 不会被自动改写。
+- 如果反向代理无法传递外部协议或域名，管理员可在「系统设置 → 基础信息 → 外网访问地址」填写完整外网地址（例如 `https://books.example.com` 或 `https://books.example.com/talebook`）；留空时按请求与代理头推导。
 - 子路径共享同一个浏览器 origin，并非独立安全边界；需要隔离存储或不受信任应用时使用不同域名。
 - Readest 集成尚在 PR #977，其 Next.js 导出也必须使用 `NEXT_PUBLIC_EMBEDDED_BASE_PATH=/talebook/readest`，并同步适配宿主启动页与资源契约；不能直接复用固定 `/readest` 的旧导出。此主干功能不自动下载或重写第三方构建产物。
 
