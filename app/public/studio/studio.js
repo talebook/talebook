@@ -5464,15 +5464,33 @@ function casting(preview) {
         if (preview) {
             next.disabled = true;
             note.textContent = tr('正在载入剧本…');
+            let state = null;
             try {
-                const state = await api(baseApi());
-                if (state.jobs[0]?.id !== previewJob || !state.draft || state.revision !== remote.revision)
-                    throw Error(tr('项目已更新，请重新载入'));
-                await showProject(state, true);
-            } catch (e) {
-                next.disabled = false;
-                note.textContent = e.message;
+                state = await api(baseApi());
+            } catch {
+                // 识别完成后剧本已下发给当前页面；刷新失败时继续用本地副本打开编辑器。
+                state = null;
             }
+            if (state && state.jobs[0]?.id === previewJob && state.draft) {
+                try {
+                    await showProject(state, true);
+                } catch (e) {
+                    next.disabled = false;
+                    note.textContent = e.message;
+                }
+                return;
+            }
+            if (remote?.draft) {
+                try {
+                    await showProject(remote, true);
+                } catch (e) {
+                    next.disabled = false;
+                    note.textContent = e.message;
+                }
+                return;
+            }
+            next.disabled = false;
+            note.textContent = state ? tr('项目已更新，请重新载入') : tr('剧本载入失败，请重试');
             return;
         }
         firstPhase = 'script';
